@@ -1,0 +1,2054 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3v3 Top-Down Hockey AI Simulator</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    input[type="range"] {
+      height: 6px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-3 sm:p-4 select-none">
+  <div class="max-w-6xl mx-auto space-y-2.5">
+
+    <!-- DEDICATED TOP BROADCAST SCOREBOARD (Above the ice, never covering the rink) -->
+    <div id="scoreboardBar" class="bg-[var(--card)] border border-[var(--border)] rounded-xl overflow-hidden">
+      <div class="grid grid-cols-3 items-center px-3 py-2.5 sm:px-5 sm:py-3 gap-2">
+
+        <!-- Blue Team: Name, Shots on Goal & Score -->
+        <div class="flex items-center justify-between gap-2 pr-2 sm:pr-4 border-r border-[var(--card-border)]">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="inline-block w-3 h-3 rounded-full shrink-0" style="background:#2563eb"></span>
+              <span id="teamTitleBlue" class="font-bold text-xs sm:text-base tracking-wide truncate">BLUE</span>
+            </div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5 tabular-nums">
+              SOG: <strong id="sogBlue" class="text-[var(--foreground)] font-mono">0</strong>
+            </div>
+          </div>
+          <div id="scoreBlue" class="text-2xl sm:text-4xl font-extrabold font-mono tabular-nums leading-none">0</div>
+        </div>
+
+        <!-- Center Clock & Game / Whistle / Goal Status -->
+        <div class="flex flex-col items-center justify-center text-center px-1">
+          <div id="clockDisplay" class="font-mono text-base sm:text-xl font-bold tabular-nums leading-tight">05:00</div>
+          <div id="phaseDisplay" class="mt-1 px-2 py-0.5 rounded-full text-xs font-semibold uppercase tracking-wider bg-[var(--background)] border border-[var(--card-border)] text-[var(--muted-foreground)] truncate max-w-full">
+            FACEOFF
+          </div>
+        </div>
+
+        <!-- Red Team: Score, Shots on Goal & Name -->
+        <div class="flex items-center justify-between gap-2 pl-2 sm:pl-4 border-l border-[var(--card-border)]">
+          <div id="scoreRed" class="text-2xl sm:text-4xl font-extrabold font-mono tabular-nums leading-none">0</div>
+          <div class="min-w-0 text-right">
+            <div class="flex items-center justify-end gap-2">
+              <span id="teamTitleRed" class="font-bold text-xs sm:text-base tracking-wide truncate">RED</span>
+              <span class="inline-block w-3 h-3 rounded-full shrink-0" style="background:#dc2626"></span>
+            </div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5 tabular-nums">
+              SOG: <strong id="sogRed" class="text-[var(--foreground)] font-mono">0</strong>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Compact Control Strip attached neatly under Scoreboard -->
+      <div class="px-3 py-2 border-t border-[var(--card-border)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnPlayPause" class="px-3 py-1 rounded-md font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+            Pause
+          </button>
+          <div class="flex items-center rounded-md border border-[var(--card-border)] bg-[var(--card)] overflow-hidden">
+            <button data-speed="0.5" class="speed-btn px-2 py-1 hover:bg-[var(--background)] transition cursor-pointer text-[var(--muted-foreground)]">0.5x</button>
+            <button data-speed="1" class="speed-btn px-2 py-1 bg-[var(--background)] font-semibold text-[var(--foreground)] transition cursor-pointer">1x</button>
+            <button data-speed="2" class="speed-btn px-2 py-1 hover:bg-[var(--background)] transition cursor-pointer text-[var(--muted-foreground)]">2x</button>
+          </div>
+          <button id="btnFaceoff" class="px-2.5 py-1 rounded-md border border-[var(--card-border)] bg-[var(--card)] hover:opacity-80 transition cursor-pointer">
+            Center Faceoff
+          </button>
+          <button id="btnToggleNames" class="px-2.5 py-1 rounded-md border border-[var(--card-border)] bg-[var(--card)] hover:opacity-80 transition cursor-pointer">
+            Edit Names
+          </button>
+          <label class="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--card-border)] bg-[var(--card)] cursor-pointer">
+            <input id="chkOverlay" type="checkbox" checked class="accent-[var(--primary)] cursor-pointer" />
+            <span>AI Brain Overlay</span>
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="hidden sm:inline text-[var(--muted-foreground)] tabular-nums">
+            Passes: <strong id="passesStat" class="text-[var(--foreground)]">0 - 0</strong>
+            &nbsp;•&nbsp;
+            Takeaways: <strong id="stealsStat" class="text-[var(--foreground)]">0 - 0</strong>
+          </span>
+          <select id="presetSelect" class="bg-[var(--card)] text-[var(--foreground)] border border-[var(--card-border)] rounded-md px-2 py-1 text-xs cursor-pointer">
+            <option value="fellowship">Ratings: Balanced Fellowship</option>
+            <option value="blueStars">Blue All-Stars vs Red Rookies</option>
+            <option value="snipersVsDef">Blue Snipers vs Red Lockdown D</option>
+            <option value="chaosSpeed">High-Speed Overtime</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Collapsible Roster Name Editor (Flexible input for any custom teams/players) -->
+      <div id="rosterEditorDrawer" class="hidden px-3 py-3 border-t border-[var(--card-border)] bg-[var(--card)] text-xs space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold">Customize Team &amp; Player Names (Updates live on ice &amp; play-by-play)</span>
+          <button id="btnCloseNames" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Done</button>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="space-y-1.5">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:#2563eb"></span>
+              <span class="text-[var(--muted-foreground)] w-20">Team Name:</span>
+              <input id="inpTeamBlue" type="text" value="BLUE" class="flex-1 bg-[var(--background)] text-[var(--foreground)] border border-[var(--card-border)] rounded px-2 py-1 text-xs" />
+            </div>
+            <div id="blueRosterInputs" class="space-y-1.5"></div>
+          </div>
+          <div class="space-y-1.5">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:#dc2626"></span>
+              <span class="text-[var(--muted-foreground)] w-20">Team Name:</span>
+              <input id="inpTeamRed" type="text" value="RED" class="flex-1 bg-[var(--background)] text-[var(--foreground)] border border-[var(--card-border)] rounded px-2 py-1 text-xs" />
+            </div>
+            <div id="redRosterInputs" class="space-y-1.5"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RINK CANVAS CONTAINER -->
+    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-2 sm:p-3">
+      <div id="canvasWrap" class="w-full relative" style="aspect-ratio: 2 / 1;">
+        <canvas id="rinkCanvas" class="w-full h-full block rounded-lg cursor-pointer"></canvas>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 mt-2 border-t border-[var(--card-border)] text-xs text-[var(--muted-foreground)]">
+        <span>Click any player on the ice to inspect their AI decisions, edit their name, or tune ratings</span>
+        <span id="faceoffSpotLabel" class="font-mono">Faceoff Spot: Center Ice</span>
+      </div>
+    </div>
+
+    <!-- BOTTOM GRID: AI Brain Inspector + Ratings Lab & Emergent Play-by-Play -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+
+      <!-- Left: AI Brain Inspector & Player Ratings Lab -->
+      <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="selBadge" class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0" style="background:#2563eb">C</span>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <input id="selNameInput" type="text" value="Aragorn"
+                  class="font-semibold text-sm bg-[var(--background)] text-[var(--foreground)] border border-[var(--card-border)] rounded px-2 py-0.5 w-32 sm:w-36"
+                  title="Edit player name" />
+                <span id="selRoleSubtitle" class="text-xs text-[var(--muted-foreground)]">— Center / Captain</span>
+              </div>
+              <div id="selActionText" class="text-xs text-[var(--muted-foreground)] mt-0.5 truncate">State: Evaluating ice...</div>
+            </div>
+          </div>
+          <div id="rosterPills" class="flex flex-wrap gap-1"></div>
+        </div>
+
+        <!-- Live Utility Meter Bars -->
+        <div class="space-y-1.5 bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-medium">Live Utility AI Scores (Puck-Carrier Decision Engine)</span>
+            <span id="selPossessionTag" class="text-xs text-[var(--muted-foreground)]">Off-Puck</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-xs">
+            <div>
+              <div class="flex justify-between mb-1">
+                <span class="text-[var(--muted-foreground)]">Shoot Utility</span>
+                <span id="valUtilShoot" class="font-mono tabular-nums font-semibold">0</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden border border-[var(--card-border)]">
+                <div id="barUtilShoot" class="h-full transition-all duration-100" style="width:0%; background:#ef4444"></div>
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between mb-1">
+                <span class="text-[var(--muted-foreground)]">Best Pass Utility</span>
+                <span id="valUtilPass" class="font-mono tabular-nums font-semibold">0</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden border border-[var(--card-border)]">
+                <div id="barUtilPass" class="h-full transition-all duration-100" style="width:0%; background:#10b981"></div>
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between mb-1">
+                <span class="text-[var(--muted-foreground)]">Skate / Carry</span>
+                <span id="valUtilCarry" class="font-mono tabular-nums font-semibold">0</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-[var(--card)] overflow-hidden border border-[var(--card-border)]">
+                <div id="barUtilCarry" class="h-full transition-all duration-100" style="width:0%; background:#3b82f6"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Player Rating Sliders -->
+        <div id="slidersContainer" class="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-2.5 text-xs pt-0.5"></div>
+      </div>
+
+      <!-- Right: Emergent Play-by-Play Feed -->
+      <div class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 flex flex-col">
+        <div class="flex items-center justify-between pb-2 mb-2 border-b border-[var(--card-border)]">
+          <span class="font-semibold text-sm">Emergent Play-by-Play Feed</span>
+          <button id="btnResetMatch" class="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+            Reset Game
+          </button>
+        </div>
+        <div id="pbpFeed" class="space-y-1.5 overflow-y-auto text-xs pr-1" style="max-height: 245px; min-height: 185px;"></div>
+      </div>
+
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ============================================================================
+  // 1. RINK CONSTANTS & FACEOFF DOTS (200 ft x 100 ft top-down hockey rink)
+  // ============================================================================
+  const RINK_W = 200;
+  const RINK_H = 100;
+  const CORNER_R = 26;
+  const GOAL_LEFT_X = 14;
+  const GOAL_RIGHT_X = 186;
+  const GOAL_Y_MIN = 43.2;
+  const GOAL_Y_MAX = 56.8;
+  const SKATER_R = 3.35;
+  const GOALIE_R = 3.55;
+  const PUCK_R = 1.25;
+
+  const FACEOFF_DOTS = {
+    center:  { x: 100, y: 50, name: 'Center Ice' },
+    blueTop: { x: 38,  y: 28, name: 'Blue Zone (Left Circle)' },
+    blueBot: { x: 38,  y: 72, name: 'Blue Zone (Right Circle)' },
+    redTop:  { x: 162, y: 28, name: 'Red Zone (Right Circle)' },
+    redBot:  { x: 162, y: 72, name: 'Red Zone (Left Circle)' }
+  };
+
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const hypot = Math.hypot;
+
+  function pointToSegmentDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6) return hypot(px - ax, py - ay);
+    const t = clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0, 1);
+    return hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+
+  // ============================================================================
+  // 2. FLEXIBLE TEAM & PLAYER ROSTER CONFIGURATION
+  // ============================================================================
+  const INITIAL_ROSTERS = {
+    blue: {
+      teamName: 'BLUE',
+      players: [
+        { name: 'Aragorn', role: 'C', isCaptain: true,  title: 'Center / Captain', ratings: { skating: 85, shooting: 84, passing: 89, defense: 84, iq: 90 } },
+        { name: 'Legolas', role: 'F', isCaptain: false, title: 'Forward',          ratings: { skating: 90, shooting: 92, passing: 84, defense: 72, iq: 85 } },
+        { name: 'Frodo',   role: 'D', isCaptain: false, title: 'Defender',         ratings: { skating: 82, shooting: 74, passing: 85, defense: 88, iq: 89 } },
+        { name: 'Merry',   role: 'G', isCaptain: false, title: 'Goalie',           ratings: { reflexes: 83, positioning: 84, reboundCtrl: 81 } }
+      ]
+    },
+    red: {
+      teamName: 'RED',
+      players: [
+        { name: 'Boromir', role: 'C', isCaptain: true,  title: 'Center / Captain', ratings: { skating: 84, shooting: 88, passing: 84, defense: 83, iq: 85 } },
+        { name: 'Gimli',   role: 'F', isCaptain: false, title: 'Forward',          ratings: { skating: 80, shooting: 90, passing: 81, defense: 88, iq: 83 } },
+        { name: 'Pippin',  role: 'D', isCaptain: false, title: 'Defender',         ratings: { skating: 86, shooting: 76, passing: 84, defense: 85, iq: 82 } },
+        { name: 'Samwise', role: 'G', isCaptain: false, title: 'Goalie',           ratings: { reflexes: 84, positioning: 83, reboundCtrl: 87 } }
+      ]
+    }
+  };
+
+  // Rating presets preserve whatever custom player names are currently active!
+  const RATING_PRESETS = {
+    fellowship: {
+      blue: [
+        { skating: 85, shooting: 84, passing: 89, defense: 84, iq: 90 },
+        { skating: 90, shooting: 92, passing: 84, defense: 72, iq: 85 },
+        { skating: 82, shooting: 74, passing: 85, defense: 88, iq: 89 },
+        { reflexes: 83, positioning: 84, reboundCtrl: 81 }
+      ],
+      red: [
+        { skating: 84, shooting: 88, passing: 84, defense: 83, iq: 85 },
+        { skating: 80, shooting: 90, passing: 81, defense: 88, iq: 83 },
+        { skating: 86, shooting: 76, passing: 84, defense: 85, iq: 82 },
+        { reflexes: 84, positioning: 83, reboundCtrl: 87 }
+      ]
+    },
+    blueStars: {
+      blue: [
+        { skating: 96, shooting: 94, passing: 97, defense: 88, iq: 98 },
+        { skating: 95, shooting: 98, passing: 90, defense: 82, iq: 94 },
+        { skating: 93, shooting: 89, passing: 94, defense: 95, iq: 95 },
+        { reflexes: 92, positioning: 94, reboundCtrl: 90 }
+      ],
+      red: [
+        { skating: 62, shooting: 58, passing: 56, defense: 55, iq: 52 },
+        { skating: 65, shooting: 60, passing: 54, defense: 48, iq: 50 },
+        { skating: 58, shooting: 52, passing: 55, defense: 60, iq: 54 },
+        { reflexes: 62, positioning: 60, reboundCtrl: 58 }
+      ]
+    },
+    snipersVsDef: {
+      blue: [
+        { skating: 90, shooting: 95, passing: 91, defense: 58, iq: 85 },
+        { skating: 91, shooting: 98, passing: 78, defense: 52, iq: 82 },
+        { skating: 88, shooting: 91, passing: 88, defense: 62, iq: 84 },
+        { reflexes: 76, positioning: 75, reboundCtrl: 75 }
+      ],
+      red: [
+        { skating: 82, shooting: 72, passing: 80, defense: 96, iq: 94 },
+        { skating: 84, shooting: 74, passing: 75, defense: 94, iq: 88 },
+        { skating: 80, shooting: 70, passing: 82, defense: 98, iq: 95 },
+        { reflexes: 94, positioning: 95, reboundCtrl: 92 }
+      ]
+    },
+    chaosSpeed: {
+      blue: [
+        { skating: 99, shooting: 88, passing: 88, defense: 72, iq: 90 },
+        { skating: 99, shooting: 92, passing: 85, defense: 68, iq: 86 },
+        { skating: 96, shooting: 85, passing: 89, defense: 76, iq: 88 },
+        { reflexes: 76, positioning: 76, reboundCtrl: 72 }
+      ],
+      red: [
+        { skating: 99, shooting: 89, passing: 88, defense: 72, iq: 89 },
+        { skating: 99, shooting: 91, passing: 86, defense: 68, iq: 87 },
+        { skating: 96, shooting: 84, passing: 88, defense: 76, iq: 88 },
+        { reflexes: 76, positioning: 76, reboundCtrl: 72 }
+      ]
+    }
+  };
+
+  const state = {
+    paused: false,
+    simSpeed: 1,
+    showOverlay: true,
+    clock: 300,
+    phase: 'faceoff',
+    phaseTimer: 1.0,
+    statusText: 'CENTER FACEOFF',
+    statusTeam: null,
+    nextFaceoffDot: FACEOFF_DOTS.center,
+    teamNames: {
+      blue: INITIAL_ROSTERS.blue.teamName,
+      red: INITIAL_ROSTERS.red.teamName
+    },
+    score: { blue: 0, red: 0 },
+    stats: {
+      sog: { blue: 0, red: 0 },
+      passes: { blue: 0, red: 0 },
+      steals: { blue: 0, red: 0 }
+    },
+    selectedId: 'B1',
+    players: [],
+    puck: {
+      x: 100, y: 50,
+      vx: 0, vy: 0,
+      owner: null,
+      lastTouchTeam: null,
+      lastPasserId: null,
+      passTargetId: null,
+      isShot: false,
+      shotTeam: null,
+      sogCountedForShot: false,
+      beatGoalieId: null,
+      trail: []
+    },
+    logs: []
+  };
+
+  function addLog(text, team = null, isHighlight = false) {
+    const mins = Math.floor(state.clock / 60);
+    const secs = Math.floor(state.clock % 60);
+    const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    state.logs.unshift({ timeStr, text, team, isHighlight });
+    if (state.logs.length > 45) state.logs.pop();
+    renderLogs();
+  }
+
+  function initPlayersFromConfig(config) {
+    state.players = [];
+    ['blue', 'red'].forEach(team => {
+      config[team].players.forEach((tpl, idx) => {
+        const id = `${team === 'blue' ? 'B' : 'R'}${idx + 1}`;
+        state.players.push({
+          id,
+          team,
+          name: tpl.name,
+          role: tpl.role,
+          isCaptain: Boolean(tpl.isCaptain),
+          title: tpl.title,
+          isGoalie: tpl.role === 'G',
+          r: tpl.role === 'G' ? GOALIE_R : SKATER_R,
+          x: 100, y: 50,
+          vx: 0, vy: 0,
+          facing: team === 'blue' ? 0 : Math.PI,
+          targetX: 100, targetY: 50,
+          ratings: { ...tpl.ratings },
+          thinkTimer: Math.random() * 0.2,
+          pickupCooldown: 0,
+          checkCooldown: 0,
+          holdTimer: 0,
+          justReceivedTimer: 0,
+          lastFromId: null,
+          lastFromTimer: 0,
+          aiTag: 'READY',
+          aiDetail: 'Waiting for puck drop',
+          debugScores: { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] }
+        });
+      });
+    });
+    setupFaceoffPositions(FACEOFF_DOTS.center);
+    renderRosterEditorInputs();
+    renderRosterPills();
+    renderInspectorSliders();
+    updateInspectorLive();
+  }
+
+  function applyRatingPreset(presetKey) {
+    const preset = RATING_PRESETS[presetKey] || RATING_PRESETS.fellowship;
+    ['blue', 'red'].forEach(team => {
+      const teamPlayers = state.players.filter(p => p.team === team);
+      teamPlayers.forEach((p, idx) => {
+        if (preset[team][idx]) {
+          p.ratings = { ...preset[team][idx] };
+        }
+      });
+    });
+    setupFaceoffPositions(FACEOFF_DOTS.center);
+    renderInspectorSliders();
+    updateInspectorLive();
+  }
+
+  function setupFaceoffPositions(dot = FACEOFF_DOTS.center) {
+    state.nextFaceoffDot = dot;
+    const puck = state.puck;
+    puck.x = dot.x;
+    puck.y = dot.y;
+    puck.vx = 0;
+    puck.vy = 0;
+    puck.owner = null;
+    puck.isShot = false;
+    puck.sogCountedForShot = false;
+    puck.beatGoalieId = null;
+    puck.passTargetId = null;
+    puck.trail = [];
+
+    const fx = dot.x;
+    const fy = dot.y;
+    const inwardSign = fy < 50 ? 1 : -1;
+
+    let spots;
+    if (fx < 60) {
+      spots = {
+        blue: {
+          C: { x: fx - 5.2,  y: fy },
+          D: { x: fx - 13.0, y: fy + inwardSign * 12 },
+          F: { x: fx - 2.5,  y: fy + inwardSign * 17 },
+          G: { x: GOAL_LEFT_X + 3.6, y: 50 }
+        },
+        red: {
+          C: { x: fx + 5.2,  y: fy },
+          F: { x: fx + 5.0,  y: fy + inwardSign * 17 },
+          D: { x: fx + 26.0, y: fy + inwardSign * 9 },
+          G: { x: GOAL_RIGHT_X - 3.8, y: 50 }
+        }
+      };
+    } else if (fx > 140) {
+      spots = {
+        blue: {
+          C: { x: fx - 5.2,  y: fy },
+          F: { x: fx - 5.0,  y: fy + inwardSign * 17 },
+          D: { x: fx - 26.0, y: fy + inwardSign * 9 },
+          G: { x: GOAL_LEFT_X + 3.8, y: 50 }
+        },
+        red: {
+          C: { x: fx + 5.2,  y: fy },
+          D: { x: fx + 13.0, y: fy + inwardSign * 12 },
+          F: { x: fx + 2.5,  y: fy + inwardSign * 17 },
+          G: { x: GOAL_RIGHT_X - 3.6, y: 50 }
+        }
+      };
+    } else {
+      spots = {
+        blue: {
+          C: { x: 94.5, y: 50 },
+          F: { x: 83,   y: 28 },
+          D: { x: 66,   y: 62 },
+          G: { x: GOAL_LEFT_X + 3.8, y: 50 }
+        },
+        red: {
+          C: { x: 105.5, y: 50 },
+          F: { x: 117,   y: 72 },
+          D: { x: 134,   y: 38 },
+          G: { x: GOAL_RIGHT_X - 3.8, y: 50 }
+        }
+      };
+    }
+
+    for (const p of state.players) {
+      const s = spots[p.team][p.role];
+      p.x = s.x; p.y = s.y;
+      p.targetX = s.x; p.targetY = s.y;
+      p.vx = 0; p.vy = 0;
+      p.facing = p.team === 'blue' ? 0 : Math.PI;
+      p.pickupCooldown = 0;
+      p.checkCooldown = 0;
+      p.holdTimer = 0;
+      p.aiTag = 'FACEOFF';
+      p.aiDetail = `Lined up at ${dot.name}`;
+      p.debugScores = { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] };
+    }
+
+    state.phase = 'faceoff';
+    state.phaseTimer = 0.95;
+    state.statusText = dot === FACEOFF_DOTS.center ? 'CENTER FACEOFF' : 'ZONE FACEOFF';
+    state.statusTeam = null;
+    document.getElementById('faceoffSpotLabel').textContent = `Faceoff Spot: ${dot.name}`;
+    updateScoreboardDOM();
+  }
+
+  // ============================================================================
+  // 3. AI DECISION ENGINE (Wide 3-Man Umbrella + Man-on-Man Defense + Low Turnovers)
+  // ============================================================================
+  function getOpponentGoalX(team) {
+    return team === 'blue' ? GOAL_RIGHT_X : GOAL_LEFT_X;
+  }
+  function getOwnGoalX(team) {
+    return team === 'blue' ? GOAL_LEFT_X : GOAL_RIGHT_X;
+  }
+
+  function evaluateShotUtility(carrier) {
+    const goalX = getOpponentGoalX(carrier.team);
+    const dx = goalX - carrier.x;
+    const dy = 50 - carrier.y;
+    const dist = hypot(dx, dy);
+
+    const inFrontOfNet = carrier.team === 'blue' ? carrier.x < goalX - 3.0 : carrier.x > goalX + 3.0;
+    if (!inFrontOfNet || dist > 72) return 0;
+
+    const distScore = clamp(1 - (dist - 14) / 46, 0, 1) * 58;
+    const angleCos = Math.abs(dx) / Math.max(dist, 1);
+    const angleScore = Math.pow(angleCos, 1.35) * 25;
+
+    const defenders = state.players.filter(p => p.team !== carrier.team && !p.isGoalie);
+    let blockPenalty = 0;
+    for (const d of defenders) {
+      const perp = pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, goalX, 50);
+      if (perp < 4.8) blockPenalty += (4.8 - perp) * 8.5;
+    }
+
+    const sniperBonus = (carrier.ratings.shooting - 72) * 0.35;
+    const oneTimerBonus = carrier.justReceivedTimer > 0 && dist < 48 ? 20 : 0;
+
+    return clamp(Math.round(distScore + angleScore + sniperBonus + oneTimerBonus - blockPenalty), 0, 99);
+  }
+
+  function evaluatePassOptions(carrier) {
+    const teammates = state.players.filter(p => p.team === carrier.team && !p.isGoalie && p.id !== carrier.id);
+    const defenders = state.players.filter(p => p.team !== carrier.team && !p.isGoalie);
+    const goalX = getOpponentGoalX(carrier.team);
+    const iqFactor = carrier.ratings.iq / 100;
+
+    let minDefDist = 999;
+    for (const d of defenders) {
+      minDefDist = Math.min(minDefDist, hypot(d.x - carrier.x, d.y - carrier.y));
+    }
+    const pressureBoost = minDefDist < 12 ? (12 - minDefDist) * 2.2 : 0;
+    const carrierDistToGoal = hypot(goalX - carrier.x, 50 - carrier.y);
+
+    const options = teammates.map(tm => {
+      const passDist = hypot(tm.x - carrier.x, tm.y - carrier.y);
+      if (passDist < 15 || passDist > 125) {
+        return { target: tm, score: 5, blocked: false };
+      }
+
+      const leadX = clamp(tm.x + tm.vx * 0.32, 16, 184);
+      const leadY = clamp(tm.y + tm.vy * 0.32, 10, 90);
+
+      let minLaneClearance = 999;
+      let targetOpenness = 999;
+      for (const d of defenders) {
+        const laneD = pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, leadX, leadY);
+        minLaneClearance = Math.min(minLaneClearance, laneD);
+        targetOpenness = Math.min(targetOpenness, hypot(d.x - leadX, d.y - leadY));
+      }
+
+      // Strong lane-block penalty prevents careless turnovers into defenders
+      const perceivedBlockPenalty = minLaneClearance < 8.5
+        ? (8.5 - minLaneClearance) * lerp(6.0, 14.5, iqFactor)
+        : 0;
+
+      const tmDistToGoal = hypot(goalX - leadX, 50 - leadY);
+      const advanceGain = clamp((carrierDistToGoal - tmDistToGoal) * 0.85, -10, 26);
+      const openBonus = clamp((targetOpenness - 10) * 1.45, -12, 24);
+      const pingPongPenalty = (carrier.lastFromId === tm.id && carrier.lastFromTimer > 0) ? 25 : 0;
+      const passSkill = (carrier.ratings.passing - 70) * 0.28;
+
+      const raw = 44 + advanceGain + openBonus + pressureBoost + passSkill - perceivedBlockPenalty - pingPongPenalty;
+      return {
+        target: tm,
+        leadX,
+        leadY,
+        score: clamp(Math.round(raw), 0, 98),
+        blocked: minLaneClearance < 5.8
+      };
+    });
+
+    options.sort((a, b) => b.score - a.score);
+    return options;
+  }
+
+  function executeShot(shooter) {
+    const goalX = getOpponentGoalX(shooter.team);
+    const oppGoalie = state.players.find(p => p.team !== shooter.team && p.isGoalie);
+
+    const goalieY = oppGoalie ? oppGoalie.y : 50;
+    const topSpace = goalieY - GOAL_Y_MIN;
+    const botSpace = GOAL_Y_MAX - goalieY;
+    let aimY = topSpace > botSpace ? GOAL_Y_MIN + 2.1 : GOAL_Y_MAX - 2.1;
+
+    const maxErrorY = lerp(8.5, 0.85, shooter.ratings.shooting / 100);
+    aimY += (Math.random() - 0.5) * 2 * maxErrorY;
+
+    const dx = goalX - shooter.x;
+    const dy = aimY - shooter.y;
+    const angle = Math.atan2(dy, dx);
+    const shotSpeed = lerp(76, 118, shooter.ratings.shooting / 100);
+
+    const puck = state.puck;
+    puck.owner = null;
+    puck.x = shooter.x + Math.cos(angle) * (shooter.r + PUCK_R + 0.6);
+    puck.y = shooter.y + Math.sin(angle) * (shooter.r + PUCK_R + 0.6);
+    puck.vx = Math.cos(angle) * shotSpeed;
+    puck.vy = Math.sin(angle) * shotSpeed;
+    puck.isShot = true;
+    puck.shotTeam = shooter.team;
+    puck.sogCountedForShot = false;
+    puck.beatGoalieId = null;
+    puck.lastTouchTeam = shooter.team;
+    puck.passTargetId = null;
+    puck.lastPasserId = shooter.id;
+
+    shooter.facing = angle;
+    shooter.pickupCooldown = 0.45;
+    shooter.aiTag = 'SHOOT!';
+    shooter.aiDetail = `Fires shot (${Math.round(shotSpeed * 0.68)} mph)`;
+
+    const oneTimerTxt = shooter.justReceivedTimer > 0 ? 'one-timer' : 'wrist shot';
+    addLog(`${shooter.name} fires a ${oneTimerTxt} from ${Math.round(hypot(dx, dy))} ft!`, shooter.team);
+  }
+
+  function executePass(passer, option) {
+    const tm = option.target;
+    const dist = hypot(tm.x - passer.x, tm.y - passer.y);
+    const passSpeed = lerp(66, 95, passer.ratings.passing / 100);
+    const flightTime = dist / passSpeed;
+
+    const leadX = clamp(tm.x + tm.vx * flightTime * 0.65, 14, 186);
+    const leadY = clamp(tm.y + tm.vy * flightTime * 0.65, 9, 91);
+
+    let angle = Math.atan2(leadY - passer.y, leadX - passer.x);
+    const maxAngleErr = lerp(0.13, 0.01, passer.ratings.passing / 100);
+    angle += (Math.random() - 0.5) * 2 * maxAngleErr;
+
+    const puck = state.puck;
+    puck.owner = null;
+    puck.x = passer.x + Math.cos(angle) * (passer.r + PUCK_R + 0.6);
+    puck.y = passer.y + Math.sin(angle) * (passer.r + PUCK_R + 0.6);
+    puck.vx = Math.cos(angle) * passSpeed;
+    puck.vy = Math.sin(angle) * passSpeed;
+    puck.isShot = false;
+    puck.sogCountedForShot = false;
+    puck.beatGoalieId = null;
+    puck.lastTouchTeam = passer.team;
+    puck.passTargetId = tm.id;
+    puck.lastPasserId = passer.id;
+
+    passer.facing = angle;
+    passer.pickupCooldown = 0.42;
+    passer.aiTag = `PASS -> ${tm.name}`;
+    passer.aiDetail = `Tape-to-tape pass to ${tm.name} (score ${option.score})`;
+
+    tm.aiTag = 'RECEIVE';
+    tm.aiDetail = `Skating onto pass from ${passer.name}`;
+
+    state.stats.passes[passer.team]++;
+  }
+
+  // Repels both from nearby opponents AND keeps wide spacing from own teammates!
+  function adjustTargetForOpenIce(tx, ty, self, teammates, opponents, oppRadius = 15, mateRadius = 26) {
+    let rx = tx, ry = ty;
+
+    for (const o of opponents) {
+      const dx = rx - o.x;
+      const dy = ry - o.y;
+      const d = hypot(dx, dy);
+      if (d < oppRadius && d > 0.1) {
+        const push = (oppRadius - d) * 0.65;
+        rx += (dx / d) * push;
+        ry += (dy / d) * push;
+      }
+    }
+
+    for (const m of teammates) {
+      if (m.id === self.id) continue;
+      const refX = (m.x + m.targetX) * 0.5;
+      const refY = (m.y + m.targetY) * 0.5;
+      const dx = rx - refX;
+      const dy = ry - refY;
+      const d = hypot(dx, dy);
+      if (d < mateRadius && d > 0.1) {
+        const push = (mateRadius - d) * 0.7;
+        rx += (dx / d) * push;
+        ry += (dy / d) * push;
+      }
+    }
+
+    return { x: clamp(rx, 19, 181), y: clamp(ry, 11, 89) };
+  }
+
+  // Optimal 1-to-1 defensive assignment (eliminates defenders piling onto the same player!)
+  function assignManToManDefense(defenders, attackers) {
+    const perms = [
+      [0, 1, 2], [0, 2, 1],
+      [1, 0, 2], [1, 2, 0],
+      [2, 0, 1], [2, 1, 0]
+    ];
+    let bestPerm = perms[0];
+    let bestCost = Infinity;
+
+    for (const perm of perms) {
+      let cost = 0;
+      for (let i = 0; i < 3; i++) {
+        const def = defenders[i];
+        const atk = attackers[perm[i]];
+        if (def && atk) cost += hypot(def.x - atk.x, def.y - atk.y);
+      }
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestPerm = perm;
+      }
+    }
+
+    return defenders.map((def, i) => ({
+      defender: def,
+      attacker: attackers[bestPerm[i]] || attackers[0]
+    }));
+  }
+
+  function updateAIDecisions(dt) {
+    const puck = state.puck;
+    const owner = puck.owner;
+
+    for (const g of state.players.filter(p => p.isGoalie)) {
+      updateGoalieAI(g, dt);
+    }
+
+    if (owner && owner.isGoalie) {
+      for (const s of state.players.filter(p => !p.isGoalie)) {
+        s.targetX = s.x + s.vx * 0.1;
+        s.targetY = s.y + s.vy * 0.1;
+        s.aiTag = 'HOLD UP';
+        s.aiDetail = `${owner.name} covering puck for whistle`;
+        s.debugScores = { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] };
+      }
+      return;
+    }
+
+    for (const team of ['blue', 'red']) {
+      const skaters = state.players.filter(p => p.team === team && !p.isGoalie);
+      const opponents = state.players.filter(p => p.team !== team && !p.isGoalie);
+      const attackDir = team === 'blue' ? 1 : -1;
+      const oppGoalX = getOpponentGoalX(team);
+      const ownGoalX = getOwnGoalX(team);
+
+      // CASE A: OFFENSE — Wide 3-Man Umbrella Triangle
+      if (owner && owner.team === team && !owner.isGoalie) {
+        const offPuck = skaters.filter(p => p.id !== owner.id);
+        const pointPlayer = offPuck.find(p => p.role === 'D') || offPuck[1];
+        const weakSideWing = offPuck.find(p => p.id !== (pointPlayer && pointPlayer.id)) || offPuck[0];
+
+        if (weakSideWing) {
+          const wideY = owner.y < 50 ? 77 : 23;
+          const advanceX = clamp(
+            Math.max(owner.x * attackDir + 12, (oppGoalX - attackDir * 28) * attackDir) * attackDir,
+            26, 174
+          );
+          const spaced = adjustTargetForOpenIce(advanceX, wideY, weakSideWing, skaters, opponents, 14, 28);
+          weakSideWing.targetX = spaced.x;
+          weakSideWing.targetY = spaced.y;
+          weakSideWing.aiTag = 'WEAK SIDE';
+          weakSideWing.aiDetail = 'Stretching opposite circle for cross-ice pass';
+          weakSideWing.debugScores = { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] };
+        }
+
+        if (pointPlayer) {
+          const balanceY = clamp(50 + (owner.y < 50 ? 12 : -12), 28, 72);
+          const umbrellaX = clamp(
+            Math.min(owner.x * attackDir - 18, (oppGoalX - attackDir * 52) * attackDir) * attackDir,
+            36, 164
+          );
+          const spaced = adjustTargetForOpenIce(umbrellaX, balanceY, pointPlayer, skaters, opponents, 13, 28);
+          pointPlayer.targetX = spaced.x;
+          pointPlayer.targetY = spaced.y;
+          pointPlayer.aiTag = 'HIGH POINT';
+          pointPlayer.aiDetail = 'Holding blue-line umbrella & safety';
+          pointPlayer.debugScores = { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] };
+        }
+
+        const shootScore = evaluateShotUtility(owner);
+        const passOptions = evaluatePassOptions(owner);
+        const bestPass = passOptions[0] || { score: 0, target: null, blocked: false };
+
+        let nearestDef = 999;
+        for (const d of opponents) {
+          nearestDef = Math.min(nearestDef, hypot(d.x - owner.x, d.y - owner.y));
+        }
+        const distToGoal = hypot(oppGoalX - owner.x, 50 - owner.y);
+        const carryScore = clamp(
+          Math.round(55 + (nearestDef > 15 ? 12 : -(15 - nearestDef) * 1.7) + (distToGoal > 55 ? 10 : -3)),
+          18, 86
+        );
+
+        owner.debugScores = {
+          shoot: shootScore,
+          pass: bestPass.score,
+          carry: carryScore,
+          bestTargetId: bestPass.target ? bestPass.target.id : null,
+          passOptions
+        };
+
+        const laneY = distToGoal > 48
+          ? (owner.y < 50 ? 26 : 74)
+          : (owner.y < 50 ? 37 : 63);
+        const driveX = oppGoalX - attackDir * 23;
+        const evasive = adjustTargetForOpenIce(driveX, laneY, owner, skaters, opponents, 18, 24);
+        owner.targetX = evasive.x;
+        owner.targetY = evasive.y;
+
+        owner.thinkTimer -= dt;
+        if (owner.thinkTimer <= 0 && owner.holdTimer > 0.18) {
+          owner.thinkTimer = lerp(0.46, 0.17, owner.ratings.iq / 100);
+
+          if (shootScore >= bestPass.score && shootScore >= carryScore && shootScore >= 52) {
+            executeShot(owner);
+          } else if (bestPass.target && !bestPass.blocked && bestPass.score >= carryScore && bestPass.score >= 52) {
+            executePass(owner, bestPass);
+          } else {
+            owner.aiTag = 'CARRY';
+            owner.aiDetail = `Skating into open lane (Carry ${carryScore} | Pass ${bestPass.score} | Shoot ${shootScore})`;
+          }
+        } else if (owner.aiTag !== 'SHOOT!' && !owner.aiTag.startsWith('PASS')) {
+          owner.aiTag = 'CARRY';
+          owner.aiDetail = `Stickhandling (Shoot ${shootScore} | Pass ${bestPass.score} | Carry ${carryScore})`;
+        }
+      }
+
+      // CASE B: DEFENSE — 1-on-1 Man-to-Man Goal-Side Coverage (Spreads the Ice!)
+      else if (owner && owner.team !== team) {
+        const pairings = assignManToManDefense(skaters, opponents);
+        for (const { defender, attacker } of pairings) {
+          defender.debugScores = { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] };
+          if (attacker.id === owner.id) {
+            const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
+            defender.targetX = owner.x + Math.cos(angToOwnNet) * 4.8;
+            defender.targetY = owner.y + Math.sin(angToOwnNet) * 4.8;
+            defender.aiTag = 'PRESSURE';
+            defender.aiDetail = `Angling puck carrier ${owner.name}`;
+          } else {
+            const anchorX = ownGoalX + attackDir * 16;
+            const rawX = lerp(anchorX, attacker.x, 0.72);
+            const rawY = lerp(50, attacker.y, 0.78);
+            const spaced = adjustTargetForOpenIce(rawX, rawY, defender, skaters, [], 0, 20);
+            defender.targetX = spaced.x;
+            defender.targetY = spaced.y;
+            defender.aiTag = `MARK ${attacker.name}`;
+            defender.aiDetail = `Covering ${attacker.name} goal-side`;
+          }
+        }
+      }
+
+      // CASE C: LOOSE PUCK — 1 Chaser, 1 Wide Outlet, 1 Deep Safety
+      else {
+        const predX = clamp(puck.x + puck.vx * 0.28, 10, 190);
+        const predY = clamp(puck.y + puck.vy * 0.28, 10, 90);
+
+        let designatedChaser = skaters.find(s => s.id === puck.passTargetId);
+        if (!designatedChaser) {
+          designatedChaser = [...skaters].sort(
+            (a, b) => hypot(a.x - predX, a.y - predY) - hypot(b.x - predX, b.y - predY)
+          )[0];
+        }
+
+        const others = skaters.filter(s => s.id !== designatedChaser.id);
+        const safetyD = others.find(s => s.role === 'D') || others[0];
+        const outletWing = others.find(s => s.id !== (safetyD && safetyD.id)) || others[1];
+
+        designatedChaser.targetX = predX;
+        designatedChaser.targetY = predY;
+        designatedChaser.aiTag = puck.passTargetId === designatedChaser.id ? 'RECEIVE' : 'CHASE';
+        designatedChaser.aiDetail = 'Skating to win loose puck';
+        designatedChaser.debugScores = { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] };
+
+        if (outletWing) {
+          outletWing.targetX = clamp(predX + attackDir * 14, 28, 172);
+          outletWing.targetY = predY < 50 ? 76 : 24;
+          outletWing.aiTag = 'OUTLET';
+          outletWing.aiDetail = 'Spreading wide as pass option';
+          outletWing.debugScores = { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] };
+        }
+
+        if (safetyD) {
+          safetyD.targetX = clamp(predX - attackDir * 36, 22, 178);
+          safetyD.targetY = clamp(lerp(50, predY, 0.35), 26, 74);
+          safetyD.aiTag = 'SAFETY';
+          safetyD.aiDetail = 'Holding defensive side';
+          safetyD.debugScores = { shoot: 0, pass: 0, carry: 0, bestTargetId: null, passOptions: [] };
+        }
+      }
+    }
+  }
+
+  function updateGoalieAI(g, dt) {
+    const puck = state.puck;
+    const homeX = getOwnGoalX(g.team);
+
+    const angle = Math.atan2(puck.y - 50, puck.x - homeX);
+    const maxAngle = Math.PI * 0.44;
+    let clampedAngle = angle;
+    if (g.team === 'blue') {
+      clampedAngle = clamp(angle, -maxAngle, maxAngle);
+    } else {
+      let rel = Math.atan2(puck.y - 50, homeX - puck.x);
+      rel = clamp(rel, -maxAngle, maxAngle);
+      clampedAngle = Math.PI - rel;
+    }
+
+    const creaseDepth = lerp(3.4, 5.6, (g.ratings.positioning || 80) / 100);
+    g.targetX = homeX + Math.cos(clampedAngle) * creaseDepth;
+    g.targetY = clamp(50 + Math.sin(clampedAngle) * (creaseDepth * 1.15), GOAL_Y_MIN + 1.8, GOAL_Y_MAX - 1.8);
+    g.facing = Math.atan2(puck.y - g.y, puck.x - g.x);
+
+    if (puck.owner === g) {
+      g.aiTag = 'COVER PUCK';
+      g.aiDetail = `${g.name} holding onto puck for whistle & faceoff`;
+      if (g.holdTimer >= 0.62) {
+        triggerGoalieFreezeWhistle(g);
+      }
+    } else {
+      g.aiTag = 'TRACKING';
+      g.aiDetail = 'Square to puck at top of crease';
+    }
+  }
+
+  function triggerGoalieFreezeWhistle(goalie) {
+    const topSide = state.puck.y <= 50;
+    const dot = goalie.team === 'blue'
+      ? (topSide ? FACEOFF_DOTS.blueTop : FACEOFF_DOTS.blueBot)
+      : (topSide ? FACEOFF_DOTS.redTop : FACEOFF_DOTS.redBot);
+
+    state.nextFaceoffDot = dot;
+    state.phase = 'whistle';
+    state.phaseTimer = 0.85;
+    state.statusText = `WHISTLE • ${goalie.name.toUpperCase()} HOLDS`;
+    state.statusTeam = goalie.team;
+
+    addLog(`Whistle! ${goalie.name} holds onto the puck — faceoff at ${dot.name}.`, goalie.team);
+    updateScoreboardDOM();
+  }
+
+  // ============================================================================
+  // 4. PHYSICS, FACEOFFS, BODY-SHIELDED POKE CHECKS, SAVES (SOG) & GOALS
+  // ============================================================================
+  function stepSimulation(dt) {
+    if (state.phase === 'whistle') {
+      state.phaseTimer -= dt;
+      for (const p of state.players) {
+        p.vx *= 0.88;
+        p.vy *= 0.88;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+      if (state.phaseTimer <= 0) {
+        setupFaceoffPositions(state.nextFaceoffDot);
+      }
+      return;
+    }
+
+    if (state.phase === 'faceoff') {
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        state.phase = 'play';
+        state.statusText = '3v3 LIVE';
+        state.statusTeam = null;
+
+        const bC = state.players.find(p => p.team === 'blue' && p.role === 'C');
+        const rC = state.players.find(p => p.team === 'red' && p.role === 'C');
+        const bWeight = (bC.ratings.iq + bC.ratings.defense) + Math.random() * 90;
+        const rWeight = (rC.ratings.iq + rC.ratings.defense) + Math.random() * 90;
+        const winTeam = bWeight >= rWeight ? 'blue' : 'red';
+        const winCenter = winTeam === 'blue' ? bC : rC;
+
+        const winMate = state.players.find(p => p.team === winTeam && p.role === 'D')
+          || state.players.find(p => p.team === winTeam && p.role === 'F');
+        const ang = Math.atan2(winMate.y - state.puck.y, winMate.x - state.puck.x) + (Math.random() - 0.5) * 0.1;
+        state.puck.vx = Math.cos(ang) * 56;
+        state.puck.vy = Math.sin(ang) * 56;
+        state.puck.lastTouchTeam = winTeam;
+        state.puck.passTargetId = winMate.id;
+
+        bC.pickupCooldown = 0.35;
+        rC.pickupCooldown = 0.35;
+        addLog(`${winCenter.name} wins the faceoff back to ${winMate.name} (${state.nextFaceoffDot.name})!`, winTeam);
+        updateScoreboardDOM();
+      }
+      return;
+    }
+
+    if (state.phase === 'goal') {
+      state.phaseTimer -= dt;
+      state.puck.vx *= 0.9;
+      state.puck.vy *= 0.9;
+      if (state.phaseTimer <= 0) {
+        setupFaceoffPositions(FACEOFF_DOTS.center);
+      }
+      return;
+    }
+
+    state.clock = Math.max(0, state.clock - dt);
+    if (state.clock <= 0) {
+      state.clock = 300;
+      addLog('New 5:00 3-on-3 period begins!', null, true);
+      setupFaceoffPositions(FACEOFF_DOTS.center);
+      return;
+    }
+
+    for (const p of state.players) {
+      if (p.pickupCooldown > 0) p.pickupCooldown = Math.max(0, p.pickupCooldown - dt);
+      if (p.checkCooldown > 0) p.checkCooldown = Math.max(0, p.checkCooldown - dt);
+      if (p.justReceivedTimer > 0) p.justReceivedTimer = Math.max(0, p.justReceivedTimer - dt);
+      if (p.lastFromTimer > 0) p.lastFromTimer = Math.max(0, p.lastFromTimer - dt);
+      if (state.puck.owner === p) p.holdTimer += dt;
+      else p.holdTimer = 0;
+    }
+
+    updateAIDecisions(dt);
+    if (state.phase === 'whistle') return;
+
+    // Move Skaters & Goalies
+    for (const p of state.players) {
+      let navX = p.targetX;
+      let navY = p.targetY;
+
+      if (!p.isGoalie) {
+        if (p.x < GOAL_LEFT_X + 1 && navX > GOAL_LEFT_X + 2 && Math.abs(p.y - 50) < 10.5) {
+          navY = p.y < 50 ? 35 : 65;
+          navX = p.x + 2;
+        } else if (p.x > GOAL_RIGHT_X - 1 && navX < GOAL_RIGHT_X - 2 && Math.abs(p.y - 50) < 10.5) {
+          navY = p.y < 50 ? 35 : 65;
+          navX = p.x - 2;
+        }
+      }
+
+      const dx = navX - p.x;
+      const dy = navY - p.y;
+      const dist = hypot(dx, dy);
+
+      if (p.isGoalie) {
+        const maxGSpeed = lerp(18, 34, (p.ratings.reflexes || 80) / 100);
+        const wantSpeed = Math.min(maxGSpeed, dist * 9);
+        const dvx = dist > 0.05 ? (dx / dist) * wantSpeed : 0;
+        const dvy = dist > 0.05 ? (dy / dist) * wantSpeed : 0;
+        p.vx = lerp(p.vx, dvx, clamp(dt * 12, 0, 1));
+        p.vy = lerp(p.vy, dvy, clamp(dt * 12, 0, 1));
+      } else {
+        const carryPenalty = state.puck.owner === p ? 0.96 : 1.0;
+        const maxSpeed = lerp(24, 41, p.ratings.skating / 100) * carryPenalty;
+        const accel = lerp(3.6, 6.6, p.ratings.skating / 100);
+        const arriveFactor = dist < 5.5 ? dist / 5.5 : 1;
+        const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
+        const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
+
+        p.vx = lerp(p.vx, desiredVx, clamp(dt * accel, 0, 1));
+        p.vy = lerp(p.vy, desiredVy, clamp(dt * accel, 0, 1));
+
+        if (hypot(p.vx, p.vy) > 2.2) {
+          const velAngle = Math.atan2(p.vy, p.vx);
+          let diff = velAngle - p.facing;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          p.facing += diff * clamp(dt * 10, 0, 1);
+        }
+      }
+
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      constrainCircleToRink(p, 0.25);
+      collideSkaterWithGoalExterior(p);
+    }
+
+    // Soft Player Separation
+    for (let i = 0; i < state.players.length; i++) {
+      for (let j = i + 1; j < state.players.length; j++) {
+        const a = state.players[i];
+        const b = state.players[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = hypot(dx, dy);
+        const minD = a.r + b.r;
+        if (d < minD && d > 0.001) {
+          const overlap = (minD - d) * 0.5;
+          const nx = dx / d, ny = dy / d;
+          if (!a.isGoalie) { a.x -= nx * overlap; a.y -= ny * overlap; }
+          if (!b.isGoalie) { b.x += nx * overlap; b.y += ny * overlap; }
+        }
+      }
+    }
+
+    // Tuned Defensive Poke Checks (Realistic stick reach + body shielding = fewer cheap turnovers!)
+    const carrier = state.puck.owner;
+    if (carrier && !carrier.isGoalie) {
+      const defenders = state.players.filter(p => p.team !== carrier.team && !p.isGoalie);
+      for (const def of defenders) {
+        const reach = 6.85 + (def.ratings.defense / 100) * 1.15;
+        const d = hypot(def.x - carrier.x, def.y - carrier.y);
+        if (d < reach && def.checkCooldown <= 0) {
+          def.checkCooldown = 1.35;
+
+          const toDefAngle = Math.atan2(def.y - carrier.y, def.x - carrier.x);
+          const angleDiff = Math.abs(Math.atan2(Math.sin(toDefAngle - carrier.facing), Math.cos(toDefAngle - carrier.facing)));
+          const bodyShieldFactor = angleDiff > Math.PI * 0.58 ? 0.42 : 1.0;
+
+          const atkPoise = (carrier.ratings.skating + carrier.ratings.iq) * 0.5;
+          const stealChance = clamp(0.14 + (def.ratings.defense - atkPoise) * 0.0055, 0.05, 0.36) * bodyShieldFactor;
+
+          if (Math.random() < stealChance) {
+            carrier.pickupCooldown = 0.72;
+            state.stats.steals[def.team]++;
+            if (Math.random() < 0.65) {
+              assignPuckTo(def);
+              def.aiTag = 'STEAL!';
+              def.aiDetail = `Stripped puck from ${carrier.name}!`;
+              addLog(`${def.name} poke-checks the puck away from ${carrier.name}!`, def.team);
+            } else {
+              state.puck.owner = null;
+              const popAngle = Math.atan2(carrier.y - def.y, carrier.x - def.x) + (Math.random() - 0.5) * 1.3;
+              state.puck.vx = Math.cos(popAngle) * 34;
+              state.puck.vy = Math.sin(popAngle) * 34;
+              state.puck.isShot = false;
+              state.puck.passTargetId = null;
+              addLog(`${def.name} knocks the puck loose from ${carrier.name}!`, def.team);
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    updatePuckPhysics(dt);
+  }
+
+  function assignPuckTo(player) {
+    const puck = state.puck;
+    const prevPasser = puck.lastPasserId;
+    const wasPassToMe = puck.passTargetId === player.id;
+    puck.owner = player;
+    puck.vx = player.vx;
+    puck.vy = player.vy;
+    puck.isShot = false;
+    puck.sogCountedForShot = false;
+    puck.beatGoalieId = null;
+    puck.passTargetId = null;
+    puck.lastTouchTeam = player.team;
+    player.holdTimer = 0;
+    player.thinkTimer = lerp(0.32, 0.12, (player.ratings.iq || 80) / 100);
+    if (wasPassToMe && prevPasser && prevPasser !== player.id) {
+      player.justReceivedTimer = 0.6;
+      player.lastFromId = prevPasser;
+      player.lastFromTimer = 1.4;
+    } else {
+      player.justReceivedTimer = 0;
+    }
+  }
+
+  function updatePuckPhysics(dt) {
+    const puck = state.puck;
+
+    if (puck.owner) {
+      const o = puck.owner;
+      const sway = o.isGoalie ? 0 : Math.sin(performance.now() * 0.012) * 0.28;
+      const stickAngle = o.facing + sway;
+      const stickDist = o.isGoalie ? o.r * 0.55 : (o.r + PUCK_R + 0.35);
+      puck.x = clamp(o.x + Math.cos(stickAngle) * stickDist, PUCK_R + 0.5, RINK_W - PUCK_R - 0.5);
+      puck.y = clamp(o.y + Math.sin(stickAngle) * stickDist, PUCK_R + 0.5, RINK_H - PUCK_R - 0.5);
+      puck.vx = o.vx;
+      puck.vy = o.vy;
+      puck.trail.push({ x: puck.x, y: puck.y });
+      if (puck.trail.length > 8) puck.trail.shift();
+      return;
+    }
+
+    const subSteps = 4;
+    const subDt = dt / subSteps;
+
+    for (let s = 0; s < subSteps; s++) {
+      const prevX = puck.x;
+      const prevY = puck.y;
+
+      puck.x += puck.vx * subDt;
+      puck.y += puck.vy * subDt;
+
+      const drag = Math.pow(0.58, subDt);
+      puck.vx *= drag;
+      puck.vy *= drag;
+
+      // Goal Detection
+      if (prevX >= GOAL_LEFT_X - 0.3 && puck.x < GOAL_LEFT_X && puck.y > GOAL_Y_MIN + 0.6 && puck.y < GOAL_Y_MAX - 0.6) {
+        triggerGoal('red');
+        return;
+      }
+      if (prevX <= GOAL_RIGHT_X + 0.3 && puck.x > GOAL_RIGHT_X && puck.y > GOAL_Y_MIN + 0.6 && puck.y < GOAL_Y_MAX - 0.6) {
+        triggerGoal('blue');
+        return;
+      }
+
+      collidePuckWithGoals(puck, prevX, prevY);
+      constrainCircleToRink(puck, 0.76, PUCK_R);
+
+      const puckSpeed = hypot(puck.vx, puck.vy);
+      for (const p of state.players) {
+        if (p.pickupCooldown > 0) continue;
+
+        if (p.isGoalie) {
+          if (puck.beatGoalieId === p.id) continue;
+          const reflexBonus = ((p.ratings.reflexes || 80) / 100) * 1.65;
+          const saveRadius = p.r + PUCK_R + reflexBonus;
+          const d = hypot(puck.x - p.x, puck.y - p.y);
+          if (d < saveRadius) {
+            const coreHit = d < p.r * 0.82;
+            const saveProb = coreHit
+              ? clamp(0.88 + ((p.ratings.reflexes || 80) - 75) * 0.004, 0.78, 0.97)
+              : clamp(0.54 + ((p.ratings.reflexes || 80) - puckSpeed * 0.62) * 0.014, 0.15, 0.88);
+            if (Math.random() >= saveProb) {
+              puck.beatGoalieId = p.id;
+              continue;
+            }
+
+            const oppTeam = p.team === 'blue' ? 'red' : 'blue';
+            if ((puck.isShot && puck.shotTeam === oppTeam && !puck.sogCountedForShot) ||
+                (puck.lastTouchTeam === oppTeam && puckSpeed > 36 && !puck.sogCountedForShot)) {
+              state.stats.sog[oppTeam]++;
+              puck.sogCountedForShot = true;
+              updateScoreboardDOM();
+            }
+
+            const rebCtrl = p.ratings.reboundCtrl || 80;
+            const holdProb = puckSpeed < 68
+              ? 0.88
+              : clamp(0.32 + (rebCtrl / 100) * 0.48, 0.30, 0.82);
+
+            if (Math.random() < holdProb) {
+              assignPuckTo(p);
+              p.aiTag = 'COVER PUCK';
+              if (puckSpeed > 45) {
+                addLog(`Glove SAVE by ${p.name} — holding on for the whistle!`, p.team);
+              }
+            } else {
+              const cornerY = puck.y < 50 ? 15 : 85;
+              const clearX = p.team === 'blue' ? 32 : 168;
+              const rebAng = Math.atan2(cornerY - p.y, clearX - p.x);
+              puck.vx = Math.cos(rebAng) * 44;
+              puck.vy = Math.sin(rebAng) * 44;
+              puck.isShot = false;
+              p.pickupCooldown = 0.38;
+              p.aiTag = 'PAD SAVE';
+              addLog(`Pad SAVE by ${p.name} — rebound kicked out!`, p.team);
+            }
+            return;
+          }
+        } else {
+          const isOpponentPassOrShot = puck.lastTouchTeam && puck.lastTouchTeam !== p.team;
+          const reach = isOpponentPassOrShot
+            ? p.r + PUCK_R + 0.25 + (p.ratings.defense / 100) * 0.95
+            : p.r + PUCK_R + 1.5;
+          const d = hypot(puck.x - p.x, puck.y - p.y);
+
+          if (d < reach) {
+            if (puck.isShot && puck.shotTeam !== p.team && puckSpeed > 82) {
+              const defAng = Math.atan2(puck.y - p.y, puck.x - p.x) + (Math.random() - 0.5) * 0.8;
+              puck.vx = Math.cos(defAng) * 32;
+              puck.vy = Math.sin(defAng) * 32;
+              puck.isShot = false;
+              p.pickupCooldown = 0.35;
+              p.aiTag = 'BLOCK!';
+              addLog(`${p.name} blocks the shot before it reaches the net!`, p.team);
+              return;
+            }
+
+            if (isOpponentPassOrShot && puckSpeed > 40) {
+              const intProb = clamp(0.24 + (p.ratings.defense - 72) * 0.01, 0.12, 0.58);
+              if (Math.random() > intProb) {
+                p.pickupCooldown = 0.32;
+                continue;
+              }
+              state.stats.steals[p.team]++;
+              addLog(`${p.name} intercepts the pass!`, p.team);
+            }
+
+            assignPuckTo(p);
+            return;
+          }
+        }
+      }
+    }
+
+    puck.trail.push({ x: puck.x, y: puck.y });
+    if (puck.trail.length > 12) puck.trail.shift();
+  }
+
+  function triggerGoal(scoringTeam) {
+    state.score[scoringTeam]++;
+    if (!state.puck.sogCountedForShot) {
+      state.stats.sog[scoringTeam]++;
+      state.puck.sogCountedForShot = true;
+    }
+
+    state.phase = 'goal';
+    state.phaseTimer = 1.9;
+    const scorer = state.players.find(p => p.id === state.puck.lastPasserId);
+    const tName = state.teamNames[scoringTeam];
+    const scorerName = scorer && scorer.team === scoringTeam ? scorer.name : tName;
+    state.statusText = `GOAL! ${scorerName.toUpperCase()}`;
+    state.statusTeam = scoringTeam;
+
+    addLog(`GOAL! ${scorerName} scores for ${tName}! (${state.score.blue}-${state.score.red})`, scoringTeam, true);
+    updateScoreboardDOM();
+  }
+
+  function constrainCircleToRink(ent, restitution = 0.5, radiusOverride = null) {
+    const r = radiusOverride || ent.r;
+    const qx = clamp(ent.x, CORNER_R, RINK_W - CORNER_R);
+    const qy = clamp(ent.y, CORNER_R, RINK_H - CORNER_R);
+    const dx = ent.x - qx;
+    const dy = ent.y - qy;
+    const d = hypot(dx, dy);
+    const maxDist = CORNER_R - r;
+
+    if (d > maxDist && d > 1e-5) {
+      const nx = dx / d;
+      const ny = dy / d;
+      ent.x = qx + nx * maxDist;
+      ent.y = qy + ny * maxDist;
+      const vn = ent.vx * nx + ent.vy * ny;
+      if (vn > 0) {
+        ent.vx -= (1 + restitution) * vn * nx;
+        ent.vy -= (1 + restitution) * vn * ny;
+      }
+    }
+  }
+
+  function collidePuckWithGoals(puck, prevX, prevY) {
+    const posts = [
+      { x: GOAL_LEFT_X,  y: GOAL_Y_MIN },
+      { x: GOAL_LEFT_X,  y: GOAL_Y_MAX },
+      { x: GOAL_RIGHT_X, y: GOAL_Y_MIN },
+      { x: GOAL_RIGHT_X, y: GOAL_Y_MAX }
+    ];
+    for (const post of posts) {
+      const dx = puck.x - post.x;
+      const dy = puck.y - post.y;
+      const d = hypot(dx, dy);
+      const minD = PUCK_R + 0.65;
+      if (d < minD && d > 1e-4) {
+        const nx = dx / d, ny = dy / d;
+        puck.x = post.x + nx * minD;
+        puck.y = post.y + ny * minD;
+        const vn = puck.vx * nx + puck.vy * ny;
+        if (vn < 0) {
+          if (hypot(puck.vx, puck.vy) > 65 && puck.isShot) {
+            addLog('PING! Shot rings off the iron! (No SOG)', puck.shotTeam);
+            puck.isShot = false;
+          }
+          puck.vx -= 1.75 * vn * nx;
+          puck.vy -= 1.75 * vn * ny;
+        }
+      }
+    }
+
+    const boxes = [
+      { x1: 9.2, x2: GOAL_LEFT_X, y1: GOAL_Y_MIN, y2: GOAL_Y_MAX, openFrontX: GOAL_LEFT_X },
+      { x1: GOAL_RIGHT_X, x2: 190.8, y1: GOAL_Y_MIN, y2: GOAL_Y_MAX, openFrontX: GOAL_RIGHT_X }
+    ];
+    for (const b of boxes) {
+      if (puck.x + PUCK_R > b.x1 && puck.x - PUCK_R < b.x2 && puck.y + PUCK_R > b.y1 && puck.y - PUCK_R < b.y2) {
+        if (prevY <= b.y1) { puck.y = b.y1 - PUCK_R; puck.vy = -Math.abs(puck.vy) * 0.45; }
+        else if (prevY >= b.y2) { puck.y = b.y2 + PUCK_R; puck.vy = Math.abs(puck.vy) * 0.45; }
+        else if (b.openFrontX === GOAL_LEFT_X && prevX <= b.x1) { puck.x = b.x1 - PUCK_R; puck.vx = -Math.abs(puck.vx) * 0.45; }
+        else if (b.openFrontX === GOAL_RIGHT_X && prevX >= b.x2) { puck.x = b.x2 + PUCK_R; puck.vx = Math.abs(puck.vx) * 0.45; }
+      }
+    }
+  }
+
+  function collideSkaterWithGoalExterior(p) {
+    const boxes = [
+      { x1: 9.0, x2: GOAL_LEFT_X + 0.2, y1: GOAL_Y_MIN - 0.3, y2: GOAL_Y_MAX + 0.3 },
+      { x1: GOAL_RIGHT_X - 0.2, x2: 191.0, y1: GOAL_Y_MIN - 0.3, y2: GOAL_Y_MAX + 0.3 }
+    ];
+    for (const b of boxes) {
+      const cx = clamp(p.x, b.x1, b.x2);
+      const cy = clamp(p.y, b.y1, b.y2);
+      const dx = p.x - cx, dy = p.y - cy;
+      const d = hypot(dx, dy);
+      if (d < p.r && d > 1e-4) {
+        p.x = cx + (dx / d) * p.r;
+        p.y = cy + (dy / d) * p.r;
+      } else if (d <= 1e-4) {
+        p.x = p.team === 'blue' ? b.x2 + p.r : b.x1 - p.r;
+      }
+    }
+  }
+
+  // ============================================================================
+  // 5. TOP-DOWN CANVAS RENDERER (Player Nameplates + Captain Rings + AI Overlay)
+  // ============================================================================
+  const canvas = document.getElementById('rinkCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function isDarkTheme() {
+    if (document.documentElement.classList.contains('light')) return false;
+    if (document.documentElement.classList.contains('dark')) return true;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+    if (bg.startsWith('#')) {
+      const hex = bg.slice(1);
+      const r = parseInt(hex.substring(0, 2), 16) || 0;
+      return r < 128;
+    }
+    return true;
+  }
+
+  function resizeCanvas() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(320, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(160, Math.floor(rect.height * dpr));
+  }
+  new ResizeObserver(resizeCanvas).observe(document.getElementById('canvasWrap'));
+  window.addEventListener('themechange', () => draw());
+
+  function rinkPath(ctx) {
+    ctx.beginPath();
+    ctx.moveTo(CORNER_R, 0);
+    ctx.lineTo(RINK_W - CORNER_R, 0);
+    ctx.arcTo(RINK_W, 0, RINK_W, CORNER_R, CORNER_R);
+    ctx.lineTo(RINK_W, RINK_H - CORNER_R);
+    ctx.arcTo(RINK_W, RINK_H, RINK_W - CORNER_R, RINK_H, CORNER_R);
+    ctx.lineTo(CORNER_R, RINK_H);
+    ctx.arcTo(0, RINK_H, 0, RINK_H - CORNER_R, CORNER_R);
+    ctx.lineTo(0, CORNER_R);
+    ctx.arcTo(0, 0, CORNER_R, 0, CORNER_R);
+    ctx.closePath();
+  }
+
+  function draw() {
+    const W = canvas.width;
+    const H = canvas.height;
+    const dark = isDarkTheme();
+
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+
+    const pad = Math.min(W, H) * 0.025;
+    const drawW = W - pad * 2;
+    const drawH = H - pad * 2;
+    const scale = Math.min(drawW / RINK_W, drawH / RINK_H);
+    const ox = (W - RINK_W * scale) / 2;
+    const oy = (H - RINK_H * scale) / 2;
+
+    ctx.translate(ox, oy);
+    ctx.scale(scale, scale);
+
+    // 1. Ice Surface
+    rinkPath(ctx);
+    ctx.fillStyle = dark ? '#e8f1f8' : '#f4f9fd';
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+
+    // 2. Rink Markings
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.55)';
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    ctx.moveTo(GOAL_LEFT_X, 0); ctx.lineTo(GOAL_LEFT_X, RINK_H);
+    ctx.moveTo(GOAL_RIGHT_X, 0); ctx.lineTo(GOAL_RIGHT_X, RINK_H);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(37, 99, 235, 0.52)';
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.moveTo(72, 0); ctx.lineTo(72, RINK_H);
+    ctx.moveTo(128, 0); ctx.lineTo(128, RINK_H);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.62)';
+    ctx.lineWidth = 1.35;
+    ctx.beginPath();
+    ctx.moveTo(100, 0); ctx.lineTo(100, RINK_H);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(37, 99, 235, 0.45)';
+    ctx.lineWidth = 0.65;
+    ctx.beginPath();
+    ctx.arc(100, 50, 15, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.35)';
+    for (const [fx, fy] of [[38, 28], [38, 72], [162, 28], [162, 72]]) {
+      ctx.beginPath();
+      ctx.arc(fx, fy, 13, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.55)';
+      ctx.beginPath();
+      ctx.arc(fx, fy, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (state.phase === 'faceoff' || state.phase === 'whistle') {
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(state.nextFaceoffDot.x, state.nextFaceoffDot.y, 4.2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = 'rgba(37, 99, 235, 0.75)';
+    ctx.beginPath();
+    ctx.arc(100, 50, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Goal Creases
+    ctx.fillStyle = 'rgba(59, 130, 246, 0.24)';
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.55)';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.arc(GOAL_LEFT_X, 50, 6.8, -Math.PI / 2, Math.PI / 2);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(GOAL_RIGHT_X, 50, 6.8, Math.PI / 2, -Math.PI / 2);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+
+    if (state.phase === 'goal') {
+      const lampX = state.statusTeam === 'blue' ? 193.5 : 6.5;
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.55)';
+      ctx.beginPath();
+      ctx.arc(lampX, 50, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 0.85;
+    ctx.fillRect(9.2, GOAL_Y_MIN, GOAL_LEFT_X - 9.2, GOAL_Y_MAX - GOAL_Y_MIN);
+    ctx.strokeRect(9.2, GOAL_Y_MIN, GOAL_LEFT_X - 9.2, GOAL_Y_MAX - GOAL_Y_MIN);
+
+    ctx.fillRect(GOAL_RIGHT_X, GOAL_Y_MIN, 190.8 - GOAL_RIGHT_X, GOAL_Y_MAX - GOAL_Y_MIN);
+    ctx.strokeRect(GOAL_RIGHT_X, GOAL_Y_MIN, 190.8 - GOAL_RIGHT_X, GOAL_Y_MAX - GOAL_Y_MIN);
+
+    // 3. AI Brain Overlay
+    if (state.showOverlay) {
+      drawAIOverlay(ctx, scale);
+    }
+
+    // 4. Puck Motion Trail
+    const puck = state.puck;
+    for (let i = 0; i < puck.trail.length; i++) {
+      const pt = puck.trail[i];
+      const alpha = ((i + 1) / puck.trail.length) * 0.25;
+      ctx.fillStyle = `rgba(15, 23, 42, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, PUCK_R * ((i + 1) / puck.trail.length), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 5. Players (Skaters & Goalies with Nameplates + Captain Trim)
+    for (const p of state.players) {
+      const isSelected = p.id === state.selectedId;
+      const hasPuck = puck.owner === p;
+
+      if (isSelected) {
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r + 1.8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (hasPuck) {
+        ctx.strokeStyle = p.isGoalie ? 'rgba(245, 158, 11, 0.95)' : 'rgba(16, 185, 129, 0.88)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r + 1.1, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Stick blade indicator
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(p.x + Math.cos(p.facing + 0.5) * p.r * 0.7, p.y + Math.sin(p.facing + 0.5) * p.r * 0.7);
+      ctx.lineTo(p.x + Math.cos(p.facing) * (p.r + 1.8), p.y + Math.sin(p.facing) * (p.r + 1.8));
+      ctx.stroke();
+
+      // Player Circle (Gold trim for Team Captains!)
+      ctx.fillStyle = p.team === 'blue'
+        ? (p.isGoalie ? '#1d4ed8' : '#2563eb')
+        : (p.isGoalie ? '#b91c1c' : '#dc2626');
+      ctx.strokeStyle = p.isCaptain ? '#fbbf24' : '#ffffff';
+      ctx.lineWidth = p.isCaptain ? 0.95 : 0.7;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Position Role inside circle (C / F / D / G)
+      const roleFont = Math.max(3.0, 12 / scale);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${roleFont.toFixed(2)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(p.role, p.x, p.y + 0.15);
+
+      // Player Nameplate below circle
+      const nameFont = Math.max(2.7, 12 / scale);
+      ctx.font = `700 ${nameFont.toFixed(2)}px sans-serif`;
+      const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
+      const ny = p.y + p.r + nameFont * 0.75 + 0.35;
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.9)';
+      ctx.lineWidth = 0.85;
+      ctx.strokeText(dispName, p.x, ny);
+      ctx.fillStyle = p.team === 'blue' ? '#1e3a8a' : '#7f1d1d';
+      ctx.fillText(dispName, p.x, ny);
+
+      // AI State Tag above circle
+      if (state.showOverlay && (!p.isGoalie || hasPuck)) {
+        const tagFont = Math.max(2.55, 12 / scale);
+        ctx.font = `600 ${tagFont.toFixed(2)}px sans-serif`;
+        const txt = p.aiTag;
+        const tw = ctx.measureText(txt).width + 2.2;
+        const th = tagFont + 1.1;
+        const tx = p.x - tw / 2;
+        const ty = p.y - p.r - th - 1.1;
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+        ctx.beginPath();
+        ctx.roundRect(tx, ty, tw, th, 1.2);
+        ctx.fill();
+
+        ctx.fillStyle = hasPuck ? (p.isGoalie ? '#fcd34d' : '#6ee7b7') : '#f8fafc';
+        ctx.fillText(txt, p.x, ty + th / 2 + 0.1);
+      }
+    }
+
+    // 6. The Puck
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 0.35;
+    ctx.beginPath();
+    ctx.arc(puck.x, puck.y, PUCK_R, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore(); // end rink clip
+
+    rinkPath(ctx);
+    ctx.strokeStyle = dark ? '#64748b' : '#334155';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawAIOverlay(ctx, scale) {
+    const owner = state.puck.owner;
+
+    for (const p of state.players) {
+      if (p.isGoalie || p === owner) continue;
+      const d = hypot(p.targetX - p.x, p.targetY - p.y);
+      if (d < 4) continue;
+      ctx.save();
+      ctx.setLineDash([1.4, 1.6]);
+      ctx.strokeStyle = p.team === 'blue' ? 'rgba(37, 99, 235, 0.26)' : 'rgba(220, 38, 38, 0.26)';
+      ctx.lineWidth = 0.55;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.targetX, p.targetY);
+      ctx.stroke();
+      ctx.fillStyle = p.team === 'blue' ? 'rgba(37, 99, 235, 0.30)' : 'rgba(220, 38, 38, 0.30)';
+      ctx.beginPath();
+      ctx.arc(p.targetX, p.targetY, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (owner && !owner.isGoalie && owner.debugScores) {
+      const opts = owner.debugScores.passOptions || [];
+      for (const opt of opts) {
+        const tm = opt.target;
+        ctx.save();
+        ctx.setLineDash([2.0, 1.5]);
+        ctx.lineWidth = opt.score >= 52 && !opt.blocked ? 0.9 : 0.6;
+        ctx.strokeStyle = opt.blocked
+          ? 'rgba(239, 68, 68, 0.50)'
+          : (opt.score >= 52 ? 'rgba(16, 185, 129, 0.82)' : 'rgba(100, 116, 139, 0.42)');
+        ctx.beginPath();
+        ctx.moveTo(owner.x, owner.y);
+        ctx.lineTo(tm.x, tm.y);
+        ctx.stroke();
+
+        const mx = (owner.x + tm.x) / 2;
+        const my = (owner.y + tm.y) / 2;
+        const lblFont = Math.max(2.6, 12 / scale);
+        ctx.font = `bold ${lblFont.toFixed(2)}px sans-serif`;
+        const lbl = `P:${opt.score}`;
+        const lw = ctx.measureText(lbl).width + 2.0;
+        const lh = lblFont + 1.0;
+        ctx.fillStyle = opt.blocked ? 'rgba(185, 28, 28, 0.85)' : 'rgba(5, 150, 105, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(mx - lw / 2, my - lh / 2, lw, lh, 1.0);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, mx, my + 0.1);
+        ctx.restore();
+      }
+
+      if (owner.debugScores.shoot > 20) {
+        const gx = getOpponentGoalX(owner.team);
+        ctx.save();
+        ctx.setLineDash([1.2, 1.2]);
+        ctx.strokeStyle = owner.debugScores.shoot >= 52 ? 'rgba(239, 68, 68, 0.78)' : 'rgba(245, 158, 11, 0.45)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(owner.x, owner.y);
+        ctx.lineTo(gx, 50);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  // ============================================================================
+  // 6. SCOREBOARD, ROSTER NAME INPUTS & INTERACTIVE UI BINDINGS
+  // ============================================================================
+  function updateScoreboardDOM() {
+    document.getElementById('teamTitleBlue').textContent = state.teamNames.blue;
+    document.getElementById('teamTitleRed').textContent = state.teamNames.red;
+    document.getElementById('scoreBlue').textContent = state.score.blue;
+    document.getElementById('scoreRed').textContent = state.score.red;
+    document.getElementById('sogBlue').textContent = state.stats.sog.blue;
+    document.getElementById('sogRed').textContent = state.stats.sog.red;
+
+    const mins = Math.floor(state.clock / 60);
+    const secs = Math.floor(state.clock % 60);
+    document.getElementById('clockDisplay').textContent =
+      `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+    const phaseEl = document.getElementById('phaseDisplay');
+    phaseEl.textContent = state.statusText;
+    if (state.phase === 'goal') {
+      phaseEl.style.background = state.statusTeam === 'blue' ? '#2563eb' : '#dc2626';
+      phaseEl.style.color = '#ffffff';
+    } else if (state.phase === 'whistle') {
+      phaseEl.style.background = '#d97706';
+      phaseEl.style.color = '#ffffff';
+    } else {
+      phaseEl.style.background = '';
+      phaseEl.style.color = '';
+    }
+
+    document.getElementById('passesStat').textContent = `${state.stats.passes.blue} - ${state.stats.passes.red}`;
+    document.getElementById('stealsStat').textContent = `${state.stats.steals.blue} - ${state.stats.steals.red}`;
+  }
+
+  function renderLogs() {
+    const el = document.getElementById('pbpFeed');
+    el.innerHTML = state.logs.map(item => {
+      const dotColor = item.team === 'blue' ? '#2563eb' : (item.team === 'red' ? '#dc2626' : '#94a3b8');
+      const highlightCls = item.isHighlight ? 'font-semibold text-[var(--foreground)]' : 'text-[var(--muted-foreground)]';
+      return `
+        <div class="flex items-start gap-2 py-1 border-b border-[var(--card-border)] last:border-0">
+          <span class="font-mono text-[var(--muted-foreground)] shrink-0">${item.timeStr}</span>
+          <span class="w-2 h-2 rounded-full mt-1 shrink-0" style="background:${dotColor}"></span>
+          <span class="${highlightCls}">${item.text}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderRosterEditorInputs() {
+    ['blue', 'red'].forEach(team => {
+      const container = document.getElementById(team === 'blue' ? 'blueRosterInputs' : 'redRosterInputs');
+      const teamPlayers = state.players.filter(p => p.team === team);
+      container.innerHTML = teamPlayers.map(p => `
+        <div class="flex items-center gap-2">
+          <span class="text-[var(--muted-foreground)] w-24 truncate">${p.title}:</span>
+          <input type="text" value="${p.name}" data-roster-pid="${p.id}"
+            class="flex-1 bg-[var(--background)] text-[var(--foreground)] border border-[var(--card-border)] rounded px-2 py-1 text-xs" />
+        </div>
+      `).join('');
+
+      container.querySelectorAll('input[data-roster-pid]').forEach(inp => {
+        inp.addEventListener('input', e => {
+          const pl = state.players.find(x => x.id === e.target.dataset.rosterPid);
+          if (pl) {
+            pl.name = e.target.value.trim() || pl.role;
+            renderRosterPills();
+            if (pl.id === state.selectedId) {
+              document.getElementById('selNameInput').value = pl.name;
+            }
+          }
+        });
+      });
+    });
+  }
+
+  function renderRosterPills() {
+    const wrap = document.getElementById('rosterPills');
+    wrap.innerHTML = state.players.map(p => {
+      const active = p.id === state.selectedId;
+      const bg = p.team === 'blue' ? '#2563eb' : '#dc2626';
+      const ring = active ? 'ring-2 ring-amber-400 font-bold' : 'opacity-75 hover:opacity-100';
+      return `<button data-pid="${p.id}" class="px-2 py-0.5 rounded-md text-xs text-white cursor-pointer transition ${ring}" style="background:${bg}">${p.name} (${p.role})</button>`;
+    }).join('');
+
+    wrap.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedId = btn.dataset.pid;
+        renderRosterPills();
+        renderInspectorSliders();
+        updateInspectorLive();
+      });
+    });
+  }
+
+  const SKATER_ATTRS = [
+    { key: 'skating',  name: 'Skating Speed & Accel' },
+    { key: 'shooting', name: 'Shooting Power & Snipe' },
+    { key: 'passing',  name: 'Passing Speed & Tape-to-Tape' },
+    { key: 'defense',  name: 'Defense / Poke-Check' },
+    { key: 'iq',       name: 'Hockey IQ (Decision Speed)' }
+  ];
+
+  const GOALIE_ATTRS = [
+    { key: 'reflexes',    name: 'Glove & Pad Reflexes' },
+    { key: 'positioning', name: 'Crease Angle Depth' },
+    { key: 'reboundCtrl', name: 'Rebound Control (Freeze %)' }
+  ];
+
+  function renderInspectorSliders() {
+    const p = state.players.find(pl => pl.id === state.selectedId) || state.players[0];
+    if (!p) return;
+
+    const badge = document.getElementById('selBadge');
+    badge.style.background = p.team === 'blue' ? '#2563eb' : '#dc2626';
+    badge.style.border = p.isCaptain ? '2px solid #fbbf24' : 'none';
+    badge.textContent = p.role;
+
+    const nameInp = document.getElementById('selNameInput');
+    nameInp.value = p.name;
+    document.getElementById('selRoleSubtitle').textContent = `— ${p.title}`;
+
+    const attrs = p.isGoalie ? GOALIE_ATTRS : SKATER_ATTRS;
+    const container = document.getElementById('slidersContainer');
+    container.innerHTML = attrs.map(attr => {
+      const val = p.ratings[attr.key] ?? 80;
+      return `
+        <label class="block space-y-1">
+          <div class="flex justify-between">
+            <span class="text-[var(--muted-foreground)]">${attr.name}</span>
+            <span id="lbl_${attr.key}" class="font-mono font-semibold tabular-nums">${val}</span>
+          </div>
+          <input type="range" min="40" max="99" value="${val}" data-rkey="${attr.key}"
+            class="w-full accent-[var(--primary)]" />
+        </label>
+      `;
+    }).join('');
+
+    container.querySelectorAll('input[type="range"]').forEach(input => {
+      input.addEventListener('input', e => {
+        const key = e.target.dataset.rkey;
+        const val = Number(e.target.value);
+        p.ratings[key] = val;
+        document.getElementById(`lbl_${key}`).textContent = val;
+      });
+    });
+  }
+
+  document.getElementById('selNameInput').addEventListener('input', e => {
+    const p = state.players.find(pl => pl.id === state.selectedId);
+    if (!p) return;
+    p.name = e.target.value.trim() || p.role;
+    renderRosterPills();
+    renderRosterEditorInputs();
+  });
+
+  document.getElementById('inpTeamBlue').addEventListener('input', e => {
+    state.teamNames.blue = e.target.value.trim() || 'BLUE';
+    updateScoreboardDOM();
+  });
+  document.getElementById('inpTeamRed').addEventListener('input', e => {
+    state.teamNames.red = e.target.value.trim() || 'RED';
+    updateScoreboardDOM();
+  });
+
+  document.getElementById('btnToggleNames').addEventListener('click', () => {
+    document.getElementById('rosterEditorDrawer').classList.toggle('hidden');
+  });
+  document.getElementById('btnCloseNames').addEventListener('click', () => {
+    document.getElementById('rosterEditorDrawer').classList.add('hidden');
+  });
+
+  function updateInspectorLive() {
+    const p = state.players.find(pl => pl.id === state.selectedId);
+    if (!p) return;
+    document.getElementById('selActionText').textContent = `[${p.aiTag}] ${p.aiDetail}`;
+
+    const hasPuck = state.puck.owner === p;
+    document.getElementById('selPossessionTag').textContent = hasPuck
+      ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)')
+      : (p.isGoalie ? 'In Crease' : 'Off-Puck Role');
+
+    const s = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
+    document.getElementById('valUtilShoot').textContent = s.shoot;
+    document.getElementById('valUtilPass').textContent = s.pass;
+    document.getElementById('valUtilCarry').textContent = s.carry;
+    document.getElementById('barUtilShoot').style.width = `${s.shoot}%`;
+    document.getElementById('barUtilPass').style.width = `${s.pass}%`;
+    document.getElementById('barUtilCarry').style.width = `${s.carry}%`;
+  }
+
+  canvas.addEventListener('click', e => {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const px = (e.clientX - rect.left) * dpr;
+    const py = (e.clientY - rect.top) * dpr;
+
+    const W = canvas.width, H = canvas.height;
+    const pad = Math.min(W, H) * 0.025;
+    const scale = Math.min((W - pad * 2) / RINK_W, (H - pad * 2) / RINK_H);
+    const ox = (W - RINK_W * scale) / 2;
+    const oy = (H - RINK_H * scale) / 2;
+
+    const wx = (px - ox) / scale;
+    const wy = (py - oy) / scale;
+
+    let closest = null, bestD = 12;
+    for (const p of state.players) {
+      const d = hypot(p.x - wx, p.y - wy);
+      if (d < bestD) { bestD = d; closest = p; }
+    }
+    if (closest) {
+      state.selectedId = closest.id;
+      renderRosterPills();
+      renderInspectorSliders();
+      updateInspectorLive();
+    }
+  });
+
+  document.getElementById('btnPlayPause').addEventListener('click', e => {
+    state.paused = !state.paused;
+    e.target.textContent = state.paused ? 'Resume' : 'Pause';
+  });
+
+  document.querySelectorAll('.speed-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.simSpeed = Number(btn.dataset.speed);
+      document.querySelectorAll('.speed-btn').forEach(b => {
+        const active = b === btn;
+        b.className = `speed-btn px-2 py-1 transition cursor-pointer ${
+          active ? 'bg-[var(--background)] font-semibold text-[var(--foreground)]' : 'hover:bg-[var(--background)] text-[var(--muted-foreground)]'
+        }`;
+      });
+    });
+  });
+
+  document.getElementById('btnFaceoff').addEventListener('click', () => {
+    setupFaceoffPositions(FACEOFF_DOTS.center);
+    addLog('Whistle — center-ice faceoff lined up.');
+  });
+
+  document.getElementById('chkOverlay').addEventListener('change', e => {
+    state.showOverlay = e.target.checked;
+  });
+
+  document.getElementById('presetSelect').addEventListener('change', e => {
+    applyRatingPreset(e.target.value);
+    addLog(`Applied ${e.target.options[e.target.selectedIndex].text} (player names preserved).`, null, true);
+  });
+
+  document.getElementById('btnResetMatch').addEventListener('click', () => {
+    state.score = { blue: 0, red: 0 };
+    state.stats = { sog: { blue: 0, red: 0 }, passes: { blue: 0, red: 0 }, steals: { blue: 0, red: 0 } };
+    state.clock = 300;
+    state.logs = [];
+    setupFaceoffPositions(FACEOFF_DOTS.center);
+    addLog('Scoreboard & Shots on Goal reset — Fellowship ready at center ice!', null, true);
+    updateScoreboardDOM();
+  });
+
+  // ============================================================================
+  // 7. MAIN 60-FPS GAME LOOP
+  // ============================================================================
+  resizeCanvas();
+  initPlayersFromConfig(INITIAL_ROSTERS);
+  addLog('Aragorn, Legolas, Frodo & Merry take the ice against Boromir, Gimli, Pippin & Samwise!', null, true);
+  updateScoreboardDOM();
+
+  let lastTime = performance.now();
+  let uiTick = 0;
+
+  function loop(now) {
+    const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    if (!state.paused) {
+      const scaledDt = rawDt * state.simSpeed;
+      const steps = state.simSpeed > 1 ? 2 : 1;
+      for (let i = 0; i < steps; i++) {
+        stepSimulation(scaledDt / steps);
+      }
+    }
+
+    draw();
+
+    uiTick += rawDt;
+    if (uiTick > 0.1) {
+      uiTick = 0;
+      updateScoreboardDOM();
+      updateInspectorLive();
+    }
+
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

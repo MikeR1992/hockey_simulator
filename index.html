@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Top-down 2D 3v3 + Goalie hockey simulator powered by rule-based utility AI." />
+  <title>3v3 Top-Down Hockey AI Simulator</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="container">
+    <!-- Top Broadcast Scoreboard (Above the ice) -->
+    <header class="card">
+      <div class="scoreboard-grid">
+        <div class="team-side left">
+          <div>
+            <div class="team-title-row">
+              <span class="team-dot" style="background:#2563eb"></span>
+              <span id="teamTitleBlue">BLUE</span>
+            </div>
+            <div class="sog-text">SOG: <strong id="sogBlue" style="color:#f8fafc">0</strong></div>
+          </div>
+          <div id="scoreBlue" class="score-num">0</div>
+        </div>
+
+        <div class="clock-box">
+          <div id="clockDisplay" class="clock-time">05:00</div>
+          <div id="phaseDisplay" class="status-pill">CENTER FACEOFF</div>
+        </div>
+
+        <div class="team-side right">
+          <div id="scoreRed" class="score-num">0</div>
+          <div style="text-align:right">
+            <div class="team-title-row" style="justify-content:flex-end">
+              <span id="teamTitleRed">RED</span>
+              <span class="team-dot" style="background:#dc2626"></span>
+            </div>
+            <div class="sog-text">SOG: <strong id="sogRed" style="color:#f8fafc">0</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="control-strip">
+        <div class="control-group">
+          <button id="btnPlayPause" class="btn-primary">Pause</button>
+          <div class="speed-group">
+            <button data-speed="0.5" class="speed-btn">0.5x</button>
+            <button data-speed="1" class="speed-btn active">1x</button>
+            <button data-speed="2" class="speed-btn">2x</button>
+          </div>
+          <button id="btnFaceoff">Center Faceoff</button>
+          <button id="btnToggleNames">Edit Names</button>
+          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
+            <input id="chkOverlay" type="checkbox" checked />
+            <span>AI Brain Overlay</span>
+          </label>
+        </div>
+
+        <div class="control-group">
+          <span style="color:#94a3b8">
+            Passes: <strong id="passesStat" style="color:#f8fafc">0 - 0</strong>
+            &nbsp;•&nbsp;
+            Takeaways: <strong id="stealsStat" style="color:#f8fafc">0 - 0</strong>
+          </span>
+          <select id="presetSelect">
+            <option value="fellowship">Ratings: Balanced Fellowship</option>
+            <option value="blueStars">Blue All-Stars vs Red Rookies</option>
+            <option value="snipersVsDef">Blue Snipers vs Red Lockdown D</option>
+            <option value="chaosSpeed">High-Speed Overtime</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="rosterEditorDrawer" class="drawer hidden">
+        <div style="display:flex; justify-content:space-between; align-items:center">
+          <strong>Customize Team &amp; Player Names (Updates live on ice &amp; play-by-play)</strong>
+          <button id="btnCloseNames">Done</button>
+        </div>
+        <div class="drawer-grid">
+          <div>
+            <div class="input-row">
+              <span>Blue Team:</span>
+              <input id="inpTeamBlue" type="text" value="BLUE" />
+            </div>
+            <div id="blueRosterInputs"></div>
+          </div>
+          <div>
+            <div class="input-row">
+              <span>Red Team:</span>
+              <input id="inpTeamRed" type="text" value="RED" />
+            </div>
+            <div id="redRosterInputs"></div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Unobstructed Top-Down Rink -->
+    <section class="card card-pad">
+      <div id="canvasWrap" class="rink-wrap">
+        <canvas id="rinkCanvas"></canvas>
+      </div>
+      <div class="rink-footer">
+        <span>Click any player on the ice to inspect their AI decisions, edit their name, or tune ratings</span>
+        <span id="faceoffSpotLabel">Faceoff Spot: Center Ice</span>
+      </div>
+    </section>
+
+    <!-- Bottom Panels: AI Inspector + Ratings Sliders & Emergent Play-by-Play -->
+    <section class="bottom-grid">
+      <div class="card card-pad">
+        <div class="inspector-head">
+          <div style="display:flex; align-items:center; gap:10px">
+            <span id="selBadge" class="role-badge" style="background:#2563eb">C</span>
+            <div>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap">
+                <input id="selNameInput" type="text" value="Aragorn" style="font-weight:700; width:135px" />
+                <span id="selRoleSubtitle" style="font-size:0.78rem; color:#94a3b8">— Center / Captain</span>
+              </div>
+              <div id="selActionText" style="font-size:0.78rem; color:#94a3b8; margin-top:3px">State: Evaluating ice...</div>
+            </div>
+          </div>
+          <div id="rosterPills" class="pills"></div>
+        </div>
+
+        <div class="utility-box">
+          <div style="display:flex; justify-content:space-between">
+            <h1 style="font-size:0.8rem; margin:0; font-weight:600">Live Utility AI Scores (Puck-Carrier Decision Engine)</h1>
+            <span id="selPossessionTag" style="color:#94a3b8">Off-Puck</span>
+          </div>
+          <div class="utility-bars">
+            <div>
+              <div style="display:flex; justify-content:space-between">
+                <span style="color:#94a3b8">Shoot Utility</span>
+                <strong id="valUtilShoot">0</strong>
+              </div>
+              <div class="bar-track"><div id="barUtilShoot" class="bar-fill" style="width:0%; background:#ef4444"></div></div>
+            </div>
+            <div>
+              <div style="display:flex; justify-content:space-between">
+                <span style="color:#94a3b8">Best Pass Utility</span>
+                <strong id="valUtilPass">0</strong>
+              </div>
+              <div class="bar-track"><div id="barUtilPass" class="bar-fill" style="width:0%; background:#10b981"></div></div>
+            </div>
+            <div>
+              <div style="display:flex; justify-content:space-between">
+                <span style="color:#94a3b8">Skate / Carry</span>
+                <strong id="valUtilCarry">0</strong>
+              </div>
+              <div class="bar-track"><div id="barUtilCarry" class="bar-fill" style="width:0%; background:#3b82f6"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="slidersContainer" class="sliders-grid"></div>
+      </div>
+
+      <div class="card card-pad">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid #334155">
+          <strong style="font-size:0.9rem">Emergent Play-by-Play Feed</strong>
+          <button id="btnResetMatch">Reset Game</button>
+        </div>
+        <div id="pbpFeed" class="pbp-feed"></div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { RINK, FACEOFF_DOTS, DEFAULT_TEAMS } from './ai.js';
+    import { stepSimulation } from './physics.js';
+    import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
+
+    const RATING_PRESETS = {
+      fellowship: {
+        blue: DEFAULT_TEAMS.blue.players.map(p => ({ ...p.ratings })),
+        red:  DEFAULT_TEAMS.red.players.map(p => ({ ...p.ratings }))
+      },
+      blueStars: {
+        blue: [
+          { skating: 96, shooting: 94, passing: 97, defense: 88, iq: 98 },
+          { skating: 95, shooting: 98, passing: 90, defense: 82, iq: 94 },
+          { skating: 93, shooting: 89, passing: 94, defense: 95, iq: 95 },
+          { reflexes: 92, positioning: 94, reboundCtrl: 90 }
+        ],
+        red: [
+          { skating: 62, shooting: 58, passing: 56, defense: 55, iq: 52 },
+          { skating: 65, shooting: 60, passing: 54, defense: 48, iq: 50 },
+          { skating: 58, shooting: 52, passing: 55, defense: 60, iq: 54 },
+          { reflexes: 62, positioning: 60, reboundCtrl: 58 }
+        ]
+      },
+      snipersVsDef: {
+        blue: [
+          { skating: 90, shooting: 95, passing: 91, defense: 58, iq: 85 },
+          { skating: 91, shooting: 98, passing: 78, defense: 52, iq: 82 },
+          { skating: 88, shooting: 91, passing: 88, defense: 62, iq: 84 },
+          { reflexes: 76, positioning: 75, reboundCtrl: 75 }
+        ],
+        red: [
+          { skating: 82, shooting: 72, passing: 80, defense: 96, iq: 94 },
+          { skating: 84, shooting: 74, passing: 75, defense: 94, iq: 88 },
+          { skating: 80, shooting: 70, passing: 82, defense: 98, iq: 95 },
+          { reflexes: 94, positioning: 95, reboundCtrl: 92 }
+        ]
+      },
+      chaosSpeed: {
+        blue: [
+          { skating: 99, shooting: 88, passing: 88, defense: 72, iq: 90 },
+          { skating: 99, shooting: 92, passing: 85, defense: 68, iq: 86 },
+          { skating: 96, shooting: 85, passing: 89, defense: 76, iq: 88 },
+          { reflexes: 76, positioning: 76, reboundCtrl: 72 }
+        ],
+        red: [
+          { skating: 99, shooting: 89, passing: 88, defense: 72, iq: 89 },
+          { skating: 99, shooting: 91, passing: 86, defense: 68, iq: 87 },
+          { skating: 96, shooting: 84, passing: 88, defense: 76, iq: 88 },
+          { reflexes: 76, positioning: 76, reboundCtrl: 72 }
+        ]
+      }
+    };
+
+    const state = {
+      paused: false,
+      simSpeed: 1,
+      showOverlay: true,
+      clock: 300,
+      phase: 'faceoff',
+      phaseTimer: 0.95,
+      statusText: 'CENTER FACEOFF',
+      statusTeam: null,
+      nextFaceoffDot: FACEOFF_DOTS.center,
+      teamNames: { blue: DEFAULT_TEAMS.blue.name, red: DEFAULT_TEAMS.red.name },
+      score: { blue: 0, red: 0 },
+      stats: { sog: { blue: 0, red: 0 }, passes: { blue: 0, red: 0 }, steals: { blue: 0, red: 0 } },
+      selectedId: 'B1',
+      players: [],
+      puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, trail: [] },
+      logs: []
+    };
+
+    ['blue', 'red'].forEach(team => {
+      DEFAULT_TEAMS[team].players.forEach((tpl, idx) => {
+        state.players.push({
+          id: `${team === 'blue' ? 'B' : 'R'}${idx + 1}`,
+          team,
+          name: tpl.name,
+          role: tpl.role,
+          title: tpl.title,
+          isCaptain: tpl.isCaptain,
+          num: tpl.num,
+          isGoalie: tpl.role === 'G',
+          r: tpl.role === 'G' ? RINK.GOALIE_R : RINK.SKATER_R,
+          x: 100, y: 50, vx: 0, vy: 0, facing: team === 'blue' ? 0 : Math.PI,
+          targetX: 100, targetY: 50,
+          ratings: { ...tpl.ratings },
+          thinkTimer: 0.2, pickupCooldown: 0, checkCooldown: 0, holdTimer: 0,
+          justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
+          aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
+        });
+      });
+    });
+
+    function onLog(text, team = null, isHighlight = false) {
+      const m = String(Math.floor(state.clock / 60)).padStart(2, '0');
+      const s = String(Math.floor(state.clock % 60)).padStart(2, '0');
+      state.logs.unshift({ timeStr: `${m}:${s}`, text, team, isHighlight });
+      if (state.logs.length > 45) state.logs.pop();
+      renderLogs();
+    }
+
+    function renderLogs() {
+      const el = document.getElementById('pbpFeed');
+      el.innerHTML = state.logs.map(item => {
+        const dotColor = item.team === 'blue' ? '#2563eb' : (item.team === 'red' ? '#dc2626' : '#94a3b8');
+        return `
+          <div class="pbp-row ${item.isHighlight ? 'highlight' : ''}">
+            <span style="font-family:monospace; color:#94a3b8">${item.timeStr}</span>
+            <span style="width:8px; height:8px; border-radius:999px; background:${dotColor}; margin-top:5px; flex-shrink:0"></span>
+            <span>${item.text}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function setupFaceoff(dot = FACEOFF_DOTS.center) {
+      state.nextFaceoffDot = dot;
+      const fx = dot.x, fy = dot.y, inSign = fy < 50 ? 1 : -1;
+      let spots;
+      if (fx < 60) {
+        spots = {
+          blue: { C: [fx - 5.2, fy], D: [fx - 13, fy + inSign * 12], F: [fx - 2.5, fy + inSign * 17], G: [RINK.GOAL_LEFT_X + 3.6, 50] },
+          red:  { C: [fx + 5.2, fy], F: [fx + 5.0, fy + inSign * 17], D: [fx + 26, fy + inSign * 9], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
+        };
+      } else if (fx > 140) {
+        spots = {
+          blue: { C: [fx - 5.2, fy], F: [fx - 5.0, fy + inSign * 17], D: [fx - 26, fy + inSign * 9], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
+          red:  { C: [fx + 5.2, fy], D: [fx + 13, fy + inSign * 12], F: [fx + 2.5, fy + inSign * 17], G: [RINK.GOAL_RIGHT_X - 3.6, 50] }
+        };
+      } else {
+        spots = {
+          blue: { C: [94.5, 50], F: [83, 28], D: [66, 62], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
+          red:  { C: [105.5, 50], F: [117, 72], D: [134, 38], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
+        };
+      }
+      for (const p of state.players) {
+        const [x, y] = spots[p.team][p.role];
+        p.x = x; p.y = y; p.targetX = x; p.targetY = y; p.vx = 0; p.vy = 0;
+        p.facing = p.team === 'blue' ? 0 : Math.PI;
+        p.pickupCooldown = 0; p.checkCooldown = 0; p.holdTimer = 0;
+        p.aiTag = 'FACEOFF';
+        p.aiDetail = `Lined up at ${dot.name}`;
+      }
+      Object.assign(state.puck, {
+        x: fx, y: fy, vx: 0, vy: 0, owner: null,
+        isShot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null, trail: []
+      });
+      state.phase = 'faceoff';
+      state.phaseTimer = 0.95;
+      state.statusText = dot === FACEOFF_DOTS.center ? 'CENTER FACEOFF' : 'ZONE FACEOFF';
+      state.statusTeam = null;
+      document.getElementById('faceoffSpotLabel').textContent = `Faceoff Spot: ${dot.name}`;
+    }
+
+    function onGoal(scoringTeam) {
+      state.score[scoringTeam]++;
+      state.phase = 'goal';
+      state.phaseTimer = 1.9;
+      const scorer = state.players.find(p => p.id === state.puck.lastPasserId);
+      const tName = state.teamNames[scoringTeam];
+      const scorerName = scorer && scorer.team === scoringTeam ? scorer.name : tName;
+      state.statusText = `GOAL! ${scorerName.toUpperCase()}`;
+      state.statusTeam = scoringTeam;
+      onLog(`GOAL! ${scorerName} scores for ${tName}! (${state.score.blue}-${state.score.red})`, scoringTeam, true);
+    }
+
+    function renderRosterEditorInputs() {
+      ['blue', 'red'].forEach(team => {
+        const container = document.getElementById(team === 'blue' ? 'blueRosterInputs' : 'redRosterInputs');
+        container.innerHTML = state.players.filter(p => p.team === team).map(p => `
+          <div class="input-row">
+            <span>${p.title}:</span>
+            <input type="text" value="${p.name}" data-roster-pid="${p.id}" />
+          </div>
+        `).join('');
+        container.querySelectorAll('input').forEach(inp => {
+          inp.addEventListener('input', e => {
+            const pl = state.players.find(x => x.id === e.target.dataset.rosterPid);
+            if (pl) {
+              pl.name = e.target.value.trim() || pl.role;
+              renderRosterPills();
+              if (pl.id === state.selectedId) document.getElementById('selNameInput').value = pl.name;
+            }
+          });
+        });
+      });
+    }
+
+    function renderRosterPills() {
+      const wrap = document.getElementById('rosterPills');
+      wrap.innerHTML = state.players.map(p => {
+        const bg = p.team === 'blue' ? '#2563eb' : '#dc2626';
+        return `<button data-pid="${p.id}" class="pill-btn ${p.id === state.selectedId ? 'active' : ''}" style="background:${bg}">${p.name} (${p.role})</button>`;
+      }).join('');
+      wrap.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedId = btn.dataset.pid;
+          renderRosterPills();
+          renderInspectorSliders();
+          updateUI();
+        });
+      });
+    }
+
+    const SKATER_ATTRS = [
+      { key: 'skating',  name: 'Skating Speed & Accel' },
+      { key: 'shooting', name: 'Shooting Power & Snipe' },
+      { key: 'passing',  name: 'Passing Speed & Tape-to-Tape' },
+      { key: 'defense',  name: 'Defense / Poke-Check' },
+      { key: 'iq',       name: 'Hockey IQ (Decision Speed)' }
+    ];
+    const GOALIE_ATTRS = [
+      { key: 'reflexes',    name: 'Glove & Pad Reflexes' },
+      { key: 'positioning', name: 'Crease Angle Depth' },
+      { key: 'reboundCtrl', name: 'Rebound Control (Freeze %)' }
+    ];
+
+    function renderInspectorSliders() {
+      const p = state.players.find(pl => pl.id === state.selectedId) || state.players[0];
+      const badge = document.getElementById('selBadge');
+      badge.style.background = p.team === 'blue' ? '#2563eb' : '#dc2626';
+      badge.style.border = p.isCaptain ? '2px solid #fbbf24' : 'none';
+      badge.textContent = p.role;
+      document.getElementById('selNameInput').value = p.name;
+      document.getElementById('selRoleSubtitle').textContent = `— ${p.title}`;
+
+      const attrs = p.isGoalie ? GOALIE_ATTRS : SKATER_ATTRS;
+      const container = document.getElementById('slidersContainer');
+      container.innerHTML = attrs.map(attr => {
+        const val = p.ratings[attr.key] ?? 80;
+        return `
+          <label>
+            <div style="display:flex; justify-content:space-between; margin-bottom:3px">
+              <span style="color:#94a3b8">${attr.name}</span>
+              <strong id="lbl_${attr.key}">${val}</strong>
+            </div>
+            <input type="range" min="40" max="99" value="${val}" data-rkey="${attr.key}" />
+          </label>
+        `;
+      }).join('');
+
+      container.querySelectorAll('input').forEach(inp => {
+        inp.addEventListener('input', e => {
+          const val = Number(e.target.value);
+          p.ratings[e.target.dataset.rkey] = val;
+          document.getElementById(`lbl_${e.target.dataset.rkey}`).textContent = val;
+        });
+      });
+    }
+
+    function updateUI() {
+      document.getElementById('teamTitleBlue').textContent = state.teamNames.blue;
+      document.getElementById('teamTitleRed').textContent = state.teamNames.red;
+      document.getElementById('scoreBlue').textContent = state.score.blue;
+      document.getElementById('scoreRed').textContent = state.score.red;
+      document.getElementById('sogBlue').textContent = state.stats.sog.blue;
+      document.getElementById('sogRed').textContent = state.stats.sog.red;
+      document.getElementById('passesStat').textContent = `${state.stats.passes.blue} - ${state.stats.passes.red}`;
+      document.getElementById('stealsStat').textContent = `${state.stats.steals.blue} - ${state.stats.steals.red}`;
+
+      const m = String(Math.floor(state.clock / 60)).padStart(2, '0');
+      const s = String(Math.floor(state.clock % 60)).padStart(2, '0');
+      document.getElementById('clockDisplay').textContent = `${m}:${s}`;
+
+      const phaseEl = document.getElementById('phaseDisplay');
+      phaseEl.textContent = state.phase === 'play' ? '3v3 LIVE' : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText);
+
+      const p = state.players.find(pl => pl.id === state.selectedId);
+      if (p) {
+        document.getElementById('selActionText').textContent = `[${p.aiTag}] ${p.aiDetail}`;
+        const hasPuck = state.puck.owner === p;
+        document.getElementById('selPossessionTag').textContent = hasPuck
+          ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)')
+          : (p.isGoalie ? 'In Crease' : 'Off-Puck Role');
+        const sc = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
+        document.getElementById('valUtilShoot').textContent = sc.shoot;
+        document.getElementById('valUtilPass').textContent = sc.pass;
+        document.getElementById('valUtilCarry').textContent = sc.carry;
+        document.getElementById('barUtilShoot').style.width = `${sc.shoot}%`;
+        document.getElementById('barUtilPass').style.width = `${sc.pass}%`;
+        document.getElementById('barUtilCarry').style.width = `${sc.carry}%`;
+      }
+    }
+
+    const canvas = document.getElementById('rinkCanvas');
+    const ctx = canvas.getContext('2d');
+    function resize() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(320, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(160, Math.floor(rect.height * dpr));
+    }
+    new ResizeObserver(resize).observe(document.getElementById('canvasWrap'));
+
+    canvas.addEventListener('click', e => {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const px = (e.clientX - rect.left) * dpr;
+      const py = (e.clientY - rect.top) * dpr;
+      const { scale, ox, oy } = getRinkTransform(canvas);
+      const wx = (px - ox) / scale;
+      const wy = (py - oy) / scale;
+      let closest = null, bestD = 12;
+      for (const p of state.players) {
+        const d = Math.hypot(p.x - wx, p.y - wy);
+        if (d < bestD) { bestD = d; closest = p; }
+      }
+      if (closest) {
+        state.selectedId = closest.id;
+        renderRosterPills();
+        renderInspectorSliders();
+        updateUI();
+      }
+    });
+
+    document.getElementById('selNameInput').addEventListener('input', e => {
+      const p = state.players.find(pl => pl.id === state.selectedId);
+      if (!p) return;
+      p.name = e.target.value.trim() || p.role;
+      renderRosterPills();
+      renderRosterEditorInputs();
+    });
+    document.getElementById('inpTeamBlue').addEventListener('input', e => { state.teamNames.blue = e.target.value.trim() || 'BLUE'; });
+    document.getElementById('inpTeamRed').addEventListener('input', e => { state.teamNames.red = e.target.value.trim() || 'RED'; });
+    document.getElementById('btnToggleNames').onclick = () => document.getElementById('rosterEditorDrawer').classList.toggle('hidden');
+    document.getElementById('btnCloseNames').onclick = () => document.getElementById('rosterEditorDrawer').classList.add('hidden');
+
+    document.getElementById('btnPlayPause').onclick = e => {
+      state.paused = !state.paused;
+      e.target.textContent = state.paused ? 'Resume' : 'Pause';
+    };
+    document.querySelectorAll('.speed-btn').forEach(btn => {
+      btn.onclick = () => {
+        state.simSpeed = Number(btn.dataset.speed);
+        document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b === btn));
+      };
+    });
+    document.getElementById('btnFaceoff').onclick = () => setupFaceoff(FACEOFF_DOTS.center);
+    document.getElementById('chkOverlay').onchange = e => { state.showOverlay = e.target.checked; };
+    document.getElementById('presetSelect').onchange = e => {
+      const preset = RATING_PRESETS[e.target.value] || RATING_PRESETS.fellowship;
+      ['blue', 'red'].forEach(team => {
+        state.players.filter(p => p.team === team).forEach((p, idx) => {
+          if (preset[team][idx]) p.ratings = { ...preset[team][idx] };
+        });
+      });
+      setupFaceoff(FACEOFF_DOTS.center);
+      renderInspectorSliders();
+      onLog(`Applied ${e.target.options[e.target.selectedIndex].text} (player names preserved).`, null, true);
+    };
+    document.getElementById('btnResetMatch').onclick = () => {
+      state.score = { blue: 0, red: 0 };
+      state.stats = { sog: { blue: 0, red: 0 }, passes: { blue: 0, red: 0 }, steals: { blue: 0, red: 0 } };
+      state.clock = 300;
+      state.logs = [];
+      setupFaceoff(FACEOFF_DOTS.center);
+      onLog('Scoreboard & Shots on Goal reset — puck ready at center ice!', null, true);
+    };
+
+    resize();
+    setupFaceoff(FACEOFF_DOTS.center);
+    renderRosterEditorInputs();
+    renderRosterPills();
+    renderInspectorSliders();
+    onLog('Aragorn, Legolas, Frodo & Merry take the ice against Boromir, Gimli, Pippin & Samwise!', null, true);
+
+    let last = performance.now();
+    let uiTick = 0;
+    function loop(now) {
+      const rawDt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (!state.paused) {
+        const scaledDt = rawDt * state.simSpeed;
+        const steps = state.simSpeed > 1 ? 2 : 1;
+        for (let i = 0; i < steps; i++) {
+          stepSimulation(state, scaledDt / steps, { onLog, onGoal, setupFaceoff });
+        }
+      }
+      drawRinkAndPlayers(canvas, ctx, state);
+      uiTick += rawDt;
+      if (uiTick > 0.1) {
+        uiTick = 0;
+        updateUI();
+      }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
