@@ -7,19 +7,15 @@ A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **
 - **Real-Time 3D Arena & Editable Blender Models (`renderer3d.js`, `models/`)**
   - **4 Live Camera & Render Modes:** Switch seamlessly between **3D Broadcast**, **3D Action**, **3D Free Cam** (360° orbit/zoom/pan), and **2D Classic** without interrupting play.
   - **Editable `.blend` & `.glb` Assets:** Starter 3D models (`skater.glb`, `goalie.glb`, `goal_net.glb`, `puck.glb`) plus their Blender 4.x `.blend` source files and generator script (`scripts/generate_models.py`).
-  - **Dynamic Team Jerseys, Character Proportions & Procedural 3D Animations:** Automatically recolors `JerseyPrimary` and `HelmetPrimary` materials per team, scales each Fellowship character's height/breadth/reach (*6'4" slim Aragorn, 6'0" broad Boromir, 6'0" slender Legolas, 4'0" heavy Gimli, and 3'0" Hobbits Frodo, Pippin, Merry, Samwise*), toggles gold Captain badges, and animates skating strides, turn banking, slapshot windups, body-check knockdowns, and 5 goalie save styles (**butterfly** as primary save with lateral pad-sliding, plus glove snags, kick saves, blocker deflections, and diving sprawls).
-- **Rule-Based Utility AI (`ai.js`)**
+  - **Solid-Color Team Jerseys, Race Proportions & Procedural 3D Animations:** Clean solid-color uniforms across all 8 teams (`Blue`, `Red`, `Green`, `Yellow`, `Cyan`, `Purple`, `Black`, `White`) with race-accurate heights and builds (*~4 ft Hobbits, ~5 ft stocky Dwarves, ~6 ft Men & slender Elves, ~6–6.6 ft Orcs, with 6'4" slim Aragorn*), gold Captain badges, and procedural skating, turn banking, slapshot windups, body-check knockdowns, and 5 goalie save styles (**butterfly** primary with lateral pad-sliding, plus glove, kick, blocker, and sprawl).
+- **8 Selectable Middle-Earth Teams & Linear Player Ratings (`ai.js`, `index.html`)**
+  - **Custom Team Matchups:** Pick any two teams (`Team Blue`, `Team Red`, `Team Green`, `Team Yellow`, `Team Cyan`, `Team Purple`, `Team Black`, `Team White`) right from the scoreboard header (e.g., *Red vs. Green* or *Purple vs. White*) or swap ends in one click.
+  - **Linear Ability Scaling:** Player abilities (skating speed/acceleration, shot power/accuracy, pass speed/accuracy, defensive reach/steals, IQ decision cadence, and goalie reflexes/rebound control) scale **linearly** with each player's official rating (`74–95`), with live Overall + attribute sliders in the Inspector.
   - **Situational Passing & Scoring-Angle Awareness:** Evaluates whether each pass improves the team's situation — preferring down-ice passes through the defensive and neutral zones (with exceptions when covered with an open outlet or when a faster teammate is flying past), and prioritizing central high-danger slot looks over wide side-of-net angles in the offensive zone.
-  - **Play Variety & Dynamic Routes:** Combines 4 distinct faceoff outcomes (clean draw to D, wing snap to F, tie-up scramble, and center self-chip) with shifting route biases and natural decision variance so plays unfold uniquely.
-  - **Slapshot Windups & One-Timers:** Shooters with space outside 23 ft wind up high-velocity **Slapshots** (taking ~0.35–0.50 s to load up, leaving them vulnerable to strips/checks), while slot cuts trigger quick one-timers.
-  - **Butterfly-Slide Goaltending & Whistles:** Goalies drop primarily into the **butterfly** while retaining slower lateral crease-sliding mobility to track rebounds and cross-ice plays; covering a puck blows the whistle for a defensive-zone faceoff.
-- **Ice Physics & Player Ratings (`physics.js`)**
-  - Solid black realistic puck (`PUCK_R = 0.56`) with a sleek grey comet ribbon trail for easy tracking at any speed.
-  - **Earned Body Checking & Weight Classes:** Big open-ice and board checks require clean squared-up alignment, high closing speed, and account for player mass/build (e.g. heavy stocky Gimli vs. nimble Hobbits).
-  - Live-editable ratings for **Skating**, **Shooting**, **Passing**, **Defense**, **Hockey IQ**, **Goalie Reflexes**, **Positioning**, and **Rebound Control**.
-- **Broadcast Scoreboard & Live Customization (`index.html`, `renderer.js`, `renderer3d.js`)**
-  - Top broadcast scoreboard with Team Names, Score, Clock, Status badge, **Shots on Goal (`SOG`)**, **Passes**, **Takeaways**, and **Hits**.
-  - Default **Fellowship** lineups (*Aragorn, Legolas, Frodo, Merry* vs. *Boromir, Gimli, Pippin, Samwise*) with flat-on-ice black nameplates and live **Edit Names** inputs for custom rosters.
+  - **Play Variety & Dynamic Routes:** Combines 4 distinct faceoff outcomes (clean draw to D, wing snap to F, tie-up scramble, and center self-chip) with shifting route biases and natural decision variance.
+  - **Butterfly-Slide Goaltending & Whistles:** Goalies drop primarily into the **butterfly** while retaining slower lateral crease-sliding mobility; covering a puck blows the whistle for a defensive-zone faceoff.
+- **Ice Physics & Broadcast UI (`physics.js`, `renderer3d.js`, `renderer.js`)**
+  - Solid black realistic puck (`PUCK_R = 0.56`) with a sleek grey comet ribbon trail, flat-on-ice black player nameplates, and earned weight-aware body checking.
   - Toggleable **AI Brain Overlay** showing live passing lanes, utility scores, and player states flat on the ice in both 3D and 2D.
 
 ## Customizing 3D Models in Blender

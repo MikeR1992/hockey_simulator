@@ -2,7 +2,7 @@
 // renderer.js — Top-Down Hockey Rink, Player Nameplates & AI Brain Overlay
 // ============================================================================
 
-import { RINK, getOpponentGoalX } from './ai.js';
+import { RINK, TEAM_PALETTES, getOpponentGoalX, isLeftSide } from './ai.js';
 
 function rinkPath(ctx) {
   ctx.beginPath();
@@ -108,8 +108,8 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
   ctx.closePath();
   ctx.fill(); ctx.stroke();
 
-  if (state.phase === 'goal') {
-    const lampX = state.statusTeam === 'blue' ? 193.5 : 6.5;
+  if (state.phase === 'goal' && state.statusTeam) {
+    const lampX = isLeftSide(state.statusTeam) ? 193.5 : 6.5;
     ctx.fillStyle = 'rgba(239, 68, 68, 0.55)';
     ctx.beginPath();
     ctx.arc(lampX, 50, 5.5, 0, Math.PI * 2);
@@ -151,7 +151,8 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
   for (const p of state.players) {
     const isSelected = p.id === state.selectedId;
     const hasPuck = puck.owner === p;
-    const drawR = (p.isGoalie && p.build && p.build.heightFt < 4.0) ? 2.55 : p.r;
+    const pal = TEAM_PALETTES[p.teamId || p.team] || TEAM_PALETTES.blue;
+    const drawR = (p.isGoalie && p.build && p.build.heightFt < 4.5) ? 2.90 : p.r;
 
     if (isSelected) {
       ctx.strokeStyle = '#f59e0b';
@@ -186,11 +187,9 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     // Circle (gold trim for Captain, dimmed if knocked down)
     ctx.save();
     if (p.knockdownTimer > 0) ctx.globalAlpha = 0.58;
-    ctx.fillStyle = p.team === 'blue'
-      ? (p.isGoalie ? '#1d4ed8' : '#2563eb')
-      : (p.isGoalie ? '#b91c1c' : '#dc2626');
-    ctx.strokeStyle = p.isCaptain ? '#fbbf24' : '#ffffff';
-    ctx.lineWidth = p.isCaptain ? 0.95 : 0.7;
+    ctx.fillStyle = p.isGoalie ? pal.goalieHex : pal.hex;
+    ctx.strokeStyle = p.isCaptain ? ((p.teamId === 'yellow') ? '#0f172a' : '#fbbf24') : pal.strokeHex;
+    ctx.lineWidth = p.isCaptain ? 0.95 : 0.75;
     ctx.beginPath();
     ctx.arc(p.x, p.y, drawR, 0, Math.PI * 2);
     ctx.fill();
@@ -198,7 +197,7 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.restore();
 
     const roleFont = Math.min(drawR * 1.15, Math.max(2.5, 12 / scale));
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = pal.textHex;
     ctx.font = `bold ${roleFont.toFixed(2)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -241,15 +240,16 @@ function drawAIOverlay(ctx, state, scale) {
   for (const p of state.players) {
     if (p.isGoalie || p === owner) continue;
     if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 4) continue;
+    const pal = TEAM_PALETTES[p.teamId || p.team] || TEAM_PALETTES.blue;
     ctx.save();
     ctx.setLineDash([1.4, 1.6]);
-    ctx.strokeStyle = p.team === 'blue' ? 'rgba(37, 99, 235, 0.26)' : 'rgba(220, 38, 38, 0.26)';
+    ctx.strokeStyle = pal.lineRgba;
     ctx.lineWidth = 0.55;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(p.targetX, p.targetY);
     ctx.stroke();
-    ctx.fillStyle = p.team === 'blue' ? 'rgba(37, 99, 235, 0.30)' : 'rgba(220, 38, 38, 0.30)';
+    ctx.fillStyle = pal.lineRgba;
     ctx.beginPath();
     ctx.arc(p.targetX, p.targetY, 1.2, 0, Math.PI * 2);
     ctx.fill();

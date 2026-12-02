@@ -187,12 +187,10 @@ def build_skater():
     # Breezers (hockey shorts)
     make_box("PelvisPants", (1.35, 2.05, 1.05), loc=(0.0, 0.0, 0.15), mat=m["pants"], parent=hip, bevel=0.22)
 
-    # Athletic sweater torso + white waist stripe + shoulder yoke
+    # Solid-color athletic sweater torso (no white stripes)
     torso = make_box("TorsoJersey", (1.52, 2.55, 2.25), loc=(0.12, 0.0, 1.55), rot=(0, math.radians(7), 0), mat=m["jersey"], parent=hip, bevel=0.32)
-    make_box("JerseyWaistStripe", (1.56, 2.59, 0.34), loc=(0.0, 0.0, -0.68), mat=m["trim"], parent=torso, bevel=0.06)
-    make_box("ShoulderYoke", (1.58, 2.82, 0.55), loc=(0.0, 0.0, 0.88), mat=m["trim"], parent=torso, bevel=0.18)
 
-    # Captain 'C' badge / collar ring (toggled or tinted in Three.js)
+    # Captain 'C' badge (toggled in Three.js)
     make_box("CaptainBadge", (0.22, 0.52, 0.52), loc=(0.80, -0.62, 0.52), mat=m["gold"], parent=torso, bevel=0.05)
 
     # Head + Helmet + Visor
@@ -201,12 +199,11 @@ def build_skater():
     make_uv_sphere("Helmet", 0.88, scale=(1.08, 1.02, 0.96), loc=(-0.03, 0.0, 0.72), mat=m["helmet"], parent=head_piv)
     make_box("HelmetVisor", (0.42, 1.38, 0.42), loc=(0.68, 0.0, 0.68), rot=(0, math.radians(12), 0), mat=m["visor"], parent=head_piv, bevel=0.08)
 
-    # Legs + Skates (Left = +Y in Blender, Right = -Y in Blender)
+    # Legs + Solid-Color Socks + Skates (Left = +Y in Blender, Right = -Y in Blender)
     for side, y_sign in (("Left", 1.0), ("Right", -1.0)):
         leg_piv = create_empty(f"Leg{side}Pivot", (0.0, y_sign * 0.68, -0.15), parent=hip)
         make_cylinder(f"Thigh{side}", 0.46, 0.52, 1.25, loc=(0.0, 0.0, -0.62), mat=m["pants"], parent=leg_piv)
         make_cylinder(f"ShinSock{side}", 0.38, 0.46, 1.32, loc=(0.0, 0.0, -1.78), mat=m["jersey"], parent=leg_piv)
-        make_cylinder(f"SockStripe{side}", 0.43, 0.44, 0.28, loc=(0.0, 0.0, -1.65), mat=m["trim"], parent=leg_piv)
         # Skate boot + steel runner resting at Z=0
         make_box(f"SkateBoot{side}", (1.32, 0.64, 0.62), loc=(0.20, 0.0, -2.58), mat=m["equip"], parent=leg_piv, bevel=0.12)
         make_box(f"SkateBlade{side}", (1.52, 0.12, 0.26), loc=(0.22, 0.0, -2.92), mat=m["blade"], parent=leg_piv, bevel=0.02)
@@ -269,10 +266,9 @@ def build_goalie():
     root = create_empty("GoalieRoot", (0, 0, 0))
     hip = create_empty("HipPivot", (0, 0, 2.75), parent=root)
 
-    # Wide Goalie Breezers & Bulky Chest Protector Jersey
+    # Wide Goalie Breezers & Solid-Color Bulky Chest Protector Jersey (no white stripes)
     make_box("GoaliePants", (1.65, 2.65, 1.15), loc=(0.0, 0.0, 0.10), mat=m["pants"], parent=hip, bevel=0.22)
-    torso = make_box("GoalieTorso", (1.82, 3.15, 2.30), loc=(0.22, 0.0, 1.48), rot=(0, math.radians(12), 0), mat=m["jersey"], parent=hip, bevel=0.34)
-    make_box("GoalieStripe", (1.86, 3.19, 0.38), loc=(0.0, 0.0, -0.68), mat=m["trim"], parent=torso, bevel=0.06)
+    make_box("GoalieTorso", (1.82, 3.15, 2.30), loc=(0.22, 0.0, 1.48), rot=(0, math.radians(12), 0), mat=m["jersey"], parent=hip, bevel=0.34)
 
     # Sculpted Goalie Mask + Steel Cat-Eye Cage
     head_piv = create_empty("HeadPivot", (0.42, 0.0, 2.82), parent=hip)

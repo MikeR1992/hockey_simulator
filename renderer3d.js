@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { RINK, getOpponentGoalX, clamp, lerp } from './ai.js';
+import { RINK, TEAM_PALETTES, getOpponentGoalX, isLeftSide, clamp, lerp } from './ai.js';
 
 function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch = 160) {
   const canvas = document.createElement('canvas');
@@ -48,20 +48,7 @@ export const MODEL_PATHS = {
   puck: './models/puck.glb'
 };
 
-const TEAM_COLORS = {
-  blue: {
-    skater: 0x2563eb,
-    goalie: 0x1d4ed8,
-    helmet: 0x1e40af,
-    hex: '#2563eb'
-  },
-  red: {
-    skater: 0xdc2626,
-    goalie: 0xb91c1c,
-    helmet: 0x991b1b,
-    hex: '#dc2626'
-  }
-};
+const TEAM_COLORS = TEAM_PALETTES;
 
 function makeRoundedRinkShape(inset = 0) {
   const w = RINK.W - inset * 2;
@@ -430,8 +417,14 @@ function buildFallbackNetMesh() {
   return root;
 }
 
+function getModelSignature(player) {
+  const b = player.build || {};
+  return `${player.teamId || player.team}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+}
+
 function applyTeamStyleAndNormalize(modelRoot, player) {
-  const palette = TEAM_COLORS[player.team] || TEAM_COLORS.blue;
+  const colorKey = player.teamId || player.team || 'blue';
+  const palette = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
   const primaryHex = player.isGoalie ? palette.goalie : palette.skater;
 
   // 1. Normalize arbitrary custom .glb height (e.g. 1.8m Mixamo) to 6ft base reference
@@ -444,7 +437,7 @@ function applyTeamStyleAndNormalize(modelRoot, player) {
     baseScale = refHeight / size.y;
   }
 
-  // 2. Apply character-specific height & body build (e.g. 6'4" slim Aragorn, 4' heavy Gimli, 3' Hobbits)
+  // 2. Apply character-specific height & body build (e.g. 6'4" slim Aragorn, 5' heavy Gimli, 4' Hobbits)
   const build = player.build || { heightFt: 6.0, widthScale: 1.0, reachScale: 1.0 };
   const heightScale = (build.heightFt || 6.0) / 6.0;
   const widthScale = build.widthScale || 1.0;
@@ -472,10 +465,14 @@ function applyTeamStyleAndNormalize(modelRoot, player) {
       if (!mat) return mat;
       const cloned = mat.clone();
       const mName = (cloned.name || '').toLowerCase();
-      if (mName.includes('jerseyprimary') || mName === 'jersey') {
+      if (mName.includes('jerseyprimary') || mName.includes('jerseytrim') || mName === 'jersey') {
         cloned.color.setHex(primaryHex);
       } else if (mName.includes('helmetprimary') || mName === 'helmet') {
         cloned.color.setHex(palette.helmet);
+      } else if (mName.includes('pantsdark') && palette.pants) {
+        cloned.color.setHex(palette.pants);
+      } else if (mName.includes('captaingold') && colorKey === 'yellow') {
+        cloned.color.setHex(0x1e293b);
       }
       return cloned;
     };
@@ -879,11 +876,19 @@ export class HockeyRenderer3D {
       captainBadge: instance.getObjectByName('CaptainBadge')
     };
     actor.baseHipY = actor.nodes.hip ? actor.nodes.hip.position.y : (actor.player.isGoalie ? 2.75 : 3.15);
+    actor.modelSig = getModelSignature(actor.player);
   }
 
   _ensureActor(player) {
     let actor = this.playerActors.get(player.id);
-    if (actor) return actor;
+    if (actor) {
+      actor.player = player;
+      const sig = getModelSignature(player);
+      if (actor.modelSig !== sig) {
+        this._populateActorModel(actor);
+      }
+      return actor;
+    }
 
     const root = new THREE.Group();
     const visualMount = new THREE.Group();
@@ -1213,7 +1218,7 @@ export class HockeyRenderer3D {
 
     const lbl = actor.iceLabel;
     const labelX = p.isGoalie
-      ? (p.team === 'blue' ? p.x + 2.5 : p.x - 2.5)
+      ? (isLeftSide(p.team) ? p.x + 2.5 : p.x - 2.5)
       : clamp(p.x, 12, RINK.W - 12);
     lbl.mesh.position.set(
       labelX,
@@ -1248,14 +1253,14 @@ export class HockeyRenderer3D {
 
     // Cosmetic vertical shot arc (slapshots & wrist shots rise off the ice!)
     if (puck.isShot && !this.prevPuckShot) {
-      const targetGoalX = puck.shotTeam === 'blue' ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
+      const targetGoalX = isLeftSide(puck.shotTeam) ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
       this.shotOriginDist = Math.max(14, Math.hypot(targetGoalX - puck.x, 50 - puck.y));
     }
     this.prevPuckShot = Boolean(puck.isShot);
 
     let targetY = 0;
     if (puck.isShot && !puck.owner) {
-      const targetGoalX = puck.shotTeam === 'blue' ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
+      const targetGoalX = isLeftSide(puck.shotTeam) ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
       const remDist = Math.hypot(targetGoalX - puck.x, 50 - puck.y);
       const progress = clamp(1 - remDist / this.shotOriginDist, 0, 1);
       const peakH = puck.isSlapshot ? 3.35 : 2.65;
@@ -1299,7 +1304,6 @@ export class HockeyRenderer3D {
         halfWidth = RINK.PUCK_R * 1.35;
       }
 
-      const camPos = this.camera.position;
       for (let i = 0; i < count; i++) {
         const cur = pts[startIdx + i];
         const prev = pts[startIdx + Math.max(0, i - 1)];
@@ -1341,8 +1345,8 @@ export class HockeyRenderer3D {
     }
 
     const pulse = 0.55 + 0.45 * Math.sin(performance.now() * 0.022);
-    const leftGoalLit = state.phase === 'goal' && state.statusTeam === 'red';
-    const rightGoalLit = state.phase === 'goal' && state.statusTeam === 'blue';
+    const leftGoalLit = state.phase === 'goal' && state.statusTeam && !isLeftSide(state.statusTeam);
+    const rightGoalLit = state.phase === 'goal' && state.statusTeam && isLeftSide(state.statusTeam);
 
     this.goalBeacons.left.bulbMat.emissiveIntensity = leftGoalLit ? 2.6 * pulse : 0.08;
     this.goalBeacons.left.light.intensity = leftGoalLit ? 65 * pulse : 0;
@@ -1368,7 +1372,8 @@ export class HockeyRenderer3D {
         continue;
       }
       line.visible = true;
-      line.material.color.setHex(p.team === 'blue' ? 0x3b82f6 : 0xef4444);
+      const pal = TEAM_COLORS[p.teamId || p.team] || TEAM_COLORS.blue;
+      line.material.color.setHex((p.teamId === 'white') ? 0x475569 : pal.skater);
       const pos = line.geometry.attributes.position;
       pos.setXYZ(0, p.x, 0.12, p.y);
       pos.setXYZ(1, p.targetX, 0.12, p.targetY);
