@@ -261,6 +261,7 @@
 
     ['blue', 'red'].forEach(team => {
       DEFAULT_TEAMS[team].players.forEach((tpl, idx) => {
+        const build = tpl.build ? { ...tpl.build } : { heightFt: 6.0, widthScale: 1.0, reachScale: 1.0, mass: 1.0, radius: RINK.SKATER_R };
         state.players.push({
           id: `${team === 'blue' ? 'B' : 'R'}${idx + 1}`,
           team,
@@ -270,13 +271,15 @@
           isCaptain: tpl.isCaptain,
           num: tpl.num,
           isGoalie: tpl.role === 'G',
-          r: tpl.role === 'G' ? RINK.GOALIE_R : RINK.SKATER_R,
+          build,
+          r: tpl.role === 'G' ? RINK.GOALIE_R : (build.radius || RINK.SKATER_R),
           x: 100, y: 50, vx: 0, vy: 0, facing: team === 'blue' ? 0 : Math.PI,
           targetX: 100, targetY: 50,
           ratings: { ...tpl.ratings },
           thinkTimer: 0.2, pickupCooldown: 0, checkCooldown: 0, hitCooldown: 0, hitAnimTimer: 0,
           knockdownTimer: 0, holdTimer: 0, slapWindupTimer: 0, slapWindupTotal: 0.45, slapFollowTimer: 0,
           saveType: null, saveTimer: 0, saveSide: 1,
+          routeTimer: 0, routeBiasX: 0, routeBiasY: 0, driveStyle: 0.5,
           justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
           aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
         });
@@ -308,21 +311,25 @@
     function setupFaceoff(dot = FACEOFF_DOTS.center) {
       state.nextFaceoffDot = dot;
       const fx = dot.x, fy = dot.y, inSign = fy < 50 ? 1 : -1;
+      // Subtle wing/point alignment variety (e.g., swapping top/bottom wing at center ice!) so faceoffs don't repeat identically
+      const flipWings = dot === FACEOFF_DOTS.center && Math.random() < 0.45 ? -1 : 1;
+      const jx = () => (Math.random() - 0.5) * 3.2;
+      const jy = () => (Math.random() - 0.5) * 3.2;
       let spots;
       if (fx < 60) {
         spots = {
-          blue: { C: [fx - 5.2, fy], D: [fx - 13, fy + inSign * 12], F: [fx - 2.5, fy + inSign * 17], G: [RINK.GOAL_LEFT_X + 3.6, 50] },
-          red:  { C: [fx + 5.2, fy], F: [fx + 5.0, fy + inSign * 17], D: [fx + 26, fy + inSign * 9], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
+          blue: { C: [fx - 5.2, fy], D: [fx - 13 + jx(), fy + inSign * 12 + jy()], F: [fx - 2.5 + jx(), fy + inSign * 17 + jy()], G: [RINK.GOAL_LEFT_X + 3.6, 50] },
+          red:  { C: [fx + 5.2, fy], F: [fx + 5.0 + jx(), fy + inSign * 17 + jy()], D: [fx + 26 + jx(), fy + inSign * 9 + jy()], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
         };
       } else if (fx > 140) {
         spots = {
-          blue: { C: [fx - 5.2, fy], F: [fx - 5.0, fy + inSign * 17], D: [fx - 26, fy + inSign * 9], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
-          red:  { C: [fx + 5.2, fy], D: [fx + 13, fy + inSign * 12], F: [fx + 2.5, fy + inSign * 17], G: [RINK.GOAL_RIGHT_X - 3.6, 50] }
+          blue: { C: [fx - 5.2, fy], F: [fx - 5.0 + jx(), fy + inSign * 17 + jy()], D: [fx - 26 + jx(), fy + inSign * 9 + jy()], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
+          red:  { C: [fx + 5.2, fy], D: [fx + 13 + jx(), fy + inSign * 12 + jy()], F: [fx + 2.5 + jx(), fy + inSign * 17 + jy()], G: [RINK.GOAL_RIGHT_X - 3.6, 50] }
         };
       } else {
         spots = {
-          blue: { C: [94.5, 50], F: [83, 28], D: [66, 62], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
-          red:  { C: [105.5, 50], F: [117, 72], D: [134, 38], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
+          blue: { C: [94.5, 50], F: [83 + jx(), 50 - flipWings * 22 + jy()], D: [66 + jx(), 50 + flipWings * 12 + jy()], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
+          red:  { C: [105.5, 50], F: [117 + jx(), 50 + flipWings * 22 + jy()], D: [134 + jx(), 50 - flipWings * 12 + jy()], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
         };
       }
       for (const p of state.players) {

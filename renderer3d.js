@@ -434,15 +434,29 @@ function applyTeamStyleAndNormalize(modelRoot, player) {
   const palette = TEAM_COLORS[player.team] || TEAM_COLORS.blue;
   const primaryHex = player.isGoalie ? palette.goalie : palette.skater;
 
-  // Auto-normalize height if user drops in a standard 1.8m Mixamo .glb or cm-scaled .glb
+  // 1. Normalize arbitrary custom .glb height (e.g. 1.8m Mixamo) to 6ft base reference
   const bbox = new THREE.Box3().setFromObject(modelRoot);
   const size = new THREE.Vector3();
   bbox.getSize(size);
-  const targetHeight = player.isGoalie ? 6.6 : 7.2;
+  const refHeight = player.isGoalie ? 6.6 : 7.2;
+  let baseScale = 1.0;
   if (size.y > 0.05 && (size.y < 4.2 || size.y > 12.5)) {
-    const s = targetHeight / size.y;
-    modelRoot.scale.setScalar(s);
-    const scaledBox = new THREE.Box3().setFromObject(modelRoot);
+    baseScale = refHeight / size.y;
+  }
+
+  // 2. Apply character-specific height & body build (e.g. 6'4" slim Aragorn, 4' heavy Gimli, 3' Hobbits)
+  const build = player.build || { heightFt: 6.0, widthScale: 1.0, reachScale: 1.0 };
+  const heightScale = (build.heightFt || 6.0) / 6.0;
+  const widthScale = build.widthScale || 1.0;
+  const reachScale = build.reachScale || heightScale;
+
+  modelRoot.scale.set(
+    baseScale * reachScale,
+    baseScale * heightScale,
+    baseScale * widthScale
+  );
+  const scaledBox = new THREE.Box3().setFromObject(modelRoot);
+  if (isFinite(scaledBox.min.y)) {
     modelRoot.position.y -= scaledBox.min.y;
   }
 
@@ -1056,10 +1070,11 @@ export class HockeyRenderer3D {
       let wantBlocker = 0;
 
       if (activeSave === 'butterfly') {
-        // Drops down onto both knees with both pads flared wide across the ice
+        // Drops down onto both knees with both pads flared wide across the ice (can still push side-to-side slower!)
+        const slidePush = clamp(speed / 16, 0, 1) * Math.sin(performance.now() * 0.014) * 0.10;
         wantDrop = 1.38;
-        wantPadL = -1.04;
-        wantPadR = 1.04;
+        wantPadL = -1.04 + slidePush;
+        wantPadR = 1.04 + slidePush;
         wantGlove = 0.35;
       } else if (activeSave === 'sprawl') {
         // Desperation full-body drop / stacked pads horizontal dive onto the ice!
@@ -1098,9 +1113,10 @@ export class HockeyRenderer3D {
       actor.saveGlove = lerp(actor.saveGlove, wantGlove, blend);
       actor.saveBlocker = lerp(actor.saveBlocker, wantBlocker, blend);
 
+      const gHScale = ((p.build && p.build.heightFt) || 6.0) / 6.0;
       actor.VisualMount.rotation.x = actor.saveSprawl;
       actor.VisualMount.rotation.z = 0;
-      actor.VisualMount.position.y = Math.abs(actor.saveSprawl) * 0.55;
+      actor.VisualMount.position.y = Math.abs(actor.saveSprawl) * 0.55 * gHScale;
 
       if (n.hip) n.hip.position.y = actor.baseHipY - actor.saveDrop;
       if (n.padL) n.padL.rotation.x = actor.savePadL;
@@ -1109,6 +1125,10 @@ export class HockeyRenderer3D {
       if (n.blocker) n.blocker.rotation.z = actor.saveBlocker;
       actor.slapRing.visible = false;
     } else {
+      // Shorter skaters (Hobbits & Gimli) pump shorter, quicker strides than 6'4" Aragorn!
+      const hScale = ((p.build && p.build.heightFt) || 6.0) / 6.0;
+      const cadenceMult = clamp(1.0 / Math.pow(hScale, 0.55), 0.92, 1.50);
+
       // Knockdown onto the ice when flattened by a big body check!
       const isKnockedDown = p.knockdownTimer > 0;
       const kdTarget = isKnockedDown ? (p.knockdownTimer > 0.32 ? 1.32 : (p.knockdownTimer / 0.32) * 1.32) : 0;
@@ -1116,12 +1136,11 @@ export class HockeyRenderer3D {
 
       actor.VisualMount.rotation.x = actor.smoothBank;
       actor.VisualMount.rotation.z = actor.knockdownTilt;
-      actor.VisualMount.position.y = actor.knockdownTilt > 0.05 ? Math.sin(actor.knockdownTilt) * 0.95 : 0;
+      actor.VisualMount.position.y = actor.knockdownTilt > 0.05 ? Math.sin(actor.knockdownTilt) * 0.95 * hScale : 0;
 
-      // Skater stride & stickhandling / slapshot windup / body-check lunge
       const strideRatio = isKnockedDown ? 0 : clamp(speed / 36, 0, 1);
       if (speed > 1.2 && !isKnockedDown && !(p.slapWindupTimer > 0)) {
-        actor.stridePhase += dt * (4.2 + strideRatio * 7.8);
+        actor.stridePhase += dt * (4.2 + strideRatio * 7.8) * cadenceMult;
       } else {
         actor.stridePhase = lerp(actor.stridePhase, 0, clamp(dt * 6, 0, 1));
       }

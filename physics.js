@@ -154,21 +154,67 @@ export function stepSimulation(state, dt, callbacks) {
       state.phase = 'play';
       const bC = state.players.find(p => p.team === 'blue' && p.role === 'C');
       const rC = state.players.find(p => p.team === 'red' && p.role === 'C');
-      const bWeight = (bC.ratings.iq + bC.ratings.defense) + Math.random() * 90;
-      const rWeight = (rC.ratings.iq + rC.ratings.defense) + Math.random() * 90;
+      const bWeight = (bC.ratings.iq + bC.ratings.defense) * 0.75 + Math.random() * 115;
+      const rWeight = (rC.ratings.iq + rC.ratings.defense) * 0.75 + Math.random() * 115;
       const winTeam = bWeight >= rWeight ? 'blue' : 'red';
       const winCenter = winTeam === 'blue' ? bC : rC;
-      const winMate = state.players.find(p => p.team === winTeam && p.role === 'D')
-        || state.players.find(p => p.team === winTeam && p.role === 'F');
-      const ang = Math.atan2(winMate.y - state.puck.y, winMate.x - state.puck.x) + (Math.random() - 0.5) * 0.1;
-      state.puck.vx = Math.cos(ang) * 56;
-      state.puck.vy = Math.sin(ang) * 56;
-      state.puck.lastTouchTeam = winTeam;
-      state.puck.passTargetId = winMate.id;
-      bC.pickupCooldown = 0.35;
-      rC.pickupCooldown = 0.35;
       const dotName = (state.nextFaceoffDot && state.nextFaceoffDot.name) || 'Center Ice';
-      onLog(`${winCenter.name} wins the faceoff back to ${winMate.name} (${dotName})!`, winTeam);
+      const attackDir = winTeam === 'blue' ? 1 : -1;
+
+      const drawRoll = Math.random();
+      if (drawRoll < 0.36) {
+        // 1. Classic clean draw back to Defender (D)
+        const winD = state.players.find(p => p.team === winTeam && p.role === 'D');
+        const ang = Math.atan2(winD.y - state.puck.y, winD.x - state.puck.x) + (Math.random() - 0.5) * 0.16;
+        const spd = 50 + Math.random() * 14;
+        state.puck.vx = Math.cos(ang) * spd;
+        state.puck.vy = Math.sin(ang) * spd;
+        state.puck.lastTouchTeam = winTeam;
+        state.puck.passTargetId = winD.id;
+        bC.pickupCooldown = 0.38;
+        rC.pickupCooldown = 0.38;
+        onLog(`${winCenter.name} wins the draw cleanly back to ${winD.name} (${dotName})!`, winTeam);
+      } else if (drawRoll < 0.72) {
+        // 2. Snap draw out to the Winger / Forward (F)
+        const winF = state.players.find(p => p.team === winTeam && p.role === 'F');
+        const ang = Math.atan2(winF.y - state.puck.y, winF.x - state.puck.x) + (Math.random() - 0.5) * 0.18;
+        const spd = 48 + Math.random() * 16;
+        state.puck.vx = Math.cos(ang) * spd;
+        state.puck.vy = Math.sin(ang) * spd;
+        state.puck.lastTouchTeam = winTeam;
+        state.puck.passTargetId = winF.id;
+        bC.pickupCooldown = 0.38;
+        rC.pickupCooldown = 0.38;
+        onLog(`${winCenter.name} snaps the faceoff over to ${winF.name} on the wing!`, winTeam);
+      } else if (drawRoll < 0.88) {
+        // 3. Tie-up scramble — puck squirts out into open ice at a random angle!
+        const sideSign = Math.random() < 0.5 ? 1 : -1;
+        const ang = (sideSign * Math.PI * 0.5) + (Math.random() - 0.5) * 1.1;
+        const spd = 24 + Math.random() * 20;
+        state.puck.vx = Math.cos(ang) * spd;
+        state.puck.vy = Math.sin(ang) * spd;
+        state.puck.lastTouchTeam = null;
+        state.puck.passTargetId = null;
+        bC.pickupCooldown = 0.48;
+        rC.pickupCooldown = 0.48;
+        onLog(`Tie-up on the draw at ${dotName} — loose puck scrambles free!`, null);
+      } else {
+        // 4. Aggressive Center push-ahead win!
+        const pushAng = (attackDir === 1 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.75;
+        const spd = 30 + Math.random() * 14;
+        state.puck.vx = Math.cos(pushAng) * spd;
+        state.puck.vy = Math.sin(pushAng) * spd;
+        state.puck.lastTouchTeam = winTeam;
+        state.puck.passTargetId = winCenter.id;
+        bC.pickupCooldown = winTeam === 'blue' ? 0.20 : 0.52;
+        rC.pickupCooldown = winTeam === 'red' ? 0.20 : 0.52;
+        onLog(`${winCenter.name} chips the faceoff forward past his man and bursts after it!`, winTeam);
+      }
+
+      // Refresh route seeds so every faceoff develops differently
+      for (const pl of state.players) {
+        pl.routeTimer = 0;
+      }
     }
     return;
   }
@@ -250,13 +296,20 @@ export function stepSimulation(state, dt, callbacks) {
     const dist = Math.hypot(dx, dy);
 
     if (p.isGoalie) {
-      const sprawlSlow = p.saveType === 'sprawl' && p.saveTimer > 0.25 ? 0.35 : 1.0;
-      const maxGSpeed = lerp(18, 34, (p.ratings.reflexes || 80) / 100) * sprawlSlow;
+      const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
+      const shotIncoming = state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 28;
+      const inButterfly = (p.saveTimer > 0 && p.saveType === 'butterfly') || shotIncoming;
+      const inSprawl = p.saveTimer > 0.22 && p.saveType === 'sprawl';
+      // In butterfly, goalies can still push/slide side-to-side across the crease, just slower (~52% speed)!
+      const stanceSpeedMult = inSprawl ? 0.24 : (inButterfly ? 0.52 : 1.0);
+      const stanceAccelMult = inSprawl ? 0.35 : (inButterfly ? 0.62 : 1.0);
+
+      const maxGSpeed = lerp(18, 34, (p.ratings.reflexes || 80) / 100) * stanceSpeedMult;
       const wantSpeed = Math.min(maxGSpeed, dist * 9);
       const dvx = dist > 0.05 ? (dx / dist) * wantSpeed : 0;
       const dvy = dist > 0.05 ? (dy / dist) * wantSpeed : 0;
-      p.vx = lerp(p.vx, dvx, clamp(dt * 12, 0, 1));
-      p.vy = lerp(p.vy, dvy, clamp(dt * 12, 0, 1));
+      p.vx = lerp(p.vx, dvx, clamp(dt * 12 * stanceAccelMult, 0, 1));
+      p.vy = lerp(p.vy, dvy, clamp(dt * 12 * stanceAccelMult, 0, 1));
     } else {
       const windupGlide = p.slapWindupTimer > 0 ? 0.78 : (state.puck.owner === p ? 0.96 : 1.0);
       const maxSpeed = lerp(24, 41, p.ratings.skating / 100) * windupGlide;
@@ -307,11 +360,15 @@ export function stepSimulation(state, dt, callbacks) {
           def.hitCooldown = 16.0;
           def.hitAnimTimer = 0.45;
 
+          const defMass = (def.build && def.build.mass) || 1.0;
+          const carrierMass = (carrier.build && carrier.build.mass) || 1.0;
+          const massEdge = (defMass - carrierMass) * 0.14;
+
           const contactQuality = clamp((closingSpeed - 37) / 26, 0, 1) * clamp((alignCos - 0.91) / 0.09, 0, 1);
           const poise = carrier.ratings.skating * 0.55 + carrier.ratings.iq * 0.45;
           const skillEdge = (def.ratings.defense - poise) * 0.004;
           const windupVuln = carrier.slapWindupTimer > 0 ? 0.15 : 0;
-          const bigHitProb = clamp(0.08 + contactQuality * 0.24 + skillEdge + windupVuln, 0.03, 0.32);
+          const bigHitProb = clamp(0.08 + contactQuality * 0.24 + skillEdge + massEdge + windupVuln, 0.03, 0.38);
 
           if (alignCos >= 0.94 && closingSpeed >= 40 && Math.random() < bigHitProb) {
             // Clean big check connects!
@@ -424,7 +481,8 @@ export function stepSimulation(state, dt, callbacks) {
   const puck = state.puck;
   if (puck.owner) {
     const o = puck.owner;
-    const stickDist = o.isGoalie ? o.r * 0.55 : (o.r + RINK.PUCK_R + 0.85);
+    const reachScale = (o.build && o.build.reachScale) || 1.0;
+    const stickDist = o.isGoalie ? o.r * 0.48 : (4.65 * reachScale);
     puck.x = clamp(o.x + Math.cos(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
     puck.y = clamp(o.y + Math.sin(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
     puck.vx = o.vx;
@@ -505,25 +563,24 @@ export function stepSimulation(state, dt, callbacks) {
           const wasSlap = Boolean(puck.isSlapshot);
           p.saveSide = puck.y >= p.y ? 1 : -1;
 
-          // Measure how far off-center the shot trajectory was & whether goalie was sliding laterally across the crease
+          // Butterfly is the primary save when going down (~68%), with Glove, Kick, Blocker, and rare Diving Sprawl!
           const pDirX = puck.vx / Math.max(puckSpeed, 1);
           const pDirY = puck.vy / Math.max(puckSpeed, 1);
           const crossOff = Math.abs((p.x - puck.x) * pDirY - (p.y - puck.y) * pDirX);
           const goalieSlideSpeed = Math.hypot(p.vx, p.vy);
-          const isDesperationReach = goalieSlideSpeed > 4.5 && crossOff > 1.8 && puckSpeed > 82;
+          const isExtremeCrossCrease = goalieSlideSpeed > 5.2 && crossOff > 1.75 && puckSpeed > 78;
 
-          // 5 distinct Goalie Save Types (Butterfly Drop, Diving Sprawl, Split Kick, Glove Snag, Blocker)
           if (Math.random() < holdProb) {
             assignPuckTo(p, state);
             const roll = Math.random();
-            if (isDesperationReach && roll < 0.65) {
+            if (isExtremeCrossCrease && roll < 0.45) {
               p.saveType = 'sprawl';
-              p.saveTimer = 0.92;
+              p.saveTimer = 0.95;
               p.aiTag = 'DIVING SAVE!';
-              onLog(`DESPERATION SAVE! ${p.name} drops flat onto the ice to smother it!`, p.team, true);
-            } else if (roll < 0.56) {
+              onLog(`DESPERATION SAVE! ${p.name} dives flat onto the ice to smother it!`, p.team, true);
+            } else if (roll < 0.74) {
               p.saveType = 'butterfly';
-              p.saveTimer = 0.85;
+              p.saveTimer = 0.95;
               p.aiTag = 'BUTTERFLY!';
               if (puckSpeed > 44) onLog(`Butterfly SAVE by ${p.name} — drops down to seal the ice for the whistle!`, p.team);
             } else {
@@ -544,17 +601,17 @@ export function stepSimulation(state, dt, callbacks) {
             p.pickupCooldown = 0.38;
 
             const roll = Math.random();
-            if (isDesperationReach && roll < 0.60) {
+            if (isExtremeCrossCrease && roll < 0.42) {
               p.saveType = 'sprawl';
-              p.saveTimer = 0.85;
+              p.saveTimer = 0.90;
               p.aiTag = 'STACKED PADS!';
               onLog(`WHAT A STOP! ${p.name} dives across the crease for a stacked-pad save!`, p.team, true);
-            } else if (roll < 0.38) {
+            } else if (roll < 0.62) {
               p.saveType = 'butterfly';
-              p.saveTimer = 0.78;
+              p.saveTimer = 0.92;
               p.aiTag = 'BUTTERFLY!';
               onLog(`${p.name} drops into the butterfly and kicks the rebound aside!`, p.team);
-            } else if (roll < 0.72) {
+            } else if (roll < 0.82) {
               p.saveType = 'kick';
               p.saveTimer = 0.74;
               p.aiTag = 'KICK SAVE!';

@@ -151,12 +151,13 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
   for (const p of state.players) {
     const isSelected = p.id === state.selectedId;
     const hasPuck = puck.owner === p;
+    const drawR = (p.isGoalie && p.build && p.build.heightFt < 4.0) ? 2.55 : p.r;
 
     if (isSelected) {
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 0.9;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r + 1.8, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, drawR + 1.8, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -164,13 +165,13 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
       ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
       ctx.lineWidth = 1.05;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r + 1.25, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, drawR + 1.25, 0, Math.PI * 2);
       ctx.stroke();
     } else if (hasPuck) {
       ctx.strokeStyle = p.isGoalie ? 'rgba(245, 158, 11, 0.95)' : 'rgba(16, 185, 129, 0.88)';
       ctx.lineWidth = 0.85;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r + 1.1, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, drawR + 1.1, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -178,8 +179,8 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 0.7;
     ctx.beginPath();
-    ctx.moveTo(p.x + Math.cos(p.facing + 0.5) * p.r * 0.7, p.y + Math.sin(p.facing + 0.5) * p.r * 0.7);
-    ctx.lineTo(p.x + Math.cos(p.facing) * (p.r + 1.8), p.y + Math.sin(p.facing) * (p.r + 1.8));
+    ctx.moveTo(p.x + Math.cos(p.facing + 0.5) * drawR * 0.7, p.y + Math.sin(p.facing + 0.5) * drawR * 0.7);
+    ctx.lineTo(p.x + Math.cos(p.facing) * (drawR + 1.8), p.y + Math.sin(p.facing) * (drawR + 1.8));
     ctx.stroke();
 
     // Circle (gold trim for Captain, dimmed if knocked down)
@@ -191,12 +192,12 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.strokeStyle = p.isCaptain ? '#fbbf24' : '#ffffff';
     ctx.lineWidth = p.isCaptain ? 0.95 : 0.7;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, drawR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    const roleFont = Math.max(3.0, 12 / scale);
+    const roleFont = Math.min(drawR * 1.15, Math.max(2.5, 12 / scale));
     ctx.fillStyle = '#ffffff';
     ctx.font = `bold ${roleFont.toFixed(2)}px sans-serif`;
     ctx.textAlign = 'center';
@@ -207,7 +208,7 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     const nameFont = Math.max(2.6, 11.5 / scale);
     ctx.font = `800 ${nameFont.toFixed(2)}px sans-serif`;
     const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
-    const ny = p.y + p.r + nameFont * 0.75 + 0.45;
+    const ny = p.y + drawR + nameFont * 0.75 + 0.45;
     ctx.fillStyle = '#000000';
     ctx.fillText(dispName, p.x, ny);
 
