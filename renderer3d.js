@@ -15,8 +15,31 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RINK, getOpponentGoalX, clamp, lerp } from './ai.js';
+
+function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch = 160) {
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy;
+
+  const geo = new THREE.PlaneGeometry(widthUnits, heightUnits);
+  const mat = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.renderOrder = 1;
+  return { canvas, ctx, texture, mesh, lastKey: '' };
+}
 
 export const MODEL_PATHS = {
   skater: './models/skater.glb',
@@ -467,12 +490,7 @@ export class HockeyRenderer3D {
     this.renderer.domElement.className = 'webgl-canvas';
     this.container.appendChild(this.renderer.domElement);
 
-    // 2. CSS2D Label Renderer (crisp HTML nameplates & AI Brain tags)
-    this.labelRenderer = new CSS2DRenderer();
-    this.labelRenderer.domElement.className = 'css2d-layer';
-    this.container.appendChild(this.labelRenderer.domElement);
-
-    // 3. Scene & Camera
+    // 2. Scene & Camera
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x09111f);
     this.scene.fog = new THREE.FogExp2(0x09111f, 0.0022);
@@ -706,6 +724,7 @@ export class HockeyRenderer3D {
       this.moveLines.push(line);
     }
 
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.passLines = [];
     for (let i = 0; i < 3; i++) {
       const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
@@ -714,13 +733,11 @@ export class HockeyRenderer3D {
       line.visible = false;
       this.overlayGroup.add(line);
 
-      const pillEl = document.createElement('div');
-      pillEl.className = 'label3d-pass-pill';
-      const pillObj = new CSS2DObject(pillEl);
-      pillObj.visible = false;
-      this.overlayGroup.add(pillObj);
+      const decal = createIceTextDecal(maxAniso, 10.0, 3.75, 256, 96);
+      decal.mesh.visible = false;
+      this.overlayGroup.add(decal.mesh);
 
-      this.passLines.push({ line, mat, pillEl, pillObj });
+      this.passLines.push({ line, mat, decal });
     }
 
     const shotGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
@@ -860,19 +877,10 @@ export class HockeyRenderer3D {
     possRing.visible = false;
     root.add(possRing);
 
-    // Crisp CSS2D overhead nameplate + AI state tag
-    const labelWrap = document.createElement('div');
-    labelWrap.className = 'label3d-player';
-    const aiPill = document.createElement('div');
-    aiPill.className = 'label3d-ai-tag';
-    const nameEl = document.createElement('div');
-    nameEl.className = `label3d-name ${player.team}`;
-    labelWrap.append(aiPill, nameEl);
-
-    const labelObj = new CSS2DObject(labelWrap);
-    labelObj.position.set(0, player.isGoalie ? 8.0 : 8.6, 0);
-    root.add(labelObj);
-
+    // Flat-on-ice black text nameplate underneath player (depth-tested so 3D models always occlude it)
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const iceLabel = createIceTextDecal(maxAniso, 22.0, 6.875, 512, 160);
+    this.scene.add(iceLabel.mesh);
     this.scene.add(root);
 
     actor = {
@@ -881,9 +889,7 @@ export class HockeyRenderer3D {
       VisualMount: visualMount,
       selRing,
       possRing,
-      aiPill,
-      nameEl,
-      labelObj,
+      iceLabel,
       nodes: {},
       mixer: null,
       stridePhase: Math.random() * Math.PI * 2,
@@ -914,7 +920,6 @@ export class HockeyRenderer3D {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
-    this.labelRenderer.setSize(w, h);
   }
 
   pickPlayerAtClientPos(clientX, clientY, state) {
@@ -1054,22 +1059,44 @@ export class HockeyRenderer3D {
       }
     }
 
-    // Rings & CSS2D labels
+    // Rings & Ice-level Nameplate underneath skates
     actor.selRing.visible = p.id === state.selectedId;
     actor.possRing.visible = hasPuck;
 
     const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
-    if (actor.nameEl.textContent !== dispName) {
-      actor.nameEl.textContent = dispName;
-    }
-
     const showTag = state.showOverlay && (!p.isGoalie || hasPuck);
-    actor.aiPill.style.display = showTag ? 'block' : 'none';
-    if (showTag) {
-      if (actor.aiPill.textContent !== p.aiTag) {
-        actor.aiPill.textContent = p.aiTag;
+    const tagStr = showTag ? p.aiTag : '';
+    const cacheKey = `${dispName}|${tagStr}`;
+
+    const lbl = actor.iceLabel;
+    const labelX = p.isGoalie
+      ? (p.team === 'blue' ? p.x + 2.5 : p.x - 2.5)
+      : clamp(p.x, 12, RINK.W - 12);
+    lbl.mesh.position.set(
+      labelX,
+      0.035,
+      clamp(p.y + p.r + 3.1, 5.0, RINK.H - 3.0)
+    );
+
+    if (lbl.lastKey !== cacheKey) {
+      lbl.lastKey = cacheKey;
+      const { ctx, canvas, texture } = lbl;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Pure black player name with no background
+      ctx.fillStyle = '#000000';
+      ctx.font = '800 44px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      ctx.fillText(dispName, canvas.width / 2, 50);
+
+      // Optional AI state tag underneath name on ice (also black/dark with no background)
+      if (tagStr) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
+        ctx.font = '700 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.fillText(tagStr, canvas.width / 2, 102);
       }
-      actor.aiPill.style.color = hasPuck ? (p.isGoalie ? '#fcd34d' : '#6ee7b7') : '#f8fafc';
+      texture.needsUpdate = true;
     }
   }
 
@@ -1139,7 +1166,7 @@ export class HockeyRenderer3D {
   _updateAIOverlay3D(state) {
     this.overlayGroup.visible = Boolean(state.showOverlay);
     if (!state.showOverlay) {
-      for (const item of this.passLines) item.pillObj.visible = false;
+      for (const item of this.passLines) item.decal.mesh.visible = false;
       return;
     }
 
@@ -1169,7 +1196,7 @@ export class HockeyRenderer3D {
       const opt = passOpts[i];
       if (!opt || !owner) {
         slot.line.visible = false;
-        slot.pillObj.visible = false;
+        slot.decal.mesh.visible = false;
         continue;
       }
       const tm = opt.target;
@@ -1177,15 +1204,25 @@ export class HockeyRenderer3D {
       slot.mat.color.setHex(opt.blocked ? 0xef4444 : (opt.score >= 52 ? 0x10b981 : 0x64748b));
       slot.mat.opacity = opt.score >= 52 && !opt.blocked ? 0.9 : 0.48;
       const pos = slot.line.geometry.attributes.position;
-      pos.setXYZ(0, owner.x, 0.18, owner.y);
-      pos.setXYZ(1, tm.x, 0.18, tm.y);
+      pos.setXYZ(0, owner.x, 0.10, owner.y);
+      pos.setXYZ(1, tm.x, 0.10, tm.y);
       pos.needsUpdate = true;
       slot.line.computeLineDistances();
 
-      slot.pillObj.visible = true;
-      slot.pillObj.position.set((owner.x + tm.x) * 0.5, 0.65, (owner.y + tm.y) * 0.5);
-      slot.pillEl.textContent = `P:${opt.score}`;
-      slot.pillEl.style.background = opt.blocked ? 'rgba(185, 28, 28, 0.90)' : 'rgba(5, 150, 105, 0.92)';
+      const lblText = `P:${opt.score}`;
+      const decal = slot.decal;
+      decal.mesh.visible = true;
+      decal.mesh.position.set((owner.x + tm.x) * 0.5, 0.055, (owner.y + tm.y) * 0.5 + 1.8);
+      if (decal.lastKey !== lblText) {
+        decal.lastKey = lblText;
+        decal.ctx.clearRect(0, 0, decal.canvas.width, decal.canvas.height);
+        decal.ctx.fillStyle = '#000000';
+        decal.ctx.font = '800 46px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        decal.ctx.textAlign = 'center';
+        decal.ctx.textBaseline = 'middle';
+        decal.ctx.fillText(lblText, decal.canvas.width / 2, decal.canvas.height / 2);
+        decal.texture.needsUpdate = true;
+      }
     }
 
     if (owner && !owner.isGoalie && owner.debugScores && owner.debugScores.shoot > 20) {
@@ -1193,8 +1230,8 @@ export class HockeyRenderer3D {
       this.shotLine.visible = true;
       this.shotMat.color.setHex(owner.debugScores.shoot >= 52 ? 0xef4444 : 0xf59e0b);
       const pos = this.shotLine.geometry.attributes.position;
-      pos.setXYZ(0, owner.x, 0.22, owner.y);
-      pos.setXYZ(1, gx, 2.2, 50);
+      pos.setXYZ(0, owner.x, 0.12, owner.y);
+      pos.setXYZ(1, gx, 0.8, 50);
       pos.needsUpdate = true;
       this.shotLine.computeLineDistances();
     } else {
@@ -1244,6 +1281,5 @@ export class HockeyRenderer3D {
     this._updateCamera(state, dt);
 
     this.renderer.render(this.scene, this.camera);
-    this.labelRenderer.render(this.scene, this.camera);
   }
 }
