@@ -76,6 +76,8 @@
             Passes: <strong id="passesStat" style="color:#f8fafc">0 - 0</strong>
             &nbsp;•&nbsp;
             Takeaways: <strong id="stealsStat" style="color:#f8fafc">0 - 0</strong>
+            &nbsp;•&nbsp;
+            Hits: <strong id="hitsStat" style="color:#f8fafc">0 - 0</strong>
           </span>
           <select id="presetSelect">
             <option value="fellowship">Ratings: Balanced Fellowship</option>
@@ -250,10 +252,10 @@
       nextFaceoffDot: FACEOFF_DOTS.center,
       teamNames: { blue: DEFAULT_TEAMS.blue.name, red: DEFAULT_TEAMS.red.name },
       score: { blue: 0, red: 0 },
-      stats: { sog: { blue: 0, red: 0 }, passes: { blue: 0, red: 0 }, steals: { blue: 0, red: 0 } },
+      stats: { sog: { blue: 0, red: 0 }, passes: { blue: 0, red: 0 }, steals: { blue: 0, red: 0 }, hits: { blue: 0, red: 0 } },
       selectedId: 'B1',
       players: [],
-      puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, trail: [] },
+      puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, trail: [] },
       logs: []
     };
 
@@ -272,7 +274,9 @@
           x: 100, y: 50, vx: 0, vy: 0, facing: team === 'blue' ? 0 : Math.PI,
           targetX: 100, targetY: 50,
           ratings: { ...tpl.ratings },
-          thinkTimer: 0.2, pickupCooldown: 0, checkCooldown: 0, holdTimer: 0,
+          thinkTimer: 0.2, pickupCooldown: 0, checkCooldown: 0, hitCooldown: 0, hitAnimTimer: 0,
+          knockdownTimer: 0, holdTimer: 0, slapWindupTimer: 0, slapWindupTotal: 0.45, slapFollowTimer: 0,
+          saveType: null, saveTimer: 0, saveSide: 1,
           justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
           aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
         });
@@ -325,13 +329,15 @@
         const [x, y] = spots[p.team][p.role];
         p.x = x; p.y = y; p.targetX = x; p.targetY = y; p.vx = 0; p.vy = 0;
         p.facing = p.team === 'blue' ? 0 : Math.PI;
-        p.pickupCooldown = 0; p.checkCooldown = 0; p.holdTimer = 0;
+        p.pickupCooldown = 0; p.checkCooldown = 0; p.hitCooldown = 0; p.hitAnimTimer = 0;
+        p.knockdownTimer = 0; p.holdTimer = 0; p.slapWindupTimer = 0; p.slapFollowTimer = 0;
+        p.saveType = null; p.saveTimer = 0;
         p.aiTag = 'FACEOFF';
         p.aiDetail = `Lined up at ${dot.name}`;
       }
       Object.assign(state.puck, {
         x: fx, y: fy, vx: 0, vy: 0, owner: null,
-        isShot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null, trail: []
+        isShot: false, isSlapshot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null, trail: []
       });
       state.phase = 'faceoff';
       state.phaseTimer = 0.95;
@@ -445,6 +451,7 @@
       document.getElementById('sogRed').textContent = state.stats.sog.red;
       document.getElementById('passesStat').textContent = `${state.stats.passes.blue} - ${state.stats.passes.red}`;
       document.getElementById('stealsStat').textContent = `${state.stats.steals.blue} - ${state.stats.steals.red}`;
+      document.getElementById('hitsStat').textContent = `${state.stats.hits.blue} - ${state.stats.hits.red}`;
 
       const m = String(Math.floor(state.clock / 60)).padStart(2, '0');
       const s = String(Math.floor(state.clock % 60)).padStart(2, '0');
@@ -590,7 +597,7 @@
     };
     document.getElementById('btnResetMatch').onclick = () => {
       state.score = { blue: 0, red: 0 };
-      state.stats = { sog: { blue: 0, red: 0 }, passes: { blue: 0, red: 0 }, steals: { blue: 0, red: 0 } };
+      state.stats = { sog: { blue: 0, red: 0 }, passes: { blue: 0, red: 0 }, steals: { blue: 0, red: 0 }, hits: { blue: 0, red: 0 } };
       state.clock = 300;
       state.logs = [];
       setupFaceoff(FACEOFF_DOTS.center);

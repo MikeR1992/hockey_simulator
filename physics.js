@@ -13,13 +13,15 @@ export function assignPuckTo(player, state) {
   puck.vx = player.vx;
   puck.vy = player.vy;
   puck.isShot = false;
+  puck.isSlapshot = false;
   puck.sogCountedForShot = false;
   puck.beatGoalieId = null;
   puck.passTargetId = null;
   puck.lastTouchTeam = player.team;
 
   player.holdTimer = 0;
-  player.thinkTimer = lerp(0.32, 0.12, (player.ratings.iq || 80) / 100);
+  player.slapWindupTimer = 0;
+  player.thinkTimer = lerp(0.30, 0.11, (player.ratings.iq || 80) / 100);
 
   if (wasPassToMe && prevPasser && prevPasser !== player.id) {
     player.justReceivedTimer = 0.6;
@@ -190,16 +192,46 @@ export function stepSimulation(state, dt, callbacks) {
   for (const p of state.players) {
     if (p.pickupCooldown > 0) p.pickupCooldown = Math.max(0, p.pickupCooldown - dt);
     if (p.checkCooldown > 0) p.checkCooldown = Math.max(0, p.checkCooldown - dt);
+    if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - dt);
+    if (p.hitAnimTimer > 0) p.hitAnimTimer = Math.max(0, p.hitAnimTimer - dt);
+    if (p.slapFollowTimer > 0) p.slapFollowTimer = Math.max(0, p.slapFollowTimer - dt);
+    if (p.saveTimer > 0) {
+      p.saveTimer = Math.max(0, p.saveTimer - dt);
+      if (p.saveTimer <= 0) p.saveType = null;
+    }
+    if (p.knockdownTimer > 0) {
+      p.knockdownTimer = Math.max(0, p.knockdownTimer - dt);
+      if (p.knockdownTimer <= 0) {
+        p.aiTag = 'RECOVER';
+        p.aiDetail = 'Back up on skates';
+      }
+    }
     if (p.justReceivedTimer > 0) p.justReceivedTimer = Math.max(0, p.justReceivedTimer - dt);
     if (p.lastFromTimer > 0) p.lastFromTimer = Math.max(0, p.lastFromTimer - dt);
-    if (state.puck.owner === p) p.holdTimer += dt;
-    else p.holdTimer = 0;
+    if (state.puck.owner === p) {
+      p.holdTimer += dt;
+    } else {
+      p.holdTimer = 0;
+      p.slapWindupTimer = 0;
+    }
   }
 
   updateAIDecisions(state, dt, onLog, triggerGoalieWhistle);
   if (state.phase === 'whistle') return;
 
   for (const p of state.players) {
+    // Knocked-down players slide across the ice until getting back up
+    if (p.knockdownTimer > 0) {
+      const slideDrag = Math.pow(0.18, dt);
+      p.vx *= slideDrag;
+      p.vy *= slideDrag;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      constrainCircleToRink(p, 0.35);
+      collideSkaterWithGoalExterior(p);
+      continue;
+    }
+
     let navX = p.targetX;
     let navY = p.targetY;
 
@@ -218,15 +250,16 @@ export function stepSimulation(state, dt, callbacks) {
     const dist = Math.hypot(dx, dy);
 
     if (p.isGoalie) {
-      const maxGSpeed = lerp(18, 34, (p.ratings.reflexes || 80) / 100);
+      const sprawlSlow = p.saveType === 'sprawl' && p.saveTimer > 0.25 ? 0.35 : 1.0;
+      const maxGSpeed = lerp(18, 34, (p.ratings.reflexes || 80) / 100) * sprawlSlow;
       const wantSpeed = Math.min(maxGSpeed, dist * 9);
       const dvx = dist > 0.05 ? (dx / dist) * wantSpeed : 0;
       const dvy = dist > 0.05 ? (dy / dist) * wantSpeed : 0;
       p.vx = lerp(p.vx, dvx, clamp(dt * 12, 0, 1));
       p.vy = lerp(p.vy, dvy, clamp(dt * 12, 0, 1));
     } else {
-      const carryPenalty = state.puck.owner === p ? 0.96 : 1.0;
-      const maxSpeed = lerp(24, 41, p.ratings.skating / 100) * carryPenalty;
+      const windupGlide = p.slapWindupTimer > 0 ? 0.78 : (state.puck.owner === p ? 0.96 : 1.0);
+      const maxSpeed = lerp(24, 41, p.ratings.skating / 100) * windupGlide;
       const accel = lerp(3.6, 6.6, p.ratings.skating / 100);
       const arriveFactor = dist < 5.5 ? dist / 5.5 : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
@@ -235,7 +268,7 @@ export function stepSimulation(state, dt, callbacks) {
       p.vx = lerp(p.vx, desiredVx, clamp(dt * accel, 0, 1));
       p.vy = lerp(p.vy, desiredVy, clamp(dt * accel, 0, 1));
 
-      if (Math.hypot(p.vx, p.vy) > 2.2) {
+      if (p.slapWindupTimer <= 0 && Math.hypot(p.vx, p.vy) > 2.2) {
         const velAngle = Math.atan2(p.vy, p.vx);
         let diff = velAngle - p.facing;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -248,6 +281,126 @@ export function stepSimulation(state, dt, callbacks) {
     p.y += p.vy * dt;
     constrainCircleToRink(p, 0.25);
     collideSkaterWithGoalExterior(p);
+  }
+
+  // Body Checking & Defensive Poke-Check
+  // Big body checks are hard to land: require real skating speed, clean squared-up contact angle, and closing momentum!
+  let carrier = state.puck.owner;
+  if (carrier && !carrier.isGoalie && !(carrier.knockdownTimer > 0)) {
+    const defenders = state.players.filter(p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0));
+
+    for (const def of defenders) {
+      const dx = carrier.x - def.x;
+      const dy = carrier.y - def.y;
+      const d = Math.hypot(dx, dy);
+
+      // 1. Body Check evaluation on close physical contact (rare: requires true high-speed squared-up collision!)
+      if (d <= carrier.r + def.r + 0.45 && d > 0.01 && (def.hitCooldown || 0) <= 0) {
+        const nx = dx / d;
+        const ny = dy / d;
+        const defSpeed = Math.hypot(def.vx, def.vy);
+        const alignCos = defSpeed > 1 ? (def.vx * nx + def.vy * ny) / defSpeed : 0;
+        const closingSpeed = (def.vx - carrier.vx) * nx + (def.vy - carrier.vy) * ny;
+
+        // Require genuinely clean squared-up contact (>= 0.94 cos ~ within 20 deg) & high head-on collision speed
+        if (defSpeed >= 28 && alignCos >= 0.92 && closingSpeed >= 38) {
+          def.hitCooldown = 16.0;
+          def.hitAnimTimer = 0.45;
+
+          const contactQuality = clamp((closingSpeed - 37) / 26, 0, 1) * clamp((alignCos - 0.91) / 0.09, 0, 1);
+          const poise = carrier.ratings.skating * 0.55 + carrier.ratings.iq * 0.45;
+          const skillEdge = (def.ratings.defense - poise) * 0.004;
+          const windupVuln = carrier.slapWindupTimer > 0 ? 0.15 : 0;
+          const bigHitProb = clamp(0.08 + contactQuality * 0.24 + skillEdge + windupVuln, 0.03, 0.32);
+
+          if (alignCos >= 0.94 && closingSpeed >= 40 && Math.random() < bigHitProb) {
+            // Clean big check connects!
+            carrier.knockdownTimer = 1.35;
+            carrier.pickupCooldown = 1.50;
+            carrier.slapWindupTimer = 0;
+            carrier.vx = nx * 29 + def.vx * 0.35;
+            carrier.vy = ny * 29 + def.vy * 0.35;
+            carrier.aiTag = 'FLATTENED!';
+            carrier.aiDetail = `Checked hard onto the ice by ${def.name}!`;
+
+            def.vx *= 0.35;
+            def.vy *= 0.35;
+            def.aiTag = 'BIG HIT!';
+            def.aiDetail = `Delivered clean body check on ${carrier.name}!`;
+
+            state.stats.steals[def.team]++;
+            if (state.stats.hits) state.stats.hits[def.team]++;
+
+            state.puck.owner = null;
+            const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 1.45;
+            state.puck.vx = Math.cos(popAng) * 40;
+            state.puck.vy = Math.sin(popAng) * 40;
+            state.puck.isShot = false;
+            state.puck.isSlapshot = false;
+            state.puck.passTargetId = null;
+
+            const nearBoards = carrier.y < 14 || carrier.y > 86 || carrier.x < 18 || carrier.x > 182;
+            const hitCall = nearBoards
+              ? `CRUNCH! ${def.name} rattles the boards with a huge check on ${carrier.name}!`
+              : `BOOM! ${def.name} levels ${carrier.name} with a clean open-ice body check!`;
+            onLog(hitCall, def.team, true);
+            carrier = null;
+            break;
+          } else {
+            // Glancing bump — carrier absorbs contact & keeps skating; defender loses stride
+            carrier.vx += nx * 5.5;
+            carrier.vy += ny * 5.5;
+            def.vx *= 0.58;
+            def.vy *= 0.58;
+            def.checkCooldown = 1.2;
+          }
+        }
+      }
+
+      // 2. Stick Poke-Check
+      if (!carrier) break;
+      const reach = 6.85 + (def.ratings.defense / 100) * 1.15;
+      if (d < reach && def.checkCooldown <= 0) {
+        def.checkCooldown = 1.35;
+
+        const toDefAngle = Math.atan2(def.y - carrier.y, def.x - carrier.x);
+        const angleDiff = Math.abs(Math.atan2(Math.sin(toDefAngle - carrier.facing), Math.cos(toDefAngle - carrier.facing)));
+        const bodyShieldFactor = angleDiff > Math.PI * 0.58 ? 0.42 : 1.0;
+        const windupFactor = carrier.slapWindupTimer > 0 ? 1.35 : 1.0;
+
+        const atkPoise = (carrier.ratings.skating + carrier.ratings.iq) * 0.5;
+        const stealChance = clamp(0.14 + (def.ratings.defense - atkPoise) * 0.0055, 0.05, 0.38) * bodyShieldFactor * windupFactor;
+
+        if (Math.random() < stealChance) {
+          const wasWindingUp = carrier.slapWindupTimer > 0;
+          carrier.pickupCooldown = 0.72;
+          carrier.slapWindupTimer = 0;
+          state.stats.steals[def.team]++;
+          if (Math.random() < 0.65) {
+            assignPuckTo(def, state);
+            def.aiTag = 'STEAL!';
+            def.aiDetail = `Stripped puck from ${carrier.name}!`;
+            onLog(
+              wasWindingUp
+                ? `${def.name} strips ${carrier.name} mid-slapshot windup!`
+                : `${def.name} poke-checks the puck away from ${carrier.name}!`,
+              def.team
+            );
+          } else {
+            state.puck.owner = null;
+            const popAngle = Math.atan2(carrier.y - def.y, carrier.x - def.x) + (Math.random() - 0.5) * 1.3;
+            state.puck.vx = Math.cos(popAngle) * 34;
+            state.puck.vy = Math.sin(popAngle) * 34;
+            state.puck.isShot = false;
+            state.puck.isSlapshot = false;
+            state.puck.passTargetId = null;
+            onLog(`${def.name} knocks the puck loose from ${carrier.name}!`, def.team);
+          }
+          carrier = null;
+          break;
+        }
+      }
+    }
   }
 
   for (let i = 0; i < state.players.length; i++) {
@@ -268,57 +421,17 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
 
-  // Tuned Defensive Poke-Check (realistic stick-on-puck range, body shielding & cooldown)
-  const carrier = state.puck.owner;
-  if (carrier && !carrier.isGoalie) {
-    const defenders = state.players.filter(p => p.team !== carrier.team && !p.isGoalie);
-    for (const def of defenders) {
-      const reach = 6.85 + (def.ratings.defense / 100) * 1.15;
-      const d = Math.hypot(def.x - carrier.x, def.y - carrier.y);
-      if (d < reach && def.checkCooldown <= 0) {
-        def.checkCooldown = 1.35;
-
-        // Check if carrier is shielding the puck with their body (defender approaching from behind)
-        const toDefAngle = Math.atan2(def.y - carrier.y, def.x - carrier.x);
-        const angleDiff = Math.abs(Math.atan2(Math.sin(toDefAngle - carrier.facing), Math.cos(toDefAngle - carrier.facing)));
-        const bodyShieldFactor = angleDiff > Math.PI * 0.58 ? 0.42 : 1.0;
-
-        const atkPoise = (carrier.ratings.skating + carrier.ratings.iq) * 0.5;
-        const stealChance = clamp(0.14 + (def.ratings.defense - atkPoise) * 0.0055, 0.05, 0.36) * bodyShieldFactor;
-
-        if (Math.random() < stealChance) {
-          carrier.pickupCooldown = 0.72;
-          state.stats.steals[def.team]++;
-          if (Math.random() < 0.65) {
-            assignPuckTo(def, state);
-            def.aiTag = 'STEAL!';
-            def.aiDetail = `Stripped puck from ${carrier.name}!`;
-            onLog(`${def.name} poke-checks the puck away from ${carrier.name}!`, def.team);
-          } else {
-            state.puck.owner = null;
-            const popAngle = Math.atan2(carrier.y - def.y, carrier.x - def.x) + (Math.random() - 0.5) * 1.3;
-            state.puck.vx = Math.cos(popAngle) * 34;
-            state.puck.vy = Math.sin(popAngle) * 34;
-            state.puck.isShot = false;
-            state.puck.passTargetId = null;
-            onLog(`${def.name} knocks the puck loose from ${carrier.name}!`, def.team);
-          }
-          break;
-        }
-      }
-    }
-  }
-
   const puck = state.puck;
   if (puck.owner) {
     const o = puck.owner;
-    const stickDist = o.isGoalie ? o.r * 0.55 : (o.r + RINK.PUCK_R + 0.35);
+    const stickDist = o.isGoalie ? o.r * 0.55 : (o.r + RINK.PUCK_R + 0.85);
     puck.x = clamp(o.x + Math.cos(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
     puck.y = clamp(o.y + Math.sin(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
     puck.vx = o.vx;
     puck.vy = o.vy;
-    puck.trail.push({ x: puck.x, y: puck.y });
-    if (puck.trail.length > 8) puck.trail.shift();
+    const cSpeed = Math.hypot(o.vx, o.vy);
+    puck.trail.push({ x: puck.x, y: puck.y, speed: cSpeed, isShot: false, isSlapshot: false });
+    if (puck.trail.length > 10) puck.trail.shift();
     return;
   }
 
@@ -336,7 +449,7 @@ export function stepSimulation(state, dt, callbacks) {
     puck.vx *= drag;
     puck.vy *= drag;
 
-    if (prevX >= RINK.GOAL_LEFT_X - 0.3 && puck.x < RINK.GOAL_LEFT_X && puck.y > RINK.GOAL_Y_MIN + 0.6 && puck.y < RINK.GOAL_Y_MAX - 0.6) {
+    if (prevX >= RINK.GOAL_LEFT_X - 0.4 && puck.x < RINK.GOAL_LEFT_X && puck.y > RINK.GOAL_Y_MIN + 0.45 && puck.y < RINK.GOAL_Y_MAX - 0.45) {
       if (!puck.sogCountedForShot) {
         state.stats.sog.red++;
         puck.sogCountedForShot = true;
@@ -344,7 +457,7 @@ export function stepSimulation(state, dt, callbacks) {
       onGoal('red');
       return;
     }
-    if (prevX <= RINK.GOAL_RIGHT_X + 0.3 && puck.x > RINK.GOAL_RIGHT_X && puck.y > RINK.GOAL_Y_MIN + 0.6 && puck.y < RINK.GOAL_Y_MAX - 0.6) {
+    if (prevX <= RINK.GOAL_RIGHT_X + 0.4 && puck.x > RINK.GOAL_RIGHT_X && puck.y > RINK.GOAL_Y_MIN + 0.45 && puck.y < RINK.GOAL_Y_MAX - 0.45) {
       if (!puck.sogCountedForShot) {
         state.stats.sog.blue++;
         puck.sogCountedForShot = true;
@@ -358,18 +471,20 @@ export function stepSimulation(state, dt, callbacks) {
 
     const puckSpeed = Math.hypot(puck.vx, puck.vy);
     for (const p of state.players) {
-      if (p.pickupCooldown > 0) continue;
+      if (p.pickupCooldown > 0 || p.knockdownTimer > 0) continue;
 
       if (p.isGoalie) {
         if (puck.beatGoalieId === p.id) continue;
         const reflexBonus = ((p.ratings.reflexes || 80) / 100) * 1.65;
-        const saveRadius = p.r + RINK.PUCK_R + reflexBonus;
+        const saveRadius = p.r + RINK.PUCK_R + 0.70 + reflexBonus;
         const d = Math.hypot(puck.x - p.x, puck.y - p.y);
         if (d < saveRadius) {
-          const coreHit = d < p.r * 0.82;
-          const saveProb = coreHit
-            ? clamp(0.88 + ((p.ratings.reflexes || 80) - 75) * 0.004, 0.78, 0.97)
-            : clamp(0.54 + ((p.ratings.reflexes || 80) - puckSpeed * 0.62) * 0.014, 0.15, 0.88);
+          const coreHit = d < p.r * 0.85;
+          const slapPenalty = puck.isSlapshot ? 0.08 : 0.0;
+          const saveProb = (coreHit
+            ? clamp(0.89 + ((p.ratings.reflexes || 80) - 75) * 0.004, 0.78, 0.97)
+            : clamp(0.56 + ((p.ratings.reflexes || 80) - puckSpeed * 0.56) * 0.014, 0.14, 0.89)) - slapPenalty;
+
           if (Math.random() >= saveProb) {
             puck.beatGoalieId = p.id;
             continue;
@@ -383,32 +498,81 @@ export function stepSimulation(state, dt, callbacks) {
           }
 
           const rebCtrl = p.ratings.reboundCtrl || 80;
-          const holdProb = puckSpeed < 68
-            ? 0.88
-            : clamp(0.32 + (rebCtrl / 100) * 0.48, 0.30, 0.82);
+          const rawHold = puckSpeed < 68
+            ? 0.86
+            : clamp(0.30 + (rebCtrl / 100) * 0.48, 0.26, 0.80);
+          const holdProb = puck.isSlapshot ? rawHold * 0.72 : rawHold;
+          const wasSlap = Boolean(puck.isSlapshot);
+          p.saveSide = puck.y >= p.y ? 1 : -1;
 
+          // Measure how far off-center the shot trajectory was & whether goalie was sliding laterally across the crease
+          const pDirX = puck.vx / Math.max(puckSpeed, 1);
+          const pDirY = puck.vy / Math.max(puckSpeed, 1);
+          const crossOff = Math.abs((p.x - puck.x) * pDirY - (p.y - puck.y) * pDirX);
+          const goalieSlideSpeed = Math.hypot(p.vx, p.vy);
+          const isDesperationReach = goalieSlideSpeed > 4.5 && crossOff > 1.8 && puckSpeed > 82;
+
+          // 5 distinct Goalie Save Types (Butterfly Drop, Diving Sprawl, Split Kick, Glove Snag, Blocker)
           if (Math.random() < holdProb) {
             assignPuckTo(p, state);
-            p.aiTag = 'COVER PUCK';
-            if (puckSpeed > 45) onLog(`Glove SAVE by ${p.name} — holding on for the whistle!`, p.team);
+            const roll = Math.random();
+            if (isDesperationReach && roll < 0.65) {
+              p.saveType = 'sprawl';
+              p.saveTimer = 0.92;
+              p.aiTag = 'DIVING SAVE!';
+              onLog(`DESPERATION SAVE! ${p.name} drops flat onto the ice to smother it!`, p.team, true);
+            } else if (roll < 0.56) {
+              p.saveType = 'butterfly';
+              p.saveTimer = 0.85;
+              p.aiTag = 'BUTTERFLY!';
+              if (puckSpeed > 44) onLog(`Butterfly SAVE by ${p.name} — drops down to seal the ice for the whistle!`, p.team);
+            } else {
+              p.saveType = 'glove';
+              p.saveTimer = 0.85;
+              p.aiTag = 'GLOVE SAVE!';
+              if (puckSpeed > 44) onLog(`FLASHING GLOVE! ${p.name} snags the ${wasSlap ? 'slapshot' : 'shot'} out of mid-air!`, p.team);
+            }
           } else {
             const cornerY = puck.y < 50 ? 15 : 85;
             const clearX = p.team === 'blue' ? 32 : 168;
             const rebAng = Math.atan2(cornerY - p.y, clearX - p.x);
-            puck.vx = Math.cos(rebAng) * 44;
-            puck.vy = Math.sin(rebAng) * 44;
+            const rebSpeed = wasSlap ? 52 : 44;
+            puck.vx = Math.cos(rebAng) * rebSpeed;
+            puck.vy = Math.sin(rebAng) * rebSpeed;
             puck.isShot = false;
+            puck.isSlapshot = false;
             p.pickupCooldown = 0.38;
-            p.aiTag = 'PAD SAVE';
-            onLog(`Pad SAVE by ${p.name} — rebound kicked out!`, p.team);
+
+            const roll = Math.random();
+            if (isDesperationReach && roll < 0.60) {
+              p.saveType = 'sprawl';
+              p.saveTimer = 0.85;
+              p.aiTag = 'STACKED PADS!';
+              onLog(`WHAT A STOP! ${p.name} dives across the crease for a stacked-pad save!`, p.team, true);
+            } else if (roll < 0.38) {
+              p.saveType = 'butterfly';
+              p.saveTimer = 0.78;
+              p.aiTag = 'BUTTERFLY!';
+              onLog(`${p.name} drops into the butterfly and kicks the rebound aside!`, p.team);
+            } else if (roll < 0.72) {
+              p.saveType = 'kick';
+              p.saveTimer = 0.74;
+              p.aiTag = 'KICK SAVE!';
+              onLog(`Kick SAVE by ${p.name} — pad shoots out to rob the shooter!`, p.team);
+            } else {
+              p.saveType = 'blocker';
+              p.saveTimer = 0.70;
+              p.aiTag = 'BLOCKER SAVE';
+              onLog(`Blocker SAVE by ${p.name} — deflected safely to the corner!`, p.team);
+            }
           }
           return;
         }
       } else {
         const isOpponentPassOrShot = puck.lastTouchTeam && puck.lastTouchTeam !== p.team;
         const reach = isOpponentPassOrShot
-          ? p.r + RINK.PUCK_R + 0.25 + (p.ratings.defense / 100) * 0.95
-          : p.r + RINK.PUCK_R + 1.5;
+          ? p.r + RINK.PUCK_R + 0.90 + (p.ratings.defense / 100) * 0.95
+          : p.r + RINK.PUCK_R + 2.15;
         const d = Math.hypot(puck.x - p.x, puck.y - p.y);
 
         if (d < reach) {
@@ -417,14 +581,15 @@ export function stepSimulation(state, dt, callbacks) {
             puck.vx = Math.cos(defAng) * 32;
             puck.vy = Math.sin(defAng) * 32;
             puck.isShot = false;
+            puck.isSlapshot = false;
             p.pickupCooldown = 0.35;
             p.aiTag = 'BLOCK!';
-            onLog(`${p.name} blocks the shot in front!`, p.team);
+            onLog(`${p.name} sacrifices the body to block the ${puckSpeed > 108 ? 'slapshot' : 'shot'}!`, p.team);
             return;
           }
 
           if (isOpponentPassOrShot && puckSpeed > 40) {
-            const intProb = clamp(0.24 + (p.ratings.defense - 72) * 0.01, 0.12, 0.58);
+            const intProb = clamp(0.22 + (p.ratings.defense - 72) * 0.01, 0.10, 0.54);
             if (Math.random() > intProb) {
               p.pickupCooldown = 0.32;
               continue;
@@ -440,6 +605,13 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
 
-  puck.trail.push({ x: puck.x, y: puck.y });
-  if (puck.trail.length > 12) puck.trail.shift();
+  const finalSpeed = Math.hypot(puck.vx, puck.vy);
+  puck.trail.push({
+    x: puck.x,
+    y: puck.y,
+    speed: finalSpeed,
+    isShot: Boolean(puck.isShot),
+    isSlapshot: Boolean(puck.isSlapshot)
+  });
+  if (puck.trail.length > 18) puck.trail.shift();
 }

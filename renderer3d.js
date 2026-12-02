@@ -679,34 +679,63 @@ export class HockeyRenderer3D {
   _buildPuckAndTrails() {
     this.puckAnchor = new THREE.Group();
     const fallbackPuck = new THREE.Mesh(
-      new THREE.CylinderGeometry(RINK.PUCK_R, RINK.PUCK_R, 0.62, 24),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.15 })
+      new THREE.CylinderGeometry(RINK.PUCK_R, RINK.PUCK_R, 0.30, 24),
+      new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.38, metalness: 0.15 })
     );
-    fallbackPuck.position.y = 0.31;
+    fallbackPuck.position.y = 0.15;
     fallbackPuck.castShadow = true;
     this.puckAnchor.add(fallbackPuck);
     this.scene.add(this.puckAnchor);
 
-    // Puck ice shadow disc (stays on y=0.03 so elevated shots clearly read in 3D!)
-    const shadowGeo = new THREE.CircleGeometry(RINK.PUCK_R * 1.08, 20);
+    // Subtle ice-level shadow + high-contrast locator ring so realistic small puck is always easy to spot
+    const shadowGeo = new THREE.CircleGeometry(RINK.PUCK_R * 1.18, 20);
     shadowGeo.rotateX(-Math.PI / 2);
     this.puckShadowDisc = new THREE.Mesh(
       shadowGeo,
-      new THREE.MeshBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.35 })
+      new THREE.MeshBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.42 })
     );
     this.puckShadowDisc.position.y = 0.03;
     this.scene.add(this.puckShadowDisc);
 
-    // Puck trail spheres
-    this.trailMeshes = [];
-    const trailGeo = new THREE.SphereGeometry(1, 10, 8);
-    for (let i = 0; i < 12; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.2 });
-      const m = new THREE.Mesh(trailGeo, mat);
-      m.visible = false;
-      this.scene.add(m);
-      this.trailMeshes.push(m);
+    const haloGeo = new THREE.RingGeometry(RINK.PUCK_R + 0.18, RINK.PUCK_R + 0.52, 24);
+    haloGeo.rotateX(-Math.PI / 2);
+    this.puckHaloRing = new THREE.Mesh(
+      haloGeo,
+      new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+    );
+    this.puckHaloRing.position.y = 0.038;
+    this.scene.add(this.puckHaloRing);
+
+    // Smooth 3D tapered comet ribbon trail behind passes & shots (max 19 sample points -> 38 vertices)
+    const maxPts = 19;
+    const ribPos = new Float32Array(maxPts * 2 * 3);
+    const ribColors = new Float32Array(maxPts * 2 * 4);
+    const ribIndices = [];
+    for (let i = 0; i < maxPts - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      ribIndices.push(a, b, c, b, d, c);
     }
+    this.trailRibbonGeo = new THREE.BufferGeometry();
+    this.trailRibbonGeo.setAttribute('position', new THREE.BufferAttribute(ribPos, 3));
+    this.trailRibbonGeo.setAttribute('color', new THREE.BufferAttribute(ribColors, 4));
+    this.trailRibbonGeo.setIndex(ribIndices);
+    this.trailRibbonGeo.setDrawRange(0, 0);
+
+    this.trailRibbonMesh = new THREE.Mesh(
+      this.trailRibbonGeo,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false
+      })
+    );
+    this.trailRibbonMesh.renderOrder = 2;
+    this.scene.add(this.trailRibbonMesh);
   }
 
   _buildAIOverlayObjects() {
@@ -877,6 +906,17 @@ export class HockeyRenderer3D {
     possRing.visible = false;
     root.add(possRing);
 
+    // Slapshot windup indicator ring on ice
+    const slapRingGeo = new THREE.RingGeometry(player.r + 0.35, player.r + 1.15, 32);
+    slapRingGeo.rotateX(-Math.PI / 2);
+    const slapRing = new THREE.Mesh(
+      slapRingGeo,
+      new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+    );
+    slapRing.position.y = 0.07;
+    slapRing.visible = false;
+    root.add(slapRing);
+
     // Flat-on-ice black text nameplate underneath player (depth-tested so 3D models always occlude it)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const iceLabel = createIceTextDecal(maxAniso, 22.0, 6.875, 512, 160);
@@ -889,6 +929,7 @@ export class HockeyRenderer3D {
       VisualMount: visualMount,
       selRing,
       possRing,
+      slapRing,
       iceLabel,
       nodes: {},
       mixer: null,
@@ -896,6 +937,13 @@ export class HockeyRenderer3D {
       actionSwing: 0,
       prevFacing: player.facing,
       smoothBank: 0,
+      knockdownTilt: 0,
+      saveDrop: 0,
+      saveSprawl: 0,
+      savePadL: 0,
+      savePadR: 0,
+      saveGlove: 0,
+      saveBlocker: 0,
       baseHipY: player.isGoalie ? 2.75 : 3.15
     };
     this._populateActorModel(actor);
@@ -979,9 +1027,8 @@ export class HockeyRenderer3D {
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
     actor.prevFacing = p.facing;
     const angVel = dt > 1e-4 ? angDiff / dt : 0;
-    const targetBank = p.isGoalie ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
+    const targetBank = (p.isGoalie || p.knockdownTimer > 0) ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
     actor.smoothBank = lerp(actor.smoothBank, targetBank, clamp(dt * 10, 0, 1));
-    actor.VisualMount.rotation.x = actor.smoothBank;
 
     if (actor.mixer) {
       actor.mixer.update(dt * clamp(speed / 28, 0.35, 1.6));
@@ -993,7 +1040,7 @@ export class HockeyRenderer3D {
     }
 
     // Head tracking toward puck
-    if (n.head) {
+    if (n.head && !(p.knockdownTimer > 0)) {
       const toPuckAng = Math.atan2(state.puck.y - p.y, state.puck.x - p.x);
       let headYaw = -(toPuckAng - p.facing);
       while (headYaw > Math.PI) headYaw -= Math.PI * 2;
@@ -1002,28 +1049,88 @@ export class HockeyRenderer3D {
     }
 
     if (p.isGoalie) {
-      // Butterfly drop on saves or imminent close-range shots
+      // 5 Distinct Goalie Save Animations (Butterfly Drop, Full Diving Sprawl, Split Kick, Glove Snag, Blocker)
       const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
       const shotIncoming = state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 26;
-      const inButterfly = p.aiTag === 'COVER PUCK' || p.aiTag === 'PAD SAVE' || shotIncoming;
-      const bfTarget = inButterfly ? 1.0 : 0.0;
-      actor.actionSwing = lerp(actor.actionSwing, bfTarget, clamp(dt * 12, 0, 1));
+      const activeSave = (p.saveTimer > 0 && p.saveType) ? p.saveType : (shotIncoming ? 'butterfly' : null);
+      const side = p.saveSide || 1;
 
-      if (n.hip) {
-        n.hip.position.y = actor.baseHipY - actor.actionSwing * 0.95;
+      let wantDrop = 0;
+      let wantSprawl = 0;
+      let wantPadL = 0;
+      let wantPadR = 0;
+      let wantGlove = 0;
+      let wantBlocker = 0;
+
+      if (activeSave === 'butterfly') {
+        // Drops down onto both knees with both pads flared wide across the ice
+        wantDrop = 1.38;
+        wantPadL = -1.04;
+        wantPadR = 1.04;
+        wantGlove = 0.35;
+      } else if (activeSave === 'sprawl') {
+        // Desperation full-body drop / stacked pads horizontal dive onto the ice!
+        wantDrop = 1.45;
+        wantSprawl = side * 1.18;
+        wantPadL = -0.85;
+        wantPadR = 0.85;
+        wantGlove = 0.85;
+      } else if (activeSave === 'kick') {
+        // Explosive single-leg split kick save!
+        wantDrop = 0.92;
+        if (side < 0) {
+          wantPadL = -1.28;
+          wantPadR = 0.25;
+        } else {
+          wantPadL = -0.25;
+          wantPadR = 1.28;
+        }
+      } else if (activeSave === 'glove') {
+        // Athletic crouch + high trapper windmill snag!
+        wantDrop = 0.55;
+        wantPadL = -0.35;
+        wantPadR = 0.35;
+        wantGlove = 1.15;
+      } else if (activeSave === 'blocker') {
+        // Blocker punch deflection to corner!
+        wantDrop = 0.50;
+        wantBlocker = 0.95;
       }
-      if (n.padL) n.padL.rotation.x = -actor.actionSwing * 0.72;
-      if (n.padR) n.padR.rotation.x = actor.actionSwing * 0.72;
-      if (n.glove) {
-        n.glove.rotation.z = p.aiTag === 'COVER PUCK' ? 0.55 : actor.actionSwing * 0.35;
-      }
+
+      const blend = clamp(dt * 14, 0, 1);
+      actor.saveDrop = lerp(actor.saveDrop, wantDrop, blend);
+      actor.saveSprawl = lerp(actor.saveSprawl, wantSprawl, blend);
+      actor.savePadL = lerp(actor.savePadL, wantPadL, blend);
+      actor.savePadR = lerp(actor.savePadR, wantPadR, blend);
+      actor.saveGlove = lerp(actor.saveGlove, wantGlove, blend);
+      actor.saveBlocker = lerp(actor.saveBlocker, wantBlocker, blend);
+
+      actor.VisualMount.rotation.x = actor.saveSprawl;
+      actor.VisualMount.rotation.z = 0;
+      actor.VisualMount.position.y = Math.abs(actor.saveSprawl) * 0.55;
+
+      if (n.hip) n.hip.position.y = actor.baseHipY - actor.saveDrop;
+      if (n.padL) n.padL.rotation.x = actor.savePadL;
+      if (n.padR) n.padR.rotation.x = actor.savePadR;
+      if (n.glove) n.glove.rotation.z = actor.saveGlove;
+      if (n.blocker) n.blocker.rotation.z = actor.saveBlocker;
+      actor.slapRing.visible = false;
     } else {
-      // Skater stride & stickhandling / shot / poke-check animation
-      const strideRatio = clamp(speed / 36, 0, 1);
-      if (speed > 1.2) {
+      // Knockdown onto the ice when flattened by a big body check!
+      const isKnockedDown = p.knockdownTimer > 0;
+      const kdTarget = isKnockedDown ? (p.knockdownTimer > 0.32 ? 1.32 : (p.knockdownTimer / 0.32) * 1.32) : 0;
+      actor.knockdownTilt = lerp(actor.knockdownTilt, kdTarget, clamp(dt * 14, 0, 1));
+
+      actor.VisualMount.rotation.x = actor.smoothBank;
+      actor.VisualMount.rotation.z = actor.knockdownTilt;
+      actor.VisualMount.position.y = actor.knockdownTilt > 0.05 ? Math.sin(actor.knockdownTilt) * 0.95 : 0;
+
+      // Skater stride & stickhandling / slapshot windup / body-check lunge
+      const strideRatio = isKnockedDown ? 0 : clamp(speed / 36, 0, 1);
+      if (speed > 1.2 && !isKnockedDown && !(p.slapWindupTimer > 0)) {
         actor.stridePhase += dt * (4.2 + strideRatio * 7.8);
       } else {
-        actor.stridePhase = lerp(actor.stridePhase, 0, clamp(dt * 5, 0, 1));
+        actor.stridePhase = lerp(actor.stridePhase, 0, clamp(dt * 6, 0, 1));
       }
 
       const swing = Math.sin(actor.stridePhase) * 0.58 * strideRatio;
@@ -1036,35 +1143,59 @@ export class HockeyRenderer3D {
         n.legR.rotation.z = -swing;
         n.legR.rotation.x = Math.max(0, -Math.cos(actor.stridePhase)) * 0.16 * strideRatio;
       }
+
+      const isWindingSlap = p.slapWindupTimer > 0 && hasPuck;
+      const slapCharge = isWindingSlap
+        ? clamp(1 - p.slapWindupTimer / (p.slapWindupTotal || 0.45), 0, 1)
+        : 0;
+      const isCheckingLunge = p.hitAnimTimer > 0;
+
       if (n.hip) {
-        n.hip.position.y = actor.baseHipY + Math.abs(Math.sin(actor.stridePhase)) * 0.16 * strideRatio;
-        n.hip.rotation.z = -0.10 * strideRatio;
+        n.hip.position.y = actor.baseHipY + Math.abs(Math.sin(actor.stridePhase)) * 0.16 * strideRatio - (isWindingSlap ? 0.25 : 0);
+        n.hip.rotation.z = isCheckingLunge ? -0.44 : (-0.10 * strideRatio - slapCharge * 0.16);
+        n.hip.rotation.y = isWindingSlap
+          ? slapCharge * 0.42
+          : (p.slapFollowTimer > 0 ? -0.34 : (isCheckingLunge ? 0.36 : 0));
       }
       if (n.armL) {
-        n.armL.rotation.z = -swing * 0.55;
+        n.armL.rotation.z = isCheckingLunge ? 0.65 : (-swing * 0.55);
       }
 
-      // Trigger follow-through swing on shot, pass, or poke-check
-      const isShootingOrPassing = p.pickupCooldown > 0.22 && (p.aiTag === 'SHOOT!' || p.aiTag.startsWith('PASS'));
-      const isPokeChecking = p.checkCooldown > 1.05;
-      const targetSwing = isShootingOrPassing ? 0.78 : (isPokeChecking ? 0.52 : 0.0);
-      actor.actionSwing = lerp(actor.actionSwing, targetSwing, clamp(dt * 14, 0, 1));
+      // Stick animation: Slapshot high backswing -> explosive follow-through -> wrist shot / poke-check
+      let targetSwing = 0;
+      if (isWindingSlap) {
+        // Pull right arm & stick way back behind the shoulder to load up the slapshot!
+        targetSwing = -0.35 - slapCharge * 1.18;
+      } else if (p.slapFollowTimer > 0) {
+        targetSwing = 1.12;
+      } else if (p.pickupCooldown > 0.22 && (p.aiTag === 'SHOOT!' || p.aiTag.startsWith('PASS'))) {
+        targetSwing = 0.78;
+      } else if (p.checkCooldown > 1.05) {
+        targetSwing = 0.54;
+      }
+      actor.actionSwing = lerp(actor.actionSwing, targetSwing, clamp(dt * 16, 0, 1));
 
       if (n.armR) {
-        const carryWeave = hasPuck ? Math.sin(performance.now() * 0.011) * 0.09 : 0;
+        const carryWeave = (hasPuck && !isWindingSlap) ? Math.sin(performance.now() * 0.011) * 0.09 : 0;
         n.armR.rotation.z = actor.actionSwing + carryWeave + swing * 0.18;
       }
       if (n.stick) {
-        n.stick.rotation.y = hasPuck ? Math.sin(performance.now() * 0.011) * 0.12 : 0;
+        n.stick.rotation.y = (hasPuck && !isWindingSlap) ? Math.sin(performance.now() * 0.011) * 0.12 : 0;
+      }
+
+      actor.slapRing.visible = isWindingSlap;
+      if (isWindingSlap) {
+        actor.slapRing.scale.setScalar(0.85 + slapCharge * 0.35);
+        actor.slapRing.material.color.setHex(slapCharge > 0.65 ? 0xef4444 : 0xf97316);
       }
     }
 
     // Rings & Ice-level Nameplate underneath skates
     actor.selRing.visible = p.id === state.selectedId;
-    actor.possRing.visible = hasPuck;
+    actor.possRing.visible = hasPuck && !(p.slapWindupTimer > 0);
 
     const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
-    const showTag = state.showOverlay && (!p.isGoalie || hasPuck);
+    const showTag = state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0);
     const tagStr = showTag ? p.aiTag : '';
     const cacheKey = `${dispName}|${tagStr}`;
 
@@ -1103,7 +1234,7 @@ export class HockeyRenderer3D {
   _updatePuckAndBeacons(state, dt) {
     const puck = state.puck;
 
-    // Cosmetic vertical shot arc (2D collision truth in physics.js stays untouched)
+    // Cosmetic vertical shot arc (slapshots & wrist shots rise off the ice!)
     if (puck.isShot && !this.prevPuckShot) {
       const targetGoalX = puck.shotTeam === 'blue' ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
       this.shotOriginDist = Math.max(14, Math.hypot(targetGoalX - puck.x, 50 - puck.y));
@@ -1115,8 +1246,8 @@ export class HockeyRenderer3D {
       const targetGoalX = puck.shotTeam === 'blue' ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
       const remDist = Math.hypot(targetGoalX - puck.x, 50 - puck.y);
       const progress = clamp(1 - remDist / this.shotOriginDist, 0, 1);
-      // Rise smoothly into mid/upper net (up to ~3.0 ft)
-      targetY = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.82) * 2.85;
+      const peakH = puck.isSlapshot ? 3.35 : 2.65;
+      targetY = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.82) * peakH;
     }
     this.puckElevation = puck.owner ? 0 : lerp(this.puckElevation, targetY, clamp(dt * 16, 0, 1));
 
@@ -1130,21 +1261,67 @@ export class HockeyRenderer3D {
     const shadowScale = clamp(1 - this.puckElevation * 0.1, 0.6, 1.0);
     this.puckShadowDisc.scale.setScalar(shadowScale);
 
-    // 3D Puck Trail
-    const trail = puck.trail || [];
-    for (let i = 0; i < this.trailMeshes.length; i++) {
-      const m = this.trailMeshes[i];
-      if (i < trail.length && puckSpeed > 18) {
-        const pt = trail[i];
-        const frac = (i + 1) / trail.length;
-        m.visible = true;
-        m.position.set(pt.x, 0.25 + this.puckElevation * frac * 0.85, pt.y);
-        m.scale.setScalar(RINK.PUCK_R * 0.65 * frac);
-        m.material.color.setHex(puck.isShot ? 0xf87171 : 0x38bdf8);
-        m.material.opacity = frac * (puck.isShot ? 0.36 : 0.22);
-      } else {
-        m.visible = false;
+    this.puckHaloRing.position.set(puck.x, 0.038, puck.y);
+    this.puckHaloRing.material.color.setHex(
+      puck.isSlapshot ? 0xef4444 : (puck.isShot ? 0xf97316 : 0x0284c7)
+    );
+    this.puckHaloRing.material.opacity = puck.owner ? 0.35 : 0.68;
+
+    // Update 3D tapered comet ribbon trail so small realistic puck is easy to see at any speed!
+    const rawTrail = puck.trail || [];
+    const pts = [];
+    for (let i = 0; i < rawTrail.length; i++) {
+      pts.push(rawTrail[i]);
+    }
+    pts.push({ x: puck.x, y: puck.y });
+
+    if (pts.length >= 2 && puckSpeed > 7) {
+      const posAttr = this.trailRibbonGeo.attributes.position;
+      const colAttr = this.trailRibbonGeo.attributes.color;
+      const count = Math.min(pts.length, 19);
+      const startIdx = pts.length - count;
+
+      // Color theme: Slapshot = blazing crimson-red, Wrist Shot = vibrant orange, Pass/Carry = crisp sky-cyan
+      let cr = 0.06, cg = 0.65, cb = 0.93, maxAlpha = puck.owner ? 0.34 : 0.62, halfWidth = RINK.PUCK_R * 1.15;
+      if (puck.isSlapshot) {
+        cr = 0.94; cg = 0.20; cb = 0.20; maxAlpha = 0.85; halfWidth = RINK.PUCK_R * 1.85;
+      } else if (puck.isShot) {
+        cr = 0.98; cg = 0.45; cb = 0.09; maxAlpha = 0.74; halfWidth = RINK.PUCK_R * 1.45;
       }
+
+      const camPos = this.camera.position;
+      for (let i = 0; i < count; i++) {
+        const cur = pts[startIdx + i];
+        const prev = pts[startIdx + Math.max(0, i - 1)];
+        const next = pts[startIdx + Math.min(count - 1, i + 1)];
+        const frac = i / Math.max(1, count - 1);
+        const yH = 0.14 + this.puckElevation * Math.pow(frac, 1.35);
+
+        let tx = next.x - prev.x;
+        let tz = next.y - prev.y;
+        const tLen = Math.hypot(tx, tz) || 1;
+        tx /= tLen;
+        tz /= tLen;
+
+        // Perpendicular in XZ plane (plus slight billboard tilt for elevated shots)
+        const px = -tz;
+        const pz = tx;
+        const w = halfWidth * (0.12 + 0.88 * frac);
+
+        const vIdx = i * 2;
+        posAttr.setXYZ(vIdx, cur.x + px * w, yH, cur.y + pz * w);
+        posAttr.setXYZ(vIdx + 1, cur.x - px * w, yH, cur.y - pz * w);
+
+        const alpha = Math.pow(frac, 1.55) * maxAlpha;
+        colAttr.setXYZW(vIdx, cr, cg, cb, alpha);
+        colAttr.setXYZW(vIdx + 1, cr, cg, cb, alpha);
+      }
+      posAttr.needsUpdate = true;
+      colAttr.needsUpdate = true;
+      this.trailRibbonGeo.setDrawRange(0, (count - 1) * 6);
+      this.trailRibbonMesh.visible = true;
+    } else {
+      this.trailRibbonMesh.visible = false;
     }
 
     // Faceoff spot ring & Goal Lamp Beacons

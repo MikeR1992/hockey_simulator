@@ -14,7 +14,7 @@ export const RINK = {
   GOAL_Y_MAX: 56.8,
   SKATER_R: 3.35,
   GOALIE_R: 3.55,
-  PUCK_R: 1.25
+  PUCK_R: 0.56
 };
 
 export const FACEOFF_DOTS = {
@@ -75,38 +75,44 @@ export function evaluateShotUtility(carrier, players) {
   const inFrontOfNet = carrier.team === 'blue'
     ? carrier.x < goalX - 3.0
     : carrier.x > goalX + 3.0;
-  if (!inFrontOfNet || dist > 72) return 0;
+  if (!inFrontOfNet || dist > 76) return 0;
 
-  const distScore = clamp(1 - (dist - 14) / 46, 0, 1) * 58;
+  // Solo unassisted shots from distance score slightly lower so players look to pass first,
+  // while one-timers and clean point slapshot lanes remain dangerous!
+  const distScore = clamp(1 - (dist - 13) / 47, 0, 1) * 51;
   const angleCos = Math.abs(dx) / Math.max(dist, 1);
-  const angleScore = Math.pow(angleCos, 1.35) * 25;
+  const angleScore = Math.pow(angleCos, 1.35) * 24;
 
-  const defenders = players.filter(p => p.team !== carrier.team && !p.isGoalie);
+  const defenders = players.filter(p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0));
   let blockPenalty = 0;
+  let nearestDef = 999;
   for (const d of defenders) {
     const perp = pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, goalX, 50);
-    if (perp < 4.8) blockPenalty += (4.8 - perp) * 8.5;
+    if (perp < 4.8) blockPenalty += (4.8 - perp) * 8.8;
+    nearestDef = Math.min(nearestDef, Math.hypot(d.x - carrier.x, d.y - carrier.y));
   }
 
-  const sniperBonus = (carrier.ratings.shooting - 72) * 0.35;
-  const oneTimerBonus = carrier.justReceivedTimer > 0 && dist < 48 ? 20 : 0;
+  const sniperBonus = (carrier.ratings.shooting - 72) * 0.36;
+  const oneTimerBonus = carrier.justReceivedTimer > 0 && dist < 54 ? 25 : 0;
+  // Open point/high-slot slapshot lane bonus when given time & space
+  const slapLaneBonus = dist >= 28 && dist <= 62 && nearestDef > 12.5 && blockPenalty < 4 ? 11 : 0;
 
   return clamp(
-    Math.round(distScore + angleScore + sniperBonus + oneTimerBonus - blockPenalty),
+    Math.round(distScore + angleScore + sniperBonus + oneTimerBonus + slapLaneBonus - blockPenalty),
     0,
     99
   );
 }
 
 /**
- * Pass evaluation strongly respects lane clearance so players don't force
- * careless passes straight into defenders (dramatically reducing turnovers).
+ * Pass evaluation rewards crisp 3-on-3 puck movement (cross-ice weak-side seams,
+ * umbrella setups, and give-and-go outlets) while still respecting blocked lanes.
  */
 export function evaluatePassOptions(carrier, players) {
   const teammates = players.filter(
-    p => p.team === carrier.team && !p.isGoalie && p.id !== carrier.id
+    p => p.team === carrier.team && !p.isGoalie && p.id !== carrier.id && !(p.knockdownTimer > 0)
   );
-  const defenders = players.filter(p => p.team !== carrier.team && !p.isGoalie);
+  const defenders = players.filter(p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0));
   const goalX = getOpponentGoalX(carrier.team);
   const iqFactor = carrier.ratings.iq / 100;
 
@@ -114,12 +120,12 @@ export function evaluatePassOptions(carrier, players) {
   for (const d of defenders) {
     minDefDist = Math.min(minDefDist, Math.hypot(d.x - carrier.x, d.y - carrier.y));
   }
-  const pressureBoost = minDefDist < 12 ? (12 - minDefDist) * 2.2 : 0;
+  const pressureBoost = minDefDist < 14 ? (14 - minDefDist) * 2.3 : 0;
   const carrierDistToGoal = Math.hypot(goalX - carrier.x, 50 - carrier.y);
 
   const options = teammates.map(tm => {
     const passDist = Math.hypot(tm.x - carrier.x, tm.y - carrier.y);
-    if (passDist < 15 || passDist > 125) {
+    if (passDist < 13 || passDist > 130) {
       return { target: tm, score: 5, blocked: false };
     }
 
@@ -134,20 +140,22 @@ export function evaluatePassOptions(carrier, players) {
       targetOpenness = Math.min(targetOpenness, Math.hypot(d.x - leadX, d.y - leadY));
     }
 
-    // Stronger lane-block awareness so carriers protect the puck instead of throwing giveaways
-    const perceivedBlockPenalty = minLaneClearance < 8.5
-      ? (8.5 - minLaneClearance) * lerp(6.0, 14.5, iqFactor)
+    const perceivedBlockPenalty = minLaneClearance < 7.6
+      ? (7.6 - minLaneClearance) * lerp(5.8, 13.5, iqFactor)
       : 0;
 
     const tmDistToGoal = Math.hypot(goalX - leadX, 50 - leadY);
-    const advanceGain = clamp((carrierDistToGoal - tmDistToGoal) * 0.85, -10, 26);
-    const openBonus = clamp((targetOpenness - 10) * 1.45, -12, 24);
+    const advanceGain = clamp((carrierDistToGoal - tmDistToGoal) * 0.90, -8, 28);
+    const openBonus = clamp((targetOpenness - 9) * 1.55, -10, 26);
+    // Reward cross-ice ("Royal Road") lateral puck movement that stretches the goalie!
+    const crossIceBonus = Math.abs(leadY - carrier.y) > 22 && tmDistToGoal < 78 ? 9 : 0;
+    const holdMoveBonus = clamp((carrier.holdTimer - 0.35) * 10, 0, 10);
     const pingPongPenalty =
-      carrier.lastFromId === tm.id && carrier.lastFromTimer > 0 ? 25 : 0;
-    const passSkill = (carrier.ratings.passing - 70) * 0.28;
+      carrier.lastFromId === tm.id && carrier.lastFromTimer > 0 ? 15 : 0;
+    const passSkill = (carrier.ratings.passing - 70) * 0.32;
 
     const raw =
-      44 + advanceGain + openBonus + pressureBoost + passSkill
+      56 + advanceGain + openBonus + crossIceBonus + holdMoveBonus + pressureBoost + passSkill
       - perceivedBlockPenalty - pingPongPenalty;
 
     return {
@@ -155,7 +163,7 @@ export function evaluatePassOptions(carrier, players) {
       leadX,
       leadY,
       score: clamp(Math.round(raw), 0, 98),
-      blocked: minLaneClearance < 5.8
+      blocked: minLaneClearance < 5.2
     };
   });
 
@@ -163,30 +171,34 @@ export function evaluatePassOptions(carrier, players) {
   return options;
 }
 
-export function executeShot(shooter, state, onLog) {
+export function executeShot(shooter, state, onLog, isSlapshot = false) {
   const goalX = getOpponentGoalX(shooter.team);
   const oppGoalie = state.players.find(p => p.team !== shooter.team && p.isGoalie);
 
   const goalieY = oppGoalie ? oppGoalie.y : 50;
   const topSpace = goalieY - RINK.GOAL_Y_MIN;
   const botSpace = RINK.GOAL_Y_MAX - goalieY;
-  let aimY = topSpace > botSpace ? RINK.GOAL_Y_MIN + 2.1 : RINK.GOAL_Y_MAX - 2.1;
+  let aimY = topSpace > botSpace ? RINK.GOAL_Y_MIN + 2.0 : RINK.GOAL_Y_MAX - 2.0;
 
-  const maxErrorY = lerp(8.5, 0.85, shooter.ratings.shooting / 100);
+  const accuracyScale = isSlapshot ? 1.12 : 1.0;
+  const maxErrorY = lerp(8.2, 0.85, shooter.ratings.shooting / 100) * accuracyScale;
   aimY += (Math.random() - 0.5) * 2 * maxErrorY;
 
   const dx = goalX - shooter.x;
   const dy = aimY - shooter.y;
   const angle = Math.atan2(dy, dx);
-  const shotSpeed = lerp(76, 118, shooter.ratings.shooting / 100);
+  const shotSpeed = isSlapshot
+    ? lerp(112, 148, shooter.ratings.shooting / 100)
+    : lerp(76, 114, shooter.ratings.shooting / 100);
 
   const puck = state.puck;
   puck.owner = null;
-  puck.x = shooter.x + Math.cos(angle) * (shooter.r + RINK.PUCK_R + 0.6);
-  puck.y = shooter.y + Math.sin(angle) * (shooter.r + RINK.PUCK_R + 0.6);
+  puck.x = shooter.x + Math.cos(angle) * (shooter.r + RINK.PUCK_R + 0.85);
+  puck.y = shooter.y + Math.sin(angle) * (shooter.r + RINK.PUCK_R + 0.85);
   puck.vx = Math.cos(angle) * shotSpeed;
   puck.vy = Math.sin(angle) * shotSpeed;
   puck.isShot = true;
+  puck.isSlapshot = Boolean(isSlapshot);
   puck.shotTeam = shooter.team;
   puck.sogCountedForShot = false;
   puck.beatGoalieId = null;
@@ -195,34 +207,45 @@ export function executeShot(shooter, state, onLog) {
   puck.lastPasserId = shooter.id;
 
   shooter.facing = angle;
+  shooter.slapWindupTimer = 0;
+  shooter.slapFollowTimer = isSlapshot ? 0.42 : 0.24;
   shooter.pickupCooldown = 0.45;
-  shooter.aiTag = 'SHOOT!';
-  shooter.aiDetail = `Fires shot (${Math.round(shotSpeed * 0.68)} mph)`;
+  const mph = Math.round(shotSpeed * 0.72);
+  shooter.aiTag = isSlapshot ? 'SLAPSHOT!' : 'SHOOT!';
+  shooter.aiDetail = isSlapshot
+    ? `Unleashes ${mph} mph slapshot!`
+    : `Fires shot (${mph} mph)`;
 
-  const shotType = shooter.justReceivedTimer > 0 ? 'one-timer' : 'wrist shot';
-  onLog(`${shooter.name} fires a ${shotType} from ${Math.round(Math.hypot(dx, dy))} ft!`, shooter.team);
+  const distFt = Math.round(Math.hypot(dx, dy));
+  if (isSlapshot) {
+    onLog(`BOOM! ${shooter.name} winds up and blasts a ${mph} mph slapshot from ${distFt} ft!`, shooter.team, true);
+  } else {
+    const shotType = shooter.justReceivedTimer > 0 ? 'one-timer' : 'wrist shot';
+    onLog(`${shooter.name} fires a ${shotType} (${mph} mph) from ${distFt} ft!`, shooter.team);
+  }
 }
 
 export function executePass(passer, option, state, onLog) {
   const tm = option.target;
   const dist = Math.hypot(tm.x - passer.x, tm.y - passer.y);
-  const passSpeed = lerp(66, 95, passer.ratings.passing / 100);
+  const passSpeed = lerp(68, 98, passer.ratings.passing / 100);
   const flightTime = dist / passSpeed;
 
   const leadX = clamp(tm.x + tm.vx * flightTime * 0.65, 14, 186);
   const leadY = clamp(tm.y + tm.vy * flightTime * 0.65, 9, 91);
 
   let angle = Math.atan2(leadY - passer.y, leadX - passer.x);
-  const maxAngleErr = lerp(0.13, 0.01, passer.ratings.passing / 100);
+  const maxAngleErr = lerp(0.11, 0.01, passer.ratings.passing / 100);
   angle += (Math.random() - 0.5) * 2 * maxAngleErr;
 
   const puck = state.puck;
   puck.owner = null;
-  puck.x = passer.x + Math.cos(angle) * (passer.r + RINK.PUCK_R + 0.6);
-  puck.y = passer.y + Math.sin(angle) * (passer.r + RINK.PUCK_R + 0.6);
+  puck.x = passer.x + Math.cos(angle) * (passer.r + RINK.PUCK_R + 0.85);
+  puck.y = passer.y + Math.sin(angle) * (passer.r + RINK.PUCK_R + 0.85);
   puck.vx = Math.cos(angle) * passSpeed;
   puck.vy = Math.sin(angle) * passSpeed;
   puck.isShot = false;
+  puck.isSlapshot = false;
   puck.sogCountedForShot = false;
   puck.beatGoalieId = null;
   puck.lastTouchTeam = passer.team;
@@ -230,6 +253,7 @@ export function executePass(passer, option, state, onLog) {
   puck.lastPasserId = passer.id;
 
   passer.facing = angle;
+  passer.slapWindupTimer = 0;
   passer.pickupCooldown = 0.42;
   passer.aiTag = `PASS -> ${tm.name}`;
   passer.aiDetail = `Tape-to-tape pass toward ${tm.name}`;
@@ -329,12 +353,14 @@ export function updateGoalieAI(g, state, onWhistle) {
   g.facing = Math.atan2(puck.y - g.y, puck.x - g.x);
 
   if (puck.owner === g) {
-    g.aiTag = 'COVER PUCK';
+    if (!g.saveTimer || g.saveTimer <= 0) {
+      g.aiTag = 'COVER PUCK';
+    }
     g.aiDetail = `${g.name} holding onto puck for whistle`;
-    if (g.holdTimer >= 0.62) {
+    if (g.holdTimer >= 0.68) {
       onWhistle(g);
     }
-  } else {
+  } else if (!g.saveTimer || g.saveTimer <= 0) {
     g.aiTag = 'TRACKING';
     g.aiDetail = 'Square to puck at top of crease';
   }
@@ -350,6 +376,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
   if (owner && owner.isGoalie) {
     for (const s of state.players.filter(p => !p.isGoalie)) {
+      if (s.knockdownTimer > 0) continue;
       s.targetX = s.x + s.vx * 0.1;
       s.targetY = s.y + s.vy * 0.1;
       s.aiTag = 'HOLD UP';
@@ -362,29 +389,29 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
   for (const team of ['blue', 'red']) {
     const skaters = state.players.filter(p => p.team === team && !p.isGoalie);
     const opponents = state.players.filter(p => p.team !== team && !p.isGoalie);
+    const activeOpponents = opponents.filter(p => !(p.knockdownTimer > 0));
     const attackDir = team === 'blue' ? 1 : -1;
     const oppGoalX = getOpponentGoalX(team);
     const ownGoalX = getOwnGoalX(team);
 
     // ========================================================================
-    // CASE A: OFFENSE — Wide 3-Man Umbrella Triangle (No Bunching!)
+    // CASE A: OFFENSE — Wide 3-Man Umbrella + Crisp Passing + Slapshot Windups
     // ========================================================================
     if (owner && owner.team === team && !owner.isGoalie) {
       const offPuck = skaters.filter(p => p.id !== owner.id);
-      // Prefer the Defender ('D') as the high-point umbrella anchor; other skater takes weak-side wing!
       let pointPlayer = offPuck.find(p => p.role === 'D') || offPuck[1];
       let weakSideWing = offPuck.find(p => p.id !== (pointPlayer && pointPlayer.id)) || offPuck[0];
 
-      // 1. Weak-Side Wing stretches wide to the opposite circle (50+ ft across ice from carrier!)
-      if (weakSideWing) {
+      // 1. Weak-Side Wing stretches wide to the opposite circle for cross-ice one-timers
+      if (weakSideWing && !(weakSideWing.knockdownTimer > 0)) {
         const carrierTop = owner.y < 50;
         const wideY = carrierTop ? 77 : 23;
         const advanceX = clamp(
-          Math.max(owner.x * attackDir + 12, (oppGoalX - attackDir * 28) * attackDir) * attackDir,
+          Math.max(owner.x * attackDir + 14, (oppGoalX - attackDir * 27) * attackDir) * attackDir,
           26,
           174
         );
-        const spaced = adjustTargetForOpenIce(advanceX, wideY, weakSideWing, skaters, opponents, 14, 28);
+        const spaced = adjustTargetForOpenIce(advanceX, wideY, weakSideWing, skaters, activeOpponents, 14, 28);
         weakSideWing.targetX = spaced.x;
         weakSideWing.targetY = spaced.y;
         weakSideWing.aiTag = 'WEAK SIDE';
@@ -392,81 +419,121 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         weakSideWing.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
       }
 
-      // 2. Point / High-Slot Anchor stays 34–48 ft back from net for clean triangle spacing
-      if (pointPlayer) {
+      // 2. Point / High-Slot Anchor holds blue-line slapshot & umbrella spot
+      if (pointPlayer && !(pointPlayer.knockdownTimer > 0)) {
         const balanceY = clamp(50 + (owner.y < 50 ? 12 : -12), 28, 72);
         const umbrellaX = clamp(
-          Math.min(owner.x * attackDir - 18, (oppGoalX - attackDir * 52) * attackDir) * attackDir,
+          Math.min(owner.x * attackDir - 16, (oppGoalX - attackDir * 46) * attackDir) * attackDir,
           36,
           164
         );
-        const spaced = adjustTargetForOpenIce(umbrellaX, balanceY, pointPlayer, skaters, opponents, 13, 28);
+        const spaced = adjustTargetForOpenIce(umbrellaX, balanceY, pointPlayer, skaters, activeOpponents, 13, 28);
         pointPlayer.targetX = spaced.x;
         pointPlayer.targetY = spaced.y;
         pointPlayer.aiTag = 'HIGH POINT';
-        pointPlayer.aiDetail = 'Holding high blue-line umbrella & defensive safety';
+        pointPlayer.aiDetail = 'Ready at high point for umbrella pass or slapshot';
         pointPlayer.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
       }
 
-      // 3. Puck Carrier weaves laterally into open lane toward slot
+      // 3. Puck Carrier: if already winding up a slapshot, finish load-up & blast it!
+      if (owner.slapWindupTimer > 0) {
+        owner.slapWindupTimer -= dt;
+        const aimAng = Math.atan2(50 - owner.y, oppGoalX - owner.x);
+        owner.facing = aimAng;
+        owner.targetX = owner.x + Math.cos(aimAng) * 8;
+        owner.targetY = owner.y + Math.sin(aimAng) * 8;
+        owner.aiTag = 'WINDUP!';
+        owner.aiDetail = 'Stick raised high — loading up slapshot!';
+        if (owner.slapWindupTimer <= 0) {
+          executeShot(owner, state, onLog, true);
+        }
+        continue;
+      }
+
       const shootScore = evaluateShotUtility(owner, state.players);
       const passOptions = evaluatePassOptions(owner, state.players);
       const bestPass = passOptions[0] || { score: 0, target: null };
 
       let nearestDef = 999;
-      for (const d of opponents) {
+      for (const d of activeOpponents) {
         nearestDef = Math.min(nearestDef, Math.hypot(d.x - owner.x, d.y - owner.y));
       }
       const distToGoal = Math.hypot(oppGoalX - owner.x, 50 - owner.y);
+
+      // Carry utility decays after ~0.55s of holding the puck so players take a couple strides then dish crisp passes!
+      const holdDecay = Math.round(clamp((owner.holdTimer - 0.55) * 14, 0, 22));
       const carryScore = clamp(
-        Math.round(55 + (nearestDef > 15 ? 12 : -(15 - nearestDef) * 1.7) + (distToGoal > 55 ? 10 : -3)),
-        18,
-        86
+        Math.round(50 + (nearestDef > 15 ? 11 : -(15 - nearestDef) * 1.8) + (distToGoal > 62 ? 8 : -3) - holdDecay),
+        16,
+        76
       );
 
       owner.debugScores = { shoot: shootScore, pass: bestPass.score, carry: carryScore, passOptions };
 
-      // Attack down current lane before cutting to slot (avoids running straight into central traffic)
       const laneY = distToGoal > 48
         ? (owner.y < 50 ? 26 : 74)
         : (owner.y < 50 ? 37 : 63);
       const driveX = oppGoalX - attackDir * 23;
-      const evasive = adjustTargetForOpenIce(driveX, laneY, owner, skaters, opponents, 18, 24);
+      const evasive = adjustTargetForOpenIce(driveX, laneY, owner, skaters, activeOpponents, 18, 24);
       owner.targetX = evasive.x;
       owner.targetY = evasive.y;
 
       owner.thinkTimer -= dt;
-      if (owner.thinkTimer <= 0 && owner.holdTimer > 0.18) {
-        owner.thinkTimer = lerp(0.46, 0.17, owner.ratings.iq / 100);
-        if (shootScore >= bestPass.score && shootScore >= carryScore && shootScore >= 52) {
-          executeShot(owner, state, onLog);
+      if (owner.thinkTimer <= 0 && owner.holdTimer > 0.16) {
+        owner.thinkTimer = lerp(0.42, 0.16, owner.ratings.iq / 100);
+        const passPreferred = bestPass.target && !bestPass.blocked && bestPass.score >= 54 && bestPass.score >= shootScore + 2 && bestPass.score >= carryScore;
+        if (passPreferred) {
+          executePass(owner, bestPass, state, onLog);
+        } else if (shootScore >= carryScore && shootScore >= 52) {
+          // Load up a heavy Slapshot when shooting from 24+ ft with clean space (unless firing a close-slot one-timer)
+          const canWindupSlap = distToGoal >= 24 && nearestDef > 9.0 && !(owner.justReceivedTimer > 0 && distToGoal < 31);
+          if (canWindupSlap) {
+            const windupSecs = lerp(0.50, 0.34, owner.ratings.shooting / 100);
+            owner.slapWindupTimer = windupSecs;
+            owner.slapWindupTotal = windupSecs;
+            owner.aiTag = 'WINDUP!';
+            owner.aiDetail = 'Loading up heavy slapshot!';
+          } else {
+            executeShot(owner, state, onLog, false);
+          }
         } else if (bestPass.target && !bestPass.blocked && bestPass.score >= carryScore && bestPass.score >= 52) {
           executePass(owner, bestPass, state, onLog);
         } else {
           owner.aiTag = 'CARRY';
-          owner.aiDetail = `Carrying puck into open ice (Carry ${carryScore})`;
+          owner.aiDetail = `Skating into lane looking for pass (Carry ${carryScore})`;
         }
       }
     }
 
     // ========================================================================
-    // CASE B: DEFENSE — True 3v3 Man-to-Man Leverage (Eliminates Slot Pileups!)
+    // CASE B: DEFENSE — Man-to-Man Leverage + Rare Open-Ice Step-Up Check
     // ========================================================================
     else if (owner && owner.team !== team) {
       const pairings = assignManToManDefense(skaters, opponents);
 
       for (const { defender, attacker } of pairings) {
+        if (defender.knockdownTimer > 0) continue;
         defender.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
 
         if (attacker.id === owner.id) {
-          // Angle the puck carrier from the defensive (inside) side
+          const dToCarrier = Math.hypot(owner.x - defender.x, owner.y - defender.y);
           const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
-          defender.targetX = owner.x + Math.cos(angToOwnNet) * 4.8;
-          defender.targetY = owner.y + Math.sin(angToOwnNet) * 4.8;
-          defender.aiTag = 'PRESSURE';
-          defender.aiDetail = `Angling puck carrier ${owner.name}`;
+          // Only step up to line up a big body check when already positioned goal-side in front of an oncoming rusher!
+          const defGoalSide = team === 'blue' ? defender.x < owner.x - 2 : defender.x > owner.x + 2;
+          const carrierSpeed = Math.hypot(owner.vx, owner.vy);
+          const inCheckWindow = defGoalSide && dToCarrier < 17 && carrierSpeed > 20 && (defender.hitCooldown || 0) <= 0 && defender.ratings.defense >= 80;
+          if (inCheckWindow) {
+            defender.targetX = owner.x + owner.vx * 0.12;
+            defender.targetY = owner.y + owner.vy * 0.12;
+            defender.aiTag = 'LINE UP HIT';
+            defender.aiDetail = `Stepping up to check ${owner.name}`;
+          } else {
+            defender.targetX = owner.x + Math.cos(angToOwnNet) * 4.6;
+            defender.targetY = owner.y + Math.sin(angToOwnNet) * 4.6;
+            defender.aiTag = 'PRESSURE';
+            defender.aiDetail = `Angling puck carrier ${owner.name}`;
+          }
         } else {
-          // Shadow assigned off-puck man at ~72% distance from own goal (goal-side leverage, spread wide!)
           const anchorX = ownGoalX + attackDir * 16;
           const rawX = lerp(anchorX, attacker.x, 0.72);
           const rawY = lerp(50, attacker.y, 0.78);

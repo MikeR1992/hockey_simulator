@@ -7,18 +7,19 @@ A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **
 - **Real-Time 3D Arena & Editable Blender Models (`renderer3d.js`, `models/`)**
   - **4 Live Camera & Render Modes:** Switch seamlessly between **3D Broadcast**, **3D Action**, **3D Free Cam** (360° orbit/zoom/pan), and **2D Classic** without interrupting play.
   - **Editable `.blend` & `.glb` Assets:** Starter 3D models (`skater.glb`, `goalie.glb`, `goal_net.glb`, `puck.glb`) plus their Blender 4.x `.blend` source files and generator script (`scripts/generate_models.py`).
-  - **Dynamic Team Jerseys & Procedural Skating:** Automatically recolors `JerseyPrimary` and `HelmetPrimary` materials per team, toggles gold Captain badges, and animates skating strides, turn banking, stickhandling, shots, poke-checks, and goalie butterfly saves from existing physics state.
+  - **Dynamic Team Jerseys & Procedural 3D Animations:** Automatically recolors `JerseyPrimary` and `HelmetPrimary` materials per team, toggles gold Captain badges, and animates skating strides, turn banking, slapshot windups, body-check knockdowns, and 5 distinct goalie save styles (butterfly drops, diving stacked-pad sprawls, split kick saves, flashing glove snags, and blocker deflections).
 - **Rule-Based Utility AI (`ai.js`)**
-  - **Puck Carrier:** Evaluates `Shoot`, `Pass`, and `Carry` utility (`0–99`) on a reaction timer governed by **Hockey IQ**.
-  - **Wide 3-on-3 Spacing:** Off-puck teammates form a 3-man offensive umbrella (`WEAK SIDE` opposite circle + `HIGH POINT` safety), while defenders play 1-on-1 man-to-man coverage with goal-side leverage.
+  - **Pass-First 3-on-3 Puck Movement:** Carriers actively look for cross-ice ("Royal Road") seams, give-and-go outlets, and high-point umbrella setups as hold time increases instead of solo rushing.
+  - **Slapshot Windups & One-Timers:** Shooters with space outside 24 ft wind up high-velocity **Slapshots** (taking ~0.35–0.50 s to load up, leaving them vulnerable to strips/checks), while slot passes trigger instant one-timers.
   - **Goalie Angle Tracking & Whistles:** Goalies slide along the crease arc to cut down shooting angles; catching/covering a puck blows the whistle and lines up a **defensive-zone faceoff** at the nearest circle.
 - **Ice Physics & Player Ratings (`physics.js`)**
-  - Momentum-based skating curves, Minkowski-sum rounded rink boards, goalpost deflections, body-shielded poke-checks, and sub-stepped shot/save detection.
+  - Realistic puck scale (`PUCK_R = 0.56`) with a color-coded 3D comet ribbon trail (sky-cyan for passes, orange for wrist shots, crimson-red for slapshots).
+  - **Earned Body Checking:** Big open-ice and board checks require clean squared-up alignment and high closing speed to flatten an opponent; mistimed or glancing attempts only bump and cost defensive stride.
   - Live-editable ratings for **Skating**, **Shooting**, **Passing**, **Defense**, **Hockey IQ**, **Goalie Reflexes**, **Positioning**, and **Rebound Control**.
 - **Broadcast Scoreboard & Live Customization (`index.html`, `renderer.js`, `renderer3d.js`)**
-  - Top broadcast scoreboard with Team Names, Score, Clock, Status badge, and official **Shots on Goal (`SOG`)**.
+  - Top broadcast scoreboard with Team Names, Score, Clock, Status badge, **Shots on Goal (`SOG`)**, **Passes**, **Takeaways**, and **Hits**.
   - Default **Fellowship** lineups (*Aragorn, Legolas, Frodo, Merry* vs. *Boromir, Gimli, Pippin, Samwise*) with live **Edit Names** inputs for custom rosters.
-  - Toggleable **AI Brain Overlay** showing live passing lanes, utility scores, and player states in both 3D and 2D.
+  - Toggleable **AI Brain Overlay** showing live passing lanes, utility scores, and player states flat on the ice in both 3D and 2D.
 
 ## Customizing 3D Models in Blender
 

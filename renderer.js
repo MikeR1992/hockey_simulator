@@ -129,15 +129,23 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     drawAIOverlay(ctx, state, scale);
   }
 
-  // 4. Puck Trail
+  // 4. High-Visibility Puck Comet Trail (color-coded for passes, wrist shots, and slapshots)
   const puck = state.puck;
-  for (let i = 0; i < puck.trail.length; i++) {
-    const pt = puck.trail[i];
-    const alpha = ((i + 1) / puck.trail.length) * 0.25;
-    ctx.fillStyle = `rgba(15, 23, 42, ${alpha})`;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, RINK.PUCK_R * ((i + 1) / puck.trail.length), 0, Math.PI * 2);
-    ctx.fill();
+  if (puck.trail.length >= 2) {
+    for (let i = 1; i < puck.trail.length; i++) {
+      const prev = puck.trail[i - 1];
+      const pt = puck.trail[i];
+      const frac = i / puck.trail.length;
+      ctx.strokeStyle = puck.isSlapshot
+        ? `rgba(239, 68, 68, ${frac * 0.78})`
+        : (puck.isShot ? `rgba(249, 115, 22, ${frac * 0.65})` : `rgba(14, 165, 233, ${frac * 0.48})`);
+      ctx.lineWidth = RINK.PUCK_R * (puck.isSlapshot ? 2.4 : 1.7) * frac;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(prev.x, prev.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+    }
   }
 
   // 5. Players
@@ -153,7 +161,13 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
       ctx.stroke();
     }
 
-    if (hasPuck) {
+    if (p.slapWindupTimer > 0 && hasPuck) {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r + 1.25, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (hasPuck) {
       ctx.strokeStyle = p.isGoalie ? 'rgba(245, 158, 11, 0.95)' : 'rgba(16, 185, 129, 0.88)';
       ctx.lineWidth = 0.85;
       ctx.beginPath();
@@ -169,7 +183,9 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.lineTo(p.x + Math.cos(p.facing) * (p.r + 1.8), p.y + Math.sin(p.facing) * (p.r + 1.8));
     ctx.stroke();
 
-    // Circle (gold trim for Captain)
+    // Circle (gold trim for Captain, dimmed if knocked down)
+    ctx.save();
+    if (p.knockdownTimer > 0) ctx.globalAlpha = 0.58;
     ctx.fillStyle = p.team === 'blue'
       ? (p.isGoalie ? '#1d4ed8' : '#2563eb')
       : (p.isGoalie ? '#b91c1c' : '#dc2626');
@@ -179,6 +195,7 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
 
     const roleFont = Math.max(3.0, 12 / scale);
     ctx.fillStyle = '#ffffff';
@@ -187,38 +204,27 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.textBaseline = 'middle';
     ctx.fillText(p.role, p.x, p.y + 0.15);
 
-    // Player Nameplate below circle
-    const nameFont = Math.max(2.7, 12 / scale);
-    ctx.font = `700 ${nameFont.toFixed(2)}px sans-serif`;
+    // Pure black player nameplate underneath circle on ice (no background)
+    const nameFont = Math.max(2.6, 11.5 / scale);
+    ctx.font = `800 ${nameFont.toFixed(2)}px sans-serif`;
     const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
-    const ny = p.y + p.r + nameFont * 0.75 + 0.35;
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.9)';
-    ctx.lineWidth = 0.85;
-    ctx.strokeText(dispName, p.x, ny);
-    ctx.fillStyle = p.team === 'blue' ? '#1e3a8a' : '#7f1d1d';
+    const ny = p.y + p.r + nameFont * 0.75 + 0.45;
+    ctx.fillStyle = '#000000';
     ctx.fillText(dispName, p.x, ny);
 
-    // AI State Tag above circle
-    if (state.showOverlay && (!p.isGoalie || hasPuck)) {
-      const tagFont = Math.max(2.55, 12 / scale);
-      ctx.font = `600 ${tagFont.toFixed(2)}px sans-serif`;
-      const tw = ctx.measureText(p.aiTag).width + 2.2;
-      const th = tagFont + 1.1;
-      const tx = p.x - tw / 2;
-      const ty = p.y - p.r - th - 1.1;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-      ctx.beginPath();
-      ctx.roundRect(tx, ty, tw, th, 1.2);
-      ctx.fill();
-      ctx.fillStyle = hasPuck ? (p.isGoalie ? '#fcd34d' : '#6ee7b7') : '#f8fafc';
-      ctx.fillText(p.aiTag, p.x, ty + th / 2 + 0.1);
+    // Optional AI State Tag underneath name on ice
+    if (state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0)) {
+      const tagFont = Math.max(2.15, 9.5 / scale);
+      ctx.font = `700 ${tagFont.toFixed(2)}px sans-serif`;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
+      ctx.fillText(p.aiTag, p.x, ny + tagFont + 0.4);
     }
   }
 
-  // 6. Puck
-  ctx.fillStyle = '#0f172a';
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 0.35;
+  // 6. Realistic Smaller Puck + Crisp Contrast Outline
+  ctx.fillStyle = '#090d16';
+  ctx.strokeStyle = puck.isSlapshot ? '#ef4444' : (puck.isShot ? '#f97316' : '#0284c7');
+  ctx.lineWidth = 0.28;
   ctx.beginPath();
   ctx.arc(puck.x, puck.y, RINK.PUCK_R, 0, Math.PI * 2);
   ctx.fill();

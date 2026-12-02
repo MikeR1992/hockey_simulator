@@ -349,13 +349,13 @@ def build_goal_net():
 # =============================================================================
 def build_puck():
     reset_scene()
-    rubber = make_material("PuckRubber", (0.05, 0.07, 0.10, 1.0), metallic=0.12, roughness=0.42)
+    rubber = make_material("PuckRubber", (0.04, 0.06, 0.09, 1.0), metallic=0.14, roughness=0.40)
     silver = make_material("PuckCrest", (0.82, 0.88, 0.95, 1.0), metallic=0.75, roughness=0.25)
 
     root = create_empty("PuckRoot", (0, 0, 0))
-    puck = make_cylinder("PuckBody", 1.25, 1.25, 0.62, loc=(0, 0, 0.31), segments=28, mat=rubber, parent=root)
-    add_bevel(puck, width=0.06, segments=2)
-    make_cylinder("PuckCenterLogo", 0.52, 0.52, 0.04, loc=(0, 0, 0.63), segments=20, mat=silver, parent=root)
+    puck = make_cylinder("PuckBody", 0.56, 0.56, 0.30, loc=(0, 0, 0.15), segments=28, mat=rubber, parent=root)
+    add_bevel(puck, width=0.03, segments=2)
+    make_cylinder("PuckCenterLogo", 0.22, 0.22, 0.025, loc=(0, 0, 0.305), segments=20, mat=silver, parent=root)
 
     save_blend_and_glb("puck")
 
