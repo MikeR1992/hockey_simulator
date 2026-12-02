@@ -223,10 +223,103 @@ button:hover {
   flex: 1;
 }
 
-/* Rink Canvas */
+/* Rink Canvas & 3D WebGL Viewport */
 .rink-wrap {
+  position: relative;
   width: 100%;
   aspect-ratio: 2 / 1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #09111f;
+}
+
+.three-mount {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.webgl-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: pointer;
+}
+
+.css2d-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.label3d-player {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transform: translateY(-6px);
+  pointer-events: none;
+}
+
+.label3d-ai-tag {
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.label3d-name {
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(248, 250, 252, 0.90);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.label3d-name.blue {
+  color: #1e3a8a;
+}
+
+.label3d-name.red {
+  color: #7f1d1d;
+}
+
+.label3d-pass-pill {
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.cam-hint-badge {
+  position: absolute;
+  bottom: 10px;
+  right: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+  font-size: 0.73rem;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.hidden-view {
+  display: none !important;
 }
 
 canvas {

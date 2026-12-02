@@ -3,9 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Top-down 2D 3v3 + Goalie hockey simulator powered by rule-based utility AI." />
-  <title>3v3 Top-Down Hockey AI Simulator</title>
+  <meta name="description" content="Real-time 3D &amp; 2D 3v3 + Goalie hockey simulator powered by rule-based utility AI, Three.js, and Blender .glb models." />
+  <title>3v3 Hockey AI Simulator — 3D &amp; 2D</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='18' rx='13' ry='7' fill='%230f172a' stroke='%2338bdf8' stroke-width='2'/%3E%3Cellipse cx='16' cy='14' rx='13' ry='7' fill='%231e293b' stroke='%2394a3b8' stroke-width='1.5'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
   <main class="container">
@@ -43,7 +52,13 @@
       <div class="control-strip">
         <div class="control-group">
           <button id="btnPlayPause" class="btn-primary">Pause</button>
-          <div class="speed-group">
+          <div class="speed-group" title="Camera &amp; Render Mode">
+            <button data-view="broadcast" class="view-btn active">3D Broadcast</button>
+            <button data-view="action" class="view-btn">3D Action</button>
+            <button data-view="orbit" class="view-btn">3D Free Cam</button>
+            <button data-view="2d" class="view-btn">2D Classic</button>
+          </div>
+          <div class="speed-group" title="Simulation Speed">
             <button data-speed="0.5" class="speed-btn">0.5x</button>
             <button data-speed="1" class="speed-btn active">1x</button>
             <button data-speed="2" class="speed-btn">2x</button>
@@ -95,13 +110,15 @@
       </div>
     </header>
 
-    <!-- Unobstructed Top-Down Rink -->
+    <!-- 3D WebGL Arena & Classic 2D Rink -->
     <section class="card card-pad">
       <div id="canvasWrap" class="rink-wrap">
-        <canvas id="rinkCanvas"></canvas>
+        <div id="threeMount" class="three-mount"></div>
+        <canvas id="rinkCanvas" class="hidden-view"></canvas>
+        <div id="camHintBadge" class="cam-hint-badge hidden-view">Drag to rotate 360° • Scroll to zoom • Right-drag to pan</div>
       </div>
       <div class="rink-footer">
-        <span>Click any player on the ice to inspect their AI decisions, edit their name, or tune ratings</span>
+        <span>Click any player on the ice to inspect their AI decisions, edit their name, or tune ratings • Models loaded from <code>./models/*.glb</code></span>
         <span id="faceoffSpotLabel">Faceoff Spot: Center Ice</span>
       </div>
     </section>
@@ -170,6 +187,7 @@
     import { RINK, FACEOFF_DOTS, DEFAULT_TEAMS } from './ai.js';
     import { stepSimulation } from './physics.js';
     import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
+    import { HockeyRenderer3D } from './renderer3d.js';
 
     const RATING_PRESETS = {
       fellowship: {
@@ -454,13 +472,36 @@
 
     const canvas = document.getElementById('rinkCanvas');
     const ctx = canvas.getContext('2d');
+    const threeMount = document.getElementById('threeMount');
+    const camHintBadge = document.getElementById('camHintBadge');
+
+    let viewMode = 'broadcast';
+    let renderer3d = null;
+    try {
+      renderer3d = new HockeyRenderer3D(threeMount);
+    } catch (err) {
+      console.warn('WebGL 3D initialization failed, falling back to 2D:', err);
+      viewMode = '2d';
+      threeMount.classList.add('hidden-view');
+      canvas.classList.remove('hidden-view');
+    }
+
     function resize() {
-      const rect = canvas.parentElement.getBoundingClientRect();
+      const rect = document.getElementById('canvasWrap').getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.max(320, Math.floor(rect.width * dpr));
       canvas.height = Math.max(160, Math.floor(rect.height * dpr));
+      if (renderer3d) renderer3d.resize();
     }
     new ResizeObserver(resize).observe(document.getElementById('canvasWrap'));
+
+    function selectPlayerObj(closest) {
+      if (!closest) return;
+      state.selectedId = closest.id;
+      renderRosterPills();
+      renderInspectorSliders();
+      updateUI();
+    }
 
     canvas.addEventListener('click', e => {
       const rect = canvas.getBoundingClientRect();
@@ -475,12 +516,41 @@
         const d = Math.hypot(p.x - wx, p.y - wy);
         if (d < bestD) { bestD = d; closest = p; }
       }
-      if (closest) {
-        state.selectedId = closest.id;
-        renderRosterPills();
-        renderInspectorSliders();
-        updateUI();
-      }
+      selectPlayerObj(closest);
+    });
+
+    let pointerDownPos = null;
+    threeMount.addEventListener('pointerdown', e => {
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+    });
+    threeMount.addEventListener('pointerup', e => {
+      if (!pointerDownPos || !renderer3d || viewMode === '2d') return;
+      const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+      pointerDownPos = null;
+      if (moved > 5) return; // Ignore camera orbit drags
+      const picked = renderer3d.pickPlayerAtClientPos(e.clientX, e.clientY, state);
+      selectPlayerObj(picked);
+    });
+
+    document.querySelectorAll('.view-btn').forEach(btn => {
+      btn.onclick = () => {
+        const nextView = btn.dataset.view;
+        if (nextView !== '2d' && !renderer3d) return;
+        viewMode = nextView;
+        document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b === btn));
+        if (viewMode === '2d') {
+          threeMount.classList.add('hidden-view');
+          camHintBadge.classList.add('hidden-view');
+          canvas.classList.remove('hidden-view');
+          resize();
+        } else {
+          canvas.classList.add('hidden-view');
+          threeMount.classList.remove('hidden-view');
+          camHintBadge.classList.toggle('hidden-view', viewMode !== 'orbit');
+          renderer3d.setCameraMode(viewMode);
+          renderer3d.resize();
+        }
+      };
     });
 
     document.getElementById('selNameInput').addEventListener('input', e => {
@@ -532,7 +602,7 @@
     renderRosterEditorInputs();
     renderRosterPills();
     renderInspectorSliders();
-    onLog('Aragorn, Legolas, Frodo & Merry take the ice against Boromir, Gimli, Pippin & Samwise!', null, true);
+    onLog('Aragorn, Legolas, Frodo & Merry take the ice in 3D against Boromir, Gimli, Pippin & Samwise!', null, true);
 
     let last = performance.now();
     let uiTick = 0;
@@ -546,7 +616,11 @@
           stepSimulation(state, scaledDt / steps, { onLog, onGoal, setupFaceoff });
         }
       }
-      drawRinkAndPlayers(canvas, ctx, state);
+      if (viewMode === '2d' || !renderer3d) {
+        drawRinkAndPlayers(canvas, ctx, state);
+      } else {
+        renderer3d.render(state, rawDt);
+      }
       uiTick += rawDt;
       if (uiTick > 0.1) {
         uiTick = 0;

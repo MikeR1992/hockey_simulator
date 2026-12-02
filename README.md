@@ -1,9 +1,13 @@
-# 3v3 Top-Down Hockey AI Simulator
+# 3v3 Hockey AI Simulator — Real-Time 3D & 2D
 
-A lightweight, dependency-free 2D top-down **3-on-3 + Goalies** hockey simulator written in vanilla HTML5 Canvas, CSS, and ES Modules — demonstrating how classic rule-based **Utility AI** drives realistic passing, shooting, spacing, defense, and goaltending without machine learning.
+A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **Utility AI**, real-time **Three.js WebGL 3D rendering**, and editable **Blender (`.blend` / `.glb`)** character & arena assets — alongside the original classic 2D top-down Canvas view.
 
 ## Features
 
+- **Real-Time 3D Arena & Editable Blender Models (`renderer3d.js`, `models/`)**
+  - **4 Live Camera & Render Modes:** Switch seamlessly between **3D Broadcast**, **3D Action**, **3D Free Cam** (360° orbit/zoom/pan), and **2D Classic** without interrupting play.
+  - **Editable `.blend` & `.glb` Assets:** Starter 3D models (`skater.glb`, `goalie.glb`, `goal_net.glb`, `puck.glb`) plus their Blender 4.x `.blend` source files and generator script (`scripts/generate_models.py`).
+  - **Dynamic Team Jerseys & Procedural Skating:** Automatically recolors `JerseyPrimary` and `HelmetPrimary` materials per team, toggles gold Captain badges, and animates skating strides, turn banking, stickhandling, shots, poke-checks, and goalie butterfly saves from existing physics state.
 - **Rule-Based Utility AI (`ai.js`)**
   - **Puck Carrier:** Evaluates `Shoot`, `Pass`, and `Carry` utility (`0–99`) on a reaction timer governed by **Hockey IQ**.
   - **Wide 3-on-3 Spacing:** Off-puck teammates form a 3-man offensive umbrella (`WEAK SIDE` opposite circle + `HIGH POINT` safety), while defenders play 1-on-1 man-to-man coverage with goal-side leverage.
@@ -11,14 +15,24 @@ A lightweight, dependency-free 2D top-down **3-on-3 + Goalies** hockey simulator
 - **Ice Physics & Player Ratings (`physics.js`)**
   - Momentum-based skating curves, Minkowski-sum rounded rink boards, goalpost deflections, body-shielded poke-checks, and sub-stepped shot/save detection.
   - Live-editable ratings for **Skating**, **Shooting**, **Passing**, **Defense**, **Hockey IQ**, **Goalie Reflexes**, **Positioning**, and **Rebound Control**.
-- **Broadcast Scoreboard & Live Customization (`index.html`, `renderer.js`)**
+- **Broadcast Scoreboard & Live Customization (`index.html`, `renderer.js`, `renderer3d.js`)**
   - Top broadcast scoreboard with Team Names, Score, Clock, Status badge, and official **Shots on Goal (`SOG`)**.
   - Default **Fellowship** lineups (*Aragorn, Legolas, Frodo, Merry* vs. *Boromir, Gimli, Pippin, Samwise*) with live **Edit Names** inputs for custom rosters.
-  - Toggleable **AI Brain Overlay** showing live passing lanes, utility scores, and player states above each circle.
+  - Toggleable **AI Brain Overlay** showing live passing lanes, utility scores, and player states in both 3D and 2D.
+
+## Customizing 3D Models in Blender
+
+1. Open any file in `models/` (`skater.blend`, `goalie.blend`, `goal_net.blend`, or `puck.blend`) in **Blender**.
+2. Edit meshes, swap equipment, or import your own character (keep materials named `JerseyPrimary` / `HelmetPrimary` if you want automatic Blue/Red team coloring, or use any custom textures). Standard 1.8 m Mixamo `.glb` characters are also auto-scaled to rink proportions automatically.
+3. Export via **File → Export → glTF 2.0 (`.glb`)** (`+Y Up` enabled) overwriting the corresponding `.glb` file in `models/`, then refresh the browser.
+4. To regenerate the default starter `.blend` and `.glb` files from scratch:
+   ```bash
+   blender --background --python scripts/generate_models.py
+   ```
 
 ## Running Locally
 
-Serve the folder with any static HTTP server (needed for ES module imports):
+Serve the folder with any static HTTP server (needed for ES module & `.glb` loading):
 
 ```bash
 npx serve .
@@ -26,12 +40,15 @@ npx serve .
 python3 -m http.server 8000
 ```
 
-Then open `http://localhost:8000` in your browser (or enable **GitHub Pages** on the repository root to play directly online).
+Then open `http://localhost:8000` in your browser.
 
 ## Project Structure
 
-- `index.html` — Scoreboard, controls, player ratings lab, roster name editor, and 60 FPS game loop
+- `index.html` — Scoreboard, 3D/2D camera switcher, player ratings lab, roster editor, and 60 FPS game loop
+- `renderer3d.js` — Three.js WebGL 3D rink, stadium lighting, `.glb` loader, procedural animations, and 3D AI overlay
+- `renderer.js` — Classic 2D HTML5 Canvas top-down rink renderer
 - `ai.js` — Utility-scoring decision engine, offensive umbrella & man-to-man spacing, default rosters
 - `physics.js` — Skating momentum, rounded-rink collisions, poke-checks, goalie saves, and `SOG` tracking
-- `renderer.js` — HTML5 Canvas rink markings, player nameplates, captain badges, and AI Brain Overlay
-- `style.css` — Responsive layout and scoreboard styling
+- `models/` — Editable `.blend` source files and `.glb` runtime 3D models (`skater`, `goalie`, `goal_net`, `puck`)
+- `scripts/generate_models.py` — Headless Blender Python script that builds all starter 3D assets
+- `style.css` — Responsive layout, scoreboard, and 3D CSS2D nameplate styling
