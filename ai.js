@@ -68,6 +68,7 @@ export function getOwnGoalX(team) {
 
 export function evaluateShotUtility(carrier, players) {
   const goalX = getOpponentGoalX(carrier.team);
+  const attackDir = carrier.team === 'blue' ? 1 : -1;
   const dx = goalX - carrier.x;
   const dy = 50 - carrier.y;
   const dist = Math.hypot(dx, dy);
@@ -77,36 +78,48 @@ export function evaluateShotUtility(carrier, players) {
     : carrier.x > goalX + 3.0;
   if (!inFrontOfNet || dist > 76) return 0;
 
-  // Solo unassisted shots from distance score slightly lower so players look to pass first,
-  // while one-timers and clean point slapshot lanes remain dangerous!
-  const distScore = clamp(1 - (dist - 13) / 47, 0, 1) * 51;
+  const distScore = clamp(1 - (dist - 12) / 42, 0, 1) * 55;
   const angleCos = Math.abs(dx) / Math.max(dist, 1);
   const angleScore = Math.pow(angleCos, 1.35) * 24;
 
   const defenders = players.filter(p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0));
   let blockPenalty = 0;
   let nearestDef = 999;
+  let defendersGoalSide = 0;
   for (const d of defenders) {
     const perp = pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, goalX, 50);
     if (perp < 4.8) blockPenalty += (4.8 - perp) * 8.8;
     nearestDef = Math.min(nearestDef, Math.hypot(d.x - carrier.x, d.y - carrier.y));
+
+    const isGoalSideX = attackDir === 1
+      ? (d.x > carrier.x - 1.5 && d.x < goalX + 2)
+      : (d.x < carrier.x + 1.5 && d.x > goalX - 2);
+    if (isGoalSideX && Math.abs(d.y - 50) < 28) {
+      defendersGoalSide++;
+    }
   }
 
+  // Breakaways & High-Danger Slot chances strongly favor shooting!
+  const isBreakaway = defendersGoalSide === 0 && dist < 44;
+  const inHighDangerSlot = dist < 30 && Math.abs(carrier.y - 50) < 16.5;
+  const breakawayBonus = isBreakaway ? 26 : 0;
+  const highDangerBonus = inHighDangerSlot ? 19 : (dist < 23 ? 14 : 0);
+
   const sniperBonus = (carrier.ratings.shooting - 72) * 0.36;
-  const oneTimerBonus = carrier.justReceivedTimer > 0 && dist < 54 ? 25 : 0;
-  // Open point/high-slot slapshot lane bonus when given time & space
-  const slapLaneBonus = dist >= 28 && dist <= 62 && nearestDef > 12.5 && blockPenalty < 4 ? 11 : 0;
+  const oneTimerBonus = carrier.justReceivedTimer > 0 && dist < 50 ? 22 : 0;
+  const slapLaneBonus = dist >= 27 && dist <= 58 && nearestDef > 12.5 && blockPenalty < 4 ? 9 : 0;
 
   return clamp(
-    Math.round(distScore + angleScore + sniperBonus + oneTimerBonus + slapLaneBonus - blockPenalty),
+    Math.round(distScore + angleScore + breakawayBonus + highDangerBonus + sniperBonus + oneTimerBonus + slapLaneBonus - blockPenalty),
     0,
     99
   );
 }
 
 /**
- * Pass evaluation rewards crisp 3-on-3 puck movement (cross-ice weak-side seams,
- * umbrella setups, and give-and-go outlets) while still respecting blocked lanes.
+ * Balanced pass evaluation: encourages purposeful 3v3 puck movement in stride
+ * while preventing stationary back-and-forth ping-pong passes or passing away
+ * breakaways and prime slot scoring chances.
  */
 export function evaluatePassOptions(carrier, players) {
   const teammates = players.filter(
@@ -114,18 +127,28 @@ export function evaluatePassOptions(carrier, players) {
   );
   const defenders = players.filter(p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0));
   const goalX = getOpponentGoalX(carrier.team);
+  const attackDir = carrier.team === 'blue' ? 1 : -1;
   const iqFactor = carrier.ratings.iq / 100;
 
   let minDefDist = 999;
+  let defendersGoalSide = 0;
   for (const d of defenders) {
     minDefDist = Math.min(minDefDist, Math.hypot(d.x - carrier.x, d.y - carrier.y));
+    const isGoalSideX = attackDir === 1
+      ? (d.x > carrier.x - 1.5 && d.x < goalX + 2)
+      : (d.x < carrier.x + 1.5 && d.x > goalX - 2);
+    if (isGoalSideX && Math.abs(d.y - 50) < 28) defendersGoalSide++;
   }
-  const pressureBoost = minDefDist < 14 ? (14 - minDefDist) * 2.3 : 0;
+
+  const pressureBoost = minDefDist < 12.5 ? (12.5 - minDefDist) * 2.1 : 0;
   const carrierDistToGoal = Math.hypot(goalX - carrier.x, 50 - carrier.y);
+  const carrierSpeed = Math.hypot(carrier.vx, carrier.vy);
+  const onBreakaway = defendersGoalSide === 0 && carrierDistToGoal < 52;
+  const inPrimeSlot = carrierDistToGoal < 29 && Math.abs(carrier.y - 50) < 16;
 
   const options = teammates.map(tm => {
     const passDist = Math.hypot(tm.x - carrier.x, tm.y - carrier.y);
-    if (passDist < 13 || passDist > 130) {
+    if (passDist < 15 || passDist > 128) {
       return { target: tm, score: 5, blocked: false };
     }
 
@@ -140,30 +163,40 @@ export function evaluatePassOptions(carrier, players) {
       targetOpenness = Math.min(targetOpenness, Math.hypot(d.x - leadX, d.y - leadY));
     }
 
-    const perceivedBlockPenalty = minLaneClearance < 7.6
-      ? (7.6 - minLaneClearance) * lerp(5.8, 13.5, iqFactor)
+    const perceivedBlockPenalty = minLaneClearance < 8.0
+      ? (8.0 - minLaneClearance) * lerp(6.2, 14.2, iqFactor)
       : 0;
 
     const tmDistToGoal = Math.hypot(goalX - leadX, 50 - leadY);
-    const advanceGain = clamp((carrierDistToGoal - tmDistToGoal) * 0.90, -8, 28);
-    const openBonus = clamp((targetOpenness - 9) * 1.55, -10, 26);
-    // Reward cross-ice ("Royal Road") lateral puck movement that stretches the goalie!
-    const crossIceBonus = Math.abs(leadY - carrier.y) > 22 && tmDistToGoal < 78 ? 9 : 0;
-    const holdMoveBonus = clamp((carrier.holdTimer - 0.35) * 10, 0, 10);
-    const pingPongPenalty =
-      carrier.lastFromId === tm.id && carrier.lastFromTimer > 0 ? 15 : 0;
-    const passSkill = (carrier.ratings.passing - 70) * 0.32;
+    const tmSpeed = Math.hypot(tm.vx, tm.vy);
+    const advanceGain = clamp((carrierDistToGoal - tmDistToGoal) * 0.95, -16, 26);
+    const openBonus = clamp((targetOpenness - 10) * 1.45, -12, 23);
+
+    // Cross-ice bonus only when moving with pace toward an attacking threat
+    const crossIceBonus = Math.abs(leadY - carrier.y) > 24 && tmDistToGoal < 64 && (carrierSpeed > 11 || tmSpeed > 11) ? 8 : 0;
+
+    // Strong anti-ping-pong + anti-stationary rules so players skate instead of playing catch!
+    const pingPongPenalty = carrier.lastFromId === tm.id && carrier.lastFromTimer > 0 ? 40 : 0;
+    const stationaryPenalty = (carrierSpeed < 11 && tmSpeed < 11) ? 26 : ((carrierSpeed < 8 || tmSpeed < 7) ? 10 : 0);
+    const earlyDishPenalty = (carrier.holdTimer < 0.42 && minDefDist > 9.0) ? 10 : 0;
+
+    // Never pass backward off a breakaway or out of a prime slot scoring chance!
+    const passAwayChancePenalty = onBreakaway
+      ? (tmDistToGoal >= carrierDistToGoal - 4 ? 45 : 25)
+      : (inPrimeSlot && tmDistToGoal > carrierDistToGoal ? 32 : 0);
+
+    const passSkill = (carrier.ratings.passing - 70) * 0.28;
 
     const raw =
-      56 + advanceGain + openBonus + crossIceBonus + holdMoveBonus + pressureBoost + passSkill
-      - perceivedBlockPenalty - pingPongPenalty;
+      51 + advanceGain + openBonus + crossIceBonus + pressureBoost + passSkill
+      - perceivedBlockPenalty - pingPongPenalty - stationaryPenalty - earlyDishPenalty - passAwayChancePenalty;
 
     return {
       target: tm,
       leadX,
       leadY,
-      score: clamp(Math.round(raw), 0, 98),
-      blocked: minLaneClearance < 5.2
+      score: clamp(Math.round(raw), 0, 96),
+      blocked: minLaneClearance < 5.5
     };
   });
 
@@ -455,38 +488,54 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       const bestPass = passOptions[0] || { score: 0, target: null };
 
       let nearestDef = 999;
+      let defendersGoalSide = 0;
       for (const d of activeOpponents) {
         nearestDef = Math.min(nearestDef, Math.hypot(d.x - owner.x, d.y - owner.y));
+        const isGoalSideX = attackDir === 1
+          ? (d.x > owner.x - 1.5 && d.x < oppGoalX + 2)
+          : (d.x < owner.x + 1.5 && d.x > oppGoalX - 2);
+        if (isGoalSideX && Math.abs(d.y - 50) < 28) defendersGoalSide++;
       }
       const distToGoal = Math.hypot(oppGoalX - owner.x, 50 - owner.y);
+      const onBreakaway = defendersGoalSide === 0 && distToGoal < 62;
 
-      // Carry utility decays after ~0.55s of holding the puck so players take a couple strides then dish crisp passes!
-      const holdDecay = Math.round(clamp((owner.holdTimer - 0.55) * 14, 0, 22));
+      // Balanced carry utility: skate decisively on breakaways or open ice, then look to dish after ~0.95s
+      const holdDecay = onBreakaway ? 0 : Math.round(clamp((owner.holdTimer - 0.95) * 12, 0, 18));
       const carryScore = clamp(
-        Math.round(50 + (nearestDef > 15 ? 11 : -(15 - nearestDef) * 1.8) + (distToGoal > 62 ? 8 : -3) - holdDecay),
-        16,
-        76
+        Math.round(
+          (onBreakaway ? 66 : 53)
+          + (nearestDef > 15 ? 11 : -(15 - nearestDef) * 1.7)
+          + (distToGoal > 58 ? 9 : -2)
+          - holdDecay
+        ),
+        18,
+        82
       );
 
       owner.debugScores = { shoot: shootScore, pass: bestPass.score, carry: carryScore, passOptions };
 
-      const laneY = distToGoal > 48
-        ? (owner.y < 50 ? 26 : 74)
-        : (owner.y < 50 ? 37 : 63);
-      const driveX = oppGoalX - attackDir * 23;
-      const evasive = adjustTargetForOpenIce(driveX, laneY, owner, skaters, activeOpponents, 18, 24);
-      owner.targetX = evasive.x;
-      owner.targetY = evasive.y;
+      // On a breakaway, cut straight toward the heart of the slot! Otherwise attack down wing lane first.
+      if (onBreakaway) {
+        owner.targetX = oppGoalX - attackDir * 15;
+        owner.targetY = clamp(lerp(owner.y, 50, 0.72), 40, 60);
+      } else {
+        const laneY = distToGoal > 46
+          ? (owner.y < 50 ? 26 : 74)
+          : (owner.y < 50 ? 38 : 62);
+        const driveX = oppGoalX - attackDir * 21;
+        const evasive = adjustTargetForOpenIce(driveX, laneY, owner, skaters, activeOpponents, 17, 24);
+        owner.targetX = evasive.x;
+        owner.targetY = evasive.y;
+      }
 
       owner.thinkTimer -= dt;
       if (owner.thinkTimer <= 0 && owner.holdTimer > 0.16) {
-        owner.thinkTimer = lerp(0.42, 0.16, owner.ratings.iq / 100);
-        const passPreferred = bestPass.target && !bestPass.blocked && bestPass.score >= 54 && bestPass.score >= shootScore + 2 && bestPass.score >= carryScore;
-        if (passPreferred) {
-          executePass(owner, bestPass, state, onLog);
-        } else if (shootScore >= carryScore && shootScore >= 52) {
-          // Load up a heavy Slapshot when shooting from 24+ ft with clean space (unless firing a close-slot one-timer)
-          const canWindupSlap = distToGoal >= 24 && nearestDef > 9.0 && !(owner.justReceivedTimer > 0 && distToGoal < 31);
+        owner.thinkTimer = lerp(0.44, 0.17, owner.ratings.iq / 100);
+        const isHighDangerShot = (distToGoal < 30 && shootScore >= 58) || (onBreakaway && distToGoal < 30 && shootScore >= 60);
+
+        // 1. Always pull the trigger on breakaways in range, high-danger close looks, or when Shoot beats Pass & Carry!
+        if (isHighDangerShot || (shootScore >= bestPass.score && shootScore >= carryScore && shootScore >= 53)) {
+          const canWindupSlap = !onBreakaway && distToGoal >= 26 && nearestDef > 9.5 && !(owner.justReceivedTimer > 0 && distToGoal < 33);
           if (canWindupSlap) {
             const windupSecs = lerp(0.50, 0.34, owner.ratings.shooting / 100);
             owner.slapWindupTimer = windupSecs;
@@ -496,11 +545,22 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           } else {
             executeShot(owner, state, onLog, false);
           }
-        } else if (bestPass.target && !bestPass.blocked && bestPass.score >= carryScore && bestPass.score >= 52) {
+        }
+        // 2. Otherwise pass when a teammate is genuinely more dangerous/open and we've taken at least a stride!
+        else if (
+          bestPass.target &&
+          !bestPass.blocked &&
+          !onBreakaway &&
+          bestPass.score >= carryScore &&
+          bestPass.score >= 54 &&
+          (owner.holdTimer >= 0.48 || nearestDef < 9.5)
+        ) {
           executePass(owner, bestPass, state, onLog);
         } else {
-          owner.aiTag = 'CARRY';
-          owner.aiDetail = `Skating into lane looking for pass (Carry ${carryScore})`;
+          owner.aiTag = onBreakaway ? 'BREAKAWAY!' : 'CARRY';
+          owner.aiDetail = onBreakaway
+            ? 'Driving straight in on goal!'
+            : `Carrying puck with speed (Carry ${carryScore})`;
         }
       }
     }

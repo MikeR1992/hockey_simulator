@@ -24,9 +24,9 @@ export function assignPuckTo(player, state) {
   player.thinkTimer = lerp(0.30, 0.11, (player.ratings.iq || 80) / 100);
 
   if (wasPassToMe && prevPasser && prevPasser !== player.id) {
-    player.justReceivedTimer = 0.6;
+    player.justReceivedTimer = 0.65;
     player.lastFromId = prevPasser;
-    player.lastFromTimer = 1.4;
+    player.lastFromTimer = 2.6;
   } else {
     player.justReceivedTimer = 0;
   }

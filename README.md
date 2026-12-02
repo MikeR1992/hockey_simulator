@@ -13,7 +13,7 @@ A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **
   - **Slapshot Windups & One-Timers:** Shooters with space outside 24 ft wind up high-velocity **Slapshots** (taking ~0.35–0.50 s to load up, leaving them vulnerable to strips/checks), while slot passes trigger instant one-timers.
   - **Goalie Angle Tracking & Whistles:** Goalies slide along the crease arc to cut down shooting angles; catching/covering a puck blows the whistle and lines up a **defensive-zone faceoff** at the nearest circle.
 - **Ice Physics & Player Ratings (`physics.js`)**
-  - Realistic puck scale (`PUCK_R = 0.56`) with a color-coded 3D comet ribbon trail (sky-cyan for passes, orange for wrist shots, crimson-red for slapshots).
+  - Solid black realistic puck (`PUCK_R = 0.56`) with a sleek grey comet ribbon trail for easy tracking at any speed.
   - **Earned Body Checking:** Big open-ice and board checks require clean squared-up alignment and high closing speed to flatten an opponent; mistimed or glancing attempts only bump and cost defensive stride.
   - Live-editable ratings for **Skating**, **Shooting**, **Passing**, **Defense**, **Hockey IQ**, **Goalie Reflexes**, **Positioning**, and **Rebound Control**.
 - **Broadcast Scoreboard & Live Customization (`index.html`, `renderer.js`, `renderer3d.js`)**

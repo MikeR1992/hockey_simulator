@@ -129,17 +129,16 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     drawAIOverlay(ctx, state, scale);
   }
 
-  // 4. High-Visibility Puck Comet Trail (color-coded for passes, wrist shots, and slapshots)
+  // 4. Grey Puck Trail
   const puck = state.puck;
   if (puck.trail.length >= 2) {
     for (let i = 1; i < puck.trail.length; i++) {
       const prev = puck.trail[i - 1];
       const pt = puck.trail[i];
       const frac = i / puck.trail.length;
-      ctx.strokeStyle = puck.isSlapshot
-        ? `rgba(239, 68, 68, ${frac * 0.78})`
-        : (puck.isShot ? `rgba(249, 115, 22, ${frac * 0.65})` : `rgba(14, 165, 233, ${frac * 0.48})`);
-      ctx.lineWidth = RINK.PUCK_R * (puck.isSlapshot ? 2.4 : 1.7) * frac;
+      const alpha = frac * (puck.isSlapshot ? 0.65 : (puck.isShot ? 0.55 : 0.42));
+      ctx.strokeStyle = `rgba(100, 116, 139, ${alpha})`;
+      ctx.lineWidth = RINK.PUCK_R * (puck.isSlapshot ? 2.1 : 1.6) * frac;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(prev.x, prev.y);
@@ -221,14 +220,11 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     }
   }
 
-  // 6. Realistic Smaller Puck + Crisp Contrast Outline
-  ctx.fillStyle = '#090d16';
-  ctx.strokeStyle = puck.isSlapshot ? '#ef4444' : (puck.isShot ? '#f97316' : '#0284c7');
-  ctx.lineWidth = 0.28;
+  // 6. Solid Black Puck
+  ctx.fillStyle = '#000000';
   ctx.beginPath();
   ctx.arc(puck.x, puck.y, RINK.PUCK_R, 0, Math.PI * 2);
   ctx.fill();
-  ctx.stroke();
 
   ctx.restore();
 

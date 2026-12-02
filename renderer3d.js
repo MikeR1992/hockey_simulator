@@ -680,31 +680,22 @@ export class HockeyRenderer3D {
     this.puckAnchor = new THREE.Group();
     const fallbackPuck = new THREE.Mesh(
       new THREE.CylinderGeometry(RINK.PUCK_R, RINK.PUCK_R, 0.30, 24),
-      new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.38, metalness: 0.15 })
+      new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false })
     );
     fallbackPuck.position.y = 0.15;
     fallbackPuck.castShadow = true;
     this.puckAnchor.add(fallbackPuck);
     this.scene.add(this.puckAnchor);
 
-    // Subtle ice-level shadow + high-contrast locator ring so realistic small puck is always easy to spot
-    const shadowGeo = new THREE.CircleGeometry(RINK.PUCK_R * 1.18, 20);
+    // Subtle ice-level shadow under elevated shots
+    const shadowGeo = new THREE.CircleGeometry(RINK.PUCK_R * 1.12, 20);
     shadowGeo.rotateX(-Math.PI / 2);
     this.puckShadowDisc = new THREE.Mesh(
       shadowGeo,
-      new THREE.MeshBasicMaterial({ color: 0x020617, transparent: true, opacity: 0.42 })
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 })
     );
     this.puckShadowDisc.position.y = 0.03;
     this.scene.add(this.puckShadowDisc);
-
-    const haloGeo = new THREE.RingGeometry(RINK.PUCK_R + 0.18, RINK.PUCK_R + 0.52, 24);
-    haloGeo.rotateX(-Math.PI / 2);
-    this.puckHaloRing = new THREE.Mesh(
-      haloGeo,
-      new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
-    );
-    this.puckHaloRing.position.y = 0.038;
-    this.scene.add(this.puckHaloRing);
 
     // Smooth 3D tapered comet ribbon trail behind passes & shots (max 19 sample points -> 38 vertices)
     const maxPts = 19;
@@ -807,10 +798,12 @@ export class HockeyRenderer3D {
       this.templates.puck = gltf;
       this.puckAnchor.clear();
       const puckMesh = gltf.scene.clone(true);
+      const blackMat = new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false });
       puckMesh.traverse(o => {
         if (o.isMesh) {
+          o.material = blackMat;
           o.castShadow = true;
-          o.receiveShadow = true;
+          o.receiveShadow = false;
         }
       });
       this.puckAnchor.add(puckMesh);
@@ -1261,13 +1254,7 @@ export class HockeyRenderer3D {
     const shadowScale = clamp(1 - this.puckElevation * 0.1, 0.6, 1.0);
     this.puckShadowDisc.scale.setScalar(shadowScale);
 
-    this.puckHaloRing.position.set(puck.x, 0.038, puck.y);
-    this.puckHaloRing.material.color.setHex(
-      puck.isSlapshot ? 0xef4444 : (puck.isShot ? 0xf97316 : 0x0284c7)
-    );
-    this.puckHaloRing.material.opacity = puck.owner ? 0.35 : 0.68;
-
-    // Update 3D tapered comet ribbon trail so small realistic puck is easy to see at any speed!
+    // Update 3D tapered grey comet ribbon trail so the solid black puck is easy to see at any speed!
     const rawTrail = puck.trail || [];
     const pts = [];
     for (let i = 0; i < rawTrail.length; i++) {
@@ -1281,12 +1268,16 @@ export class HockeyRenderer3D {
       const count = Math.min(pts.length, 19);
       const startIdx = pts.length - count;
 
-      // Color theme: Slapshot = blazing crimson-red, Wrist Shot = vibrant orange, Pass/Carry = crisp sky-cyan
-      let cr = 0.06, cg = 0.65, cb = 0.93, maxAlpha = puck.owner ? 0.34 : 0.62, halfWidth = RINK.PUCK_R * 1.15;
+      // Clean neutral grey puck trail (stronger & slightly wider on slapshots/wrist shots)
+      const cr = 0.45, cg = 0.48, cb = 0.53;
+      let maxAlpha = puck.owner ? 0.30 : 0.52;
+      let halfWidth = RINK.PUCK_R * 1.05;
       if (puck.isSlapshot) {
-        cr = 0.94; cg = 0.20; cb = 0.20; maxAlpha = 0.85; halfWidth = RINK.PUCK_R * 1.85;
+        maxAlpha = 0.72;
+        halfWidth = RINK.PUCK_R * 1.65;
       } else if (puck.isShot) {
-        cr = 0.98; cg = 0.45; cb = 0.09; maxAlpha = 0.74; halfWidth = RINK.PUCK_R * 1.45;
+        maxAlpha = 0.62;
+        halfWidth = RINK.PUCK_R * 1.35;
       }
 
       const camPos = this.camera.position;
