@@ -616,6 +616,7 @@
       threeMount.classList.add('hidden-view');
       canvas.classList.remove('hidden-view');
     }
+    window.__sim = { state, renderer3d };
 
     function resize() {
       const rect = document.getElementById('canvasWrap').getBoundingClientRect();

@@ -160,16 +160,18 @@ def save_blend_and_glb(stem):
 def build_shared_materials():
     return {
         "jersey": make_material("JerseyPrimary", (0.145, 0.388, 0.922, 1.0), metallic=0.05, roughness=0.58),
+        "goalie_mask": make_material("GoalieMaskTeam", (0.145, 0.388, 0.922, 1.0), metallic=0.18, roughness=0.22),
+        "cage_chrome": make_material("CageChrome", (0.94, 0.96, 1.0, 1.0), metallic=0.26, roughness=0.24),
         "trim": make_material("JerseyTrim", (0.96, 0.97, 0.99, 1.0), metallic=0.05, roughness=0.50),
         "gold": make_material("CaptainGold", (0.98, 0.75, 0.14, 1.0), metallic=0.55, roughness=0.28),
         "helmet": make_material("HelmetPrimary", (0.11, 0.30, 0.78, 1.0), metallic=0.18, roughness=0.26),
         "visor": make_material("VisorGlass", (0.68, 0.85, 0.98, 0.52), metallic=0.10, roughness=0.08),
         "pants": make_material("PantsDark", (0.09, 0.13, 0.22, 1.0), metallic=0.05, roughness=0.68),
         "skin": make_material("Skin", (0.93, 0.74, 0.60, 1.0), metallic=0.0, roughness=0.55),
-        "equip": make_material("EquipmentDark", (0.11, 0.13, 0.17, 1.0), metallic=0.15, roughness=0.45),
+        "equip": make_material("EquipmentDark", (0.08, 0.10, 0.14, 1.0), metallic=0.15, roughness=0.45),
         "stick": make_material("StickCarbon", (0.16, 0.18, 0.22, 1.0), metallic=0.35, roughness=0.32),
         "tape": make_material("StickTape", (0.95, 0.96, 0.98, 1.0), metallic=0.0, roughness=0.80),
-        "blade": make_material("MetalBlade", (0.85, 0.89, 0.94, 1.0), metallic=0.92, roughness=0.16),
+        "blade": make_material("MetalBlade", (0.88, 0.91, 0.96, 1.0), metallic=0.45, roughness=0.22),
         "pad": make_material("GoaliePadPrimary", (0.96, 0.97, 0.99, 1.0), metallic=0.08, roughness=0.38),
     }
 
@@ -219,12 +221,8 @@ def build_skater():
     make_box("GloveRight", (0.68, 0.58, 0.62), loc=(0.78, -0.18, -1.22), mat=m["equip"], parent=arm_r, bevel=0.12)
 
     stick_piv = create_empty("StickPivot", (0.82, -0.20, -1.22), parent=arm_r)
-    # Shaft runs from hands (z ~ 4.3 in world) down to blade on ice (world x ~ 4.65, y ~ -0.15, z ~ 0.18)
-    # Since HipPivot is z=3.15, ArmRightPivot is z=+2.38 (5.53), StickPivot is z=-1.22 (world z=4.31, x=1.04, y=-1.68)
-    # Vector to ice heel at world (4.25, -0.35, 0.22) is dx=3.21, dy=+1.33, dz=-4.09 (length ~ 5.36)
     dx, dy, dz = 3.20, 1.35, -4.08
     length = math.sqrt(dx * dx + dy * dy + dz * dz)
-    # Align cylinder (local Z) along (dx, dy, dz)
     rot_y = math.acos(dz / length)
     rot_z = math.atan2(dy, dx)
     shaft = bpy.data.meshes.new("StickShaftMesh")
@@ -258,43 +256,94 @@ def build_skater():
 
 # =============================================================================
 # 2. GOALIE MODEL (models/goalie.blend & models/goalie.glb)
+#    - Sculpted modern NHL-style team-colored goalie mask + chrome cat-eye cage
+#    - 2-segment legs (Upper Thigh at PadPivot + Lower Butterfly Pad at KneePivot)
 # =============================================================================
 def build_goalie():
     reset_scene()
     m = build_shared_materials()
 
     root = create_empty("GoalieRoot", (0, 0, 0))
-    hip = create_empty("HipPivot", (0, 0, 2.75), parent=root)
+    hip = create_empty("HipPivot", (0, 0, 2.92), parent=root)
 
     # Wide Goalie Breezers & Solid-Color Bulky Chest Protector Jersey (no white stripes)
-    make_box("GoaliePants", (1.65, 2.65, 1.15), loc=(0.0, 0.0, 0.10), mat=m["pants"], parent=hip, bevel=0.22)
-    make_box("GoalieTorso", (1.82, 3.15, 2.30), loc=(0.22, 0.0, 1.48), rot=(0, math.radians(12), 0), mat=m["jersey"], parent=hip, bevel=0.34)
+    make_box("GoaliePants", (1.62, 2.58, 1.12), loc=(0.0, 0.0, 0.12), mat=m["pants"], parent=hip, bevel=0.22)
+    make_box("GoalieTorso", (1.82, 3.12, 2.26), loc=(0.22, 0.0, 1.44), rot=(0, math.radians(11), 0), mat=m["jersey"], parent=hip, bevel=0.34)
 
-    # Sculpted Goalie Mask + Steel Cat-Eye Cage
-    head_piv = create_empty("HeadPivot", (0.42, 0.0, 2.82), parent=hip)
-    make_uv_sphere("GoalieMask", 0.90, scale=(1.12, 1.0, 1.04), loc=(0.0, 0.0, 0.62), mat=m["helmet"], parent=head_piv)
-    make_box("GoalieCage", (0.36, 1.24, 0.72), loc=(0.78, 0.0, 0.52), mat=m["blade"], parent=head_piv, bevel=0.06)
+    # -------------------------------------------------------------------------
+    # Modern Sculpted Goalie Mask (same glossy team color as jersey!)
+    # -------------------------------------------------------------------------
+    head_piv = create_empty("HeadPivot", (0.40, 0.0, 2.72), parent=hip)
+    # Recessed dark face interior behind the cat-eye cage bars
+    make_uv_sphere("MaskInterior", 0.76, scale=(1.02, 0.92, 1.00), loc=(0.08, 0.0, 0.56), mat=m["equip"], parent=head_piv)
+    # Swept aerodynamic crown & skull backplate
+    make_uv_sphere("GoalieMaskCrown", 0.90, scale=(1.22, 1.02, 0.90), loc=(-0.06, 0.0, 0.74), rot=(0, math.radians(-10), 0), mat=m["goalie_mask"], parent=head_piv)
+    # Central raised forehead power-ridge (classic modern NHL mask contour)
+    make_box("GoalieMaskRidge", (1.16, 0.52, 0.26), loc=(0.24, 0.0, 1.38), rot=(0, math.radians(16), 0), mat=m["goalie_mask"], parent=head_piv, bevel=0.09)
+    # Aggressive brow lip above cage opening
+    make_box("GoalieMaskBrow", (0.58, 1.50, 0.24), loc=(0.68, 0.0, 0.94), rot=(0, math.radians(18), 0), mat=m["goalie_mask"], parent=head_piv, bevel=0.07)
+    # Angular cheek / temple flares framing the left & right sides of the cage
+    for side, y_s in (("Left", 1.0), ("Right", -1.0)):
+        make_box(
+            f"GoalieMaskCheek{side}",
+            (0.98, 0.34, 0.80),
+            loc=(0.28, y_s * 0.72, 0.42),
+            rot=(math.radians(y_s * -12), math.radians(14), math.radians(y_s * 10)),
+            mat=m["goalie_mask"],
+            parent=head_piv,
+            bevel=0.08,
+        )
+    # Tapered pointed chin-cup dropping down over jaw/throat
+    make_box("GoalieMaskChin", (0.64, 0.78, 0.58), loc=(0.66, 0.0, 0.06), rot=(0, math.radians(24), 0), mat=m["goalie_mask"], parent=head_piv, bevel=0.14)
+    # Chrome Cat-Eye Wire Cage (perimeter rails + vertical chrome bars)
+    make_box("GoalieCageTopRail", (0.14, 1.24, 0.09), loc=(0.85, 0.0, 0.80), mat=m["cage_chrome"], parent=head_piv, bevel=0.02)
+    make_box("GoalieCageMidRail", (0.14, 1.26, 0.08), loc=(0.88, 0.0, 0.52), mat=m["cage_chrome"], parent=head_piv, bevel=0.02)
+    make_box("GoalieCageBotRail", (0.14, 1.04, 0.09), loc=(0.83, 0.0, 0.26), mat=m["cage_chrome"], parent=head_piv, bevel=0.02)
+    for idx, y_bar in enumerate((-0.48, -0.24, 0.0, 0.24, 0.48)):
+        x_curve = 0.90 - abs(y_bar) * 0.14
+        make_box(f"GoalieCageBar_{idx}", (0.10, 0.075, 0.58), loc=(x_curve, y_bar, 0.53), rot=(0, math.radians(8), 0), mat=m["cage_chrome"], parent=head_piv, bevel=0.015)
+    # Clear Lexan throat guard dangler below the chin
+    make_box("GoalieDangler", (0.12, 1.14, 0.42), loc=(0.64, 0.0, -0.26), rot=(0, math.radians(-14), 0), mat=m["visor"], parent=head_piv, bevel=0.04)
 
-    # Wide Butterfly Leg Pads (Left = +Y, Right = -Y)
+    # -------------------------------------------------------------------------
+    # 2-Segment Articulated Goalie Legs (Thigh at PadPivot + Lower Pad at KneePivot)
+    #   - Standing: crouched with forward thigh tilt & bent knees
+    #   - Butterfly: knees drop together while lower leg pads flare horizontal outward!
+    # -------------------------------------------------------------------------
     for side, y_sign in (("Left", 1.0), ("Right", -1.0)):
-        pad_piv = create_empty(f"Pad{side}Pivot", (0.15, y_sign * 0.98, -0.10), parent=hip)
-        make_box(f"LegPad{side}", (0.85, 1.18, 2.62), loc=(0.28, 0.0, -1.28), rot=(math.radians(y_sign * -6), math.radians(-8), 0), mat=m["pad"], parent=pad_piv, bevel=0.14)
-        make_box(f"LegPadStripe{side}", (0.88, 0.36, 2.45), loc=(0.30, y_sign * 0.22, -1.28), rot=(math.radians(y_sign * -6), math.radians(-8), 0), mat=m["jersey"], parent=pad_piv, bevel=0.05)
+        # Segment 1: Upper Leg / Thigh Hip Joint (world Z = 2.88)
+        pad_piv = create_empty(f"Pad{side}Pivot", (0.08, y_sign * 0.96, -0.04), parent=hip)
+        make_cylinder(f"GoalieThigh{side}", 0.48, 0.55, 1.28, loc=(0.0, 0.0, -0.64), mat=m["pants"], parent=pad_piv)
+        make_box(f"ThighPadFace{side}", (0.42, 1.02, 0.98), loc=(0.34, 0.0, -0.68), mat=m["pad"], parent=pad_piv, bevel=0.09)
+
+        # Segment 2: Knee Joint -> Lower Shin + Wide Flat-Faced Butterfly Pad + Skate (world Z = 1.62)
+        knee_piv = create_empty(f"Knee{side}Pivot", (0.0, 0.0, -1.26), parent=pad_piv)
+        # Inner knee landing block
+        make_box(f"KneeBlock{side}", (0.56, 0.42, 0.46), loc=(0.14, -y_sign * 0.24, -0.04), mat=m["pad"], parent=knee_piv, bevel=0.08)
+        # Main lower butterfly pad (2.06 units tall -> stretches wide across the net when horizontal in butterfly!)
+        make_box(f"LegPad{side}", (0.76, 1.12, 2.06), loc=(0.36, 0.0, -0.74), mat=m["pad"], parent=knee_piv, bevel=0.12)
+        # Team-colored outer vertical roll along the outside edge of the pad
+        make_box(f"LegPadStripe{side}", (0.80, 0.30, 2.00), loc=(0.38, y_sign * 0.43, -0.74), mat=m["jersey"], parent=knee_piv, bevel=0.06)
+        # Angled boot scoop + goalie skate + cowling blade resting at Z = 0
+        make_box(f"LegPadBoot{side}", (1.08, 1.06, 0.40), loc=(0.54, 0.0, -1.52), rot=(0, math.radians(14), 0), mat=m["pad"], parent=knee_piv, bevel=0.08)
+        make_box(f"GoalieSkateBoot{side}", (1.26, 0.62, 0.42), loc=(0.22, 0.0, -1.42), mat=m["equip"], parent=knee_piv, bevel=0.08)
+        make_box(f"GoalieSkateBlade{side}", (1.48, 0.14, 0.22), loc=(0.24, 0.0, -1.58), mat=m["blade"], parent=knee_piv, bevel=0.02)
 
     # Catching Trapper Glove (Left side, +Y)
-    glove_piv = create_empty("GloveArmPivot", (0.32, 1.82, 1.95), parent=hip)
+    glove_piv = create_empty("GloveArmPivot", (0.32, 1.82, 1.92), parent=hip)
     make_cylinder("CatcherArm", 0.42, 0.46, 1.15, loc=(0.22, 0.25, -0.35), rot=(math.radians(-22), math.radians(-20), 0), mat=m["jersey"], parent=glove_piv)
     make_box("TrapperGlove", (0.48, 1.18, 1.28), loc=(0.68, 0.52, -0.52), rot=(math.radians(-15), math.radians(15), math.radians(-18)), mat=m["pad"], parent=glove_piv, bevel=0.14)
     make_box("TrapperPocket", (0.52, 0.55, 0.62), loc=(0.72, 0.68, -0.38), mat=m["jersey"], parent=glove_piv, bevel=0.06)
 
     # Blocker + Goalie Paddle Stick (Right side, -Y)
-    blocker_piv = create_empty("BlockerArmPivot", (0.32, -1.82, 1.95), parent=hip)
+    blocker_piv = create_empty("BlockerArmPivot", (0.32, -1.82, 1.92), parent=hip)
     make_cylinder("BlockerArm", 0.42, 0.46, 1.15, loc=(0.25, -0.20, -0.45), rot=(math.radians(18), math.radians(-22), 0), mat=m["jersey"], parent=blocker_piv)
     make_box("BlockerBoard", (0.98, 0.42, 1.48), loc=(0.68, -0.48, -0.88), rot=(math.radians(12), math.radians(24), 0), mat=m["pad"], parent=blocker_piv, bevel=0.10)
+    make_box("BlockerStripe", (1.00, 0.44, 0.42), loc=(0.69, -0.48, -0.88), rot=(math.radians(12), math.radians(24), 0), mat=m["jersey"], parent=blocker_piv, bevel=0.05)
 
-    # Goalie Paddle + Blade resting across crease front (world x ~ 2.0)
-    make_box("GoaliePaddle", (0.28, 0.20, 2.75), loc=(1.15, 0.22, -2.25), rot=(math.radians(-26), math.radians(-22), 0), mat=m["pad"], parent=blocker_piv, bevel=0.04)
-    make_box("GoalieStickBlade", (1.45, 0.18, 0.52), loc=(1.82, 0.92, -4.42), rot=(0, 0, math.radians(68)), mat=m["tape"], parent=blocker_piv, bevel=0.04)
+    # Connected Goalie Paddle + Blade resting cleanly across the five-hole
+    paddle = make_box("GoaliePaddle", (0.28, 0.22, 2.75), loc=(1.16, 0.24, -2.02), rot=(math.radians(-28), math.radians(-22), 0), mat=m["pad"], parent=blocker_piv, bevel=0.04)
+    make_box("GoalieStickBlade", (1.45, 0.18, 0.46), loc=(0.52, 0.10, -1.42), rot=(math.radians(22), math.radians(18), math.radians(66)), mat=m["tape"], parent=paddle, bevel=0.04)
 
     save_blend_and_glb("goalie")
 

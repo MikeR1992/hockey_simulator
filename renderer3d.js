@@ -385,16 +385,41 @@ function buildFallbackPlayerMesh(isGoalie) {
   headPiv.add(head, helmet);
   hip.add(headPiv);
 
-  const legGeo = new THREE.BoxGeometry(0.85, 2.5, isGoalie ? 1.15 : 0.75);
-  for (const [side, zOff] of [['Left', -0.7], ['Right', 0.7]]) {
-    const lp = new THREE.Group();
-    lp.name = isGoalie ? `Pad${side}Pivot` : `Leg${side}Pivot`;
-    lp.position.set(0, -0.15, zOff);
-    const leg = new THREE.Mesh(legGeo, darkMat);
-    leg.position.set(0, -1.35, 0);
-    leg.castShadow = true;
-    lp.add(leg);
-    hip.add(lp);
+  if (isGoalie) {
+    const thighGeo = new THREE.BoxGeometry(0.85, 1.25, 1.05);
+    const shinGeo = new THREE.BoxGeometry(0.80, 1.65, 1.12);
+    for (const [side, zOff] of [['Left', -0.95], ['Right', 0.95]]) {
+      const lp = new THREE.Group();
+      lp.name = `Pad${side}Pivot`;
+      lp.position.set(0.08, -0.04, zOff);
+      const thigh = new THREE.Mesh(thighGeo, darkMat);
+      thigh.position.set(0, -0.62, 0);
+      thigh.castShadow = true;
+      lp.add(thigh);
+
+      const kp = new THREE.Group();
+      kp.name = `Knee${side}Pivot`;
+      kp.position.set(0, -1.26, 0);
+      const shin = new THREE.Mesh(shinGeo, new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
+      shin.position.set(0.25, -0.72, 0);
+      shin.castShadow = true;
+      kp.add(shin);
+
+      lp.add(kp);
+      hip.add(lp);
+    }
+  } else {
+    const legGeo = new THREE.BoxGeometry(0.85, 2.5, 0.75);
+    for (const [side, zOff] of [['Left', -0.7], ['Right', 0.7]]) {
+      const lp = new THREE.Group();
+      lp.name = `Leg${side}Pivot`;
+      lp.position.set(0, -0.15, zOff);
+      const leg = new THREE.Mesh(legGeo, darkMat);
+      leg.position.set(0, -1.35, 0);
+      leg.castShadow = true;
+      lp.add(leg);
+      hip.add(lp);
+    }
   }
   return root;
 }
@@ -425,7 +450,7 @@ function getModelSignature(player) {
 function applyTeamStyleAndNormalize(modelRoot, player) {
   const colorKey = player.teamId || player.team || 'blue';
   const palette = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
-  const primaryHex = player.isGoalie ? palette.goalie : palette.skater;
+  const primaryHex = palette.skater;
 
   // 1. Normalize arbitrary custom .glb height (e.g. 1.8m Mixamo) to 6ft base reference
   const bbox = new THREE.Box3().setFromObject(modelRoot);
@@ -467,8 +492,10 @@ function applyTeamStyleAndNormalize(modelRoot, player) {
       const mName = (cloned.name || '').toLowerCase();
       if (mName.includes('jerseyprimary') || mName.includes('jerseytrim') || mName === 'jersey') {
         cloned.color.setHex(primaryHex);
+      } else if (mName.includes('goaliemaskteam')) {
+        cloned.color.setHex(palette.skater);
       } else if (mName.includes('helmetprimary') || mName === 'helmet') {
-        cloned.color.setHex(palette.helmet);
+        cloned.color.setHex(player.isGoalie ? palette.skater : palette.helmet);
       } else if (mName.includes('pantsdark') && palette.pants) {
         cloned.color.setHex(palette.pants);
       } else if (mName.includes('captaingold') && colorKey === 'yellow') {
@@ -515,7 +542,7 @@ export class HockeyRenderer3D {
     this.controls.target.copy(this.camTarget);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 28;
+    this.controls.minDistance = 8;
     this.controls.maxDistance = 270;
     this.controls.maxPolarAngle = Math.PI * 0.475;
     this.controls.enabled = false;
@@ -871,11 +898,13 @@ export class HockeyRenderer3D {
       stick: instance.getObjectByName('StickPivot'),
       padL: instance.getObjectByName('PadLeftPivot'),
       padR: instance.getObjectByName('PadRightPivot'),
+      kneeL: instance.getObjectByName('KneeLeftPivot'),
+      kneeR: instance.getObjectByName('KneeRightPivot'),
       glove: instance.getObjectByName('GloveArmPivot'),
       blocker: instance.getObjectByName('BlockerArmPivot'),
       captainBadge: instance.getObjectByName('CaptainBadge')
     };
-    actor.baseHipY = actor.nodes.hip ? actor.nodes.hip.position.y : (actor.player.isGoalie ? 2.75 : 3.15);
+    actor.baseHipY = actor.nodes.hip ? actor.nodes.hip.position.y : (actor.player.isGoalie ? 2.92 : 3.15);
     actor.modelSig = getModelSignature(actor.player);
   }
 
@@ -950,13 +979,21 @@ export class HockeyRenderer3D {
       prevFacing: player.facing,
       smoothBank: 0,
       knockdownTilt: 0,
-      saveDrop: 0,
+      saveDrop: player.isGoalie ? 0.34 : 0,
+      hipPitch: player.isGoalie ? -0.10 : 0,
       saveSprawl: 0,
-      savePadL: 0,
-      savePadR: 0,
-      saveGlove: 0,
-      saveBlocker: 0,
-      baseHipY: player.isGoalie ? 2.75 : 3.15
+      saveYaw: 0,
+      thighPitchL: player.isGoalie ? 0.52 : 0,
+      thighPitchR: player.isGoalie ? 0.52 : 0,
+      thighRollL: player.isGoalie ? 0.18 : 0,
+      thighRollR: player.isGoalie ? -0.18 : 0,
+      kneeBendL: player.isGoalie ? -0.78 : 0,
+      kneeBendR: player.isGoalie ? -0.78 : 0,
+      kneeFlareL: player.isGoalie ? -0.10 : 0,
+      kneeFlareR: player.isGoalie ? 0.10 : 0,
+      saveGlove: player.isGoalie ? 0.18 : 0,
+      saveBlocker: player.isGoalie ? 0.14 : 0,
+      baseHipY: player.isGoalie ? 2.92 : 3.15
     };
     this._populateActorModel(actor);
     this.playerActors.set(player.id, actor);
@@ -1061,71 +1098,190 @@ export class HockeyRenderer3D {
     }
 
     if (p.isGoalie) {
-      // 5 Distinct Goalie Save Animations (Butterfly Drop, Full Diving Sprawl, Split Kick, Glove Snag, Blocker)
+      // 2-Segment Modern Goalie Rig:
+      //  - Standing Ready Stance: Athletic goalie crouch with bent knees & lowered hips
+      //  - Modern Butterfly: Knees drop together while lower leg pads flare horizontal outward (+Z / -Z) to seal the bottom of the net
+      //  - Desperation Saves: Full diving sprawl, dramatic Hasek two-pad stack, and full-split windmill robbery!
       const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
       const shotIncoming = state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 26;
       const activeSave = (p.saveTimer > 0 && p.saveType) ? p.saveType : (shotIncoming ? 'butterfly' : null);
       const side = p.saveSide || 1;
 
-      let wantDrop = 0;
+      const crouchSway = Math.sin(performance.now() * 0.006) * 0.025 + clamp(speed / 22, 0, 1) * 0.06;
+
+      // Default: Athletic Standing Crouch (always bent at hips & knees!)
+      let wantDrop = 0.35 + crouchSway;
+      let wantHipPitch = -0.10;
       let wantSprawl = 0;
-      let wantPadL = 0;
-      let wantPadR = 0;
-      let wantGlove = 0;
-      let wantBlocker = 0;
+      let wantYaw = 0;
+      let wantThighPitchL = 0.54;
+      let wantThighPitchR = 0.54;
+      let wantThighRollL = 0.20;
+      let wantThighRollR = -0.20;
+      let wantKneeBendL = -0.82;
+      let wantKneeBendR = -0.82;
+      let wantKneeFlareL = -0.12;
+      let wantKneeFlareR = 0.12;
+      let wantGlove = 0.20;
+      let wantBlocker = 0.15;
 
       if (activeSave === 'butterfly') {
-        // Drops down onto both knees with both pads flared wide across the ice (can still push side-to-side slower!)
-        const slidePush = clamp(speed / 16, 0, 1) * Math.sin(performance.now() * 0.014) * 0.10;
-        wantDrop = 1.38;
-        wantPadL = -1.04 + slidePush;
-        wantPadR = 1.04 + slidePush;
-        wantGlove = 0.35;
+        // Modern Butterfly: knees drop onto the ice while BOTH lower leg pads flare HORIZONTAL outward!
+        const slidePush = clamp(speed / 15, 0, 1) * Math.sin(performance.now() * 0.015) * 0.10;
+        wantDrop = 1.34;
+        wantHipPitch = 0.05;
+        wantThighPitchL = 0.08;
+        wantThighPitchR = 0.08;
+        wantThighRollL = 0.06 + slidePush;
+        wantThighRollR = -0.06 + slidePush;
+        wantKneeBendL = 0.0;
+        wantKneeBendR = 0.0;
+        wantKneeFlareL = 1.48;   // Net roll ~ +1.54 rad (~88 deg): Left lower pad horizontal outward!
+        wantKneeFlareR = -1.48;  // Net roll ~ -1.54 rad (~-88 deg): Right lower pad horizontal outward!
+        wantGlove = 0.38;
+        wantBlocker = 0.22;
       } else if (activeSave === 'sprawl') {
-        // Desperation full-body drop / stacked pads horizontal dive onto the ice!
-        wantDrop = 1.45;
-        wantSprawl = side * 1.18;
-        wantPadL = -0.85;
-        wantPadR = 0.85;
-        wantGlove = 0.85;
+        // Desperation Move 1: Full-Stretch Diving Superman Extension across the crease!
+        wantDrop = 1.44;
+        wantHipPitch = -0.22;
+        wantSprawl = side * 1.32;
+        wantYaw = side * 0.24;
+        wantThighPitchL = -0.32;
+        wantThighPitchR = -0.32;
+        wantThighRollL = 0.28;
+        wantThighRollR = -0.28;
+        wantKneeBendL = -0.35;
+        wantKneeBendR = -0.35;
+        wantKneeFlareL = 0.45;
+        wantKneeFlareR = -0.45;
+        wantGlove = 1.58;
+        wantBlocker = 1.22;
+      } else if (activeSave === 'stack') {
+        // Desperation Move 2: Classic Dramatic Two-Pad Stack + Windmill Glove!
+        wantDrop = 1.36;
+        wantHipPitch = 0.08;
+        wantSprawl = side * 1.46;
+        wantYaw = -side * 0.22;
+        wantThighPitchL = 0.64;
+        wantThighPitchR = 0.64;
+        wantThighRollL = -0.06;
+        wantThighRollR = 0.06;
+        wantKneeBendL = -0.14;
+        wantKneeBendR = -0.14;
+        wantKneeFlareL = 0.0;
+        wantKneeFlareR = 0.0;
+        wantGlove = 1.62;
+        wantBlocker = 0.65;
+      } else if (activeSave === 'windmill') {
+        // Desperation Move 3: Full 180-Degree Gymnastic Splits + Dramatic Overhead Windmill Snag!
+        wantDrop = 1.48;
+        wantHipPitch = 0.16;
+        wantThighPitchL = 0.10;
+        wantThighPitchR = 0.10;
+        wantThighRollL = 1.28;
+        wantThighRollR = -1.28;
+        wantKneeBendL = 0.0;
+        wantKneeBendR = 0.0;
+        wantKneeFlareL = 0.26;
+        wantKneeFlareR = -0.26;
+        wantGlove = 1.68;
+        wantBlocker = 0.85;
       } else if (activeSave === 'kick') {
-        // Explosive single-leg split kick save!
-        wantDrop = 0.92;
+        // Half-Butterfly Kick Save: one leg drops into horizontal butterfly while kick leg fires straight out!
+        wantDrop = 1.18;
+        wantHipPitch = 0.04;
         if (side < 0) {
-          wantPadL = -1.28;
-          wantPadR = 0.25;
+          // Kick Left leg straight out; Right leg seals in horizontal butterfly
+          wantThighPitchL = 0.22;
+          wantThighRollL = 1.12;
+          wantKneeBendL = 0.0;
+          wantKneeFlareL = 0.38;
+          wantThighPitchR = 0.16;
+          wantThighRollR = 0.16;
+          wantKneeBendR = -0.05;
+          wantKneeFlareR = -1.66;
         } else {
-          wantPadL = -0.25;
-          wantPadR = 1.28;
+          // Kick Right leg straight out; Left leg seals in horizontal butterfly
+          wantThighPitchL = 0.16;
+          wantThighRollL = -0.16;
+          wantKneeBendL = -0.05;
+          wantKneeFlareL = 1.66;
+          wantThighPitchR = 0.22;
+          wantThighRollR = -1.12;
+          wantKneeBendR = 0.0;
+          wantKneeFlareR = -0.38;
         }
+        wantGlove = 0.55;
       } else if (activeSave === 'glove') {
-        // Athletic crouch + high trapper windmill snag!
-        wantDrop = 0.55;
-        wantPadL = -0.35;
-        wantPadR = 0.35;
-        wantGlove = 1.15;
+        // Deep crouched half-butterfly + flashing glove snag!
+        wantDrop = 0.74;
+        wantHipPitch = -0.04;
+        wantThighPitchL = 0.56;
+        wantThighPitchR = 0.56;
+        wantThighRollL = 0.05;
+        wantThighRollR = -0.05;
+        wantKneeBendL = -0.62;
+        wantKneeBendR = -0.62;
+        wantKneeFlareL = 0.68;
+        wantKneeFlareR = -0.68;
+        wantGlove = 1.28;
       } else if (activeSave === 'blocker') {
-        // Blocker punch deflection to corner!
-        wantDrop = 0.50;
-        wantBlocker = 0.95;
+        // Deep crouched half-butterfly + blocker punch deflection!
+        wantDrop = 0.70;
+        wantHipPitch = -0.04;
+        wantThighPitchL = 0.56;
+        wantThighPitchR = 0.56;
+        wantThighRollL = 0.05;
+        wantThighRollR = -0.05;
+        wantKneeBendL = -0.62;
+        wantKneeBendR = -0.62;
+        wantKneeFlareL = 0.62;
+        wantKneeFlareR = -0.62;
+        wantBlocker = 1.08;
       }
 
-      const blend = clamp(dt * 14, 0, 1);
+      const blend = clamp(dt * 20, 0, 1);
       actor.saveDrop = lerp(actor.saveDrop, wantDrop, blend);
+      actor.hipPitch = lerp(actor.hipPitch, wantHipPitch, blend);
       actor.saveSprawl = lerp(actor.saveSprawl, wantSprawl, blend);
-      actor.savePadL = lerp(actor.savePadL, wantPadL, blend);
-      actor.savePadR = lerp(actor.savePadR, wantPadR, blend);
+      actor.saveYaw = lerp(actor.saveYaw, wantYaw, blend);
+      actor.thighPitchL = lerp(actor.thighPitchL, wantThighPitchL, blend);
+      actor.thighPitchR = lerp(actor.thighPitchR, wantThighPitchR, blend);
+      actor.thighRollL = lerp(actor.thighRollL, wantThighRollL, blend);
+      actor.thighRollR = lerp(actor.thighRollR, wantThighRollR, blend);
+      actor.kneeBendL = lerp(actor.kneeBendL, wantKneeBendL, blend);
+      actor.kneeBendR = lerp(actor.kneeBendR, wantKneeBendR, blend);
+      actor.kneeFlareL = lerp(actor.kneeFlareL, wantKneeFlareL, blend);
+      actor.kneeFlareR = lerp(actor.kneeFlareR, wantKneeFlareR, blend);
       actor.saveGlove = lerp(actor.saveGlove, wantGlove, blend);
       actor.saveBlocker = lerp(actor.saveBlocker, wantBlocker, blend);
 
       const gHScale = ((p.build && p.build.heightFt) || 6.0) / 6.0;
       actor.VisualMount.rotation.x = actor.saveSprawl;
+      actor.VisualMount.rotation.y = actor.saveYaw;
       actor.VisualMount.rotation.z = 0;
-      actor.VisualMount.position.y = Math.abs(actor.saveSprawl) * 0.55 * gHScale;
+      actor.VisualMount.position.y = Math.abs(actor.saveSprawl) * 0.58 * gHScale;
 
-      if (n.hip) n.hip.position.y = actor.baseHipY - actor.saveDrop;
-      if (n.padL) n.padL.rotation.x = actor.savePadL;
-      if (n.padR) n.padR.rotation.x = actor.savePadR;
+      if (n.hip) {
+        n.hip.position.y = actor.baseHipY - actor.saveDrop;
+        n.hip.rotation.z = actor.hipPitch;
+      }
+      if (n.padL) {
+        n.padL.rotation.x = actor.thighRollL;
+        n.padL.rotation.z = actor.thighPitchL;
+      }
+      if (n.padR) {
+        n.padR.rotation.x = actor.thighRollR;
+        n.padR.rotation.z = actor.thighPitchR;
+      }
+      if (n.kneeL) {
+        n.kneeL.rotation.x = actor.kneeFlareL;
+        n.kneeL.rotation.z = actor.kneeBendL;
+      }
+      if (n.kneeR) {
+        n.kneeR.rotation.x = actor.kneeFlareR;
+        n.kneeR.rotation.z = actor.kneeBendR;
+      }
       if (n.glove) n.glove.rotation.z = actor.saveGlove;
       if (n.blocker) n.blocker.rotation.z = actor.saveBlocker;
       actor.slapRing.visible = false;

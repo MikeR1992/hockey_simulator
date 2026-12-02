@@ -296,9 +296,9 @@ export function stepSimulation(state, dt, callbacks) {
       const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
       const shotIncoming = state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 28;
       const inButterfly = (p.saveTimer > 0 && p.saveType === 'butterfly') || shotIncoming;
-      const inSprawl = p.saveTimer > 0.22 && p.saveType === 'sprawl';
-      const stanceSpeedMult = inSprawl ? 0.24 : (inButterfly ? 0.52 : 1.0);
-      const stanceAccelMult = inSprawl ? 0.35 : (inButterfly ? 0.62 : 1.0);
+      const inDesperation = p.saveTimer > 0.22 && (p.saveType === 'sprawl' || p.saveType === 'stack' || p.saveType === 'windmill');
+      const stanceSpeedMult = inDesperation ? 0.24 : (inButterfly ? 0.52 : 1.0);
+      const stanceAccelMult = inDesperation ? 0.35 : (inButterfly ? 0.62 : 1.0);
 
       // Direct linear ability scaling from goalie reflexes rating
       const reflexAbility = clamp((p.ratings.reflexes || 80) / 100, 0.25, 1.0);
@@ -529,14 +529,16 @@ export function stepSimulation(state, dt, callbacks) {
         if (puck.beatGoalieId === p.id) continue;
         const reflexAbility = clamp((p.ratings.reflexes || 80) / 100, 0.25, 1.0);
         const reflexBonus = 1.95 * reflexAbility;
-        const saveRadius = p.r + RINK.PUCK_R + 0.85 + reflexBonus;
+        // Modern butterfly flares lower leg pads horizontally along the ice, covering extra lateral net!
+        const butterflyPadBonus = puck.isShot ? 0.32 : 0.15;
+        const saveRadius = p.r + RINK.PUCK_R + 0.85 + reflexBonus + butterflyPadBonus;
         const d = Math.hypot(puck.x - p.x, puck.y - p.y);
         if (d < saveRadius) {
           const coreHit = d < p.r * 0.92;
           const slapPenalty = puck.isSlapshot ? 0.07 : 0.0;
           const saveProb = (coreHit
             ? clamp(0.84 + 0.14 * reflexAbility, 0.70, 0.98)
-            : clamp(0.55 + 0.38 * reflexAbility - Math.max(0, puckSpeed - 85) * 0.0045, 0.24, 0.93)) - slapPenalty;
+            : clamp(0.54 + 0.38 * reflexAbility - Math.max(0, puckSpeed - 85) * 0.0045, 0.24, 0.93)) - slapPenalty;
 
           if (Math.random() >= saveProb) {
             puck.beatGoalieId = p.id;
@@ -562,21 +564,31 @@ export function stepSimulation(state, dt, callbacks) {
           const pDirY = puck.vy / Math.max(puckSpeed, 1);
           const crossOff = Math.abs((p.x - puck.x) * pDirY - (p.y - puck.y) * pDirX);
           const goalieSlideSpeed = Math.hypot(p.vx, p.vy);
-          const isExtremeCrossCrease = goalieSlideSpeed > 5.2 && crossOff > 1.75 && puckSpeed > 78;
+          const isDesperateStretch =
+            puckSpeed > 82 &&
+            ((goalieSlideSpeed > 6.5 && crossOff > 1.85) || d > saveRadius - 0.42);
 
           if (Math.random() < holdProb) {
             assignPuckTo(p, state);
             const roll = Math.random();
-            if (isExtremeCrossCrease && roll < 0.45) {
-              p.saveType = 'sprawl';
-              p.saveTimer = 0.95;
-              p.aiTag = 'DIVING SAVE!';
-              onLog(`DESPERATION SAVE! ${p.name} dives flat onto the ice to smother it!`, p.team, true);
-            } else if (roll < 0.74) {
+            if (isDesperateStretch && roll < 0.18) {
+              const despRoll = Math.random();
+              if (despRoll < 0.48) {
+                p.saveType = 'windmill';
+                p.saveTimer = 1.02;
+                p.aiTag = 'WINDMILL SAVE!';
+                onLog(`HIGHLIGHT REEL! ${p.name} drops into the full splits and flashes a dramatic windmill glove save!`, p.team, true);
+              } else {
+                p.saveType = 'sprawl';
+                p.saveTimer = 1.00;
+                p.aiTag = 'DIVING SAVE!';
+                onLog(`DESPERATION SAVE! ${p.name} dives full-stretch across the crease to smother it!`, p.team, true);
+              }
+            } else if (roll < 0.78) {
               p.saveType = 'butterfly';
               p.saveTimer = 0.95;
               p.aiTag = 'BUTTERFLY!';
-              if (puckSpeed > 44) onLog(`Butterfly SAVE by ${p.name} — drops down to seal the ice for the whistle!`, p.team);
+              if (puckSpeed > 44) onLog(`Butterfly SAVE by ${p.name} — flares both pads horizontal to seal the ice!`, p.team);
             } else {
               p.saveType = 'glove';
               p.saveTimer = 0.85;
@@ -595,24 +607,37 @@ export function stepSimulation(state, dt, callbacks) {
             p.pickupCooldown = 0.38;
 
             const roll = Math.random();
-            if (isExtremeCrossCrease && roll < 0.42) {
-              p.saveType = 'sprawl';
-              p.saveTimer = 0.90;
-              p.aiTag = 'STACKED PADS!';
-              onLog(`WHAT A STOP! ${p.name} dives across the crease for a stacked-pad save!`, p.team, true);
-            } else if (roll < 0.62) {
+            if (isDesperateStretch && roll < 0.22) {
+              const despRoll = Math.random();
+              if (despRoll < 0.44) {
+                p.saveType = 'stack';
+                p.saveTimer = 0.98;
+                p.aiTag = 'TWO-PAD STACK!';
+                onLog(`WHAT A STOP! ${p.name} throws a dramatic two-pad stack across the goal mouth!`, p.team, true);
+              } else if (despRoll < 0.76) {
+                p.saveType = 'sprawl';
+                p.saveTimer = 0.95;
+                p.aiTag = 'DIVING STOP!';
+                onLog(`DESPERATION LUNGE! ${p.name} dives flat across the crease to rob a sure goal!`, p.team, true);
+              } else {
+                p.saveType = 'windmill';
+                p.saveTimer = 0.96;
+                p.aiTag = 'FULL SPLITS!';
+                onLog(`UNBELIEVABLE! ${p.name} kicks out into the full splits for a desperation pad stop!`, p.team, true);
+              }
+            } else if (roll < 0.66) {
               p.saveType = 'butterfly';
               p.saveTimer = 0.92;
               p.aiTag = 'BUTTERFLY!';
-              onLog(`${p.name} drops into the butterfly and kicks the rebound aside!`, p.team);
-            } else if (roll < 0.82) {
+              onLog(`${p.name} drops into a wide butterfly and steers the rebound to the corner!`, p.team);
+            } else if (roll < 0.84) {
               p.saveType = 'kick';
-              p.saveTimer = 0.74;
+              p.saveTimer = 0.76;
               p.aiTag = 'KICK SAVE!';
-              onLog(`Kick SAVE by ${p.name} — pad shoots out to rob the shooter!`, p.team);
+              onLog(`Kick SAVE by ${p.name} — lower pad shoots out to rob the shooter!`, p.team);
             } else {
               p.saveType = 'blocker';
-              p.saveTimer = 0.70;
+              p.saveTimer = 0.72;
               p.aiTag = 'BLOCKER SAVE';
               onLog(`Blocker SAVE by ${p.name} — deflected safely to the corner!`, p.team);
             }
