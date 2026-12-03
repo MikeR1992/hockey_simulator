@@ -43,10 +43,10 @@ function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch
 }
 
 export const MODEL_PATHS = {
-  skater: './models/skater.glb',
-  goalie: './models/goalie.glb',
-  goalNet: './models/goal_net.glb',
-  puck: './models/puck.glb'
+  skater: new URL('./models/skater.glb', import.meta.url).href,
+  goalie: new URL('./models/goalie.glb', import.meta.url).href,
+  goalNet: new URL('./models/goal_net.glb', import.meta.url).href,
+  puck: new URL('./models/puck.glb', import.meta.url).href
 };
 
 const TEAM_COLORS = TEAM_PALETTES;
@@ -972,8 +972,11 @@ export class HockeyRenderer3D {
   _requestCustomModel(modelUrl) {
     if (!modelUrl || this.customTemplates.has(modelUrl) || this.loadingCustomModels.has(modelUrl)) return;
     this.loadingCustomModels.add(modelUrl);
+    const resolvedUrl = (typeof modelUrl === 'string' && modelUrl.startsWith('./'))
+      ? new URL(modelUrl, import.meta.url).href
+      : modelUrl;
     this.gltfLoader.load(
-      modelUrl,
+      resolvedUrl,
       gltf => {
         this.loadingCustomModels.delete(modelUrl);
         if (this.disposed) return;

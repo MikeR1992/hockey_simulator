@@ -248,13 +248,25 @@ function keyOutSolidCornerBgIfOpaque(img) {
   }
 }
 
-export function getTeamLogoSrc(teamId, palette = null, explicitLogoUrl = null) {
-  // Prefer bundled studio-clean die-cut PNG for the 17 official MEHL franchises unless overridden by a custom URL
-  if (BUNDLED_MEHL_LOGO_IDS.has(teamId) && (!explicitLogoUrl || explicitLogoUrl.startsWith('./logos/'))) {
-    return `./logos/${teamId}.png`;
+function resolveRelativeLogoUrl(u) {
+  if (!u || typeof u !== 'string') return u;
+  if (u.startsWith('./') && typeof import.meta !== 'undefined' && import.meta.url) {
+    try {
+      return new URL(u, import.meta.url).href;
+    } catch (_) {
+      return u;
+    }
   }
-  if (explicitLogoUrl) return explicitLogoUrl;
-  if (palette && palette.logoUrl) return palette.logoUrl;
+  return u;
+}
+
+export function getTeamLogoSrc(teamId, palette = null, explicitLogoUrl = null) {
+  // Prefer bundled studio-clean die-cut PNG for the 17 official MEHL franchises unless overridden by a custom data/http URL
+  if (BUNDLED_MEHL_LOGO_IDS.has(teamId) && (!explicitLogoUrl || explicitLogoUrl.startsWith('./logos/'))) {
+    return resolveRelativeLogoUrl(`./logos/${teamId}.png`);
+  }
+  if (explicitLogoUrl) return resolveRelativeLogoUrl(explicitLogoUrl);
+  if (palette && palette.logoUrl) return resolveRelativeLogoUrl(palette.logoUrl);
   if (BUILTIN_CREST_SVGS[teamId]) {
     return svgToDataUri(BUILTIN_CREST_SVGS[teamId]);
   }

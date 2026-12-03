@@ -1,0 +1,1033 @@
+// ============================================================================
+// embed_widget.js — Direct DOM / Shadow-DOM Mountable 3D & 2D Hockey Simulator
+// ============================================================================
+// Allows external apps (such as `MEHL`) to mount the full 3D/2D Hockey Simulator
+// directly into a `<div>` in their own page WITHOUT an `<iframe>`!
+// Eliminates all sandboxed-preview `frame-src` / nested-iframe restrictions while
+// keeping 100% of game physics, AI, 3D models, sound, and UI inside this repo.
+
+import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, isLeftSide } from './ai.js';
+import { stepSimulation, ensurePlayerGameStats } from './physics.js';
+import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
+import { HockeyAudioEngine } from './audio.js';
+import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded } from './logos.js';
+import {
+  MEHL_FRANCHISE_ORDER,
+  normalizeMatchupInput,
+  normalizeTeamSpec,
+  formatClockMMSS,
+  getPeriodLabel,
+  getShortPeriodCode,
+  recordGoalWithAssists,
+  buildMEHLGameResult
+} from './mehl_bridge.js';
+
+let cachedCssText = null;
+async function loadWidgetCssText() {
+  if (cachedCssText) return cachedCssText;
+  try {
+    const cssUrl = new URL('./style.css', import.meta.url).href;
+    const res = await fetch(cssUrl);
+    if (res.ok) {
+      const raw = await res.text();
+      cachedCssText = raw
+        .replace(/:root\s*\{/, ':host {')
+        .replace(/\bbody\s*\{/, '.hsim-shell {');
+      return cachedCssText;
+    }
+  } catch (_) {}
+  return `:host { display: block; color: #f8fafc; background: #0f172a; }`;
+}
+
+export async function mountHockeySimulatorWidget(hostEl, options = {}) {
+  const onGameComplete = typeof options.onGameComplete === 'function' ? options.onGameComplete : null;
+  const shadow = hostEl.shadowRoot || hostEl.attachShadow({ mode: 'open' });
+  const cssText = await loadWidgetCssText();
+
+  shadow.innerHTML = `
+    <style>
+      ${cssText}
+      :host {
+        display: block;
+        width: 100%;
+      }
+      .hsim-shell {
+        padding: 14px;
+        background: var(--bg, #0f172a);
+        color: var(--text, #f8fafc);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        user-select: none;
+        border-radius: 12px;
+      }
+      .hsim-shell .container {
+        max-width: 100%;
+      }
+      .modal-backdrop {
+        position: fixed;
+      }
+    </style>
+    <div class="hsim-shell">
+      <div class="container">
+        <header class="card">
+          <div class="scoreboard-grid">
+            <div class="team-side left">
+              <div style="display:flex; align-items:center; gap:10px">
+                <img id="crestLeft" class="team-crest-sm" alt="Away Crest" />
+                <div>
+                  <div class="team-title-row">
+                    <span id="dotLeft" class="team-dot" style="background:#dc2626"></span>
+                    <span id="labelTeamLeft" class="game-team-label">AWAY</span>
+                    <span class="venue-tag">AWAY</span>
+                  </div>
+                  <div id="rosterSubLeft" class="roster-sub">Loading lineup...</div>
+                  <div class="sog-text">SOG: <strong id="sogLeft" style="color:#f8fafc">0</strong></div>
+                </div>
+              </div>
+              <div id="scoreLeft" class="score-num">0</div>
+            </div>
+
+            <div class="clock-box">
+              <div id="mehlSeriesBanner" class="venue-tag hidden" style="margin-bottom:3px; background:rgba(56,189,248,0.16); color:#bae6fd"></div>
+              <div id="periodBadge" class="period-badge">1ST PERIOD</div>
+              <div id="clockDisplay" class="clock-time">20:00</div>
+              <div id="phaseDisplay" class="status-pill">CENTER FACEOFF</div>
+              <div id="periodSplits" class="period-splits-line"></div>
+            </div>
+
+            <div class="team-side right">
+              <div id="scoreRight" class="score-num">0</div>
+              <div style="display:flex; align-items:center; gap:10px; justify-content:flex-end">
+                <div style="text-align:right">
+                  <div class="team-title-row" style="justify-content:flex-end">
+                    <span class="venue-tag" style="background:rgba(251,191,36,0.16); color:#fde68a">HOME</span>
+                    <span id="labelTeamRight" class="game-team-label">HOME</span>
+                    <span id="dotRight" class="team-dot" style="background:#2563eb"></span>
+                  </div>
+                  <div id="rosterSubRight" class="roster-sub">Loading lineup...</div>
+                  <div class="sog-text">SOG: <strong id="sogRight" style="color:#f8fafc">0</strong></div>
+                </div>
+                <img id="crestRight" class="team-crest-sm" alt="Home Crest" />
+              </div>
+            </div>
+          </div>
+
+          <div class="control-strip">
+            <div class="control-group">
+              <button id="btnPlayPause" class="btn-primary">Pause</button>
+              <div class="speed-group" title="Camera &amp; Render Mode">
+                <button data-view="broadcast" class="view-btn active">3D Broadcast</button>
+                <button data-view="action" class="view-btn">3D Action</button>
+                <button data-view="orbit" class="view-btn">3D Free Cam</button>
+                <button data-view="2d" class="view-btn">2D Classic</button>
+              </div>
+              <div class="speed-group" title="Simulation Speed">
+                <button data-speed="0.5" class="speed-btn">0.5x</button>
+                <button data-speed="1" class="speed-btn active">1x</button>
+                <button data-speed="2" class="speed-btn">2x</button>
+                <button data-speed="4" class="speed-btn">4x</button>
+              </div>
+              <button id="btnSimToEnd" title="Simulate remaining periods immediately to Final Box Score">Sim to Final</button>
+              <button id="btnShowBoxScore" class="btn-success hidden">Box Score &amp; Log</button>
+              <select id="qualitySelect" title="3D Graphics Preset">
+                <option value="high" selected>GFX: High</option>
+                <option value="balanced">GFX: Balanced</option>
+                <option value="performance">GFX: Fast</option>
+              </select>
+              <button id="btnSound" title="Toggle Arena &amp; Ice Sound Effects">Sound: On</button>
+              <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
+                <input id="chkOverlay" type="checkbox" checked />
+                <span>AI Brain Overlay</span>
+              </label>
+            </div>
+
+            <div class="control-group">
+              <span style="color:#94a3b8">
+                Passes: <strong id="passesStat" style="color:#f8fafc">0 - 0</strong>
+                &nbsp;&bull;&nbsp;
+                Takeaways: <strong id="stealsStat" style="color:#f8fafc">0 - 0</strong>
+                &nbsp;&bull;&nbsp;
+                Hits: <strong id="hitsStat" style="color:#f8fafc">0 - 0</strong>
+              </span>
+            </div>
+          </div>
+        </header>
+
+        <section class="card card-pad">
+          <div id="canvasWrap" class="rink-wrap">
+            <div id="threeMount" class="three-mount"></div>
+            <canvas id="rinkCanvas" class="hidden-view"></canvas>
+            <div id="camHintBadge" class="cam-hint-badge hidden-view">Drag to rotate 360° &bull; Scroll to zoom &bull; Right-drag to pan</div>
+          </div>
+          <div class="rink-footer">
+            <span>Click any player on the ice to inspect live AI decisions &amp; stats &bull; Home Team logo painted at Center Ice</span>
+            <span id="faceoffSpotLabel">Faceoff Spot: Center Ice</span>
+          </div>
+        </section>
+
+        <section class="bottom-grid">
+          <div class="card card-pad">
+            <div class="inspector-head">
+              <div style="display:flex; align-items:center; gap:10px">
+                <span id="selBadge" class="role-badge" style="background:#2563eb">C</span>
+                <div>
+                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap">
+                    <strong id="selNameLabel" style="font-size:0.95rem">Captain</strong>
+                    <span id="selRoleSubtitle" style="font-size:0.78rem; color:#94a3b8">— Captain</span>
+                  </div>
+                  <div id="selActionText" style="font-size:0.78rem; color:#94a3b8; margin-top:3px">State: Evaluating ice...</div>
+                </div>
+              </div>
+              <div id="rosterPills" class="pills"></div>
+            </div>
+
+            <div class="utility-box">
+              <div style="display:flex; justify-content:space-between">
+                <h2 style="font-size:0.8rem; margin:0; font-weight:600">Live Utility AI Scores (Puck-Carrier Decision Engine)</h2>
+                <span id="selPossessionTag" style="color:#94a3b8">Off-Puck</span>
+              </div>
+              <div class="utility-bars">
+                <div>
+                  <div style="display:flex; justify-content:space-between">
+                    <span style="color:#94a3b8">Shoot Utility</span>
+                    <strong id="valUtilShoot">0</strong>
+                  </div>
+                  <div class="bar-track"><div id="barUtilShoot" class="bar-fill" style="width:0%; background:#ef4444"></div></div>
+                </div>
+                <div>
+                  <div style="display:flex; justify-content:space-between">
+                    <span style="color:#94a3b8">Best Pass Utility</span>
+                    <strong id="valUtilPass">0</strong>
+                  </div>
+                  <div class="bar-track"><div id="barUtilPass" class="bar-fill" style="width:0%; background:#10b981"></div></div>
+                </div>
+                <div>
+                  <div style="display:flex; justify-content:space-between">
+                    <span style="color:#94a3b8">Skate / Carry</span>
+                    <strong id="valUtilCarry">0</strong>
+                  </div>
+                  <div class="bar-track"><div id="barUtilCarry" class="bar-fill" style="width:0%; background:#3b82f6"></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card card-pad">
+            <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:8px; margin-bottom:8px; border-bottom:1px solid #334155">
+              <strong style="font-size:0.9rem">Emergent Play-by-Play Feed</strong>
+            </div>
+            <div id="pbpFeed" class="pbp-feed"></div>
+          </div>
+        </section>
+      </div>
+
+      <div id="boxScoreModal" class="modal-backdrop hidden">
+        <div class="modal-card">
+          <div class="boxscore-header">
+            <div style="display:flex; align-items:center; gap:10px">
+              <img id="boxCrestAway" class="team-crest-lg" style="width:52px; height:52px" alt="Away Crest" />
+              <div>
+                <div class="venue-tag">AWAY</div>
+                <div id="boxNameAway" style="font-weight:900; font-size:1.05rem; margin-top:2px">AWAY</div>
+                <div id="boxSogAway" style="font-size:0.76rem; color:#94a3b8">SOG: 0</div>
+              </div>
+            </div>
+
+            <div style="text-align:center">
+              <div id="boxFinalBadge" class="period-badge" style="font-size:0.82rem">FINAL</div>
+              <div id="boxFinalScore" style="font-size:2.1rem; font-weight:900; font-family:monospace">0 - 0</div>
+              <div id="boxGwgNote" style="font-size:0.74rem; color:#94a3b8; margin-top:2px"></div>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:10px; justify-content:flex-end; text-align:right">
+              <div>
+                <div class="venue-tag" style="background:rgba(251,191,36,0.16); color:#fde68a">HOME</div>
+                <div id="boxNameHome" style="font-weight:900; font-size:1.05rem; margin-top:2px">HOME</div>
+                <div id="boxSogHome" style="font-size:0.76rem; color:#94a3b8">SOG: 0</div>
+              </div>
+              <img id="boxCrestHome" class="team-crest-lg" style="width:52px; height:52px" alt="Home Crest" />
+            </div>
+          </div>
+
+          <div id="boxStarsStrip" class="stars-strip"></div>
+
+          <div style="margin-top:10px">
+            <strong style="font-size:0.82rem; color:#cbd5e1">Period-by-Period Summary</strong>
+            <table id="boxPeriodTable" class="box-table"></table>
+          </div>
+
+          <div style="margin-top:14px">
+            <strong style="font-size:0.82rem; color:#cbd5e1">Scoring Summary (Goals &amp; Assists)</strong>
+            <div id="boxScoringList" style="margin-top:6px; font-size:0.79rem; color:#cbd5e1; max-height:145px; overflow-y:auto"></div>
+          </div>
+
+          <div class="drawer-grid" style="margin-top:14px">
+            <div>
+              <strong id="boxRosterTitleAway" style="font-size:0.82rem; color:#cbd5e1">Away Box Score</strong>
+              <table id="boxPlayersAway" class="box-table"></table>
+            </div>
+            <div>
+              <strong id="boxRosterTitleHome" style="font-size:0.82rem; color:#cbd5e1">Home Box Score</strong>
+              <table id="boxPlayersHome" class="box-table"></table>
+            </div>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-top:18px; padding-top:12px; border-top:1px solid #334155">
+            <div style="display:flex; flex-wrap:wrap; gap:8px">
+              <button id="btnCopyNotebookLog" class="btn-primary">Copy Log for NotebookLM</button>
+              <span id="copyResultStatus" style="font-size:0.75rem; color:#10b981; align-self:center"></span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px">
+              <button id="btnCloseBoxModal" class="btn-success">Close Box Score</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const $ = id => shadow.getElementById(id);
+  const sfx = new HockeyAudioEngine();
+  const teamRegistry = new Map();
+  for (const key of MEHL_FRANCHISE_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, 'blue'));
+  for (const key of TEAM_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, key));
+
+  let lastGameResult = null;
+  let destroyed = false;
+  let visible = true;
+
+  const state = {
+    sfx,
+    paused: true,
+    simSpeed: 1,
+    showOverlay: true,
+    gameId: 'mehl-embed',
+    gameMeta: {},
+    gameRules: { regulationPeriods: 3, periodDurationSec: 1200, clockRate: 20, overtimeEnabled: true, overtimeDurationSec: 1200 },
+    period: 1,
+    isOvertime: false,
+    clockRate: 20,
+    clock: 1200,
+    phase: 'faceoff',
+    phaseTimer: 0.95,
+    pendingFinalAfterGoal: false,
+    statusText: 'READY FOR PUCK DROP',
+    statusTeam: null,
+    nextFaceoffDot: FACEOFF_DOTS.center,
+    matchup: { left: 'buckland', right: 'rivendell' },
+    teamNames: { left: 'Buckland Bounders', right: 'Rivendell Arrows' },
+    teamCoaches: { left: '', right: '' },
+    score: { left: 0, right: 0 },
+    stats: { sog: { left: 0, right: 0 }, passes: { left: 0, right: 0 }, steals: { left: 0, right: 0 }, hits: { left: 0, right: 0 } },
+    currentPeriodGoals: { left: 0, right: 0 },
+    currentPeriodShots: { left: 0, right: 0 },
+    periodHistory: [],
+    goalEvents: [],
+    chronologicalLogs: [],
+    selectedId: 'L1',
+    players: [],
+    puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] },
+    logs: []
+  };
+
+  function getTeamObj(key) {
+    if (teamRegistry.has(key)) return teamRegistry.get(key);
+    const norm = normalizeTeamSpec(key, 'blue');
+    teamRegistry.set(norm.teamId, norm);
+    return norm;
+  }
+
+  function createPlayerInstance(side, teamObj, tpl, idx) {
+    const build = tpl.build ? { ...tpl.build } : { heightFt: 6.0, widthScale: 1.0, reachScale: 1.0, mass: 1.0, radius: RINK.SKATER_R };
+    const p = {
+      id: `${side === 'left' ? 'L' : 'R'}${idx + 1}`,
+      player_id: tpl.player_id || tpl.name.toLowerCase().replace(/[^a-z0-9]+/g, ''),
+      team: side,
+      teamId: teamObj.teamId || teamObj.id,
+      name: tpl.name,
+      model: tpl.model || null,
+      role: tpl.role,
+      position: tpl.position || tpl.role,
+      race: tpl.race || 'man',
+      overall: tpl.overall || 85,
+      title: tpl.title || `${tpl.role} (${tpl.overall || 85} OVR)`,
+      isCaptain: Boolean(tpl.isCaptain),
+      num: tpl.num || 10,
+      isGoalie: tpl.role === 'G',
+      build,
+      r: tpl.role === 'G' ? RINK.GOALIE_R : (build.radius || RINK.SKATER_R),
+      x: 100, y: 50, vx: 0, vy: 0, facing: side === 'left' ? 0 : Math.PI,
+      targetX: 100, targetY: 50,
+      ratings: { ...tpl.ratings },
+      thinkTimer: 0.2, pickupCooldown: 0, checkCooldown: 0, hitCooldown: 0, hitAnimTimer: 0,
+      knockdownTimer: 0, holdTimer: 0, slapWindupTimer: 0, slapWindupTotal: 0.45, slapFollowTimer: 0,
+      saveType: null, saveTimer: 0, saveSide: 1,
+      routeTimer: 0, routeBiasX: 0, routeBiasY: 0, driveStyle: 0.5,
+      justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
+      aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
+    };
+    ensurePlayerGameStats(p);
+    return p;
+  }
+
+  function updateHeaderVisuals() {
+    const leftObj = getTeamObj(state.matchup.left);
+    const rightObj = getTeamObj(state.matchup.right);
+    const palL = TEAM_PALETTES[state.matchup.left] || TEAM_PALETTES.red;
+    const palR = TEAM_PALETTES[state.matchup.right] || TEAM_PALETTES.blue;
+
+    $('dotLeft').style.background = palL.dotHex;
+    $('dotRight').style.background = palR.dotHex;
+    $('crestLeft').src = getTeamLogoSrc(state.matchup.left, palL, leftObj.logoUrl);
+    $('crestRight').src = getTeamLogoSrc(state.matchup.right, palR, rightObj.logoUrl);
+    getTeamLogoImage(state.matchup.left, palL, leftObj.logoUrl);
+    getTeamLogoImage(state.matchup.right, palR, rightObj.logoUrl);
+
+    $('labelTeamLeft').textContent = state.teamNames.left;
+    $('labelTeamRight').textContent = state.teamNames.right;
+    $('rosterSubLeft').textContent = state.players.filter(p => p.team === 'left').map(p => p.name).join(' • ');
+    $('rosterSubRight').textContent = state.players.filter(p => p.team === 'right').map(p => p.name).join(' • ');
+
+    const bannerTxt = state.gameMeta && state.gameMeta.seriesBanner ? String(state.gameMeta.seriesBanner) : '';
+    $('mehlSeriesBanner').textContent = bannerTxt;
+    $('mehlSeriesBanner').classList.toggle('hidden', !bannerTxt);
+  }
+
+  onLogoLoaded(() => {
+    if (!destroyed) updateHeaderVisuals();
+  });
+
+  function setupFaceoff(dot = FACEOFF_DOTS.center) {
+    state.nextFaceoffDot = dot;
+    const fx = dot.x, fy = dot.y, inSign = fy < 50 ? 1 : -1;
+    const flipWings = dot === FACEOFF_DOTS.center && Math.random() < 0.45 ? -1 : 1;
+    const jx = () => (Math.random() - 0.5) * 3.2;
+    const jy = () => (Math.random() - 0.5) * 3.2;
+    let spots;
+    if (fx < 60) {
+      spots = {
+        left:  { C: [fx - 5.2, fy], D: [fx - 13 + jx(), fy + inSign * 12 + jy()], F: [fx - 2.5 + jx(), fy + inSign * 17 + jy()], G: [RINK.GOAL_LEFT_X + 3.6, 50] },
+        right: { C: [fx + 5.2, fy], F: [fx + 5.0 + jx(), fy + inSign * 17 + jy()], D: [fx + 26 + jx(), fy + inSign * 9 + jy()], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
+      };
+    } else if (fx > 140) {
+      spots = {
+        left:  { C: [fx - 5.2, fy], F: [fx - 5.0 + jx(), fy + inSign * 17 + jy()], D: [fx - 26 + jx(), fy + inSign * 9 + jy()], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
+        right: { C: [fx + 5.2, fy], D: [fx + 13 + jx(), fy + inSign * 12 + jy()], F: [fx + 2.5 + jx(), fy + inSign * 17 + jy()], G: [RINK.GOAL_RIGHT_X - 3.6, 50] }
+      };
+    } else {
+      spots = {
+        left:  { C: [94.5, 50], F: [83 + jx(), 50 - flipWings * 22 + jy()], D: [66 + jx(), 50 + flipWings * 12 + jy()], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
+        right: { C: [105.5, 50], F: [117 + jx(), 50 + flipWings * 22 + jy()], D: [134 + jx(), 50 - flipWings * 12 + jy()], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
+      };
+    }
+    for (const p of state.players) {
+      const [x, y] = spots[p.team][p.role];
+      p.x = x; p.y = y; p.targetX = x; p.targetY = y; p.vx = 0; p.vy = 0;
+      p.facing = p.team === 'left' ? 0 : Math.PI;
+      p.pickupCooldown = 0; p.checkCooldown = 0; p.hitCooldown = 0; p.hitAnimTimer = 0;
+      p.knockdownTimer = 0; p.holdTimer = 0; p.slapWindupTimer = 0; p.slapFollowTimer = 0;
+      p.saveType = null; p.saveTimer = 0;
+      p.aiTag = 'FACEOFF';
+      p.aiDetail = `Lined up at ${dot.name}`;
+    }
+    Object.assign(state.puck, {
+      x: fx, y: fy, vx: 0, vy: 0, owner: null,
+      isShot: false, isSlapshot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null,
+      assistChain: [], assistTeam: null, trail: []
+    });
+    state.phase = 'faceoff';
+    state.phaseTimer = 0.95;
+    state.statusText = dot === FACEOFF_DOTS.center ? 'CENTER FACEOFF' : 'ZONE FACEOFF';
+    state.statusTeam = null;
+    $('faceoffSpotLabel').textContent = `Faceoff Spot: ${dot.name}`;
+  }
+
+  function onLog(text, side = null, isHighlight = false) {
+    const timePrefix = `${getShortPeriodCode(state.period, state.gameRules.regulationPeriods)} ${formatClockMMSS(state.clock)}`;
+    let dotColor = '#94a3b8';
+    if (side) {
+      const tKey = isLeftSide(side) ? state.matchup.left : state.matchup.right;
+      dotColor = (TEAM_PALETTES[tKey] && TEAM_PALETTES[tKey].dotHex) || '#94a3b8';
+    }
+    if (isHighlight || state.chronologicalLogs.length < 240) {
+      state.chronologicalLogs.push(`[${timePrefix}] ${text}`);
+    }
+    state.logs.unshift({ timeStr: timePrefix, text, dotColor, isHighlight });
+    if (state.logs.length > 60) state.logs.pop();
+    $('pbpFeed').innerHTML = state.logs.map(item => `
+      <div class="pbp-row ${item.isHighlight ? 'highlight' : ''}">
+        <span style="font-family:monospace; color:#94a3b8; white-space:nowrap">${item.timeStr}</span>
+        <span style="width:8px; height:8px; border-radius:999px; background:${item.dotColor}; border:1px solid rgba(255,255,255,0.25); margin-top:5px; flex-shrink:0"></span>
+        <span>${item.text}</span>
+      </div>
+    `).join('');
+  }
+
+  function archiveCurrentPeriod() {
+    const reg = state.gameRules.regulationPeriods || 3;
+    state.periodHistory.push({
+      period: state.period,
+      periodCode: getShortPeriodCode(state.period, reg),
+      goals: { ...state.currentPeriodGoals },
+      shots: { ...state.currentPeriodShots }
+    });
+    state.currentPeriodGoals = { left: 0, right: 0 };
+    state.currentPeriodShots = { left: 0, right: 0 };
+  }
+
+  function renderAndOpenBoxScoreModal(result) {
+    if (!result) return;
+    const awayPal = TEAM_PALETTES[result.teams.away.team_id] || TEAM_PALETTES.red;
+    const homePal = TEAM_PALETTES[result.teams.home.team_id] || TEAM_PALETTES.blue;
+    const awayObj = getTeamObj(result.teams.away.team_id);
+    const homeObj = getTeamObj(result.teams.home.team_id);
+
+    $('boxCrestAway').src = getTeamLogoSrc(result.teams.away.team_id, awayPal, awayObj.logoUrl);
+    $('boxCrestHome').src = getTeamLogoSrc(result.teams.home.team_id, homePal, homeObj.logoUrl);
+    $('boxNameAway').textContent = result.teams.away.name;
+    $('boxNameHome').textContent = result.teams.home.name;
+    $('boxSogAway').textContent = `SOG: ${result.teams.away.shotsOnGoal} • Hits: ${result.teams.away.hits}`;
+    $('boxSogHome').textContent = `SOG: ${result.teams.home.shotsOnGoal} • Hits: ${result.teams.home.hits}`;
+    $('boxFinalBadge').textContent = result.finalStatus;
+    $('boxFinalScore').textContent = `${result.teams.away.goals} - ${result.teams.home.goals}`;
+    $('boxGwgNote').textContent = result.gameWinningGoal
+      ? `GWG: ${result.gameWinningGoal.name} (${result.gameWinningGoal.period} ${result.gameWinningGoal.clock})`
+      : '';
+
+    $('boxStarsStrip').innerHTML = (result.threeStars || []).map(st => `
+      <div class="star-card">
+        <div style="color:#fbbf24; font-weight:800; font-size:0.72rem">${'★'.repeat(4 - st.rank)} ${st.rank === 1 ? '1ST' : (st.rank === 2 ? '2ND' : '3RD')} STAR</div>
+        <div style="font-weight:800; margin-top:2px">${st.name} <span style="color:#94a3b8; font-weight:500">(${st.team_name})</span></div>
+        <div style="color:#94a3b8; margin-top:2px">${st.statLine}</div>
+      </div>
+    `).join('');
+
+    const pCols = result.teams.away.periodBreakdown || [];
+    $('boxPeriodTable').innerHTML = `
+      <thead>
+        <tr>
+          <th>Team</th>
+          ${pCols.map(p => `<th>${p.period}</th>`).join('')}
+          <th>Total</th>
+          <th>SOG</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>${result.teams.away.name}</strong></td>
+          ${result.teams.away.periodBreakdown.map(p => `<td>${p.goals} <span style="color:#64748b">(${p.shots})</span></td>`).join('')}
+          <td><strong>${result.teams.away.goals}</strong></td>
+          <td>${result.teams.away.shotsOnGoal}</td>
+        </tr>
+        <tr>
+          <td><strong>${result.teams.home.name}</strong></td>
+          ${result.teams.home.periodBreakdown.map(p => `<td>${p.goals} <span style="color:#64748b">(${p.shots})</span></td>`).join('')}
+          <td><strong>${result.teams.home.goals}</strong></td>
+          <td>${result.teams.home.shotsOnGoal}</td>
+        </tr>
+      </tbody>
+    `;
+
+    const scEl = $('boxScoringList');
+    if (!result.scoringSummary || result.scoringSummary.length === 0) {
+      scEl.innerHTML = `<div style="color:#94a3b8; padding:6px 0">Scoreless game.</div>`;
+    } else {
+      scEl.innerHTML = result.scoringSummary.map(g => {
+        const aText = g.assists.length > 0 ? g.assists.map(a => a.name).join(', ') : 'unassisted';
+        const badge = g.isOTWinner
+          ? `<span class="venue-tag" style="background:rgba(239,68,68,0.22); color:#fca5a5">OTW</span>`
+          : (g.isGWG ? `<span class="venue-tag" style="background:rgba(251,191,36,0.2); color:#fde68a">GWG</span>` : '');
+        return `
+          <div style="padding:4px 0; border-bottom:1px solid rgba(51,65,85,0.45); display:flex; justify-content:space-between; gap:8px">
+            <span><strong style="font-family:monospace; color:#94a3b8">${g.periodCode} ${g.clock}</strong> — <strong>${g.teamName}</strong>: <strong>${g.scorer.name}</strong> <span style="color:#94a3b8">(${aText})</span> ${badge}</span>
+            <span style="font-family:monospace; color:#cbd5e1">${g.scoreAfter.away}-${g.scoreAfter.home}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    const renderSideBox = (side, titleId, tableId, teamName) => {
+      $(titleId).textContent = `${teamName} — Skaters & Goalie`;
+      const pList = result.playerStats.filter(ps => ps.side === side);
+      const skaters = pList.filter(ps => ps.role !== 'G');
+      const goalies = pList.filter(ps => ps.role === 'G');
+      $(tableId).innerHTML = `
+        <thead>
+          <tr><th>Skater</th><th>Pos</th><th>G</th><th>A</th><th>PTS</th><th>SOG</th><th>HIT</th></tr>
+        </thead>
+        <tbody>
+          ${skaters.map(s => `
+            <tr>
+              <td><strong>${s.name}</strong></td>
+              <td>${s.role}</td>
+              <td>${s.goals}</td>
+              <td>${s.assists}</td>
+              <td><strong>${s.points}</strong></td>
+              <td>${s.shots_taken}</td>
+              <td>${s.hits}</td>
+            </tr>
+          `).join('')}
+          ${goalies.map(g => `
+            <tr style="background:rgba(15,23,42,0.45)">
+              <td><strong>${g.name}</strong> <span style="color:#94a3b8">(G)</span></td>
+              <td colspan="6" style="text-align:right; color:#cbd5e1">
+                <strong>${g.saves} SV</strong> / ${g.shots_seen} SA &bull; ${g.goals_against} GA &bull; SV% ${(g.save_pct ?? 1).toFixed(3)}${g.shutout ? ' &bull; SO' : ''}
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      `;
+    };
+    renderSideBox('away', 'boxRosterTitleAway', 'boxPlayersAway', result.teams.away.name);
+    renderSideBox('home', 'boxRosterTitleHome', 'boxPlayersHome', result.teams.home.name);
+    $('copyResultStatus').textContent = '';
+    $('boxScoreModal').classList.remove('hidden');
+  }
+
+  function finalizeGame() {
+    state.phase = 'final';
+    const reg = state.gameRules.regulationPeriods || 3;
+    const otCount = Math.max(0, state.period - reg);
+    state.statusText = otCount > 0 ? (otCount === 1 ? 'FINAL / OT' : `FINAL / ${otCount}OT`) : 'FINAL';
+    $('btnSimToEnd').classList.add('hidden');
+    $('btnShowBoxScore').classList.remove('hidden');
+
+    lastGameResult = buildMEHLGameResult(state);
+    onLog(`${state.statusText}! Final Score: ${state.teamNames.left} ${state.score.left} — ${state.teamNames.right} ${state.score.right}.`, null, true);
+    updateUI(true);
+    renderAndOpenBoxScoreModal(lastGameResult);
+    if (onGameComplete) {
+      try {
+        onGameComplete(lastGameResult);
+      } catch (err) {
+        console.error('onGameComplete callback error:', err);
+      }
+    }
+  }
+
+  function onGoal(scoringSide) {
+    state.score[scoringSide]++;
+    state.phase = 'goal';
+    state.phaseTimer = 2.4;
+    if (state.sfx) state.sfx.goalHorn();
+
+    const event = recordGoalWithAssists(state, scoringSide);
+    const tName = state.teamNames[scoringSide];
+    const assistStr = event.assists.length > 0
+      ? `Assists: ${event.assists.map(a => a.name).join(', ')}`
+      : 'Unassisted';
+
+    if (state.isOvertime) {
+      state.pendingFinalAfterGoal = true;
+      state.statusText = `OT WINNER! ${event.scorer.name.toUpperCase()}`;
+      state.statusTeam = scoringSide;
+      archiveCurrentPeriod();
+      onLog(`OVERTIME WINNER! ${event.scorer.name} (${assistStr}) wins it for ${tName}! (${state.score.left}-${state.score.right})`, scoringSide, true);
+    } else {
+      state.statusText = `GOAL! ${event.scorer.name.toUpperCase()}`;
+      state.statusTeam = scoringSide;
+      onLog(`GOAL! ${event.scorer.name} scores for ${tName} (${assistStr})! (${state.score.left}-${state.score.right})`, scoringSide, true);
+    }
+  }
+
+  function onPeriodEnd() {
+    archiveCurrentPeriod();
+    const reg = state.gameRules.regulationPeriods || 3;
+    if (state.period < reg) {
+      const endedLabel = getPeriodLabel(state.period, reg);
+      state.phase = 'intermission';
+      state.phaseTimer = 2.2;
+      state.statusText = `END OF ${endedLabel}`;
+      state.statusTeam = null;
+      onLog(`Horn sounds — End of ${endedLabel}! Score: ${state.teamNames.left} ${state.score.left}, ${state.teamNames.right} ${state.score.right}.`, null, true);
+    } else if (state.score.left === state.score.right && state.gameRules.overtimeEnabled) {
+      state.phase = 'intermission';
+      state.phaseTimer = 2.4;
+      state.statusText = 'HEADING TO OVERTIME';
+      state.statusTeam = null;
+      onLog(`Tied ${state.score.left}-${state.score.right} after ${getPeriodLabel(state.period, reg)} — sudden-death Overtime coming up!`, null, true);
+    } else {
+      if (state.sfx) state.sfx.goalHorn();
+      finalizeGame();
+    }
+  }
+
+  function onIntermissionEnd() {
+    const reg = state.gameRules.regulationPeriods || 3;
+    state.period++;
+    state.isOvertime = state.period > reg;
+    state.clock = state.isOvertime ? state.gameRules.overtimeDurationSec : state.gameRules.periodDurationSec;
+    onLog(`${getPeriodLabel(state.period, reg)} underway at Center Ice!`, null, true);
+    setupFaceoff(FACEOFF_DOTS.center);
+  }
+
+  function simToFinal() {
+    if (state.phase === 'final') return;
+    const prevSfx = state.sfx;
+    state.sfx = null;
+    state.paused = false;
+    $('btnPlayPause').textContent = 'Pause';
+
+    let guard = 0;
+    const maxSteps = 60 * 60 * 40;
+    while (state.phase !== 'final' && guard < maxSteps) {
+      if (state.phase === 'intermission') {
+        onIntermissionEnd();
+      } else if (state.phase === 'goal' && state.pendingFinalAfterGoal) {
+        state.pendingFinalAfterGoal = false;
+        state.sfx = prevSfx;
+        finalizeGame();
+        return;
+      } else {
+        stepSimulation(state, 1 / 60, {
+          onLog,
+          onGoal,
+          setupFaceoff,
+          onPeriodEnd,
+          onIntermissionEnd,
+          onGoalCelebrationEnd: finalizeGame
+        });
+      }
+      guard++;
+    }
+    state.sfx = prevSfx;
+    updateUI(true);
+  }
+
+  function renderInspectorPills() {
+    const wrap = $('rosterPills');
+    wrap.innerHTML = state.players.map(p => {
+      const pal = TEAM_PALETTES[p.teamId] || TEAM_PALETTES.blue;
+      const borderCss = pal.pillBorder && pal.pillBorder !== 'transparent' ? `1px solid ${pal.pillBorder}` : 'none';
+      return `<button data-pid="${p.id}" class="pill-btn ${p.id === state.selectedId ? 'active' : ''}" style="background:${pal.hex}; color:${pal.textHex}; border:${borderCss}">${p.name} (${p.role}•${p.overall})</button>`;
+    }).join('');
+    wrap.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedId = btn.dataset.pid;
+        renderInspectorPills();
+        updateInspectorHeader();
+        updateUI(true);
+      });
+    });
+  }
+
+  function updateInspectorHeader() {
+    const p = state.players.find(pl => pl.id === state.selectedId) || state.players[0];
+    if (!p) return;
+    const pal = TEAM_PALETTES[p.teamId] || TEAM_PALETTES.blue;
+    const badge = $('selBadge');
+    badge.style.background = pal.hex;
+    badge.style.color = pal.textHex;
+    badge.textContent = p.role;
+    $('selNameLabel').textContent = p.name;
+    $('selRoleSubtitle').textContent = `— ${p.title}`;
+  }
+
+  const uiCache = {};
+  function setText(id, val) {
+    const s = String(val);
+    if (uiCache[id] === s) return;
+    uiCache[id] = s;
+    const el = $(id);
+    if (el) el.textContent = s;
+  }
+
+  function updateUI(force = false) {
+    if (force) {
+      for (const k of Object.keys(uiCache)) delete uiCache[k];
+    }
+    setText('scoreLeft', state.score.left);
+    setText('scoreRight', state.score.right);
+    setText('sogLeft', state.stats.sog.left);
+    setText('sogRight', state.stats.sog.right);
+    setText('passesStat', `${state.stats.passes.left} - ${state.stats.passes.right}`);
+    setText('stealsStat', `${state.stats.steals.left} - ${state.stats.steals.right}`);
+    setText('hitsStat', `${state.stats.hits.left} - ${state.stats.hits.right}`);
+    setText('clockDisplay', formatClockMMSS(state.clock));
+
+    const reg = state.gameRules.regulationPeriods || 3;
+    setText('periodBadge', state.phase === 'final' ? state.statusText : getPeriodLabel(state.period, reg));
+    const splits = state.periodHistory.map(ph => `${ph.periodCode}: ${ph.goals.left}-${ph.goals.right}`);
+    if (state.phase !== 'final') {
+      splits.push(`${getShortPeriodCode(state.period, reg)}: ${state.currentPeriodGoals.left}-${state.currentPeriodGoals.right}`);
+    }
+    setText('periodSplits', splits.join('  •  '));
+
+    const phaseStr = state.phase === 'play' ? '3v3 LIVE' : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText);
+    setText('phaseDisplay', phaseStr);
+
+    const p = state.players.find(pl => pl.id === state.selectedId);
+    if (p) {
+      const gs = ensurePlayerGameStats(p);
+      const statSuffix = p.isGoalie
+        ? ` • [${gs.saves} SV / ${gs.shotsAgainst} SA]`
+        : ` • [${gs.goals}G ${gs.assists}A ${gs.shots}SOG]`;
+      setText('selActionText', `[${p.aiTag}] ${p.aiDetail}${statSuffix}`);
+      const hasPuck = state.puck.owner === p;
+      setText('selPossessionTag', hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role'));
+      const sc = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
+      setText('valUtilShoot', sc.shoot);
+      setText('valUtilPass', sc.pass);
+      setText('valUtilCarry', sc.carry);
+      $('barUtilShoot').style.width = `${sc.shoot}%`;
+      $('barUtilPass').style.width = `${sc.pass}%`;
+      $('barUtilCarry').style.width = `${sc.carry}%`;
+    }
+  }
+
+  // Initialize 3D WebGL Renderer (with automatic 2D Canvas fallback if Three.js / WebGL unavailable)
+  const canvas = $('rinkCanvas');
+  const ctx = canvas.getContext('2d');
+  const threeMount = $('threeMount');
+  const camHintBadge = $('camHintBadge');
+
+  let viewMode = 'broadcast';
+  let renderer3d = null;
+  try {
+    const { HockeyRenderer3D } = await import('./renderer3d.js');
+    renderer3d = new HockeyRenderer3D(threeMount);
+  } catch (err) {
+    console.warn('3D WebGL renderer unavailable; activating 2D Classic view:', err);
+    viewMode = '2d';
+    threeMount.classList.add('hidden-view');
+    canvas.classList.remove('hidden-view');
+    shadow.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === '2d'));
+  }
+
+  function resize() {
+    const wrap = $('canvasWrap');
+    if (!wrap) return;
+    const rect = wrap.getBoundingClientRect();
+    if (rect.width < 10) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(320, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(160, Math.floor(rect.height * dpr));
+    if (renderer3d) renderer3d.resize();
+  }
+  const resizeObserver = new ResizeObserver(resize);
+  resizeObserver.observe($('canvasWrap'));
+
+  // Controls
+  $('btnPlayPause').onclick = e => {
+    state.paused = !state.paused;
+    e.target.textContent = state.paused ? 'Resume' : 'Pause';
+    sfx.ensureContext();
+  };
+  shadow.querySelectorAll('.view-btn').forEach(btn => {
+    btn.onclick = () => {
+      const nextView = btn.dataset.view;
+      if (nextView !== '2d' && !renderer3d) return;
+      viewMode = nextView;
+      shadow.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b === btn));
+      if (viewMode === '2d') {
+        threeMount.classList.add('hidden-view');
+        camHintBadge.classList.add('hidden-view');
+        canvas.classList.remove('hidden-view');
+        resize();
+      } else {
+        canvas.classList.add('hidden-view');
+        threeMount.classList.remove('hidden-view');
+        camHintBadge.classList.toggle('hidden-view', viewMode !== 'orbit');
+        renderer3d.setCameraMode(viewMode);
+        renderer3d.resize();
+      }
+    };
+  });
+  shadow.querySelectorAll('.speed-btn').forEach(btn => {
+    btn.onclick = () => {
+      state.simSpeed = Number(btn.dataset.speed);
+      shadow.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b === btn));
+    };
+  });
+  $('btnSimToEnd').onclick = simToFinal;
+  $('btnShowBoxScore').onclick = () => {
+    if (lastGameResult) renderAndOpenBoxScoreModal(lastGameResult);
+  };
+  $('qualitySelect').onchange = e => {
+    if (renderer3d) renderer3d.setQualityPreset(e.target.value);
+  };
+  $('btnSound').onclick = () => {
+    sfx.setEnabled(!sfx.enabled);
+    $('btnSound').textContent = sfx.enabled ? 'Sound: On' : 'Sound: Off';
+  };
+  $('chkOverlay').onchange = e => {
+    state.showOverlay = e.target.checked;
+  };
+  $('btnCloseBoxModal').onclick = () => {
+    $('boxScoreModal').classList.add('hidden');
+  };
+  $('btnCopyNotebookLog').onclick = async () => {
+    if (!lastGameResult || !lastGameResult.log_text) return;
+    try {
+      await navigator.clipboard.writeText(lastGameResult.log_text);
+      $('copyResultStatus').textContent = 'Copied Broadcast Log for NotebookLM!';
+    } catch (_) {
+      $('copyResultStatus').textContent = 'Use Copy Log button in toolbar above.';
+    }
+  };
+
+  let pointerDownPos = null;
+  threeMount.addEventListener('pointerdown', e => {
+    pointerDownPos = { x: e.clientX, y: e.clientY };
+    sfx.ensureContext();
+  });
+  threeMount.addEventListener('pointerup', e => {
+    if (!pointerDownPos || !renderer3d || viewMode === '2d') return;
+    const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+    pointerDownPos = null;
+    if (moved > 5) return;
+    const picked = renderer3d.pickPlayerAtClientPos(e.clientX, e.clientY, state);
+    if (picked) {
+      state.selectedId = picked.id;
+      renderInspectorPills();
+      updateInspectorHeader();
+      updateUI(true);
+    }
+  });
+  canvas.addEventListener('click', e => {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const px = (e.clientX - rect.left) * dpr;
+    const py = (e.clientY - rect.top) * dpr;
+    const { scale, ox, oy } = getRinkTransform(canvas);
+    const wx = (px - ox) / scale;
+    const wy = (py - oy) / scale;
+    let closest = null, bestD = 12;
+    for (const p of state.players) {
+      const d = Math.hypot(p.x - wx, p.y - wy);
+      if (d < bestD) { bestD = d; closest = p; }
+    }
+    if (closest) {
+      state.selectedId = closest.id;
+      renderInspectorPills();
+      updateInspectorHeader();
+      updateUI(true);
+    }
+  });
+
+  function startMatchup(rawMatchupInput) {
+    const config = normalizeMatchupInput(rawMatchupInput);
+    teamRegistry.set(config.away.teamId, config.away);
+    teamRegistry.set(config.home.teamId, config.home);
+
+    state.gameId = config.gameId;
+    state.gameMeta = config.meta || {};
+    state.gameRules = config.rules;
+    state.teamCoaches = { left: config.away.coach || '', right: config.home.coach || '' };
+    state.matchup.left = config.away.teamId;
+    state.matchup.right = config.home.teamId;
+    state.teamNames.left = config.away.name;
+    state.teamNames.right = config.home.name;
+
+    state.players = [
+      ...config.away.players.map((tpl, idx) => createPlayerInstance('left', config.away, tpl, idx)),
+      ...config.home.players.map((tpl, idx) => createPlayerInstance('right', config.home, tpl, idx))
+    ];
+    state.selectedId = 'L1';
+
+    state.score = { left: 0, right: 0 };
+    state.stats = { sog: { left: 0, right: 0 }, passes: { left: 0, right: 0 }, steals: { left: 0, right: 0 }, hits: { left: 0, right: 0 } };
+    state.period = 1;
+    state.isOvertime = false;
+    state.pendingFinalAfterGoal = false;
+    state.clockRate = config.rules.clockRate;
+    state.clock = config.rules.periodDurationSec;
+    state.currentPeriodGoals = { left: 0, right: 0 };
+    state.currentPeriodShots = { left: 0, right: 0 };
+    state.periodHistory = [];
+    state.goalEvents = [];
+    state.chronologicalLogs = [];
+    state.logs = [];
+    lastGameResult = null;
+
+    $('boxScoreModal').classList.add('hidden');
+    $('btnShowBoxScore').classList.add('hidden');
+    $('btnSimToEnd').classList.remove('hidden');
+    $('btnPlayPause').textContent = 'Pause';
+    state.paused = false;
+
+    setupFaceoff(FACEOFF_DOTS.center);
+    updateHeaderVisuals();
+    renderInspectorPills();
+    updateInspectorHeader();
+    resize();
+    updateUI(true);
+
+    const seriesPrefix = state.gameMeta && state.gameMeta.seriesBanner ? `[${state.gameMeta.seriesBanner}] ` : '';
+    onLog(`${seriesPrefix}GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`, null, true);
+    sfx.ensureContext();
+  }
+
+  // Initialize default lineup before first matchup starts
+  state.players = [
+    ...getTeamObj('buckland').players.map((tpl, idx) => createPlayerInstance('left', getTeamObj('buckland'), tpl, idx)),
+    ...getTeamObj('rivendell').players.map((tpl, idx) => createPlayerInstance('right', getTeamObj('rivendell'), tpl, idx))
+  ];
+  setupFaceoff(FACEOFF_DOTS.center);
+  updateHeaderVisuals();
+  renderInspectorPills();
+  updateInspectorHeader();
+  resize();
+  updateUI(true);
+
+  let last = performance.now();
+  let uiTick = 0;
+  function loop(now) {
+    if (destroyed) return;
+    const rawDt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+
+    if (!visible) {
+      sfx.updateSkating({ ...state, paused: true }, rawDt);
+      requestAnimationFrame(loop);
+      return;
+    }
+
+    if (!state.paused && state.phase !== 'final') {
+      const scaledDt = rawDt * state.simSpeed;
+      const steps = Math.max(1, Math.ceil(state.simSpeed));
+      for (let i = 0; i < steps; i++) {
+        stepSimulation(state, scaledDt / steps, {
+          onLog,
+          onGoal,
+          setupFaceoff,
+          onPeriodEnd,
+          onIntermissionEnd,
+          onGoalCelebrationEnd: finalizeGame
+        });
+      }
+    }
+
+    sfx.updateSkating(state, rawDt);
+    if (viewMode === '2d' || !renderer3d) {
+      drawRinkAndPlayers(canvas, ctx, state);
+    } else {
+      renderer3d.render(state, rawDt);
+    }
+
+    uiTick += rawDt;
+    if (uiTick > 0.1) {
+      uiTick = 0;
+      updateUI();
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  return {
+    state,
+    renderer3d,
+    startMatchup,
+    simToFinal,
+    getLastResult: () => lastGameResult,
+    setVisible: v => {
+      visible = Boolean(v);
+      if (visible) resize();
+      else state.paused = true;
+    },
+    destroy: () => {
+      destroyed = true;
+      resizeObserver.disconnect();
+      if (renderer3d && typeof renderer3d.dispose === 'function') renderer3d.dispose();
+    }
+  };
+}
