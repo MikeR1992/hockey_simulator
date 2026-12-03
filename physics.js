@@ -15,6 +15,7 @@ export function ensurePlayerGameStats(player) {
       shots: 0,
       hits: 0,
       takeaways: 0,
+      turnovers: 0,
       saves: 0,
       shotsAgainst: 0,
       goalsAgainst: 0
@@ -457,6 +458,7 @@ export function stepSimulation(state, dt, callbacks) {
             if (state.stats.hits) state.stats.hits[def.team]++;
             ensurePlayerGameStats(def).hits++;
             ensurePlayerGameStats(def).takeaways++;
+            ensurePlayerGameStats(carrier).turnovers++;
 
             state.puck.owner = null;
             const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 1.45;
@@ -505,6 +507,7 @@ export function stepSimulation(state, dt, callbacks) {
           carrier.slapWindupTimer = 0;
           state.stats.steals[def.team]++;
           ensurePlayerGameStats(def).takeaways++;
+          ensurePlayerGameStats(carrier).turnovers++;
           if (state.sfx) state.sfx.stickTap();
           if (Math.random() < 0.65) {
             assignPuckTo(def, state);

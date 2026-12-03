@@ -2,10 +2,11 @@
 // logos.js — Team Crest & Center-Ice Logo Generator / Async Image Loader
 // ============================================================================
 // Supports:
-//   1. Built-in crisp SVG heraldic crests for the 8 core teams (Blue..White)
-//   2. External MEHL logo URLs / relative paths / SVG or PNG data URIs
-//   3. Automatic custom SVG shield crest fallback using team colors + initials
-//      whenever an external team doesn't supply a logo image URL
+//   1. Bundled die-cut transparent PNG crests for all 17 MEHL franchises (./logos/<id>.png)
+//   2. Built-in crisp SVG heraldic crests for the 8 Fellowship Color Teams (Blue..White)
+//   3. Dynamic MEHL logo URLs / WebP or PNG data URIs (with automatic client-side
+//      corner-flood-fill background removal if an un-keyed square logo is passed!)
+//   4. Automatic custom SVG shield crest fallback using team colors + initials
 
 const imageCache = new Map();
 const listeners = new Set();
@@ -19,9 +20,7 @@ function notifyLogoListeners(key) {
   for (const fn of listeners) {
     try {
       fn(key);
-    } catch (_) {
-      // Ignore listener errors in headless/disposed contexts
-    }
+    } catch (_) {}
   }
 }
 
@@ -29,8 +28,12 @@ function svgToDataUri(svgString) {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svgString.trim())}`;
 }
 
-// 8 Built-in Middle-earth inspired team crests with high-contrast outlines so
-// they pop cleanly on both solid-color jerseys AND white center ice!
+export const BUNDLED_MEHL_LOGO_IDS = new Set([
+  'minastirith', 'breeland', 'moria', 'rohan', 'rivendell', 'mirkwood',
+  'erebor', 'dale', 'micheldelving', 'laketown', 'lothlorien', 'hobbiton',
+  'thorinshall', 'lindon', 'buckland', 'ironhills', 'osgiliath'
+]);
+
 const BUILTIN_CREST_SVGS = {
   blue: `
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
@@ -38,7 +41,6 @@ const BUILTIN_CREST_SVGS = {
             fill="#1e3a8a" stroke="#ffffff" stroke-width="12" stroke-linejoin="round"/>
       <path d="M128 32 L208 62 V130 C208 177 172 208 128 224 C84 208 48 177 48 130 V62 Z"
             fill="#2563eb" stroke="#93c5fd" stroke-width="5"/>
-      <!-- Seven Stars & Silver Tree Motif -->
       <polygon points="128,50 134,66 151,66 137,76 142,92 128,82 114,92 119,76 105,66 122,66" fill="#ffffff"/>
       <circle cx="84" cy="84" r="6" fill="#dbeafe"/>
       <circle cx="172" cy="84" r="6" fill="#dbeafe"/>
@@ -56,7 +58,6 @@ const BUILTIN_CREST_SVGS = {
             fill="#7f1d1d" stroke="#ffffff" stroke-width="12" stroke-linejoin="round"/>
       <path d="M128 32 L208 62 V130 C208 177 172 208 128 224 C84 208 48 177 48 130 V62 Z"
             fill="#dc2626" stroke="#fca5a5" stroke-width="5"/>
-      <!-- Golden Horn & Crossed Axes Motif -->
       <path d="M76 92 C76 148 126 178 182 164 L192 140 C146 148 108 126 104 84 Z"
             fill="#fbbf24" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/>
       <ellipse cx="187" cy="152" rx="10" ry="16" transform="rotate(20 187 152)" fill="#fef08a" stroke="#7f1d1d" stroke-width="4"/>
@@ -67,7 +68,6 @@ const BUILTIN_CREST_SVGS = {
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
       <circle cx="128" cy="128" r="108" fill="#14532d" stroke="#ffffff" stroke-width="12"/>
       <circle cx="128" cy="128" r="92" fill="#16a34a" stroke="#fde047" stroke-width="6"/>
-      <!-- Golden Sunburst & White Steed Crest -->
       <circle cx="128" cy="128" r="46" fill="#fef08a" opacity="0.22"/>
       <path d="M84 174 C88 136 104 108 126 84 L154 72 L148 92 L174 102 L166 118 L142 116
                C138 138 148 156 168 174 Z"
@@ -81,7 +81,6 @@ const BUILTIN_CREST_SVGS = {
             fill="#1c1917" stroke="#ffffff" stroke-width="12" stroke-linejoin="round"/>
       <path d="M128 32 L208 62 V130 C208 177 172 208 128 224 C84 208 48 177 48 130 V62 Z"
             fill="#eab308" stroke="#1c1917" stroke-width="6"/>
-      <!-- Ranger Bow & Arrow Crest -->
       <path d="M88 68 C156 96 156 160 88 188" fill="none" stroke="#1c1917" stroke-width="12" stroke-linecap="round"/>
       <line x1="88" y1="68" x2="88" y2="188" stroke="#ffffff" stroke-width="5"/>
       <line x1="68" y1="128" x2="184" y2="128" stroke="#1c1917" stroke-width="10" stroke-linecap="round"/>
@@ -94,7 +93,6 @@ const BUILTIN_CREST_SVGS = {
                fill="#0f172a" stroke="#ffffff" stroke-width="12" stroke-linejoin="round"/>
       <polygon points="128,32 216,83 216,173 128,224 40,173 40,83"
                fill="#06b6d4" stroke="#cffafe" stroke-width="5" stroke-linejoin="round"/>
-      <!-- Erebor Peak & Arkenstone Gem -->
       <polygon points="128,52 164,92 128,132 92,92" fill="#ffffff" stroke="#0f172a" stroke-width="6"/>
       <polygon points="62,178 128,112 194,178" fill="#0f172a" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/>
     </svg>`,
@@ -103,7 +101,6 @@ const BUILTIN_CREST_SVGS = {
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
       <circle cx="128" cy="128" r="108" fill="#3b0764" stroke="#ffffff" stroke-width="12"/>
       <circle cx="128" cy="128" r="92" fill="#9333ea" stroke="#e9d5ff" stroke-width="5"/>
-      <!-- Eight-Pointed Elven Star -->
       <polygon points="128,42 146,102 206,102 156,136 174,196 128,160 82,196 100,136 50,102 110,102"
                fill="#fde047" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/>
       <circle cx="128" cy="128" r="16" fill="#ffffff"/>
@@ -115,7 +112,6 @@ const BUILTIN_CREST_SVGS = {
             fill="#090b0f" stroke="#cbd5e1" stroke-width="12" stroke-linejoin="round"/>
       <path d="M128 32 L208 62 V130 C208 177 172 208 128 224 C84 208 48 177 48 130 V62 Z"
             fill="#1f242d" stroke="#ef4444" stroke-width="6"/>
-      <!-- Iron Crown & Crimson Eye Emblem -->
       <polygon points="68,108 88,68 108,98 128,58 148,98 168,68 188,108"
                fill="#cbd5e1" stroke="#090b0f" stroke-width="5" stroke-linejoin="round"/>
       <path d="M68 146 Q128 106 188 146 Q128 186 68 146 Z" fill="#f97316" stroke="#ef4444" stroke-width="6"/>
@@ -128,7 +124,6 @@ const BUILTIN_CREST_SVGS = {
             fill="#f8fafc" stroke="#1e293b" stroke-width="12" stroke-linejoin="round"/>
       <path d="M128 32 L208 62 V130 C208 177 172 208 128 224 C84 208 48 177 48 130 V62 Z"
             fill="#e2e8f0" stroke="#475569" stroke-width="5"/>
-      <!-- Dark Tower / Crowned Spire Emblem -->
       <path d="M102 192 L110 86 L96 64 L116 74 L128 50 L140 74 L160 64 L146 86 L154 192 Z"
             fill="#0f172a" stroke="#ffffff" stroke-width="5" stroke-linejoin="round"/>
       <circle cx="128" cy="124" r="10" fill="#f8fafc"/>
@@ -162,7 +157,102 @@ export function buildProceduralTeamCrestDataUri({ short = 'MEHL', primaryHex = '
   return svgToDataUri(svg);
 }
 
+// Automatic client-side corner-flood-fill background remover so any square logo
+// image with a solid background (e.g. raw WebP/PNG passed dynamically from MEHL)
+// becomes a clean die-cut emblem on jerseys and center ice!
+function keyOutSolidCornerBgIfOpaque(img) {
+  if (typeof document === 'undefined' || !img || !img.naturalWidth) return img;
+  try {
+    const w = 256;
+    const h = 256;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+
+    // Fast path: if corners are already transparent (like our bundled ./logos/*.png or SVGs), return as-is!
+    const cornerIndices = [0, (w - 1) * 4, (h - 1) * w * 4, ((h - 1) * w + (w - 1)) * 4];
+    if (cornerIndices.some(idx => data[idx + 3] < 240)) {
+      return img;
+    }
+
+    let br = 0, bg = 0, bb = 0;
+    for (const idx of cornerIndices) {
+      br += data[idx];
+      bg += data[idx + 1];
+      bb += data[idx + 2];
+    }
+    br /= 4; bg /= 4; bb /= 4;
+
+    // Verify all 4 corners share a similar solid background color
+    for (const idx of cornerIndices) {
+      const cd = Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb);
+      if (cd > 28) return img;
+    }
+
+    const visited = new Uint8Array(w * h);
+    const queue = new Int32Array(w * h);
+    let qHead = 0, qTail = 0;
+    const enqueue = (x, y) => {
+      const p = y * w + x;
+      if (!visited[p]) {
+        visited[p] = 1;
+        queue[qTail++] = p;
+      }
+    };
+    for (let x = 0; x < w; x++) { enqueue(x, 0); enqueue(x, h - 1); }
+    for (let y = 0; y < h; y++) { enqueue(0, y); enqueue(w - 1, y); }
+
+    const hardT = 34;
+    const softT = 48;
+    while (qHead < qTail) {
+      const p = queue[qHead++];
+      const idx = p * 4;
+      const dist = Math.hypot(data[idx] - br, data[idx + 1] - bg, data[idx + 2] - bb);
+      if (dist <= hardT) {
+        data[idx + 3] = 0;
+        const x = p % w;
+        const y = (p / w) | 0;
+        if (x > 0) enqueue(x - 1, y);
+        if (x < w - 1) enqueue(x + 1, y);
+        if (y > 0) enqueue(x, y - 1);
+        if (y < h - 1) enqueue(x, y + 1);
+      } else if (dist <= softT) {
+        data[idx + 3] = Math.round(255 * (dist - hardT) / (softT - hardT));
+      }
+    }
+
+    // Draw subtle dark-slate halo onto output canvas so emblem edges pop on any jersey
+    const cutCanvas = document.createElement('canvas');
+    cutCanvas.width = w;
+    cutCanvas.height = h;
+    cutCanvas.getContext('2d').putImageData(imgData, 0, 0);
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.9)';
+    ctx.shadowBlur = 4;
+    ctx.drawImage(cutCanvas, 0, 0);
+    ctx.drawImage(cutCanvas, 0, 0);
+    ctx.restore();
+    // Mark canvas duck-typed like HTMLImageElement (.complete & .naturalWidth) for drawImage()
+    c.complete = true;
+    c.naturalWidth = w;
+    c.naturalHeight = h;
+    return c;
+  } catch (_) {
+    return img;
+  }
+}
+
 export function getTeamLogoSrc(teamId, palette = null, explicitLogoUrl = null) {
+  // Prefer bundled studio-clean die-cut PNG for the 17 official MEHL franchises unless overridden by a custom URL
+  if (BUNDLED_MEHL_LOGO_IDS.has(teamId) && (!explicitLogoUrl || explicitLogoUrl.startsWith('./logos/'))) {
+    return `./logos/${teamId}.png`;
+  }
   if (explicitLogoUrl) return explicitLogoUrl;
   if (palette && palette.logoUrl) return palette.logoUrl;
   if (BUILTIN_CREST_SVGS[teamId]) {
@@ -183,13 +273,12 @@ export function getTeamLogoImage(teamId, palette = null, explicitLogoUrl = null)
 
   if (imageCache.has(cacheKey)) {
     const entry = imageCache.get(cacheKey);
-    return entry.ready ? entry.img : entry.fallbackImg;
+    return entry.ready ? entry.processed : entry.fallbackImg;
   }
 
-  const entry = { img: new Image(), ready: false, fallbackImg: null };
+  const entry = { img: new Image(), processed: null, ready: false, fallbackImg: null };
   if (!src.startsWith('data:')) {
     entry.img.crossOrigin = 'anonymous';
-    // Prepare instant procedural crest fallback while remote logo loads or if CORS/404 occurs
     const fbSrc = BUILTIN_CREST_SVGS[teamId]
       ? svgToDataUri(BUILTIN_CREST_SVGS[teamId])
       : buildProceduralTeamCrestDataUri({
@@ -205,14 +294,14 @@ export function getTeamLogoImage(teamId, palette = null, explicitLogoUrl = null)
   }
 
   entry.img.onload = () => {
+    entry.processed = keyOutSolidCornerBgIfOpaque(entry.img);
     entry.ready = true;
     notifyLogoListeners(teamId);
   };
   entry.img.onerror = () => {
-    // Keep fallbackImg active if remote URL fails
     notifyLogoListeners(teamId);
   };
   imageCache.set(cacheKey, entry);
   entry.img.src = src;
-  return entry.ready ? entry.img : entry.fallbackImg;
+  return entry.ready ? entry.processed : entry.fallbackImg;
 }

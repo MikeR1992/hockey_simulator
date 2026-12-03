@@ -8,7 +8,8 @@
 //
 // Keeps long-term league state (schedules, standings, season stats, playoffs)
 // cleanly inside the MEHL repo while delegating single-game physics, AI, 3D
-// presentation, and full box-score generation to `hockey_simulator`.
+// presentation, sound effects, and box-score / NotebookLM log generation to
+// `hockey_simulator`.
 
 import {
   RINK,
@@ -37,6 +38,223 @@ const CHARACTER_MODEL_MAP = {
   pippin: './models/pippin.glb',
   'pippin took': './models/pippin.glb'
 };
+
+// ============================================================================
+// Official 17 MEHL Franchises (Bundled for Standalone Play + MEHL Fallbacks)
+// ============================================================================
+export const MEHL_FRANCHISE_ORDER = [
+  'breeland',
+  'buckland',
+  'dale',
+  'erebor',
+  'hobbiton',
+  'ironhills',
+  'laketown',
+  'lindon',
+  'lothlorien',
+  'micheldelving',
+  'minastirith',
+  'mirkwood',
+  'moria',
+  'osgiliath',
+  'rivendell',
+  'rohan',
+  'thorinshall'
+];
+
+export const MEHL_FRANCHISE_TEAMS = {
+  breeland: {
+    team_id: 'breeland', team_name: 'Brigands', home: 'Breeland', name: 'Breeland Brigands',
+    short: 'BRE', conference: 'west', coach: 'Gaffer Gamgee', color_1: '194,135,20', logoUrl: './logos/breeland.png',
+    players: [
+      { player_id: 'imrahil', name: 'Imrahil', race: 'man', position: 'captain', rating: 88 },
+      { player_id: 'eowyn', name: 'Eowyn', race: 'man', position: 'forward', rating: 88 },
+      { player_id: 'madril', name: 'Madril', race: 'man', position: 'defender', rating: 86 },
+      { player_id: 'nori', name: 'Nori', race: 'dwarf', position: 'goalie', rating: 84 }
+    ]
+  },
+  buckland: {
+    team_id: 'buckland', team_name: 'Bounders', home: 'Buckland', name: 'Buckland Bounders',
+    short: 'BUK', conference: 'west', coach: 'Mr. Grubb', color_1: '29,28,20', logoUrl: './logos/buckland.png',
+    players: [
+      { player_id: 'boromir', name: 'Boromir', race: 'man', position: 'captain', rating: 93 },
+      { player_id: 'haldir', name: 'Haldir', race: 'elf', position: 'forward', rating: 92 },
+      { player_id: 'billferney', name: 'Bill Ferny', race: 'man', position: 'defender', rating: 81 },
+      { player_id: 'fili', name: 'Fili', race: 'dwarf', position: 'goalie', rating: 92 }
+    ]
+  },
+  dale: {
+    team_id: 'dale', team_name: 'Traders', home: 'Dale', name: 'Dale Traders',
+    short: 'DAL', conference: 'east', coach: 'Gandalf', color_1: '201,45,39', logoUrl: './logos/dale.png',
+    players: [
+      { player_id: 'gorbag', name: 'Gorbag', race: 'orc', position: 'captain', rating: 84 },
+      { player_id: 'torchorc', name: 'Torch Orc', race: 'orc', position: 'forward', rating: 86 },
+      { player_id: 'celebrimbor', name: 'Celebrimbor', race: 'elf', position: 'defender', rating: 86 },
+      { player_id: 'theodred', name: 'Theodred', race: 'man', position: 'goalie', rating: 91 }
+    ]
+  },
+  erebor: {
+    team_id: 'erebor', team_name: 'Forge', home: 'Erebor', name: 'Erebor Forge',
+    short: 'ERB', conference: 'east', coach: 'Galadriel', color_1: '255,128,0', logoUrl: './logos/erebor.png',
+    players: [
+      { player_id: 'faramir', name: 'Faramir', race: 'man', position: 'captain', rating: 90 },
+      { player_id: 'arwen', name: 'Arwen', race: 'elf', position: 'forward', rating: 88 },
+      { player_id: 'ugluk', name: 'Ugluk', race: 'orc', position: 'defender', rating: 85 },
+      { player_id: 'duriniv', name: 'Durin IV', race: 'dwarf', position: 'goalie', rating: 88 }
+    ]
+  },
+  hobbiton: {
+    team_id: 'hobbiton', team_name: 'Harvesters', home: 'Hobbiton', name: 'Hobbiton Harvesters',
+    short: 'HOB', conference: 'west', coach: 'King of the Dead', color_1: '81,209,83', logoUrl: './logos/hobbiton.png',
+    players: [
+      { player_id: 'lindir', name: 'Lindir', race: 'elf', position: 'captain', rating: 82 },
+      { player_id: 'alfrid', name: 'Alfrid', race: 'man', position: 'forward', rating: 78 },
+      { player_id: 'pippin', name: 'Pippin Took', race: 'hobbit', position: 'defender', rating: 79 },
+      { player_id: 'mouthofsauron', name: 'Mouth of Sauron', race: 'man', position: 'goalie', rating: 82 }
+    ]
+  },
+  ironhills: {
+    team_id: 'ironhills', team_name: 'Breakers', home: 'Iron Hills', name: 'Iron Hills Breakers',
+    short: 'IRH', conference: 'east', coach: 'Treebeard', color_1: '183,65,14', logoUrl: './logos/ironhills.png',
+    players: [
+      { player_id: 'thorin', name: 'Thorin Oakenshield', race: 'dwarf', position: 'captain', rating: 91 },
+      { player_id: 'bard', name: 'Bard', race: 'man', position: 'forward', rating: 88 },
+      { player_id: 'dwalin', name: 'Dwalin', race: 'dwarf', position: 'defender', rating: 93 },
+      { player_id: 'shagrat', name: 'Shagrat', race: 'orc', position: 'goalie', rating: 84 }
+    ]
+  },
+  laketown: {
+    team_id: 'laketown', team_name: 'Piermen', home: 'Lake-Town', name: 'Lake-Town Piermen',
+    short: 'LKT', conference: 'east', coach: 'Pallando', color_1: '50,100,102', logoUrl: './logos/laketown.png',
+    players: [
+      { player_id: 'isildur', name: 'Isildur', race: 'man', position: 'captain', rating: 96 },
+      { player_id: 'grimbold', name: 'Grimbold', race: 'man', position: 'forward', rating: 85 },
+      { player_id: 'smeagol', name: 'Smeagol', race: 'hobbit', position: 'defender', rating: 75 },
+      { player_id: 'gamling', name: 'Gamling', race: 'man', position: 'goalie', rating: 85 }
+    ]
+  },
+  lindon: {
+    team_id: 'lindon', team_name: 'Voyagers', home: 'Lindon', name: 'Lindon Voyagers',
+    short: 'LIN', conference: 'west', coach: 'Witch King of Angmar', color_1: '191,185,179', logoUrl: './logos/lindon.png',
+    players: [
+      { player_id: 'bilbo', name: 'Bilbo', race: 'hobbit', position: 'captain', rating: 82 },
+      { player_id: 'ori', name: 'Ori', race: 'dwarf', position: 'forward', rating: 83 },
+      { player_id: 'oin', name: 'Oin', race: 'dwarf', position: 'defender', rating: 80 },
+      { player_id: 'celeborn', name: 'Celeborn', race: 'elf', position: 'goalie', rating: 90 }
+    ]
+  },
+  lothlorien: {
+    team_id: 'lothlorien', team_name: 'Mallorn', home: 'Lothlorien', name: 'Lothlorien Mallorn',
+    short: 'LOR', conference: 'east', coach: 'Saruman', color_1: '252,249,4', logoUrl: './logos/lothlorien.png',
+    players: [
+      { player_id: 'elendil', name: 'Elendil', race: 'man', position: 'captain', rating: 98 },
+      { player_id: 'anarion', name: 'Anarion', race: 'man', position: 'forward', rating: 93 },
+      { player_id: 'frodo', name: 'Frodo Baggins', race: 'hobbit', position: 'defender', rating: 74 },
+      { player_id: 'gothmog', name: 'Gothmog', race: 'orc', position: 'goalie', rating: 80 }
+    ]
+  },
+  micheldelving: {
+    team_id: 'micheldelving', team_name: 'Mathoms', home: 'Michel Delving', name: 'Michel Delving Mathoms',
+    short: 'MDV', conference: 'west', coach: 'Beorn', color_1: '181,90,232', logoUrl: './logos/micheldelving.png',
+    players: [
+      { player_id: 'eomer', name: 'Eomer', race: 'man', position: 'captain', rating: 93 },
+      { player_id: 'bolg', name: 'Bolg', race: 'orc', position: 'forward', rating: 92 },
+      { player_id: 'snaga', name: 'Snaga', race: 'orc', position: 'defender', rating: 80 },
+      { player_id: 'bifur', name: 'Bifur', race: 'dwarf', position: 'goalie', rating: 84 }
+    ]
+  },
+  minastirith: {
+    team_id: 'minastirith', team_name: 'Citadel', home: 'Minas Tirith', name: 'Minas Tirith Citadel',
+    short: 'MTR', conference: 'east', coach: 'Will Whitfoot', color_1: '222,217,205', logoUrl: './logos/minastirith.png',
+    players: [
+      { player_id: 'dainii', name: 'Dain Ironfoot', race: 'dwarf', position: 'captain', rating: 91 },
+      { player_id: 'denethor', name: 'Denethor', race: 'man', position: 'forward', rating: 78 },
+      { player_id: 'deagol', name: 'Deagol', race: 'hobbit', position: 'defender', rating: 74 },
+      { player_id: 'beregrond', name: 'Beregrond', race: 'man', position: 'goalie', rating: 85 }
+    ]
+  },
+  mirkwood: {
+    team_id: 'mirkwood', team_name: 'Shadows', home: 'Mirkwood', name: 'Mirkwood Shadows',
+    short: 'MRK', conference: 'east', coach: 'Radagast', color_1: '50,79,50', logoUrl: './logos/mirkwood.png',
+    players: [
+      { player_id: 'legolas', name: 'Legolas', race: 'elf', position: 'captain', rating: 93 },
+      { player_id: 'rumil', name: 'Rumil', race: 'elf', position: 'forward', rating: 90 },
+      { player_id: 'irolas', name: 'Irolas', race: 'man', position: 'defender', rating: 82 },
+      { player_id: 'dori', name: 'Dori', race: 'dwarf', position: 'goalie', rating: 83 }
+    ]
+  },
+  moria: {
+    team_id: 'moria', team_name: 'Miners', home: 'Moria', name: 'Moria Miners',
+    short: 'MOR', conference: 'west', coach: 'Alatar', color_1: '252,0,0', logoUrl: './logos/moria.png',
+    players: [
+      { player_id: 'azog', name: 'Azog', race: 'orc', position: 'captain', rating: 95 },
+      { player_id: 'grishnakh', name: 'Grishnakh', race: 'orc', position: 'forward', rating: 78 },
+      { player_id: 'balin', name: 'Balin', race: 'dwarf', position: 'defender', rating: 84 },
+      { player_id: 'merry', name: 'Merry Brandybuck', race: 'hobbit', position: 'goalie', rating: 80 }
+    ]
+  },
+  osgiliath: {
+    team_id: 'osgiliath', team_name: 'Bridgeguard', home: 'Osgiliath', name: 'Osgiliath Bridgeguard',
+    short: 'OSG', conference: 'east', coach: 'Khamul the Easterling', color_1: '3,101,217', logoUrl: './logos/osgiliath.png',
+    players: [
+      { player_id: 'aragorn', name: 'Aragorn', race: 'man', position: 'captain', rating: 95 },
+      { player_id: 'wormtongue', name: 'Wormtongue', race: 'man', position: 'forward', rating: 80 },
+      { player_id: 'lurtz', name: 'Lurtz', race: 'orc', position: 'defender', rating: 91 },
+      { player_id: 'bombur', name: 'Bombur', race: 'dwarf', position: 'goalie', rating: 82 }
+    ]
+  },
+  rivendell: {
+    team_id: 'rivendell', team_name: 'Arrows', home: 'Rivendell', name: 'Rivendell Arrows',
+    short: 'RIV', conference: 'west', coach: 'Cirdan', color_1: '0,252,252', logoUrl: './logos/rivendell.png',
+    players: [
+      { player_id: 'kili', name: 'Kili', race: 'dwarf', position: 'captain', rating: 92 },
+      { player_id: 'tauriel', name: 'Tauriel', race: 'elf', position: 'forward', rating: 90 },
+      { player_id: 'mablung', name: 'Mablung', race: 'man', position: 'defender', rating: 88 },
+      { player_id: 'samwise', name: 'Sam Gamgee', race: 'hobbit', position: 'goalie', rating: 85 }
+    ]
+  },
+  rohan: {
+    team_id: 'rohan', team_name: 'Riders', home: 'Rohan', name: 'Rohan Riders',
+    short: 'ROH', conference: 'east', coach: 'Gwaihir', color_1: '71,125,89', logoUrl: './logos/rohan.png',
+    players: [
+      { player_id: 'gimli', name: 'Gimli', race: 'dwarf', position: 'captain', rating: 93 },
+      { player_id: 'thranduil', name: 'Thranduil', race: 'elf', position: 'forward', rating: 92 },
+      { player_id: 'bofur', name: 'Bofur', race: 'dwarf', position: 'defender', rating: 86 },
+      { player_id: 'hama', name: 'Hama', race: 'man', position: 'goalie', rating: 85 }
+    ]
+  },
+  thorinshall: {
+    team_id: 'thorinshall', team_name: 'Hammers', home: "Thorin's Hall", name: "Thorin's Hall Hammers",
+    short: 'THH', conference: 'west', coach: 'Sauron', color_1: '16,42,62', logoUrl: './logos/thorinshall.png',
+    players: [
+      { player_id: 'theoden', name: 'Theoden', race: 'man', position: 'captain', rating: 86 },
+      { player_id: 'rosie', name: 'Rosie Cotton', race: 'hobbit', position: 'forward', rating: 74 },
+      { player_id: 'elrond', name: 'Elrond', race: 'elf', position: 'defender', rating: 94 },
+      { player_id: 'gloin', name: 'Gloin', race: 'dwarf', position: 'goalie', rating: 86 }
+    ]
+  }
+};
+
+// Pre-register all 17 MEHL franchise palettes and build a player->race lookup map
+const KNOWN_PLAYER_RACES = {};
+for (const tid of MEHL_FRANCHISE_ORDER) {
+  const ft = MEHL_FRANCHISE_TEAMS[tid];
+  registerTeamPalette(tid, {
+    label: ft.name,
+    short: ft.short,
+    primary: ft.color_1,
+    logoUrl: ft.logoUrl
+  });
+  for (const p of ft.players) {
+    KNOWN_PLAYER_RACES[p.player_id.toLowerCase()] = p.race;
+    KNOWN_PLAYER_RACES[p.name.toLowerCase()] = p.race;
+  }
+}
+for (const key of Object.keys(DEFAULT_TEAMS)) {
+  for (const p of DEFAULT_TEAMS[key].players) {
+    if (p.race) KNOWN_PLAYER_RACES[p.name.toLowerCase()] = p.race;
+  }
+}
 
 export function buildForRaceAndRole(raceRaw = 'man', isGoalie = false, explicitBuild = null) {
   if (explicitBuild && typeof explicitBuild === 'object') {
@@ -96,15 +314,19 @@ function buildRatingsFromSpec(ovr, isGoalie, rawRatings = null) {
 }
 
 export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
-  // Accept a simple built-in team key string ('blue', 'red', ...)
+  // Accept a built-in team key string ('rivendell', 'moria', 'blue', 'red', ...)
   if (typeof teamSpec === 'string') {
     const k = teamSpec.toLowerCase().trim();
+    if (MEHL_FRANCHISE_TEAMS[k]) {
+      return normalizeTeamSpec(MEHL_FRANCHISE_TEAMS[k], fallbackKey);
+    }
     const base = DEFAULT_TEAMS[k] || DEFAULT_TEAMS[fallbackKey];
     const pal = TEAM_PALETTES[base.id] || TEAM_PALETTES.blue;
     return {
       teamId: base.id,
       name: base.name,
       short: pal.short || base.id.toUpperCase(),
+      coach: '',
       logoUrl: pal.logoUrl || null,
       palette: pal,
       players: base.players.map(p => ({
@@ -125,25 +347,47 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
   }
 
   const teamId = String(teamSpec.team_id || teamSpec.teamId || teamSpec.id || fallbackKey).toLowerCase().trim();
-  const name = String(teamSpec.name || teamSpec.team_name || teamId.toUpperCase()).trim();
+  const bundledFranchise = MEHL_FRANCHISE_TEAMS[teamId] || null;
+
+  let computedName = teamSpec.name;
+  if (!computedName && teamSpec.team_name) {
+    if (teamSpec.home && teamSpec.home !== 'Misty Mountains' && !String(teamSpec.team_name).startsWith(teamSpec.home)) {
+      computedName = `${teamSpec.home} ${teamSpec.team_name}`;
+    } else {
+      computedName = teamSpec.team_name;
+    }
+  }
+  const name = String(computedName || (bundledFranchise && bundledFranchise.name) || teamId.toUpperCase()).trim();
+
   const short = String(
     teamSpec.short ||
+    teamSpec.abbreviation ||
     teamSpec.abbrev ||
+    (bundledFranchise && bundledFranchise.short) ||
     name.split(/\s+/).map(w => w[0]).join('').slice(0, 3) ||
     teamId.slice(0, 3)
   ).toUpperCase();
 
+  const coach = String(teamSpec.coach || (bundledFranchise && bundledFranchise.coach) || '').trim();
+
   const colors = teamSpec.colors || {};
-  const logoUrl = teamSpec.logo || teamSpec.logoUrl || colors.logo || (teamSpec.palette && teamSpec.palette.logoUrl) || null;
+  const primaryColorSpec = colors.primary || colors.hex || teamSpec.color_1 || (bundledFranchise && bundledFranchise.color_1) || null;
+  const logoUrl =
+    teamSpec.logo ||
+    teamSpec.logoUrl ||
+    colors.logo ||
+    (teamSpec.palette && teamSpec.palette.logoUrl) ||
+    (bundledFranchise && bundledFranchise.logoUrl) ||
+    null;
 
   let palette;
-  if (colors.primary || colors.hex || logoUrl || !TEAM_PALETTES[teamId]) {
+  if (primaryColorSpec || logoUrl || !TEAM_PALETTES[teamId]) {
     const existingPal = teamSpec.palette || TEAM_PALETTES[teamId] || {};
     palette = registerTeamPalette(teamId, {
       label: name,
       short,
-      primary: colors.primary || colors.hex || existingPal.hex || '#2563eb',
-      secondary: colors.secondary || colors.trim || existingPal.secondaryHex || '#fbbf24',
+      primary: primaryColorSpec || existingPal.hex || '#2563eb',
+      secondary: colors.secondary || colors.trim || existingPal.secondaryHex || null,
       goalie: colors.goalie || existingPal.goalieHex || null,
       helmet: colors.helmet || existingPal.helmet || null,
       pants: colors.pants || existingPal.pants || null,
@@ -154,18 +398,32 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     palette = TEAM_PALETTES[teamId];
   }
 
-  const rawPlayers = Array.isArray(teamSpec.players || teamSpec.roster) && (teamSpec.players || teamSpec.roster).length > 0
-    ? (teamSpec.players || teamSpec.roster)
-    : DEFAULT_TEAMS[fallbackKey].players;
+  // Support `players`/`roster` array OR MEHL's `{ captain, forward, defender, goalie }` object slots
+  const slotPlayers = [teamSpec.captain, teamSpec.forward, teamSpec.defender, teamSpec.goalie].filter(Boolean);
+  let rawPlayers;
+  if (Array.isArray(teamSpec.players || teamSpec.roster) && (teamSpec.players || teamSpec.roster).length > 0) {
+    rawPlayers = teamSpec.players || teamSpec.roster;
+  } else if (slotPlayers.length > 0) {
+    rawPlayers = slotPlayers;
+  } else if (bundledFranchise) {
+    rawPlayers = bundledFranchise.players;
+  } else {
+    rawPlayers = DEFAULT_TEAMS[fallbackKey].players;
+  }
 
   // Map players and ensure exact 4-player MEHL lineup slots: C, F, D, G
   const mapped = rawPlayers.slice(0, 4).map((rp, i) => {
     const norm = normalizeRole(rp.role || rp.position);
-    const pid = String(rp.player_id || rp.id || rp.name || `p${i + 1}`).toLowerCase().trim();
-    const pName = String(rp.name || pid).trim();
+    const pName = String(rp.name || rp.player_name || rp.player_id || `Player ${i + 1}`).trim();
+    const pid = String(rp.player_id || rp.id || pName).toLowerCase().replace(/[^a-z0-9_]+/g, '');
     const isGoalie = norm.role === 'G';
     const ovr = clamp(Number(rp.rating ?? rp.overall ?? (rp.ratings && rp.ratings.overall) ?? 84), 40, 99);
-    const race = String(rp.race || 'man').toLowerCase().trim();
+    const race = String(
+      rp.race ||
+      KNOWN_PLAYER_RACES[pid] ||
+      KNOWN_PLAYER_RACES[pName.toLowerCase()] ||
+      'man'
+    ).toLowerCase().trim();
     const autoModel = rp.model || CHARACTER_MODEL_MAP[pid] || CHARACTER_MODEL_MAP[pName.toLowerCase()] || null;
     const build = buildForRaceAndRole(race, isGoalie, rp.build);
     return {
@@ -214,6 +472,7 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     teamId,
     name,
     short,
+    coach,
     logoUrl,
     palette,
     players: mapped
@@ -221,16 +480,16 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
 }
 
 export function normalizeMatchupInput(rawInput = {}) {
-  const awaySpec = rawInput.away || rawInput.awayTeam || rawInput.left || 'red';
-  const homeSpec = rawInput.home || rawInput.homeTeam || rawInput.right || 'blue';
+  const awaySpec = rawInput.away || rawInput.awayTeam || rawInput.away_team || rawInput.left || 'red';
+  const homeSpec = rawInput.home || rawInput.homeTeam || rawInput.home_team || rawInput.right || 'blue';
   const away = normalizeTeamSpec(awaySpec, 'red');
   const home = normalizeTeamSpec(homeSpec, 'blue');
 
   const rules = rawInput.rules || {};
   const hasExplicitDuration = Boolean(rules.periodDurationSec || rawInput.periodDurationSec);
   const periodDurationSec = clamp(Number(rules.periodDurationSec || rawInput.periodDurationSec || 1200), 30, 1200);
-  const defaultRate = (!hasExplicitDuration || periodDurationSec >= 900) ? 12 : 1;
-  const clockRate = clamp(Number(rules.clockRate || rawInput.clockRate || defaultRate), 0.25, 25);
+  const defaultRate = (!hasExplicitDuration || periodDurationSec >= 900) ? 20 : 1;
+  const clockRate = clamp(Number(rules.clockRate || rawInput.clockRate || defaultRate), 0.25, 30);
   const regulationPeriods = clamp(Number(rules.periods || rawInput.periods || 3), 1, 5);
   const overtimeEnabled = rules.overtime !== undefined ? Boolean(rules.overtime) : true;
   const overtimeDurationSec = clamp(Number(rules.overtimeDurationSec || periodDurationSec), 30, 1200);
@@ -378,6 +637,113 @@ export function recordGoalWithAssists(state, scoringSide) {
   return event;
 }
 
+// Formats a broadcast-quality plain-text game recap for `seasons/<season>/game_logs/<game_name>g.txt` & NotebookLM
+export function buildMEHLGameLogText(state, result) {
+  const meta = state.gameMeta || {};
+  const away = result.teams.away;
+  const home = result.teams.home;
+  const awayCoach = (state.teamCoaches && state.teamCoaches.left) || meta.awayCoach || '';
+  const homeCoach = (state.teamCoaches && state.teamCoaches.right) || meta.homeCoach || '';
+
+  const lines = [];
+  lines.push('========================================================================');
+  lines.push(`MIDDLE-EARTH HOCKEY LEAGUE (MEHL) — OFFICIAL GAME LOG`);
+  if (meta.season) {
+    lines.push(`Season: ${meta.season}${meta.seriesBanner ? ` | ${meta.seriesBanner}` : ''}`);
+  } else if (meta.seriesBanner) {
+    lines.push(meta.seriesBanner);
+  }
+  lines.push(`Matchup: ${away.name} (Away) at ${home.name} (Home Ice)`);
+  if (awayCoach || homeCoach) {
+    lines.push(`Coaches: ${away.name} — ${awayCoach || 'N/A'} | ${home.name} — ${homeCoach || 'N/A'}`);
+  }
+  lines.push('========================================================================');
+  lines.push('');
+
+  const fmtRoster = side =>
+    result.playerStats
+      .filter(p => p.side === side)
+      .map(p => `  - ${p.name} (${p.position.toUpperCase()}, ${p.race}, ${p.rating} OVR)`)
+      .join('\n');
+
+  lines.push(`${away.name.toUpperCase()} STARTING LINEUP:`);
+  lines.push(fmtRoster('away'));
+  lines.push('');
+  lines.push(`${home.name.toUpperCase()} STARTING LINEUP:`);
+  lines.push(fmtRoster('home'));
+  lines.push('');
+
+  const pbp = Array.isArray(state.chronologicalLogs) && state.chronologicalLogs.length > 0
+    ? state.chronologicalLogs
+    : (Array.isArray(state.logs) ? [...state.logs].reverse().map(l => `[${l.timeStr}] ${l.text}`) : []);
+  if (pbp.length > 0) {
+    lines.push('------------------------------------------------------------------------');
+    lines.push('PLAY-BY-PLAY BROADCAST FEED');
+    lines.push('------------------------------------------------------------------------');
+    for (const entry of pbp) {
+      lines.push(entry);
+    }
+    lines.push('');
+  }
+
+  lines.push('------------------------------------------------------------------------');
+  lines.push(`FINAL SCORE (${result.finalStatus}): ${away.name} ${away.goals} — ${home.name} ${home.goals}`);
+  lines.push('------------------------------------------------------------------------');
+
+  const pCols = away.periodBreakdown || [];
+  if (pCols.length > 0) {
+    lines.push(
+      `Period Splits: ` +
+      pCols.map((p, i) => `${p.period} (${away.name} ${p.goals} - ${home.name} ${home.periodBreakdown[i].goals})`).join(' | ')
+    );
+  }
+  lines.push(
+    `Team Totals: SOG (${away.name} ${away.shotsOnGoal}, ${home.name} ${home.shotsOnGoal}) | ` +
+    `Hits (${away.name} ${away.hits}, ${home.name} ${home.hits}) | ` +
+    `Takeaways (${away.name} ${away.takeaways}, ${home.name} ${home.takeaways})`
+  );
+  lines.push('');
+
+  lines.push('SCORING SUMMARY:');
+  if (!result.scoringSummary || result.scoringSummary.length === 0) {
+    lines.push('  (No goals scored)');
+  } else {
+    for (const g of result.scoringSummary) {
+      const aStr = g.assists.length > 0 ? `Assists: ${g.assists.map(a => a.name).join(', ')}` : 'Unassisted';
+      const tag = g.isOTWinner ? ' [OT WINNER]' : (g.isGWG ? ' [GWG]' : '');
+      lines.push(`  ${g.periodCode} ${g.clock} — ${g.teamName}: ${g.scorer.name} (${aStr}) -> ${g.scoreAfter.away}-${g.scoreAfter.home}${tag}`);
+    }
+  }
+  lines.push('');
+
+  const fmtBoxSide = (side, teamTitle) => {
+    lines.push(`${teamTitle.toUpperCase()} BOX SCORE:`);
+    for (const ps of result.playerStats.filter(x => x.side === side)) {
+      if (ps.role === 'G') {
+        lines.push(
+          `  [G] ${ps.name}: ${ps.saves} SV / ${ps.shots_against} SA, ${ps.goals_against} GA, SV% ${(ps.save_pct ?? 1).toFixed(3)}${ps.shutout ? ' (SHUTOUT)' : ''}`
+        );
+      } else {
+        lines.push(
+          `  [${ps.role}] ${ps.name}: ${ps.goals} G, ${ps.assists} A, ${ps.points} PTS, ${ps.shots_taken} SOG, ${ps.hits} HIT, ${ps.takeaways} TK`
+        );
+      }
+    }
+    lines.push('');
+  };
+  fmtBoxSide('away', away.name);
+  fmtBoxSide('home', home.name);
+
+  if (result.threeStars && result.threeStars.length > 0) {
+    lines.push('THREE STARS OF THE GAME:');
+    for (const st of result.threeStars) {
+      lines.push(`  #${st.rank} Star: ${st.name} (${st.team_name}) — ${st.statLine}`);
+    }
+  }
+
+  return lines.join('\n') + '\n';
+}
+
 export function buildMEHLGameResult(state) {
   const regPeriods = (state.gameRules && state.gameRules.regulationPeriods) || 3;
   const awayGoals = state.score.left;
@@ -422,10 +788,13 @@ export function buildMEHLGameResult(state) {
       ? Number((gs.saves / gs.shotsAgainst).toFixed(3))
       : (p.isGoalie ? 1.0 : null);
     const pid = p.player_id || p.name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const turnovers = gs.turnovers || 0;
+    const shotsAgainst = p.isGoalie ? gs.shotsAgainst : 0;
     return {
       player_id: pid,
       sim_id: p.id,
       name: p.name,
+      player_name: p.name,
       team_id: p.teamId,
       team_name: isLeftSide(p.team) ? awayName : homeName,
       side: sideLabel,
@@ -441,8 +810,12 @@ export function buildMEHLGameResult(state) {
       shots_taken: gs.shots,
       hits: gs.hits,
       takeaways: gs.takeaways,
+      turnovers,
+      num_scoring_opportunities: p.isGoalie ? 0 : (gs.shots + turnovers),
+      num_failed_scoring_opportunities: p.isGoalie ? 0 : turnovers,
       saves: p.isGoalie ? gs.saves : 0,
-      shots_seen: p.isGoalie ? gs.shotsAgainst : 0,
+      shots_seen: shotsAgainst,
+      shots_against: shotsAgainst,
       goals_against: p.isGoalie ? gs.goalsAgainst : 0,
       save_pct: svPct,
       shutout: isGoalieShutout ? 1 : 0,
@@ -481,15 +854,19 @@ export function buildMEHLGameResult(state) {
     ? (otPeriods === 1 ? 'FINAL/OT' : `FINAL/${otPeriods}OT`)
     : 'FINAL';
 
-  return {
-    schemaVersion: '1.0',
+  const result = {
+    schemaVersion: '1.1',
     gameId: state.gameId || `mehl-${Date.now()}`,
+    meta: state.gameMeta || {},
     completedAt: new Date().toISOString(),
     finalStatus,
     regulationPeriods: regPeriods,
     periodDurationSec: (state.gameRules && state.gameRules.periodDurationSec) || 180,
     wentToOvertime: wentToOT,
+    went_overtime: wentToOT,
     overtimePeriods: otPeriods,
+    score_away: awayGoals,
+    score_home: homeGoals,
     winner: winnerSide,
     winnerTeamId,
     loserTeamId,
@@ -542,6 +919,9 @@ export function buildMEHLGameResult(state) {
     playerStats,
     threeStars
   };
+
+  result.log_text = buildMEHLGameLogText(state, result);
+  return result;
 }
 
 // ============================================================================
@@ -587,6 +967,7 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
   const state = {
     sfx: null,
     gameId: config.gameId,
+    gameMeta: config.meta || {},
     gameRules: config.rules,
     period: 1,
     isOvertime: false,
@@ -598,6 +979,7 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
     nextFaceoffDot: FACEOFF_DOTS.center,
     matchup: { left: config.away.teamId, right: config.home.teamId },
     teamNames: { left: config.away.name, right: config.home.name },
+    teamCoaches: { left: config.away.coach || '', right: config.home.coach || '' },
     score: { left: 0, right: 0 },
     stats: {
       sog: { left: 0, right: 0 },
@@ -609,11 +991,20 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
     currentPeriodShots: { left: 0, right: 0 },
     periodHistory: [],
     goalEvents: [],
+    chronologicalLogs: [],
     players: [
       ...config.away.players.map((t, i) => makePlayer('left', config.away, t, i)),
       ...config.home.players.map((t, i) => makePlayer('right', config.home, t, i))
     ],
     puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] }
+  };
+
+  const pushHeadlessLog = (text) => {
+    const pCode = getShortPeriodCode(state.period, config.rules.regulationPeriods);
+    state.chronologicalLogs.push(`[${pCode} ${formatClockMMSS(state.clock)}] ${text}`);
+    if (state.chronologicalLogs.length > 260) {
+      state.chronologicalLogs.shift();
+    }
   };
 
   const setupFaceoff = (dot = FACEOFF_DOTS.center) => {
@@ -667,19 +1058,23 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
 
   const onGoal = (scoringSide) => {
     state.score[scoringSide]++;
-    recordGoalWithAssists(state, scoringSide);
+    const ev = recordGoalWithAssists(state, scoringSide);
+    const aText = ev.assists.length > 0 ? `Assists: ${ev.assists.map(a => a.name).join(', ')}` : 'Unassisted';
     if (state.isOvertime) {
+      pushHeadlessLog(`OVERTIME WINNER! ${ev.scorer.name} (${aText}) wins it for ${state.teamNames[scoringSide]}! (${state.score.left}-${state.score.right})`);
       archiveCurrentPeriod();
       state.phase = 'final';
       return;
     }
+    pushHeadlessLog(`GOAL! ${ev.scorer.name} scores for ${state.teamNames[scoringSide]} (${aText})! (${state.score.left}-${state.score.right})`);
     state.phase = 'goal';
     state.phaseTimer = 0.25;
   };
 
   const onPeriodEnd = () => {
-    archiveCurrentPeriod();
     const reg = config.rules.regulationPeriods;
+    pushHeadlessLog(`End of ${getPeriodLabel(state.period, reg)} — Score: ${state.teamNames.left} ${state.score.left}, ${state.teamNames.right} ${state.score.right}.`);
+    archiveCurrentPeriod();
     if (state.period < reg) {
       state.period++;
       state.clock = config.rules.periodDurationSec;
@@ -688,6 +1083,7 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
       state.period++;
       state.isOvertime = true;
       state.clock = config.rules.overtimeDurationSec;
+      pushHeadlessLog(`Sudden-death Overtime begins at Center Ice!`);
       setupFaceoff(FACEOFF_DOTS.center);
     } else {
       state.phase = 'final';
@@ -695,12 +1091,15 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
   };
 
   setupFaceoff(FACEOFF_DOTS.center);
+  pushHeadlessLog(`Puck drops at Center Ice: ${config.away.name} at ${config.home.name}!`);
 
   let safetySteps = 0;
   const maxSteps = 60 * 60 * 45; // Safety ceiling
   while (state.phase !== 'final' && safetySteps < maxSteps) {
     stepSimulation(state, dt, {
-      onLog: () => {},
+      onLog: (txt, _side, isHi) => {
+        if (isHi || state.chronologicalLogs.length < 180) pushHeadlessLog(txt);
+      },
       onGoal,
       setupFaceoff,
       onPeriodEnd
@@ -712,92 +1111,29 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
 }
 
 // ============================================================================
-// Sample MEHL Season 1 Franchise Matchups (for 1-click testing of external JSON)
+// Sample MEHL Season Matchups (using authentic MEHL franchises, colors & logos)
 // ============================================================================
 export const SAMPLE_MEHL_MATCHUPS = {
   bounders_at_arrows: {
-    gameId: 'mehl-s1-r1-g1',
-    rules: { periods: 3, periodDurationSec: 1200, clockRate: 12, overtime: true },
-    away: {
-      team_id: 'buckland',
-      name: 'Buckland Bounders',
-      short: 'BCK',
-      colors: { primary: '#b45309', secondary: '#fef08a', helmet: '#78350f', pants: '#1c1917' },
-      players: [
-        { player_id: 'boromir', name: 'Boromir', race: 'man', position: 'captain', rating: 93 },
-        { player_id: 'haldir', name: 'Haldir', race: 'elf', position: 'forward', rating: 92 },
-        { player_id: 'billferney', name: 'Bill Ferny', race: 'man', position: 'defender', rating: 81 },
-        { player_id: 'fili', name: 'Fili', race: 'dwarf', position: 'goalie', rating: 92 }
-      ]
-    },
-    home: {
-      team_id: 'rivendell',
-      name: 'Rivendell Arrows',
-      short: 'RIV',
-      colors: { primary: '#1d4ed8', secondary: '#e0f2fe', helmet: '#1e3a8a', pants: '#0f172a' },
-      players: [
-        { player_id: 'kili', name: 'Kili', race: 'dwarf', position: 'captain', rating: 92 },
-        { player_id: 'tauriel', name: 'Tauriel', race: 'elf', position: 'forward', rating: 90 },
-        { player_id: 'targon', name: 'Targon', race: 'man', position: 'defender', rating: 88 },
-        { player_id: 'samwise', name: 'Sam Gamgee', race: 'hobbit', position: 'goalie', rating: 85 }
-      ]
-    }
+    gameId: 'mehl-s1-r1-w1',
+    meta: { season: 'MEHL Playoffs', seriesBanner: 'Western Conference R1 • Bounders @ Arrows' },
+    rules: { periods: 3, periodDurationSec: 1200, clockRate: 20, overtime: true },
+    away: MEHL_FRANCHISE_TEAMS.buckland,
+    home: MEHL_FRANCHISE_TEAMS.rivendell
   },
   breakers_at_riders: {
     gameId: 'mehl-s1-r1-e1',
-    rules: { periods: 3, periodDurationSec: 1200, clockRate: 12, overtime: true },
-    away: {
-      team_id: 'ironhills',
-      name: 'Iron Hills Breakers',
-      short: 'IHB',
-      colors: { primary: '#475569', secondary: '#f97316', helmet: '#334155', pants: '#0f172a' },
-      players: [
-        { player_id: 'thorin', name: 'Thorin Oakenshield', race: 'dwarf', position: 'captain', rating: 91 },
-        { player_id: 'bard', name: 'Bard', race: 'man', position: 'forward', rating: 88 },
-        { player_id: 'dwalin', name: 'Dwalin', race: 'dwarf', position: 'defender', rating: 93 },
-        { player_id: 'shagrat', name: 'Shagrat', race: 'orc', position: 'goalie', rating: 84 }
-      ]
-    },
-    home: {
-      team_id: 'rohan',
-      name: 'Rohan Riders',
-      short: 'ROH',
-      colors: { primary: '#15803d', secondary: '#fde047', helmet: '#14532d', pants: '#0f1f14' },
-      players: [
-        { player_id: 'gimli', name: 'Gimli', race: 'dwarf', position: 'captain', rating: 93 },
-        { player_id: 'thranduil', name: 'Thranduil', race: 'elf', position: 'forward', rating: 92 },
-        { player_id: 'bofur', name: 'Bofur', race: 'dwarf', position: 'defender', rating: 86 },
-        { player_id: 'hama', name: 'Hama', race: 'man', position: 'goalie', rating: 85 }
-      ]
-    }
+    meta: { season: 'MEHL Playoffs', seriesBanner: 'Eastern Conference R1 • Breakers @ Riders' },
+    rules: { periods: 3, periodDurationSec: 1200, clockRate: 20, overtime: true },
+    away: MEHL_FRANCHISE_TEAMS.ironhills,
+    home: MEHL_FRANCHISE_TEAMS.rohan
   },
-  brigands_at_hammers: {
-    gameId: 'mehl-s1-r2-w3',
-    rules: { periods: 3, periodDurationSec: 1200, clockRate: 12, overtime: true },
-    away: {
-      team_id: 'breeland',
-      name: 'Breeland Brigands',
-      short: 'BRE',
-      colors: { primary: '#991b1b', secondary: '#fcd34d', helmet: '#7f1d1d', pants: '#18181b' },
-      players: [
-        { player_id: 'imrahil', name: 'Imrahil', race: 'man', position: 'captain', rating: 88 },
-        { player_id: 'eowyn', name: 'Eowyn', race: 'man', position: 'forward', rating: 88 },
-        { player_id: 'madril', name: 'Madril', race: 'man', position: 'defender', rating: 86 },
-        { player_id: 'nori', name: 'Nori', race: 'dwarf', position: 'goalie', rating: 84 }
-      ]
-    },
-    home: {
-      team_id: 'thorinshall',
-      name: "Thorin's Hall Hammers",
-      short: 'THH',
-      colors: { primary: '#0369a1', secondary: '#fbbf24', helmet: '#075985', pants: '#0f172a' },
-      players: [
-        { player_id: 'theoden', name: 'Theoden', race: 'man', position: 'captain', rating: 86 },
-        { player_id: 'rosie', name: 'Rosie Cotton', race: 'hobbit', position: 'forward', rating: 74 },
-        { player_id: 'elrond', name: 'Elrond', race: 'elf', position: 'defender', rating: 94 },
-        { player_id: 'gloin', name: 'Gloin', race: 'dwarf', position: 'goalie', rating: 86 }
-      ]
-    }
+  miners_at_breakers: {
+    gameId: 'mehl-s1-finals',
+    meta: { season: 'MEHL Finals', seriesBanner: 'MEHL Cup Final • Moria Miners vs Iron Hills Breakers' },
+    rules: { periods: 3, periodDurationSec: 1200, clockRate: 20, overtime: true },
+    away: MEHL_FRANCHISE_TEAMS.ironhills,
+    home: MEHL_FRANCHISE_TEAMS.moria
   }
 };
 
@@ -817,11 +1153,11 @@ export function installBrowserMEHLBridge({ onStartMatchup, onFastFinish }) {
     }
   });
 
-  // Notify parent / opener window (if embedded in MEHL web app) that sim is ready
+  // Notify parent / opener window (if embedded in MEHL Playoff Center) that sim is ready
   const notifyTarget = window.opener || (window.parent !== window ? window.parent : null);
   if (notifyTarget) {
     try {
-      notifyTarget.postMessage({ type: 'MEHL_SIM_READY', version: '1.0' }, '*');
+      notifyTarget.postMessage({ type: 'MEHL_SIM_READY', version: '1.1' }, '*');
     } catch (_) {}
   }
 
@@ -835,7 +1171,7 @@ export function installBrowserMEHLBridge({ onStartMatchup, onFastFinish }) {
 
   const matchupParam = params.get('matchup');
   if (matchupParam) {
-    if (matchupParam.startsWith('http://') || matchupParam.startsWith('https://') || matchupParam.startsWith('./')) {
+    if (matchupParam.startsWith('http://') || matchupParam.startsWith('https://') || matchupParam.startsWith('./') || matchupParam.startsWith('/')) {
       fetch(matchupParam)
         .then(r => r.json())
         .then(json => onStartMatchup(json))

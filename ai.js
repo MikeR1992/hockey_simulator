@@ -84,7 +84,17 @@ export const TEAM_PALETTES = {
 function parseHexToInt(hexStr, fallback = 0x2563eb) {
   if (typeof hexStr === 'number') return hexStr;
   if (typeof hexStr !== 'string') return fallback;
-  const cleaned = hexStr.trim().replace(/^#/, '');
+  const trimmed = hexStr.trim();
+  if (trimmed.includes(',')) {
+    const parts = trimmed.split(',').map(x => parseInt(x.trim(), 10));
+    if (parts.length >= 3 && parts.slice(0, 3).every(n => !Number.isNaN(n))) {
+      const r = clamp(parts[0], 0, 255);
+      const g = clamp(parts[1], 0, 255);
+      const b = clamp(parts[2], 0, 255);
+      return (r << 16) | (g << 8) | b;
+    }
+  }
+  const cleaned = trimmed.replace(/^#/, '');
   if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return fallback;
   return parseInt(cleaned, 16);
 }

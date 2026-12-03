@@ -63,7 +63,7 @@
             <label>
               <span>Period Clock Format</span>
               <select id="menuPeriodClock">
-                <option value="broadcast20" selected>20:00 Broadcast Clock (~5 min game)</option>
+                <option value="broadcast20" selected>20:00 Broadcast Clock (~3 min game)</option>
                 <option value="real120">2:00 Real Clock (6 min game)</option>
                 <option value="real180">3:00 Real Clock (9 min game)</option>
                 <option value="real300">5:00 Real Clock (15 min game)</option>
@@ -89,7 +89,7 @@
             <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px">
               <button type="button" data-mehl-demo="bounders_at_arrows">Demo: Bounders @ Arrows</button>
               <button type="button" data-mehl-demo="breakers_at_riders">Demo: Breakers @ Riders</button>
-              <button type="button" data-mehl-demo="brigands_at_hammers">Demo: Brigands @ Hammers</button>
+              <button type="button" data-mehl-demo="miners_at_breakers">Demo: Breakers @ Miners (Finals)</button>
               <label style="display:inline-flex; align-items:center; padding:5px 10px; border:1px solid #334155; border-radius:7px; background:#1e293b; cursor:pointer">
                 <span>Upload .json</span>
                 <input id="inpMehlFile" type="file" accept=".json,application/json" style="display:none" />
@@ -112,7 +112,7 @@
           <div style="display:flex; flex-direction:column; gap:10px">
             <h2>Test Mode <span class="menu-pill" style="background:rgba(16,185,129,0.18); border-color:rgba(52,211,153,0.45); color:#6ee7b7">AI &amp; Physics Lab</span></h2>
             <p style="margin:0; color:#94a3b8; font-size:0.84rem; line-height:1.5">
-              Jump directly into the open sandbox we built: switch any of the 8 teams on the fly, drag live player rating sliders, test sandbox presets, customize names, and inspect real-time Utility AI decision lanes with no period limit.
+              Jump directly into the open sandbox we built: switch any of the 17 MEHL franchises or 8 Fellowship teams on the fly, drag live player rating sliders, test sandbox presets, customize names, and inspect real-time Utility AI decision lanes with no period limit.
             </p>
           </div>
           <button id="btnStartTestMode" class="btn-lg btn-primary">Launch Test Mode (Sandbox)</button>
@@ -169,6 +169,7 @@
         </div>
 
         <div class="clock-box">
+          <div id="mehlSeriesBanner" class="venue-tag hidden" style="margin-bottom:3px; background:rgba(56,189,248,0.16); color:#bae6fd"></div>
           <div id="periodBadge" class="period-badge">TEST SANDBOX</div>
           <div id="clockDisplay" class="clock-time">05:00</div>
           <div id="phaseDisplay" class="status-pill">CENTER FACEOFF</div>
@@ -400,7 +401,8 @@
 
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-top:18px; padding-top:12px; border-top:1px solid #334155">
         <div style="display:flex; flex-wrap:wrap; gap:8px">
-          <button id="btnCopyMehlResult" class="btn-primary">Copy MEHL Result JSON</button>
+          <button id="btnCopyNotebookLog" class="btn-primary">Copy Log for NotebookLM</button>
+          <button id="btnCopyMehlResult">Copy MEHL Result JSON</button>
           <button id="btnDownloadMehlResult">Download Result .json</button>
           <span id="copyResultStatus" style="font-size:0.75rem; color:#10b981; align-self:center"></span>
         </div>
@@ -421,6 +423,7 @@
     import { HockeyAudioEngine } from './audio.js';
     import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded } from './logos.js';
     import {
+      MEHL_FRANCHISE_ORDER,
       normalizeMatchupInput,
       normalizeTeamSpec,
       formatClockMMSS,
@@ -434,9 +437,14 @@
     } from './mehl_bridge.js';
 
     const sfx = new HockeyAudioEngine();
+    const urlParams = new URLSearchParams(window.location.search);
+    const isMehlEmbed = urlParams.get('embed') === 'mehl';
 
-    // Registry of selectable teams (starts with the 8 built-in teams; custom MEHL teams register here too!)
+    // Registry of selectable teams: all 17 MEHL franchises + 8 Fellowship color teams (+ any custom MEHL payloads)
     const teamRegistry = new Map();
+    for (const key of MEHL_FRANCHISE_ORDER) {
+      teamRegistry.set(key, normalizeTeamSpec(key, 'blue'));
+    }
     for (const key of TEAM_ORDER) {
       teamRegistry.set(key, normalizeTeamSpec(key, key));
     }
@@ -451,6 +459,7 @@
       simSpeed: 1,
       showOverlay: true,
       gameId: 'sandbox',
+      gameMeta: {},
       gameRules: { regulationPeriods: 3, periodDurationSec: 1200, clockRate: 12, overtimeEnabled: true, overtimeDurationSec: 1200 },
       period: 1,
       isOvertime: false,
@@ -464,6 +473,7 @@
       nextFaceoffDot: FACEOFF_DOTS.center,
       matchup: { left: 'blue', right: 'red' },
       teamNames: { left: DEFAULT_TEAMS.blue.name, right: DEFAULT_TEAMS.red.name },
+      teamCoaches: { left: '', right: '' },
       score: { left: 0, right: 0 },
       stats: {
         sog: { left: 0, right: 0 },
@@ -475,6 +485,7 @@
       currentPeriodShots: { left: 0, right: 0 },
       periodHistory: [],
       goalEvents: [],
+      chronologicalLogs: [],
       selectedId: 'L1',
       players: [],
       puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] },
@@ -524,18 +535,30 @@
     }
 
     function refreshAllTeamDropdowns() {
-      const optionsHtml = Array.from(teamRegistry.values()).map(t => {
+      const renderOpt = t => {
         const names = t.players.map(p => p.name).join(', ');
         return `<option value="${t.teamId}">${t.name} (${names})</option>`;
-      }).join('');
+      };
+      const mehlSet = new Set(MEHL_FRANCHISE_ORDER);
+      const fellowshipSet = new Set(TEAM_ORDER);
+      const customTeams = Array.from(teamRegistry.values()).filter(
+        t => !mehlSet.has(t.teamId) && !fellowshipSet.has(t.teamId)
+      );
+
+      let optionsHtml = '';
+      if (customTeams.length > 0) {
+        optionsHtml += `<optgroup label="Loaded Matchup Teams">${customTeams.map(renderOpt).join('')}</optgroup>`;
+      }
+      optionsHtml += `<optgroup label="MEHL Franchises (17)">${MEHL_FRANCHISE_ORDER.map(k => renderOpt(teamRegistry.get(k))).join('')}</optgroup>`;
+      optionsHtml += `<optgroup label="Fellowship Color Teams (8)">${TEAM_ORDER.map(k => renderOpt(teamRegistry.get(k))).join('')}</optgroup>`;
 
       const selL = document.getElementById('selectTeamLeft');
       const selR = document.getElementById('selectTeamRight');
       const menuA = document.getElementById('menuSelectAway');
       const menuH = document.getElementById('menuSelectHome');
 
-      const prevA = menuA.value || 'red';
-      const prevH = menuH.value || 'blue';
+      const prevA = menuA.value || 'buckland';
+      const prevH = menuH.value || 'rivendell';
       selL.innerHTML = optionsHtml;
       selR.innerHTML = optionsHtml;
       menuA.innerHTML = optionsHtml;
@@ -543,8 +566,8 @@
 
       selL.value = teamRegistry.has(state.matchup.left) ? state.matchup.left : 'blue';
       selR.value = teamRegistry.has(state.matchup.right) ? state.matchup.right : 'red';
-      menuA.value = teamRegistry.has(prevA) ? prevA : 'red';
-      menuH.value = teamRegistry.has(prevH) ? prevH : 'blue';
+      menuA.value = teamRegistry.has(prevA) ? prevA : 'buckland';
+      menuH.value = teamRegistry.has(prevH) ? prevH : 'rivendell';
       updateMenuMatchupPreview();
     }
 
@@ -682,6 +705,7 @@
       state.currentPeriodShots = { left: 0, right: 0 };
       state.periodHistory = [];
       state.goalEvents = [];
+      state.chronologicalLogs = [];
       state.logs = [];
       lastGameResult = null;
 
@@ -701,6 +725,9 @@
       if (side) {
         const tKey = isLeftSide(side) ? state.matchup.left : state.matchup.right;
         dotColor = (TEAM_PALETTES[tKey] && TEAM_PALETTES[tKey].dotHex) || '#94a3b8';
+      }
+      if (isHighlight || state.chronologicalLogs.length < 240) {
+        state.chronologicalLogs.push(`[${timePrefix}] ${text}`);
       }
       state.logs.unshift({ timeStr: timePrefix, text, dotColor, isHighlight });
       if (state.logs.length > 60) state.logs.pop();
@@ -1207,11 +1234,16 @@
     // Mode Transitions: Main Menu <-> Test Mode <-> 3-Period Game Mode
     // ========================================================================
     function applyModeVisibility() {
-      const isMenu = appMode === 'menu';
+      const isMenu = appMode === 'menu' && !isMehlEmbed;
       const isGame = appMode === 'game';
 
       document.getElementById('mainMenuScreen').classList.toggle('hidden', !isMenu);
       document.getElementById('simulatorView').classList.toggle('hidden', isMenu);
+
+      document.getElementById('btnBackMenu').classList.toggle('hidden', isMehlEmbed);
+      document.getElementById('btnBoxToMenu').classList.toggle('hidden', isMehlEmbed);
+      document.getElementById('btnRematchGame').classList.toggle('hidden', isMehlEmbed);
+      document.getElementById('btnResetMatch').classList.toggle('hidden', isMehlEmbed);
 
       document.getElementById('selectTeamLeft').classList.toggle('hidden', isGame);
       document.getElementById('selectTeamRight').classList.toggle('hidden', isGame);
@@ -1221,6 +1253,11 @@
       document.getElementById('venueTagRight').classList.toggle('hidden', !isGame);
       document.getElementById('periodSplits').classList.toggle('hidden', !isGame);
       document.getElementById('btnSimToEnd').classList.toggle('hidden', !isGame || state.phase === 'final');
+
+      const bannerEl = document.getElementById('mehlSeriesBanner');
+      const bannerTxt = isGame && state.gameMeta && state.gameMeta.seriesBanner ? String(state.gameMeta.seriesBanner) : '';
+      bannerEl.textContent = bannerTxt;
+      bannerEl.classList.toggle('hidden', !bannerTxt);
 
       document.querySelectorAll('.test-only-ctrl').forEach(el => {
         el.classList.toggle('hidden', isGame);
@@ -1232,6 +1269,7 @@
     }
 
     function openMainMenu() {
+      if (isMehlEmbed) return;
       appMode = 'menu';
       state.paused = true;
       document.getElementById('boxScoreModal').classList.add('hidden');
@@ -1242,6 +1280,7 @@
     function launchTestMode(leftKey = 'blue', rightKey = 'red') {
       appMode = 'test';
       activeGameConfig = null;
+      state.gameMeta = {};
       document.getElementById('boxScoreModal').classList.add('hidden');
       applyModeVisibility();
       resize();
@@ -1271,7 +1310,9 @@
 
       appMode = 'game';
       state.gameId = config.gameId;
+      state.gameMeta = config.meta || {};
       state.gameRules = config.rules;
+      state.teamCoaches = { left: config.away.coach || '', right: config.home.coach || '' };
       document.getElementById('boxScoreModal').classList.add('hidden');
       applyModeVisibility();
       resize();
@@ -1286,8 +1327,9 @@
       renderInspectorSliders();
       updateUI(true);
 
+      const seriesPrefix = state.gameMeta && state.gameMeta.seriesBanner ? `[${state.gameMeta.seriesBanner}] ` : '';
       onLog(
-        `GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`,
+        `${seriesPrefix}GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`,
         null,
         true
       );
@@ -1381,7 +1423,7 @@
       const chosen = e.target.value;
       const homeSel = document.getElementById('menuSelectHome');
       if (chosen === homeSel.value) {
-        homeSel.value = TEAM_ORDER.find(k => k !== chosen) || 'blue';
+        homeSel.value = [...MEHL_FRANCHISE_ORDER, ...TEAM_ORDER].find(k => k !== chosen) || 'rivendell';
       }
       updateMenuMatchupPreview();
     });
@@ -1389,7 +1431,7 @@
       const chosen = e.target.value;
       const awaySel = document.getElementById('menuSelectAway');
       if (chosen === awaySel.value) {
-        awaySel.value = TEAM_ORDER.find(k => k !== chosen) || 'red';
+        awaySel.value = [...MEHL_FRANCHISE_ORDER, ...TEAM_ORDER].find(k => k !== chosen) || 'buckland';
       }
       updateMenuMatchupPreview();
     });
@@ -1451,7 +1493,7 @@
       const otRule = document.getElementById('menuOvertimeRule').value;
 
       let periodDurationSec = 1200;
-      let clockRate = 12;
+      let clockRate = 20;
       if (clockPreset === 'real120') { periodDurationSec = 120; clockRate = 1; }
       else if (clockPreset === 'real180') { periodDurationSec = 180; clockRate = 1; }
       else if (clockPreset === 'real300') { periodDurationSec = 300; clockRate = 1; }
@@ -1585,6 +1627,15 @@
     document.getElementById('btnRematchGame').onclick = () => {
       if (activeGameConfig) launchGameModeFromConfig(activeGameConfig);
     };
+    document.getElementById('btnCopyNotebookLog').onclick = async () => {
+      if (!lastGameResult || !lastGameResult.log_text) return;
+      try {
+        await navigator.clipboard.writeText(lastGameResult.log_text);
+        document.getElementById('copyResultStatus').textContent = 'Copied Broadcast Log for NotebookLM!';
+      } catch (_) {
+        document.getElementById('copyResultStatus').textContent = 'Clipboard blocked — use Download Result .json.';
+      }
+    };
     document.getElementById('btnCopyMehlResult').onclick = async () => {
       if (!lastGameResult) return;
       const jsonStr = JSON.stringify(lastGameResult, null, 2);
@@ -1621,14 +1672,24 @@
 
     // Initialize Team Dropdowns & Default Roster State
     refreshAllTeamDropdowns();
-    document.getElementById('menuSelectAway').value = 'red';
-    document.getElementById('menuSelectHome').value = 'blue';
+    document.getElementById('menuSelectAway').value = 'buckland';
+    document.getElementById('menuSelectHome').value = 'rivendell';
     updateMenuMatchupPreview();
     buildMatchupPlayers('blue', 'red');
 
-    // Support URL params (?mode=test) & MEHL browser postMessage / ?demo= / ?matchup= bridge
-    const urlParams = new URLSearchParams(window.location.search);
-    if (urlParams.get('mode') === 'test') {
+    // Support URL params (?mode=test, ?embed=mehl) & MEHL browser postMessage / ?demo= / ?matchup= bridge
+    if (isMehlEmbed) {
+      appMode = 'game';
+      state.paused = true;
+      state.statusText = 'AWAITING MEHL MATCHUP';
+      applyModeVisibility();
+      document.getElementById('btnSimToEnd').classList.add('hidden');
+      document.getElementById('btnPlayPause').textContent = 'Resume';
+      resize();
+      renderRosterPills();
+      renderInspectorSliders();
+      updateUI(true);
+    } else if (urlParams.get('mode') === 'test') {
       launchTestMode('blue', 'red');
     } else {
       openMainMenu();
