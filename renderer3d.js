@@ -442,9 +442,9 @@ function buildFallbackNetMesh() {
   return root;
 }
 
-function getModelSignature(player) {
+function getModelSignature(player, hasCustomLoaded = false) {
   const b = player.build || {};
-  return `${player.teamId || player.team}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+  return `${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${player.teamId || player.team}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
 }
 
 function applyTeamStyleAndNormalize(modelRoot, player) {
@@ -551,8 +551,11 @@ export class HockeyRenderer3D {
     this.raycaster = new THREE.Raycaster();
     this.icePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-    // Model templates & player actor state
+    // Model templates & per-character custom .glb cache
+    this.gltfLoader = new GLTFLoader();
     this.templates = { skater: null, goalie: null, goalNet: null, puck: null };
+    this.customTemplates = new Map();
+    this.loadingCustomModels = new Set();
     this.playerActors = new Map();
     this.goalNetAnchors = [];
     this.passPillPool = [];
@@ -806,7 +809,7 @@ export class HockeyRenderer3D {
   }
 
   _loadGLBModels() {
-    const loader = new GLTFLoader();
+    const loader = this.gltfLoader;
 
     loader.load(MODEL_PATHS.goalNet, gltf => {
       if (this.disposed) return;
@@ -860,9 +863,32 @@ export class HockeyRenderer3D {
     });
   }
 
+  _requestCustomModel(modelUrl) {
+    if (!modelUrl || this.customTemplates.has(modelUrl) || this.loadingCustomModels.has(modelUrl)) return;
+    this.loadingCustomModels.add(modelUrl);
+    this.gltfLoader.load(
+      modelUrl,
+      gltf => {
+        this.loadingCustomModels.delete(modelUrl);
+        if (this.disposed) return;
+        this.customTemplates.set(modelUrl, gltf);
+        for (const actor of this.playerActors.values()) {
+          if (actor.player.model === modelUrl) {
+            this._populateActorModel(actor);
+          }
+        }
+      },
+      undefined,
+      err => {
+        this.loadingCustomModels.delete(modelUrl);
+        console.warn(`Custom model failed to load (${modelUrl}), using role fallback:`, err);
+      }
+    );
+  }
+
   _refreshPlayerModels(isGoalieTarget) {
     for (const actor of this.playerActors.values()) {
-      if (actor.player.isGoalie === isGoalieTarget) {
+      if (actor.player.isGoalie === isGoalieTarget && !(actor.player.model && this.customTemplates.has(actor.player.model))) {
         this._populateActorModel(actor);
       }
     }
@@ -872,7 +898,13 @@ export class HockeyRenderer3D {
     actor.VisualMount.clear();
     actor.mixer = null;
 
-    const tpl = actor.player.isGoalie ? this.templates.goalie : this.templates.skater;
+    const customUrl = actor.player.model || null;
+    if (customUrl && !this.customTemplates.has(customUrl)) {
+      this._requestCustomModel(customUrl);
+    }
+    const customGltf = customUrl ? this.customTemplates.get(customUrl) : null;
+    const tpl = customGltf || (actor.player.isGoalie ? this.templates.goalie : this.templates.skater);
+
     let instance;
     if (tpl && tpl.scene) {
       instance = SkeletonUtils.clone(tpl.scene);
@@ -905,14 +937,15 @@ export class HockeyRenderer3D {
       captainBadge: instance.getObjectByName('CaptainBadge')
     };
     actor.baseHipY = actor.nodes.hip ? actor.nodes.hip.position.y : (actor.player.isGoalie ? 2.92 : 3.15);
-    actor.modelSig = getModelSignature(actor.player);
+    actor.modelSig = getModelSignature(actor.player, Boolean(customGltf));
   }
 
   _ensureActor(player) {
     let actor = this.playerActors.get(player.id);
     if (actor) {
       actor.player = player;
-      const sig = getModelSignature(player);
+      const hasCustom = Boolean(player.model && this.customTemplates.has(player.model));
+      const sig = getModelSignature(player, hasCustom);
       if (actor.modelSig !== sig) {
         this._populateActorModel(actor);
       }

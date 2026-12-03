@@ -6,7 +6,7 @@ A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **
 
 - **Real-Time 3D Arena & Editable Blender Models (`renderer3d.js`, `models/`)**
   - **4 Live Camera & Render Modes:** Switch seamlessly between **3D Broadcast**, **3D Action**, **3D Free Cam** (360° orbit/zoom/pan), and **2D Classic** without interrupting play.
-  - **Editable `.blend` & `.glb` Assets:** Starter 3D models (`skater.glb`, `goalie.glb`, `goal_net.glb`, `puck.glb`) plus their Blender 4.x `.blend` source files and generator script (`scripts/generate_models.py`).
+  - **Editable `.blend` & `.glb` Assets (Including Custom Fellowship Characters):** Individual sculpted Blender & `.glb` models for all 8 Fellowship players on **Team Blue** and **Team Red** (*Aragorn* with long black hair & Ranger beard, *Legolas* with long golden-yellow Elven hair, *Boromir* with collar-length brown hair & beard, *Gimli* with his classic movie steel-and-bronze Dwarven helmet + reddish-brown hair & long braided beard, and *Frodo*, *Pippin*, *Merry*, & *Sam* with Hobbit curls), plus generic `skater.glb`, `goalie.glb`, `goal_net.glb`, `puck.glb`, and `scripts/generate_models.py`.
   - **Solid-Color Team Jerseys, Modern Goalie Masks & 2-Segment Articulated Goalie Legs:** Clean solid-color uniforms across all 8 teams (`Blue`, `Red`, `Green`, `Yellow`, `Cyan`, `Purple`, `Black`, `White`), sculpted team-colored modern goalie helmets with chrome cat-eye cages and throat danglers, race-accurate heights (*~4 ft Hobbits, ~5 ft stocky Dwarves, ~6 ft Men & slender Elves, ~6–6.6 ft Orcs*), and 2-segment knee-jointed goalie legs that hold an athletic crouch when standing, flare the lower pads horizontal outward in the **butterfly** to cover more net, and unleash dramatic desperation moves (diving sprawls, two-pad stacks, and full-split windmill saves).
 - **8 Selectable Middle-Earth Teams & Linear Player Ratings (`ai.js`, `index.html`)**
   - **Custom Team Matchups:** Pick any two teams (`Team Blue`, `Team Red`, `Team Green`, `Team Yellow`, `Team Cyan`, `Team Purple`, `Team Black`, `Team White`) right from the scoreboard header (e.g., *Red vs. Green* or *Purple vs. White*) or swap ends in one click.
@@ -20,10 +20,10 @@ A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **
 
 ## Customizing 3D Models in Blender
 
-1. Open any file in `models/` (`skater.blend`, `goalie.blend`, `goal_net.blend`, or `puck.blend`) in **Blender**.
-2. Edit meshes, swap equipment, or import your own character (keep materials named `JerseyPrimary` / `HelmetPrimary` if you want automatic Blue/Red team coloring, or use any custom textures). Standard 1.8 m Mixamo `.glb` characters are also auto-scaled to rink proportions automatically.
+1. Open any character or equipment `.blend` file in `models/` (`aragorn.blend`, `legolas.blend`, `boromir.blend`, `gimli.blend`, `frodo.blend`, `pippin.blend`, `merry.blend`, `sam.blend`, `skater.blend`, `goalie.blend`, `goal_net.blend`, or `puck.blend`) in **Blender**.
+2. Edit meshes, swap equipment, or add new character `.glb` files (point any player in `DEFAULT_TEAMS` inside `ai.js` to `model: './models/your_character.glb'`; keep materials named `JerseyPrimary` / `GoalieMaskTeam` / `HelmetPrimary` for automatic team coloring while custom hair/skin/beard/armor materials stay untouched).
 3. Export via **File → Export → glTF 2.0 (`.glb`)** (`+Y Up` enabled) overwriting the corresponding `.glb` file in `models/`, then refresh the browser.
-4. To regenerate the default starter `.blend` and `.glb` files from scratch:
+4. To regenerate all default `.blend` and `.glb` files from scratch:
    ```bash
    blender --background --python scripts/generate_models.py
    ```

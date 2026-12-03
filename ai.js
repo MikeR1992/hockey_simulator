@@ -103,24 +103,28 @@ export const DEFAULT_TEAMS = {
     players: [
       {
         name: 'Aragorn', role: 'C', isCaptain: true, num: 9, race: 'man', overall: 95,
+        model: './models/aragorn.glb',
         title: 'Center / Captain (6\'4" Man • 95 OVR)',
         build: { heightFt: 6.35, widthScale: 0.89, reachScale: 1.03, mass: 1.02, radius: 3.30 },
         ratings: skaterRatings(95)
       },
       {
         name: 'Legolas', role: 'F', isCaptain: false, num: 17, race: 'elf', overall: 93,
+        model: './models/legolas.glb',
         title: 'Forward (6\'1" Elf • 93 OVR)',
         build: { heightFt: 6.05, widthScale: 0.79, reachScale: 0.98, mass: 0.85, radius: 3.05 },
         ratings: skaterRatings(93)
       },
       {
         name: 'Frodo', role: 'D', isCaptain: false, num: 4, race: 'hobbit', overall: 74,
+        model: './models/frodo.glb',
         title: 'Defender (4\'0" Hobbit • 74 OVR)',
         build: { heightFt: 4.0, widthScale: 0.78, reachScale: 0.76, mass: 0.72, radius: 2.75 },
         ratings: skaterRatings(74)
       },
       {
         name: 'Merry', role: 'G', isCaptain: false, num: 30, race: 'hobbit', overall: 80,
+        model: './models/merry.glb',
         title: 'Goalie (4\'0" Hobbit • 80 OVR)',
         build: { heightFt: 4.0, widthScale: 0.80, reachScale: 0.76, mass: 0.74, radius: 3.55 },
         ratings: goalieRatings(80)
@@ -133,24 +137,28 @@ export const DEFAULT_TEAMS = {
     players: [
       {
         name: 'Boromir', role: 'C', isCaptain: true, num: 19, race: 'man', overall: 93,
+        model: './models/boromir.glb',
         title: 'Center / Captain (6\'0" Man • 93 OVR)',
         build: { heightFt: 6.0, widthScale: 1.08, reachScale: 1.00, mass: 1.12, radius: 3.45 },
         ratings: skaterRatings(93)
       },
       {
         name: 'Gimli', role: 'F', isCaptain: false, num: 88, race: 'dwarf', overall: 93,
+        model: './models/gimli.glb',
         title: 'Forward (5\'0" Heavy Dwarf • 93 OVR)',
         build: { heightFt: 5.0, widthScale: 1.32, reachScale: 0.90, mass: 1.32, radius: 3.55 },
         ratings: skaterRatings(93)
       },
       {
         name: 'Pippin', role: 'D', isCaptain: false, num: 7, race: 'hobbit', overall: 79,
+        model: './models/pippin.glb',
         title: 'Defender (4\'0" Hobbit • 79 OVR)',
         build: { heightFt: 4.0, widthScale: 0.78, reachScale: 0.76, mass: 0.72, radius: 2.75 },
         ratings: skaterRatings(79)
       },
       {
         name: 'Sam', role: 'G', isCaptain: false, num: 35, race: 'hobbit', overall: 85,
+        model: './models/sam.glb',
         title: 'Goalie (4\'1" Hobbit • 85 OVR)',
         build: { heightFt: 4.05, widthScale: 0.86, reachScale: 0.78, mass: 0.78, radius: 3.55 },
         ratings: goalieRatings(85)

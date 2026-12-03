@@ -177,12 +177,10 @@ def build_shared_materials():
 
 
 # =============================================================================
-# 1. SKATER MODEL (models/skater.blend & models/skater.glb)
+# 1. SKATER BASE RIG & GENERIC SKATER (models/skater.blend & models/skater.glb)
 # =============================================================================
-def build_skater():
-    reset_scene()
-    m = build_shared_materials()
-
+def build_skater_rig(m, skin_mat=None):
+    skin = skin_mat or m["skin"]
     root = create_empty("SkaterRoot", (0, 0, 0))
     hip = create_empty("HipPivot", (0, 0, 3.15), parent=root)
 
@@ -195,18 +193,15 @@ def build_skater():
     # Captain 'C' badge (toggled in Three.js)
     make_box("CaptainBadge", (0.22, 0.52, 0.52), loc=(0.80, -0.62, 0.52), mat=m["gold"], parent=torso, bevel=0.05)
 
-    # Head + Helmet + Visor
+    # Head Pivot + Base Head Sphere
     head_piv = create_empty("HeadPivot", (0.26, 0.0, 2.95), parent=hip)
-    make_uv_sphere("Head", 0.78, scale=(1.02, 0.95, 1.08), loc=(0.0, 0.0, 0.55), mat=m["skin"], parent=head_piv)
-    make_uv_sphere("Helmet", 0.88, scale=(1.08, 1.02, 0.96), loc=(-0.03, 0.0, 0.72), mat=m["helmet"], parent=head_piv)
-    make_box("HelmetVisor", (0.42, 1.38, 0.42), loc=(0.68, 0.0, 0.68), rot=(0, math.radians(12), 0), mat=m["visor"], parent=head_piv, bevel=0.08)
+    make_uv_sphere("Head", 0.78, scale=(1.02, 0.95, 1.08), loc=(0.0, 0.0, 0.55), mat=skin, parent=head_piv)
 
     # Legs + Solid-Color Socks + Skates (Left = +Y in Blender, Right = -Y in Blender)
     for side, y_sign in (("Left", 1.0), ("Right", -1.0)):
         leg_piv = create_empty(f"Leg{side}Pivot", (0.0, y_sign * 0.68, -0.15), parent=hip)
         make_cylinder(f"Thigh{side}", 0.46, 0.52, 1.25, loc=(0.0, 0.0, -0.62), mat=m["pants"], parent=leg_piv)
         make_cylinder(f"ShinSock{side}", 0.38, 0.46, 1.32, loc=(0.0, 0.0, -1.78), mat=m["jersey"], parent=leg_piv)
-        # Skate boot + steel runner resting at Z=0
         make_box(f"SkateBoot{side}", (1.32, 0.64, 0.62), loc=(0.20, 0.0, -2.58), mat=m["equip"], parent=leg_piv, bevel=0.12)
         make_box(f"SkateBlade{side}", (1.52, 0.12, 0.26), loc=(0.22, 0.0, -2.92), mat=m["blade"], parent=leg_piv, bevel=0.02)
 
@@ -240,7 +235,6 @@ def build_skater():
     add_bevel(shaft_obj, width=0.02, segments=1)
     shaft_obj.parent = stick_piv
 
-    # Stick blade flat on ice right at puck carry pocket
     make_box(
         "StickBlade",
         (1.35, 0.16, 0.42),
@@ -250,39 +244,41 @@ def build_skater():
         parent=stick_piv,
         bevel=0.03,
     )
+    return root, hip, head_piv
 
+
+def add_face_features(head_piv, skin_mat, eye_mat, brow_mat=None):
+    make_box("Nose", (0.22, 0.18, 0.24), loc=(0.78, 0.0, 0.54), rot=(0, math.radians(-10), 0), mat=skin_mat, parent=head_piv, bevel=0.06)
+    for side, y_s in (("L", 1.0), ("R", -1.0)):
+        make_uv_sphere(f"Eye_{side}", 0.085, loc=(0.73, y_s * 0.25, 0.64), mat=eye_mat, parent=head_piv)
+        if brow_mat:
+            make_box(f"Brow_{side}", (0.12, 0.24, 0.07), loc=(0.74, y_s * 0.26, 0.76), rot=(math.radians(y_s * -6), 0, 0), mat=brow_mat, parent=head_piv, bevel=0.02)
+
+
+def build_skater():
+    reset_scene()
+    m = build_shared_materials()
+    _, _, head_piv = build_skater_rig(m)
+    make_uv_sphere("Helmet", 0.88, scale=(1.08, 1.02, 0.96), loc=(-0.03, 0.0, 0.72), mat=m["helmet"], parent=head_piv)
+    make_box("HelmetVisor", (0.42, 1.38, 0.42), loc=(0.68, 0.0, 0.68), rot=(0, math.radians(12), 0), mat=m["visor"], parent=head_piv, bevel=0.08)
     save_blend_and_glb("skater")
 
 
 # =============================================================================
-# 2. GOALIE MODEL (models/goalie.blend & models/goalie.glb)
-#    - Sculpted modern NHL-style team-colored goalie mask + chrome cat-eye cage
-#    - 2-segment legs (Upper Thigh at PadPivot + Lower Butterfly Pad at KneePivot)
+# 2. GOALIE BASE RIG & GENERIC GOALIE (models/goalie.blend & models/goalie.glb)
 # =============================================================================
-def build_goalie():
-    reset_scene()
-    m = build_shared_materials()
-
+def build_goalie_rig(m):
     root = create_empty("GoalieRoot", (0, 0, 0))
     hip = create_empty("HipPivot", (0, 0, 2.92), parent=root)
 
-    # Wide Goalie Breezers & Solid-Color Bulky Chest Protector Jersey (no white stripes)
     make_box("GoaliePants", (1.62, 2.58, 1.12), loc=(0.0, 0.0, 0.12), mat=m["pants"], parent=hip, bevel=0.22)
     make_box("GoalieTorso", (1.82, 3.12, 2.26), loc=(0.22, 0.0, 1.44), rot=(0, math.radians(11), 0), mat=m["jersey"], parent=hip, bevel=0.34)
 
-    # -------------------------------------------------------------------------
-    # Modern Sculpted Goalie Mask (same glossy team color as jersey!)
-    # -------------------------------------------------------------------------
     head_piv = create_empty("HeadPivot", (0.40, 0.0, 2.72), parent=hip)
-    # Recessed dark face interior behind the cat-eye cage bars
     make_uv_sphere("MaskInterior", 0.76, scale=(1.02, 0.92, 1.00), loc=(0.08, 0.0, 0.56), mat=m["equip"], parent=head_piv)
-    # Swept aerodynamic crown & skull backplate
     make_uv_sphere("GoalieMaskCrown", 0.90, scale=(1.22, 1.02, 0.90), loc=(-0.06, 0.0, 0.74), rot=(0, math.radians(-10), 0), mat=m["goalie_mask"], parent=head_piv)
-    # Central raised forehead power-ridge (classic modern NHL mask contour)
     make_box("GoalieMaskRidge", (1.16, 0.52, 0.26), loc=(0.24, 0.0, 1.38), rot=(0, math.radians(16), 0), mat=m["goalie_mask"], parent=head_piv, bevel=0.09)
-    # Aggressive brow lip above cage opening
     make_box("GoalieMaskBrow", (0.58, 1.50, 0.24), loc=(0.68, 0.0, 0.94), rot=(0, math.radians(18), 0), mat=m["goalie_mask"], parent=head_piv, bevel=0.07)
-    # Angular cheek / temple flares framing the left & right sides of the cage
     for side, y_s in (("Left", 1.0), ("Right", -1.0)):
         make_box(
             f"GoalieMaskCheek{side}",
@@ -293,63 +289,255 @@ def build_goalie():
             parent=head_piv,
             bevel=0.08,
         )
-    # Tapered pointed chin-cup dropping down over jaw/throat
     make_box("GoalieMaskChin", (0.64, 0.78, 0.58), loc=(0.66, 0.0, 0.06), rot=(0, math.radians(24), 0), mat=m["goalie_mask"], parent=head_piv, bevel=0.14)
-    # Chrome Cat-Eye Wire Cage (perimeter rails + vertical chrome bars)
     make_box("GoalieCageTopRail", (0.14, 1.24, 0.09), loc=(0.85, 0.0, 0.80), mat=m["cage_chrome"], parent=head_piv, bevel=0.02)
     make_box("GoalieCageMidRail", (0.14, 1.26, 0.08), loc=(0.88, 0.0, 0.52), mat=m["cage_chrome"], parent=head_piv, bevel=0.02)
     make_box("GoalieCageBotRail", (0.14, 1.04, 0.09), loc=(0.83, 0.0, 0.26), mat=m["cage_chrome"], parent=head_piv, bevel=0.02)
     for idx, y_bar in enumerate((-0.48, -0.24, 0.0, 0.24, 0.48)):
         x_curve = 0.90 - abs(y_bar) * 0.14
         make_box(f"GoalieCageBar_{idx}", (0.10, 0.075, 0.58), loc=(x_curve, y_bar, 0.53), rot=(0, math.radians(8), 0), mat=m["cage_chrome"], parent=head_piv, bevel=0.015)
-    # Clear Lexan throat guard dangler below the chin
     make_box("GoalieDangler", (0.12, 1.14, 0.42), loc=(0.64, 0.0, -0.26), rot=(0, math.radians(-14), 0), mat=m["visor"], parent=head_piv, bevel=0.04)
 
-    # -------------------------------------------------------------------------
-    # 2-Segment Articulated Goalie Legs (Thigh at PadPivot + Lower Pad at KneePivot)
-    #   - Standing: crouched with forward thigh tilt & bent knees
-    #   - Butterfly: knees drop together while lower leg pads flare horizontal outward!
-    # -------------------------------------------------------------------------
     for side, y_sign in (("Left", 1.0), ("Right", -1.0)):
-        # Segment 1: Upper Leg / Thigh Hip Joint (world Z = 2.88)
         pad_piv = create_empty(f"Pad{side}Pivot", (0.08, y_sign * 0.96, -0.04), parent=hip)
         make_cylinder(f"GoalieThigh{side}", 0.48, 0.55, 1.28, loc=(0.0, 0.0, -0.64), mat=m["pants"], parent=pad_piv)
         make_box(f"ThighPadFace{side}", (0.42, 1.02, 0.98), loc=(0.34, 0.0, -0.68), mat=m["pad"], parent=pad_piv, bevel=0.09)
 
-        # Segment 2: Knee Joint -> Lower Shin + Wide Flat-Faced Butterfly Pad + Skate (world Z = 1.62)
         knee_piv = create_empty(f"Knee{side}Pivot", (0.0, 0.0, -1.26), parent=pad_piv)
-        # Inner knee landing block
         make_box(f"KneeBlock{side}", (0.56, 0.42, 0.46), loc=(0.14, -y_sign * 0.24, -0.04), mat=m["pad"], parent=knee_piv, bevel=0.08)
-        # Main lower butterfly pad (2.06 units tall -> stretches wide across the net when horizontal in butterfly!)
         make_box(f"LegPad{side}", (0.76, 1.12, 2.06), loc=(0.36, 0.0, -0.74), mat=m["pad"], parent=knee_piv, bevel=0.12)
-        # Team-colored outer vertical roll along the outside edge of the pad
         make_box(f"LegPadStripe{side}", (0.80, 0.30, 2.00), loc=(0.38, y_sign * 0.43, -0.74), mat=m["jersey"], parent=knee_piv, bevel=0.06)
-        # Angled boot scoop + goalie skate + cowling blade resting at Z = 0
         make_box(f"LegPadBoot{side}", (1.08, 1.06, 0.40), loc=(0.54, 0.0, -1.52), rot=(0, math.radians(14), 0), mat=m["pad"], parent=knee_piv, bevel=0.08)
         make_box(f"GoalieSkateBoot{side}", (1.26, 0.62, 0.42), loc=(0.22, 0.0, -1.42), mat=m["equip"], parent=knee_piv, bevel=0.08)
         make_box(f"GoalieSkateBlade{side}", (1.48, 0.14, 0.22), loc=(0.24, 0.0, -1.58), mat=m["blade"], parent=knee_piv, bevel=0.02)
 
-    # Catching Trapper Glove (Left side, +Y)
     glove_piv = create_empty("GloveArmPivot", (0.32, 1.82, 1.92), parent=hip)
     make_cylinder("CatcherArm", 0.42, 0.46, 1.15, loc=(0.22, 0.25, -0.35), rot=(math.radians(-22), math.radians(-20), 0), mat=m["jersey"], parent=glove_piv)
     make_box("TrapperGlove", (0.48, 1.18, 1.28), loc=(0.68, 0.52, -0.52), rot=(math.radians(-15), math.radians(15), math.radians(-18)), mat=m["pad"], parent=glove_piv, bevel=0.14)
     make_box("TrapperPocket", (0.52, 0.55, 0.62), loc=(0.72, 0.68, -0.38), mat=m["jersey"], parent=glove_piv, bevel=0.06)
 
-    # Blocker + Goalie Paddle Stick (Right side, -Y)
     blocker_piv = create_empty("BlockerArmPivot", (0.32, -1.82, 1.92), parent=hip)
     make_cylinder("BlockerArm", 0.42, 0.46, 1.15, loc=(0.25, -0.20, -0.45), rot=(math.radians(18), math.radians(-22), 0), mat=m["jersey"], parent=blocker_piv)
     make_box("BlockerBoard", (0.98, 0.42, 1.48), loc=(0.68, -0.48, -0.88), rot=(math.radians(12), math.radians(24), 0), mat=m["pad"], parent=blocker_piv, bevel=0.10)
     make_box("BlockerStripe", (1.00, 0.44, 0.42), loc=(0.69, -0.48, -0.88), rot=(math.radians(12), math.radians(24), 0), mat=m["jersey"], parent=blocker_piv, bevel=0.05)
 
-    # Connected Goalie Paddle + Blade resting cleanly across the five-hole
     paddle = make_box("GoaliePaddle", (0.28, 0.22, 2.75), loc=(1.16, 0.24, -2.02), rot=(math.radians(-28), math.radians(-22), 0), mat=m["pad"], parent=blocker_piv, bevel=0.04)
     make_box("GoalieStickBlade", (1.45, 0.18, 0.46), loc=(0.52, 0.10, -1.42), rot=(math.radians(22), math.radians(18), math.radians(66)), mat=m["tape"], parent=paddle, bevel=0.04)
+    return root, hip, head_piv
 
+
+def build_goalie():
+    reset_scene()
+    m = build_shared_materials()
+    build_goalie_rig(m)
     save_blend_and_glb("goalie")
 
 
 # =============================================================================
-# 3. GOAL NET MODEL (models/goal_net.blend & models/goal_net.glb)
+# 3. CUSTOM FELLOWSHIP CHARACTER MODELS (Team Blue & Team Red)
+# =============================================================================
+def build_aragorn():
+    """Aragorn: Long wavy raven-black shoulder-length hair + Ranger beard/mustache."""
+    reset_scene()
+    m = build_shared_materials()
+    hair_black = make_material("HairAragornBlack", (0.022, 0.024, 0.030, 1.0), metallic=0.04, roughness=0.46)
+    beard_scruff = make_material("BeardAragornDark", (0.055, 0.045, 0.038, 1.0), metallic=0.02, roughness=0.65)
+    eye_dark = make_material("EyeDark", (0.02, 0.02, 0.025, 1.0), metallic=0.0, roughness=0.35)
+
+    _, _, head_piv = build_skater_rig(m)
+    add_face_features(head_piv, m["skin"], eye_dark, hair_black)
+
+    # Top parted black crown hair
+    make_uv_sphere("AragornHairCrown", 0.85, scale=(1.05, 1.04, 0.92), loc=(-0.09, 0.0, 0.80), mat=hair_black, parent=head_piv)
+    # Center-parted front locks framing temples while leaving face & eyes open
+    for side, y_s in (("L", 1.0), ("R", -1.0)):
+        make_box(f"AragornFrontLock_{side}", (0.50, 0.24, 0.66), loc=(0.24, y_s * 0.68, 0.56), rot=(math.radians(y_s * 8), math.radians(10), math.radians(y_s * -10)), mat=hair_black, parent=head_piv, bevel=0.09)
+        # Shoulder-length wavy black side locks
+        make_box(f"AragornSideMane_{side}", (0.66, 0.32, 1.30), loc=(-0.10, y_s * 0.73, 0.05), rot=(math.radians(y_s * -7), math.radians(-8), 0), mat=hair_black, parent=head_piv, bevel=0.12)
+    # Thick shoulder-length flowing black hair down the back
+    make_box("AragornBackMane", (0.58, 1.54, 1.44), loc=(-0.58, 0.0, 0.04), rot=(0, math.radians(-12), 0), mat=hair_black, parent=head_piv, bevel=0.16)
+
+    # Ranger scruff / facial hair (mustache + short rugged jawline scruff & goatee)
+    make_box("AragornMustache", (0.22, 0.54, 0.12), loc=(0.76, 0.0, 0.36), mat=beard_scruff, parent=head_piv, bevel=0.04)
+    make_box("AragornJawBeard", (0.62, 1.00, 0.32), loc=(0.44, 0.0, 0.06), mat=beard_scruff, parent=head_piv, bevel=0.10)
+    make_box("AragornChinGoatee", (0.28, 0.44, 0.32), loc=(0.71, 0.0, 0.03), mat=beard_scruff, parent=head_piv, bevel=0.08)
+
+    save_blend_and_glb("aragorn")
+
+
+def build_legolas():
+    """Legolas: Sleek long golden-yellow Elven hair down his back + Elven ears + clean-shaven."""
+    reset_scene()
+    m = build_shared_materials()
+    elf_skin = make_material("SkinElf", (0.94, 0.76, 0.62, 1.0), metallic=0.0, roughness=0.50)
+    hair_gold = make_material("HairLegolasYellow", (0.94, 0.74, 0.12, 1.0), metallic=0.06, roughness=0.38)
+    eye_dark = make_material("EyeDark", (0.03, 0.08, 0.18, 1.0), metallic=0.0, roughness=0.30)
+
+    _, _, head_piv = build_skater_rig(m, skin_mat=elf_skin)
+    add_face_features(head_piv, elf_skin, eye_dark, hair_gold)
+
+    # Sleek pulled-back golden crown
+    make_uv_sphere("LegolasHairCrown", 0.85, scale=(1.08, 1.02, 0.92), loc=(-0.09, 0.0, 0.80), mat=hair_gold, parent=head_piv)
+    for side, y_s in (("L", 1.0), ("R", -1.0)):
+        # Pointed Elven ears peeking out on each side
+        make_box(f"ElfEar_{side}", (0.34, 0.16, 0.24), loc=(0.02, y_s * 0.80, 0.58), rot=(math.radians(y_s * 18), math.radians(-22), math.radians(y_s * -16)), mat=elf_skin, parent=head_piv, bevel=0.04)
+        # Twin Elven temple braids sweeping back
+        make_box(f"LegolasBraid_{side}", (0.96, 0.20, 0.20), loc=(-0.14, y_s * 0.74, 0.62), rot=(0, math.radians(-10), math.radians(y_s * 8)), mat=hair_gold, parent=head_piv, bevel=0.06)
+        # Sleek golden locks draping forward over shoulders
+        make_box(f"LegolasShoulderLock_{side}", (0.28, 0.24, 1.05), loc=(0.18, y_s * 0.66, -0.18), rot=(0, math.radians(8), 0), mat=hair_gold, parent=head_piv, bevel=0.08)
+
+    # Extra-long golden-yellow Elven hair cascading down his back
+    make_box("LegolasLongBackHair", (0.48, 1.46, 2.25), loc=(-0.68, 0.0, -0.38), rot=(0, math.radians(-12), 0), mat=hair_gold, parent=head_piv, bevel=0.16)
+    make_box("LegolasBackBraidCenter", (0.26, 0.34, 2.35), loc=(-0.86, 0.0, -0.42), rot=(0, math.radians(-12), 0), mat=hair_gold, parent=head_piv, bevel=0.08)
+
+    save_blend_and_glb("legolas")
+
+
+def build_boromir():
+    """Boromir: Collar-length chestnut-brown hair + brown Gondorian beard & mustache."""
+    reset_scene()
+    m = build_shared_materials()
+    hair_brown = make_material("HairBoromirBrown", (0.15, 0.068, 0.025, 1.0), metallic=0.03, roughness=0.52)
+    beard_brown = make_material("BeardBoromirBrown", (0.18, 0.082, 0.030, 1.0), metallic=0.02, roughness=0.60)
+    eye_dark = make_material("EyeDark", (0.02, 0.02, 0.025, 1.0), metallic=0.0, roughness=0.35)
+
+    _, _, head_piv = build_skater_rig(m)
+    add_face_features(head_piv, m["skin"], eye_dark, hair_brown)
+
+    # Center-parted warm brown hair (slightly shorter than Aragorn's long black mane)
+    make_uv_sphere("BoromirHairCrown", 0.85, scale=(1.05, 1.04, 0.93), loc=(-0.06, 0.0, 0.78), mat=hair_brown, parent=head_piv)
+    for side, y_s in (("L", 1.0), ("R", -1.0)):
+        make_box(f"BoromirTempleWave_{side}", (0.56, 0.28, 0.65), loc=(0.30, y_s * 0.62, 0.58), rot=(math.radians(y_s * 8), math.radians(12), math.radians(y_s * -10)), mat=hair_brown, parent=head_piv, bevel=0.10)
+        make_box(f"BoromirSideHair_{side}", (0.64, 0.32, 0.98), loc=(-0.08, y_s * 0.73, 0.22), rot=(math.radians(y_s * -5), math.radians(-6), 0), mat=hair_brown, parent=head_piv, bevel=0.10)
+    make_box("BoromirBackHair", (0.54, 1.48, 1.08), loc=(-0.54, 0.0, 0.20), rot=(0, math.radians(-10), 0), mat=hair_brown, parent=head_piv, bevel=0.14)
+
+    # Gondorian brownish mustache & full trimmed beard
+    make_box("BoromirMustache", (0.25, 0.62, 0.16), loc=(0.76, 0.0, 0.36), mat=beard_brown, parent=head_piv, bevel=0.05)
+    make_box("BoromirJawBeard", (0.68, 1.08, 0.44), loc=(0.46, 0.0, 0.10), mat=beard_brown, parent=head_piv, bevel=0.12)
+    make_box("BoromirChinBeard", (0.34, 0.54, 0.38), loc=(0.72, 0.0, 0.02), mat=beard_brown, parent=head_piv, bevel=0.09)
+
+    save_blend_and_glb("boromir")
+
+
+def build_gimli():
+    """Gimli: Classic movie Dwarven steel-and-bronze helmet + brownish-reddish hair & long braided beard."""
+    reset_scene()
+    m = build_shared_materials()
+    hair_auburn = make_material("HairGimliAuburn", (0.28, 0.058, 0.015, 1.0), metallic=0.03, roughness=0.62)
+    helm_steel = make_material("GimliHelmSteel", (0.22, 0.24, 0.27, 1.0), metallic=0.55, roughness=0.30)
+    helm_bronze = make_material("GimliHelmBronze", (0.60, 0.36, 0.09, 1.0), metallic=0.58, roughness=0.28)
+    eye_dark = make_material("EyeDark", (0.02, 0.02, 0.025, 1.0), metallic=0.0, roughness=0.35)
+
+    _, _, head_piv = build_skater_rig(m)
+    add_face_features(head_piv, m["skin"], eye_dark, hair_auburn)
+
+    # Classic Movie Dwarven Helmet (domed steel crown + bronze Dwarven crest, brow band, nose guard & cheek plates)
+    make_uv_sphere("GimliHelmDome", 0.90, scale=(1.08, 1.06, 1.04), loc=(-0.02, 0.0, 0.88), mat=helm_steel, parent=head_piv)
+    make_box("GimliHelmCrest", (1.38, 0.28, 0.38), loc=(0.04, 0.0, 1.56), rot=(0, math.radians(6), 0), mat=helm_bronze, parent=head_piv, bevel=0.07)
+    make_box("GimliHelmBrowBand", (0.94, 1.68, 0.26), loc=(0.36, 0.0, 0.86), mat=helm_bronze, parent=head_piv, bevel=0.06)
+    make_box("GimliHelmNoseGuard", (0.20, 0.22, 0.44), loc=(0.86, 0.0, 0.66), mat=helm_bronze, parent=head_piv, bevel=0.04)
+    make_box("GimliHelmNeckFlange", (0.48, 1.66, 0.52), loc=(-0.56, 0.0, 0.48), rot=(0, math.radians(-18), 0), mat=helm_steel, parent=head_piv, bevel=0.07)
+    for side, y_s in (("L", 1.0), ("R", -1.0)):
+        make_box(f"GimliCheekGuard_{side}", (0.68, 0.26, 0.68), loc=(0.44, y_s * 0.76, 0.48), rot=(math.radians(y_s * -8), math.radians(10), 0), mat=helm_bronze, parent=head_piv, bevel=0.06)
+
+    # Brownish-reddish hair flowing out from beneath the back & sides of his Dwarven helmet
+    make_box("GimliBackHair", (0.54, 1.62, 0.92), loc=(-0.60, 0.0, -0.02), rot=(0, math.radians(-14), 0), mat=hair_auburn, parent=head_piv, bevel=0.14)
+
+    # Thick bushy mustache + LONG braided brownish-reddish beard cascading down over his chest!
+    make_box("GimliMustache", (0.36, 1.02, 0.26), loc=(0.82, 0.0, 0.34), mat=hair_auburn, parent=head_piv, bevel=0.09)
+    make_box("GimliBeardUpper", (0.62, 1.24, 0.72), loc=(0.64, 0.0, -0.06), mat=hair_auburn, parent=head_piv, bevel=0.16)
+    make_box("GimliBeardMid", (0.52, 1.02, 0.82), loc=(0.76, 0.0, -0.62), rot=(0, math.radians(8), 0), mat=hair_auburn, parent=head_piv, bevel=0.14)
+    # Long central & twin braided beard tails + bronze Dwarven beard clasps
+    make_box("GimliBeardBraidCenter", (0.38, 0.44, 0.78), loc=(0.84, 0.0, -1.18), rot=(0, math.radians(10), 0), mat=hair_auburn, parent=head_piv, bevel=0.10)
+    make_box("GimliBeardClaspCenter", (0.42, 0.48, 0.14), loc=(0.84, 0.0, -1.02), rot=(0, math.radians(10), 0), mat=helm_bronze, parent=head_piv, bevel=0.03)
+    for side, y_s in (("L", 1.0), ("R", -1.0)):
+        make_box(f"GimliBeardBraid_{side}", (0.34, 0.30, 0.68), loc=(0.80, y_s * 0.34, -1.08), rot=(math.radians(y_s * -5), math.radians(10), 0), mat=hair_auburn, parent=head_piv, bevel=0.08)
+
+    save_blend_and_glb("gimli")
+
+
+def add_hobbit_curls(head_piv, hair_mat, skin_mat):
+    """Sculpts lush clustered Hobbit curls + slightly pointed Hobbit ears."""
+    make_uv_sphere("HobbitHairCap", 0.86, scale=(1.06, 1.06, 0.95), loc=(-0.05, 0.0, 0.78), mat=hair_mat, parent=head_piv)
+    curl_spots = [
+        (0.48, 0.0, 1.04, 0.32),
+        (0.42, 0.36, 0.98, 0.30),
+        (0.42, -0.36, 0.98, 0.30),
+        (0.15, 0.68, 0.78, 0.32),
+        (0.15, -0.68, 0.78, 0.32),
+        (-0.22, 0.70, 0.56, 0.33),
+        (-0.22, -0.70, 0.56, 0.33),
+        (-0.56, 0.42, 0.42, 0.34),
+        (-0.56, -0.42, 0.42, 0.34),
+        (-0.64, 0.0, 0.36, 0.36),
+    ]
+    for idx, (cx, cy, cz, cr) in enumerate(curl_spots):
+        make_uv_sphere(f"HobbitCurl_{idx}", cr, loc=(cx, cy, cz), mat=hair_mat, parent=head_piv)
+    for side, y_s in (("L", 1.0), ("R", -1.0)):
+        make_box(f"HobbitEar_{side}", (0.24, 0.14, 0.22), loc=(0.05, y_s * 0.78, 0.52), rot=(math.radians(y_s * 14), 0, math.radians(y_s * -12)), mat=skin_mat, parent=head_piv, bevel=0.04)
+
+
+def build_frodo():
+    """Frodo: Curly dark-espresso brown Hobbit hair + youthful clean-shaven face."""
+    reset_scene()
+    m = build_shared_materials()
+    hair_frodo = make_material("HairFrodoDarkBrown", (0.048, 0.026, 0.012, 1.0), metallic=0.02, roughness=0.56)
+    eye_blue = make_material("EyeBlue", (0.04, 0.12, 0.28, 1.0), metallic=0.0, roughness=0.30)
+
+    _, _, head_piv = build_skater_rig(m)
+    add_face_features(head_piv, m["skin"], eye_blue, hair_frodo)
+    add_hobbit_curls(head_piv, hair_frodo, m["skin"])
+    save_blend_and_glb("frodo")
+
+
+def build_pippin():
+    """Pippin: Tousled sandy-auburn / light-brown Hobbit curls."""
+    reset_scene()
+    m = build_shared_materials()
+    hair_pippin = make_material("HairPippinSandy", (0.26, 0.13, 0.042, 1.0), metallic=0.03, roughness=0.54)
+    eye_dark = make_material("EyeDark", (0.03, 0.06, 0.04, 1.0), metallic=0.0, roughness=0.30)
+
+    _, _, head_piv = build_skater_rig(m)
+    add_face_features(head_piv, m["skin"], eye_dark, hair_pippin)
+    add_hobbit_curls(head_piv, hair_pippin, m["skin"])
+    save_blend_and_glb("pippin")
+
+
+def add_goalie_back_curls(head_piv, hair_mat):
+    """Adds Hobbit curls peeking out from beneath the back & sides of the goalie mask."""
+    curls = [
+        (-0.68, 0.0, 0.28, 0.36),
+        (-0.62, 0.44, 0.32, 0.33),
+        (-0.62, -0.44, 0.32, 0.33),
+        (-0.34, 0.72, 0.24, 0.29),
+        (-0.34, -0.72, 0.24, 0.29),
+    ]
+    for idx, (cx, cy, cz, cr) in enumerate(curls):
+        make_uv_sphere(f"GoalieHobbitCurl_{idx}", cr, loc=(cx, cy, cz), mat=hair_mat, parent=head_piv)
+
+
+def build_merry():
+    """Merry (Blue Goalie): Modern team-colored goalie mask + sandy golden-brown Hobbit curls."""
+    reset_scene()
+    m = build_shared_materials()
+    hair_merry = make_material("HairMerrySandy", (0.36, 0.20, 0.055, 1.0), metallic=0.03, roughness=0.52)
+    _, _, head_piv = build_goalie_rig(m)
+    add_goalie_back_curls(head_piv, hair_merry)
+    save_blend_and_glb("merry")
+
+
+def build_sam():
+    """Sam (Red Goalie): Modern team-colored goalie mask + warm honey-russet Hobbit curls."""
+    reset_scene()
+    m = build_shared_materials()
+    hair_sam = make_material("HairSamHoney", (0.48, 0.27, 0.075, 1.0), metallic=0.03, roughness=0.52)
+    _, _, head_piv = build_goalie_rig(m)
+    add_goalie_back_curls(head_piv, hair_sam)
+    save_blend_and_glb("sam")
+
+
+# =============================================================================
+# 4. GOAL NET & PUCK MODELS
 # =============================================================================
 def build_goal_net():
     reset_scene()
@@ -359,18 +547,15 @@ def build_goal_net():
 
     root = create_empty("GoalNetRoot", (0, 0, 0))
 
-    # Exact physics dimensions: posts at x=0, y=+-6.8; depth to x=-4.8; height=5.4
     half_w = 6.8
     depth = 4.8
     height = 5.4
     post_r = 0.36
 
-    # Left & Right vertical goalposts + crossbar
     make_cylinder("PostLeft", post_r, post_r, height, loc=(0.0, half_w, height * 0.5), mat=iron_red, parent=root)
     make_cylinder("PostRight", post_r, post_r, height, loc=(0.0, -half_w, height * 0.5), mat=iron_red, parent=root)
     make_cylinder("Crossbar", post_r, post_r, half_w * 2 + post_r, loc=(0.0, 0.0, height), rot=(math.radians(90), 0, 0), mat=iron_red, parent=root)
 
-    # Top shelf side bars + back crossbar + center spine
     shelf_d = depth * 0.72
     for y_s in (half_w, -half_w):
         make_cylinder(f"TopShelf_{y_s}", post_r * 0.8, post_r * 0.8, shelf_d, loc=(-shelf_d * 0.5, y_s, height), rot=(0, math.radians(90), 0), mat=iron_red, parent=root)
@@ -380,7 +565,6 @@ def build_goal_net():
     make_cylinder("BackBottomBar", post_r * 0.95, post_r * 0.95, half_w * 1.92, loc=(-depth, 0.0, 0.28), rot=(math.radians(90), 0, 0), mat=base_white, parent=root)
     make_cylinder("CenterBackSpine", post_r * 0.75, post_r * 0.75, math.hypot(height - 0.28, depth - shelf_d), loc=(-(shelf_d + depth) * 0.5, 0.0, height * 0.52), rot=(0, math.atan2(depth - shelf_d, height - 0.28), 0), mat=iron_red, parent=root)
 
-    # Semi-transparent mesh panels + crisp white cord grid ribs for unmistakable 3D hockey net look
     make_box("NetBackPanel", (0.08, half_w * 1.9, height - 0.25), loc=(-depth * 0.86, 0.0, height * 0.5), rot=(0, math.radians(-14), 0), mat=net_mat, parent=root, bevel=0)
     make_box("NetTopPanel", (shelf_d, half_w * 1.92, 0.08), loc=(-shelf_d * 0.5, 0.0, height - 0.04), mat=net_mat, parent=root, bevel=0)
     for side, y_s in (("L", half_w * 0.97), ("R", -half_w * 0.97)):
@@ -389,9 +573,6 @@ def build_goal_net():
     save_blend_and_glb("goal_net")
 
 
-# =============================================================================
-# 4. PUCK MODEL (models/puck.blend & models/puck.glb)
-# =============================================================================
 def build_puck():
     reset_scene()
     rubber = make_material("PuckRubber", (0.01, 0.01, 0.015, 1.0), metallic=0.02, roughness=0.55)
@@ -406,6 +587,14 @@ def build_puck():
 if __name__ == "__main__":
     build_skater()
     build_goalie()
+    build_aragorn()
+    build_legolas()
+    build_frodo()
+    build_merry()
+    build_boromir()
+    build_gimli()
+    build_pippin()
+    build_sam()
     build_goal_net()
     build_puck()
-    print("=== All 3D Hockey Assets Generated Successfully ===")
+    print("=== All 12 3D Hockey & Fellowship Assets Generated Successfully ===")
