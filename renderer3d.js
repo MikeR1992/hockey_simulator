@@ -42,11 +42,20 @@ function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch
   return { canvas, ctx, texture, mesh, lastKey: '' };
 }
 
+function safeModelUrl(relPath) {
+  if (typeof import.meta !== 'undefined' && import.meta.url && /^https?:|^file:/i.test(import.meta.url)) {
+    try {
+      return new URL(relPath, import.meta.url).href;
+    } catch (_) {}
+  }
+  return relPath;
+}
+
 export const MODEL_PATHS = {
-  skater: new URL('./models/skater.glb', import.meta.url).href,
-  goalie: new URL('./models/goalie.glb', import.meta.url).href,
-  goalNet: new URL('./models/goal_net.glb', import.meta.url).href,
-  puck: new URL('./models/puck.glb', import.meta.url).href
+  skater: safeModelUrl('./models/skater.glb'),
+  goalie: safeModelUrl('./models/goalie.glb'),
+  goalNet: safeModelUrl('./models/goal_net.glb'),
+  puck: safeModelUrl('./models/puck.glb')
 };
 
 const TEAM_COLORS = TEAM_PALETTES;
@@ -611,8 +620,9 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
 }
 
 export class HockeyRenderer3D {
-  constructor(containerEl) {
+  constructor(containerEl, options = {}) {
     this.container = containerEl;
+    this.modelLoader = typeof options.modelLoader === 'function' ? options.modelLoader : null;
     this.cameraMode = 'broadcast'; // 'broadcast' | 'action' | 'orbit'
     this.qualityPreset = 'high';   // 'high' | 'balanced' | 'performance'
     this.disposed = false;
@@ -914,10 +924,28 @@ export class HockeyRenderer3D {
     this.overlayGroup.add(this.shotLine);
   }
 
-  _loadGLBModels() {
-    const loader = this.gltfLoader;
+  _loadModelGltf(urlOrPath, onSuccess, onError = null) {
+    const cleanStr = String(urlOrPath || '');
+    const fileName = cleanStr.split('?')[0].split('/').pop();
+    if (this.modelLoader && fileName) {
+      Promise.resolve(this.modelLoader(fileName))
+        .then(buf => {
+          if (this.disposed || !buf) return;
+          this.gltfLoader.parse(buf, '', onSuccess, err => {
+            if (onError) onError(err);
+          });
+        })
+        .catch(err => {
+          if (onError) onError(err);
+        });
+      return;
+    }
+    const resolvedUrl = cleanStr.startsWith('./') ? safeModelUrl(cleanStr) : cleanStr;
+    this.gltfLoader.load(resolvedUrl, onSuccess, undefined, onError || undefined);
+  }
 
-    loader.load(MODEL_PATHS.goalNet, gltf => {
+  _loadGLBModels() {
+    this._loadModelGltf(MODEL_PATHS.goalNet, gltf => {
       if (this.disposed) return;
       this.templates.goalNet = gltf;
       for (const anchor of this.goalNetAnchors) {
@@ -940,7 +968,7 @@ export class HockeyRenderer3D {
       }
     });
 
-    loader.load(MODEL_PATHS.puck, gltf => {
+    this._loadModelGltf(MODEL_PATHS.puck, gltf => {
       if (this.disposed) return;
       this.templates.puck = gltf;
       this.puckAnchor.clear();
@@ -956,13 +984,13 @@ export class HockeyRenderer3D {
       this.puckAnchor.add(puckMesh);
     });
 
-    loader.load(MODEL_PATHS.skater, gltf => {
+    this._loadModelGltf(MODEL_PATHS.skater, gltf => {
       if (this.disposed) return;
       this.templates.skater = gltf;
       this._refreshPlayerModels(false);
     });
 
-    loader.load(MODEL_PATHS.goalie, gltf => {
+    this._loadModelGltf(MODEL_PATHS.goalie, gltf => {
       if (this.disposed) return;
       this.templates.goalie = gltf;
       this._refreshPlayerModels(true);
@@ -972,11 +1000,8 @@ export class HockeyRenderer3D {
   _requestCustomModel(modelUrl) {
     if (!modelUrl || this.customTemplates.has(modelUrl) || this.loadingCustomModels.has(modelUrl)) return;
     this.loadingCustomModels.add(modelUrl);
-    const resolvedUrl = (typeof modelUrl === 'string' && modelUrl.startsWith('./'))
-      ? new URL(modelUrl, import.meta.url).href
-      : modelUrl;
-    this.gltfLoader.load(
-      resolvedUrl,
+    this._loadModelGltf(
+      modelUrl,
       gltf => {
         this.loadingCustomModels.delete(modelUrl);
         if (this.disposed) return;
@@ -987,7 +1012,6 @@ export class HockeyRenderer3D {
           }
         }
       },
-      undefined,
       err => {
         this.loadingCustomModels.delete(modelUrl);
         console.warn(`Custom model failed to load (${modelUrl}), using role fallback:`, err);

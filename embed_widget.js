@@ -10,7 +10,8 @@ import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, isLeftSid
 import { stepSimulation, ensurePlayerGameStats } from './physics.js';
 import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
 import { HockeyAudioEngine } from './audio.js';
-import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded } from './logos.js';
+import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded, registerTeamLogoOverrides } from './logos.js';
+import { HockeyRenderer3D } from './renderer3d.js';
 import {
   MEHL_FRANCHISE_ORDER,
   normalizeMatchupInput,
@@ -22,24 +23,36 @@ import {
   buildMEHLGameResult
 } from './mehl_bridge.js';
 
+function scopeCssForShadow(raw) {
+  return String(raw || '')
+    .replace(/:root\s*\{/, ':host {')
+    .replace(/\bbody\s*\{/, '.hsim-shell {');
+}
+
 let cachedCssText = null;
 async function loadWidgetCssText() {
   if (cachedCssText) return cachedCssText;
+  if (typeof globalThis !== 'undefined' && globalThis.__HOCKEY_SIM_INLINE_CSS__) {
+    cachedCssText = scopeCssForShadow(globalThis.__HOCKEY_SIM_INLINE_CSS__);
+    return cachedCssText;
+  }
   try {
-    const cssUrl = new URL('./style.css', import.meta.url).href;
-    const res = await fetch(cssUrl);
-    if (res.ok) {
-      const raw = await res.text();
-      cachedCssText = raw
-        .replace(/:root\s*\{/, ':host {')
-        .replace(/\bbody\s*\{/, '.hsim-shell {');
-      return cachedCssText;
+    if (typeof import.meta !== 'undefined' && import.meta.url && /^https?:|^file:/i.test(import.meta.url)) {
+      const cssUrl = new URL('./style.css', import.meta.url).href;
+      const res = await fetch(cssUrl);
+      if (res.ok) {
+        cachedCssText = scopeCssForShadow(await res.text());
+        return cachedCssText;
+      }
     }
   } catch (_) {}
   return `:host { display: block; color: #f8fafc; background: #0f172a; }`;
 }
 
 export async function mountHockeySimulatorWidget(hostEl, options = {}) {
+  if (options.logosMap) {
+    registerTeamLogoOverrides(options.logosMap);
+  }
   const onGameComplete = typeof options.onGameComplete === 'function' ? options.onGameComplete : null;
   const shadow = hostEl.shadowRoot || hostEl.attachShadow({ mode: 'open' });
   const cssText = await loadWidgetCssText();
@@ -783,8 +796,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
   let viewMode = 'broadcast';
   let renderer3d = null;
   try {
-    const { HockeyRenderer3D } = await import('./renderer3d.js');
-    renderer3d = new HockeyRenderer3D(threeMount);
+    renderer3d = new HockeyRenderer3D(threeMount, { modelLoader: options.modelLoader });
   } catch (err) {
     console.warn('3D WebGL renderer unavailable; activating 2D Classic view:', err);
     viewMode = '2d';
@@ -957,17 +969,20 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     sfx.ensureContext();
   }
 
-  // Initialize default lineup before first matchup starts
-  state.players = [
-    ...getTeamObj('buckland').players.map((tpl, idx) => createPlayerInstance('left', getTeamObj('buckland'), tpl, idx)),
-    ...getTeamObj('rivendell').players.map((tpl, idx) => createPlayerInstance('right', getTeamObj('rivendell'), tpl, idx))
-  ];
-  setupFaceoff(FACEOFF_DOTS.center);
-  updateHeaderVisuals();
-  renderInspectorPills();
-  updateInspectorHeader();
-  resize();
-  updateUI(true);
+  if (options.initialMatchup) {
+    startMatchup(options.initialMatchup);
+  } else {
+    state.players = [
+      ...getTeamObj('buckland').players.map((tpl, idx) => createPlayerInstance('left', getTeamObj('buckland'), tpl, idx)),
+      ...getTeamObj('rivendell').players.map((tpl, idx) => createPlayerInstance('right', getTeamObj('rivendell'), tpl, idx))
+    ];
+    setupFaceoff(FACEOFF_DOTS.center);
+    updateHeaderVisuals();
+    renderInspectorPills();
+    updateInspectorHeader();
+    resize();
+    updateUI(true);
+  }
 
   let last = performance.now();
   let uiTick = 0;
@@ -1018,6 +1033,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     renderer3d,
     startMatchup,
     simToFinal,
+    registerLogos: registerTeamLogoOverrides,
     getLastResult: () => lastGameResult,
     setVisible: v => {
       visible = Boolean(v);
@@ -1030,4 +1046,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       if (renderer3d && typeof renderer3d.dispose === 'function') renderer3d.dispose();
     }
   };
+}
+
+if (typeof window !== 'undefined') {
+  window.HockeySimulatorWidget = { mountHockeySimulatorWidget, registerTeamLogoOverrides };
 }

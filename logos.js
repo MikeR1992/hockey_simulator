@@ -248,9 +248,28 @@ function keyOutSolidCornerBgIfOpaque(img) {
   }
 }
 
+const logoOverrideMap = new Map();
+
+export function registerTeamLogoOverrides(mapObj) {
+  if (!mapObj || typeof mapObj !== 'object') return;
+  for (const [k, v] of Object.entries(mapObj)) {
+    if (k && typeof v === 'string' && v) {
+      logoOverrideMap.set(k, v);
+      notifyLogoListeners(k);
+    }
+  }
+}
+
+function isNonHierarchicalDoc() {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const proto = window.location.protocol || '';
+  return proto === 'about:' || proto === 'data:' || proto === 'blob:';
+}
+
 function resolveRelativeLogoUrl(u) {
   if (!u || typeof u !== 'string') return u;
-  if (u.startsWith('./') && typeof import.meta !== 'undefined' && import.meta.url) {
+  if (u.startsWith('data:') || u.startsWith('http://') || u.startsWith('https://')) return u;
+  if (u.startsWith('./') && typeof import.meta !== 'undefined' && import.meta.url && /^https?:|^file:/i.test(import.meta.url)) {
     try {
       return new URL(u, import.meta.url).href;
     } catch (_) {
@@ -261,12 +280,20 @@ function resolveRelativeLogoUrl(u) {
 }
 
 export function getTeamLogoSrc(teamId, palette = null, explicitLogoUrl = null) {
-  // Prefer bundled studio-clean die-cut PNG for the 17 official MEHL franchises unless overridden by a custom data/http URL
-  if (BUNDLED_MEHL_LOGO_IDS.has(teamId) && (!explicitLogoUrl || explicitLogoUrl.startsWith('./logos/'))) {
-    return resolveRelativeLogoUrl(`./logos/${teamId}.png`);
+  if (explicitLogoUrl && explicitLogoUrl.startsWith('data:')) {
+    return explicitLogoUrl;
   }
-  if (explicitLogoUrl) return resolveRelativeLogoUrl(explicitLogoUrl);
-  if (palette && palette.logoUrl) return resolveRelativeLogoUrl(palette.logoUrl);
+  if (logoOverrideMap.has(teamId)) {
+    return logoOverrideMap.get(teamId);
+  }
+  if (!isNonHierarchicalDoc()) {
+    // Prefer bundled studio-clean die-cut PNG for the 17 official MEHL franchises unless overridden by a custom data/http URL
+    if (BUNDLED_MEHL_LOGO_IDS.has(teamId) && (!explicitLogoUrl || explicitLogoUrl.startsWith('./logos/'))) {
+      return resolveRelativeLogoUrl(`./logos/${teamId}.png`);
+    }
+    if (explicitLogoUrl) return resolveRelativeLogoUrl(explicitLogoUrl);
+    if (palette && palette.logoUrl) return resolveRelativeLogoUrl(palette.logoUrl);
+  }
   if (BUILTIN_CREST_SVGS[teamId]) {
     return svgToDataUri(BUILTIN_CREST_SVGS[teamId]);
   }
