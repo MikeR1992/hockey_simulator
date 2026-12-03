@@ -1,0 +1,63 @@
+# Agent & Maintainer Guide — `hockey_simulator`
+
+This repository (`MikeR1992/hockey_simulator`) owns **all single-game simulation & presentation**:
+3v3 + Goalie physics, rule-based Utility AI, Three.js WebGL 3D rendering, classic 2D Canvas fallback, procedural Web Audio SFX, Middle-earth team crests, and Blender `.blend` / `.glb` 3D character models.
+
+Long-term league logistics (34-day regular-season schedules, conference standings, playoff brackets, career/season CSV stats, atomic file commits, and GitHub auto-push) live in the companion repository **`MikeR1992/MEHL`**.
+
+---
+
+## 1. Critical Rule When Editing Any JS or CSS File
+
+`MEHL` embeds this simulator directly into its DOM (inside a Shadow Root — **no `<iframe>`**) using the pre-bundled IIFE file **`dist/hockey_sim_widget.iife.js`**.
+
+Whenever you modify **`ai.js`**, **`physics.js`**, **`renderer3d.js`**, **`renderer.js`**, **`logos.js`**, **`audio.js`**, **`mehl_bridge.js`**, **`embed_widget.js`**, or **`style.css`**, **always rebuild `dist/hockey_sim_widget.iife.js`** before committing and pushing:
+
+```bash
+# Install build-only dependencies in /tmp (keeps this repo free of node_modules)
+npm --prefix /tmp/hsim_build install --no-audit --no-fund three@0.170.0 esbuild
+
+# Rebuild dist/hockey_sim_widget.iife.js
+NODE_PATH=/tmp/hsim_build/node_modules node scripts/build_embed_bundle.mjs
+```
+
+> **Why IIFE + `modelLoader` instead of ES `import()` or `<iframe>`?**
+> Sandboxed preview browsers (such as Antigravity's Preview pane) render host apps inside `about:srcdoc`, where nested `<iframe>` subframes are blocked and relative ES `import('/...')` specifiers fail (`Failed to resolve module specifier`). `dist/hockey_sim_widget.iife.js` bundles Three.js, `GLTFLoader`, `OrbitControls`, CSS, and `window.HockeySimulatorWidget` with **zero runtime `import()` calls**, and `renderer3d.js` parses `.glb` `ArrayBuffer`s in memory via `options.modelLoader` + `GLTFLoader.parse(...)`.
+
+---
+
+## 2. Step-by-Step Checklist for Adding Custom 3D Player Models
+
+Currently customized characters in `models/` (`*.blend` + `*.glb`):
+- **Fellowship / Hobbits / Dwarves / Elves / Men / Orcs (15 custom models):**
+  `aragorn`, `legolas`, `boromir`, `gimli`, `frodo`, `pippin`, `merry` (goalie), `sam` (goalie), `faramir`, `eowyn`, `arwen`, `haldir`, `eomer`, `azog`, `balin`
+- **Base rigs & arena props (4 core models):**
+  `skater`, `goalie`, `goal_net`, `puck`
+
+To customize another Middle-earth player:
+
+1. **Sculpt in `scripts/generate_models.py`:**
+   - Add a `build_<player>()` function using `build_skater_rig(m, skin_mat=..., body_w=..., head_radius=..., head_scale=...)` (or `build_goalie_rig(m)` for a goalie) and `save_blend_and_glb("<player_id>")`.
+   - Run headless Blender:
+     ```bash
+     blender --background --python scripts/generate_models.py -- --only-new
+     ```
+   - Named materials `JerseyPrimary`, `GoalieMaskTeam`, `HelmetPrimary`, `PantsDark`, and `CaptainGold` are automatically recolored per team by `renderer3d.js`.
+
+2. **Register Model & Physical Proportions in `ai.js` and `mehl_bridge.js`:**
+   - Add `<player_id>: './models/<player_id>.glb'` to `CHARACTER_MODEL_MAP` in `mehl_bridge.js`.
+   - Add or tune the player's `build: { heightFt, widthScale, reachScale, mass, radius }` in `DEFAULT_TEAMS` (`ai.js`) or `KNOWN_PLAYER_BUILDS` (`mehl_bridge.js`) so **both** standalone mode and `MEHL` Season/Playoff games apply their exact height, width/slimness, reach, and body-check mass.
+
+3. **Rebuild the Embed Bundle & Push:**
+   - Run `NODE_PATH=/tmp/hsim_build/node_modules node scripts/build_embed_bundle.mjs`.
+   - Commit `models/<player_id>.blend`, `models/<player_id>.glb`, `scripts/generate_models.py`, `ai.js`, `mehl_bridge.js`, and `dist/hockey_sim_widget.iife.js` (note: `*.blend1` backups are git-ignored).
+   - If `MEHL` is open in a browser, bump `?v=N` on `/static/hockey_sim_widget.js?v=N` in `MEHL/webapp/static/index.html` if needed to bust browser script cache.
+
+---
+
+## 3. MEHL Integration Paths
+
+All three paths share the exact same matchup input & `buildMEHLGameResult` output contract in `mehl_bridge.js`:
+1. **Direct Shadow-DOM Widget (`embed_widget.js` / `dist/hockey_sim_widget.iife.js`):** Primary live 3D/2D broadcast mount used by `MEHL` (`window.HockeySimulatorWidget.mountHockeySimulatorWidget(hostEl, { logosMap, modelLoader, initialMatchup, onGameComplete })`).
+2. **Headless CLI (`scripts/sim_game_cli.mjs`):** Used by `MEHL` when clicking `Sim Game` / `Sim Day N` or running terminal batch sims (`node scripts/sim_game_cli.mjs input.json output.json`). Executes the exact same 60Hz `stepSimulation` physics & Utility AI loop at ~15–25ms per full 3-period game.
+3. **Standalone Web App (`index.html`):** Hosted on GitHub Pages at `https://miker1992.github.io/hockey_simulator/` with Main Menu, 3-Period Game Mode (all 17 MEHL franchises + 8 Color teams), and Test Sandbox.
