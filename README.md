@@ -17,6 +17,8 @@ A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **
 - **Ice Physics & Broadcast UI (`physics.js`, `renderer3d.js`, `renderer.js`)**
   - Solid black realistic puck (`PUCK_R = 0.56`) with a sleek grey comet ribbon trail, flat-on-ice black player nameplates, and earned weight-aware body checking.
   - Toggleable **AI Brain Overlay** showing live passing lanes, utility scores, and player states flat on the ice in both 3D and 2D.
+- **Procedural Web Audio Hockey SFX (`audio.js`)**
+  - Dependency-free real-time sound synthesis with a one-click **`Sound: On / Off`** toggle: subtle pink-noise ice glide & soft edge-carve whispers on sharp turns, crisp stick-blade passes & cushioned pass receptions, whippy wrist shots vs. booming slapshots, padded goalie save thuds (leg-pad thuds, leather glove pocket pops, and blocker knocks), metallic goalpost **`PING!`** resonances, heavy body-check crunches (plus board/plexiglass rattle along the dashers), and a two-blast arena brass **goal horn** with stadium crowd swell.
 
 ## Customizing 3D Models in Blender
 
@@ -47,6 +49,7 @@ Then open `http://localhost:8000` in your browser.
 - `renderer.js` — Classic 2D HTML5 Canvas top-down rink renderer
 - `ai.js` — Utility-scoring decision engine, offensive umbrella & man-to-man spacing, default rosters
 - `physics.js` — Skating momentum, rounded-rink collisions, poke-checks, goalie saves, and `SOG` tracking
-- `models/` — Editable `.blend` source files and `.glb` runtime 3D models (`skater`, `goalie`, `goal_net`, `puck`)
+- `audio.js` — Procedural Web Audio API synthesizer for skating, stick passes/receptions/shots, goalie save thuds, post pings, body checks, and goal horn
+- `models/` — Editable `.blend` source files and `.glb` runtime 3D models (`skater`, `goalie`, `goal_net`, `puck`, plus Fellowship character models)
 - `scripts/generate_models.py` — Headless Blender Python script that builds all starter 3D assets
 - `style.css` — Responsive layout, scoreboard, and 3D CSS2D nameplate styling

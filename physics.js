@@ -8,6 +8,7 @@ export function assignPuckTo(player, state) {
   const puck = state.puck;
   const prevPasser = puck.lastPasserId;
   const wasPassToMe = puck.passTargetId === player.id;
+  const incomingSpeed = Math.hypot(puck.vx, puck.vy);
 
   puck.owner = player;
   puck.vx = player.vx;
@@ -28,6 +29,9 @@ export function assignPuckTo(player, state) {
     player.justReceivedTimer = 0.65;
     player.lastFromId = prevPasser;
     player.lastFromTimer = 2.6;
+    if (!player.isGoalie && state.sfx) {
+      state.sfx.passReceive(incomingSpeed);
+    }
   } else {
     player.justReceivedTimer = 0;
   }
@@ -75,7 +79,7 @@ function collideSkaterWithGoalExterior(p) {
   }
 }
 
-function collidePuckWithGoals(puck, prevX, prevY, onLog) {
+function collidePuckWithGoals(puck, prevX, prevY, onLog, sfx = null) {
   const posts = [
     { x: RINK.GOAL_LEFT_X,  y: RINK.GOAL_Y_MIN },
     { x: RINK.GOAL_LEFT_X,  y: RINK.GOAL_Y_MAX },
@@ -94,7 +98,9 @@ function collidePuckWithGoals(puck, prevX, prevY, onLog) {
       puck.y = post.y + ny * minD;
       const vn = puck.vx * nx + puck.vy * ny;
       if (vn < 0) {
-        if (Math.hypot(puck.vx, puck.vy) > 65 && puck.isShot) {
+        const hitSpd = Math.hypot(puck.vx, puck.vy);
+        if (hitSpd > 28 && sfx) sfx.postHit(hitSpd);
+        if (hitSpd > 65 && puck.isShot) {
           onLog('PING! Shot rings off the iron! (No SOG)', puck.shotTeam);
           puck.isShot = false;
         }
@@ -164,6 +170,7 @@ export function stepSimulation(state, dt, callbacks) {
       const dotName = (state.nextFaceoffDot && state.nextFaceoffDot.name) || 'Center Ice';
       const attackDir = getAttackDir(winTeam);
 
+      if (state.sfx) state.sfx.stickTap();
       const drawRoll = Math.random();
       if (drawRoll < 0.36) {
         const winD = state.players.find(p => p.team === winTeam && p.role === 'D');
@@ -392,6 +399,7 @@ export function stepSimulation(state, dt, callbacks) {
             state.puck.passTargetId = null;
 
             const nearBoards = carrier.y < 14 || carrier.y > 86 || carrier.x < 18 || carrier.x > 182;
+            if (state.sfx) state.sfx.bodyCheck(closingSpeed, nearBoards);
             const hitCall = nearBoards
               ? `CRUNCH! ${def.name} rattles the boards with a huge check on ${carrier.name}!`
               : `BOOM! ${def.name} levels ${carrier.name} with a clean open-ice body check!`;
@@ -399,6 +407,7 @@ export function stepSimulation(state, dt, callbacks) {
             carrier = null;
             break;
           } else {
+            if (state.sfx) state.sfx.bump();
             carrier.vx += nx * 5.5;
             carrier.vy += ny * 5.5;
             def.vx *= 0.58;
@@ -427,6 +436,7 @@ export function stepSimulation(state, dt, callbacks) {
           carrier.pickupCooldown = 0.72;
           carrier.slapWindupTimer = 0;
           state.stats.steals[def.team]++;
+          if (state.sfx) state.sfx.stickTap();
           if (Math.random() < 0.65) {
             assignPuckTo(def, state);
             def.aiTag = 'STEAL!';
@@ -518,7 +528,7 @@ export function stepSimulation(state, dt, callbacks) {
       return;
     }
 
-    collidePuckWithGoals(puck, prevX, prevY, onLog);
+    collidePuckWithGoals(puck, prevX, prevY, onLog, state.sfx);
     constrainCircleToRink(puck, 0.76, RINK.PUCK_R);
 
     const puckSpeed = Math.hypot(puck.vx, puck.vy);
@@ -642,6 +652,9 @@ export function stepSimulation(state, dt, callbacks) {
               onLog(`Blocker SAVE by ${p.name} — deflected safely to the corner!`, p.team);
             }
           }
+          if (puckSpeed > 26 && state.sfx) {
+            state.sfx.save(p.saveType, puckSpeed, wasSlap);
+          }
           return;
         }
       } else {
@@ -661,6 +674,7 @@ export function stepSimulation(state, dt, callbacks) {
             puck.isSlapshot = false;
             p.pickupCooldown = 0.35;
             p.aiTag = 'BLOCK!';
+            if (state.sfx) state.sfx.save('blocker', puckSpeed, false);
             onLog(`${p.name} sacrifices the body to block the ${puckSpeed > 108 ? 'slapshot' : 'shot'}!`, p.team);
             return;
           }

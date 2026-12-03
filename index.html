@@ -68,6 +68,7 @@
           <button id="btnFaceoff">Center Faceoff</button>
           <button id="btnSwapSides" title="Swap Left &amp; Right Teams">Swap Sides</button>
           <button id="btnToggleNames">Edit Names</button>
+          <button id="btnSound" title="Toggle Arena &amp; Ice Sound Effects">Sound: On</button>
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
             <input id="chkOverlay" type="checkbox" checked />
             <span>AI Brain Overlay</span>
@@ -193,8 +194,12 @@
     import { stepSimulation } from './physics.js';
     import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
     import { HockeyRenderer3D } from './renderer3d.js';
+    import { HockeyAudioEngine } from './audio.js';
+
+    const sfx = new HockeyAudioEngine();
 
     const state = {
+      sfx,
       paused: false,
       simSpeed: 1,
       showOverlay: true,
@@ -415,7 +420,8 @@
     function onGoal(scoringSide) {
       state.score[scoringSide]++;
       state.phase = 'goal';
-      state.phaseTimer = 1.9;
+      state.phaseTimer = 2.4;
+      if (state.sfx) state.sfx.goalHorn();
       const scorer = state.players.find(p => p.id === state.puck.lastPasserId);
       const tName = state.teamNames[scoringSide];
       const scorerName = scorer && scorer.team === scoringSide ? scorer.name : tName;
@@ -730,6 +736,10 @@
         document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b === btn));
       };
     });
+    document.getElementById('btnSound').onclick = e => {
+      sfx.setEnabled(!sfx.enabled);
+      e.target.textContent = sfx.enabled ? 'Sound: On' : 'Sound: Off';
+    };
     document.getElementById('btnFaceoff').onclick = () => setupFaceoff(FACEOFF_DOTS.center);
     document.getElementById('chkOverlay').onchange = e => { state.showOverlay = e.target.checked; };
     document.getElementById('presetSelect').onchange = () => {
@@ -743,9 +753,12 @@
       onLog('Scoreboard & Shots on Goal reset — puck ready at center ice!', null, true);
     };
 
+    window.__sim = { state, renderer3d, sfx };
     populateTeamSelects();
     resize();
     applyNewTeamMatchup('blue', 'red');
+    // Attempt immediate Web Audio init if browser permits autoplay; otherwise unlocks on first click
+    sfx.ensureContext();
 
     let last = performance.now();
     let uiTick = 0;
@@ -759,6 +772,7 @@
           stepSimulation(state, scaledDt / steps, { onLog, onGoal, setupFaceoff });
         }
       }
+      sfx.updateSkating(state, rawDt);
       if (viewMode === '2d' || !renderer3d) {
         drawRinkAndPlayers(canvas, ctx, state);
       } else {

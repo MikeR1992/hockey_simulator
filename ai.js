@@ -617,6 +617,8 @@ export function executeShot(shooter, state, onLog, isSlapshot = false) {
     ? `Unleashes ${mph} mph slapshot!`
     : `Fires shot (${mph} mph)`;
 
+  if (state.sfx) state.sfx.shot(shotSpeed, Boolean(isSlapshot));
+
   const distFt = Math.round(Math.hypot(dx, dy));
   if (isSlapshot) {
     onLog(`BOOM! ${shooter.name} winds up and blasts a ${mph} mph slapshot from ${distFt} ft!`, shooter.team, true);
@@ -664,6 +666,7 @@ export function executePass(passer, option, state, onLog) {
   tm.aiTag = 'RECEIVE';
   tm.aiDetail = `Receiving pass from ${passer.name}`;
   state.stats.passes[passer.team]++;
+  if (state.sfx) state.sfx.pass(passSpeed);
 }
 
 function adjustTargetForOpenIce(tx, ty, self, teammates, opponents, oppRadius = 15, mateRadius = 26) {
