@@ -16,6 +16,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RINK, TEAM_PALETTES, getOpponentGoalX, isLeftSide, clamp, lerp } from './ai.js';
+import { getTeamLogoImage, getTeamLogoSrc, onLogoLoaded } from './logos.js';
 
 function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch = 160) {
   const canvas = document.createElement('canvas');
@@ -71,17 +72,15 @@ function makeRoundedRinkShape(inset = 0) {
   return shape;
 }
 
-function createIceCanvasTexture(maxAnisotropy = 8) {
-  const cw = 2048;
-  const ch = 1024;
-  const c = document.createElement('canvas');
-  c.width = cw;
-  c.height = ch;
+function drawIceSheetCanvas(c, homeLogoImg = null, homePalette = null) {
+  const cw = c.width;
+  const ch = c.height;
   const ctx = c.getContext('2d');
   const sx = cw / RINK.W;
   const sy = ch / RINK.H;
 
   ctx.save();
+  ctx.clearRect(0, 0, cw, ch);
   ctx.scale(sx, sy);
 
   // Base ice sheet gradient
@@ -125,38 +124,82 @@ function createIceCanvasTexture(maxAnisotropy = 8) {
   ctx.lineTo(128, RINK.H);
   ctx.stroke();
 
-  // Red center line (dashed broadcast style)
+  // Center faceoff circle base & Home Team Center-Ice Logo painted beneath the ice glaze!
+  ctx.fillStyle = (homePalette && homePalette.lineRgba) ? homePalette.lineRgba.replace(/0\.\d+\)/, '0.07)') : 'rgba(37, 99, 235, 0.08)';
+  ctx.beginPath();
+  ctx.arc(100, 50, 15, 0, Math.PI * 2);
+  ctx.fill();
+
+  const hasCenterLogo = Boolean(homeLogoImg && homeLogoImg.complete && homeLogoImg.naturalWidth > 0);
+  if (hasCenterLogo) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(100, 50, 14.2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.globalAlpha = 0.82;
+    const logoSize = 23.2;
+    ctx.drawImage(homeLogoImg, 100 - logoSize / 2, 50 - logoSize / 2, logoSize, logoSize);
+    // Subtle sub-ice frost veil so the logo looks genuinely frozen under the ice surface
+    ctx.globalAlpha = 1.0;
+    ctx.fillStyle = 'rgba(242, 248, 255, 0.14)';
+    ctx.fillRect(85, 35, 30, 30);
+    ctx.restore();
+  }
+
+  // Red center line (split gently across center logo when present so the crest stays sharp)
   ctx.strokeStyle = 'rgba(220, 38, 38, 0.78)';
   ctx.lineWidth = 1.35;
   ctx.beginPath();
-  ctx.moveTo(100, 0);
-  ctx.lineTo(100, RINK.H);
-  ctx.stroke();
+  if (hasCenterLogo) {
+    ctx.moveTo(100, 0);
+    ctx.lineTo(100, 35.2);
+    ctx.moveTo(100, 64.8);
+    ctx.lineTo(100, RINK.H);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.25)';
+    ctx.beginPath();
+    ctx.moveTo(100, 35.2);
+    ctx.lineTo(100, 64.8);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    ctx.moveTo(100, 0);
+    ctx.lineTo(100, RINK.H);
+    ctx.stroke();
+  }
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
   ctx.lineWidth = 0.55;
   ctx.setLineDash([2.2, 2.6]);
   ctx.beginPath();
   ctx.moveTo(100, 0);
-  ctx.lineTo(100, RINK.H);
+  ctx.lineTo(100, hasCenterLogo ? 35.2 : RINK.H);
+  if (hasCenterLogo) {
+    ctx.moveTo(100, 64.8);
+    ctx.lineTo(100, RINK.H);
+  }
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Center faceoff circle & dot
-  ctx.fillStyle = 'rgba(37, 99, 235, 0.08)';
-  ctx.beginPath();
-  ctx.arc(100, 50, 15, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(37, 99, 235, 0.62)';
-  ctx.lineWidth = 0.72;
+  // Center circle ring & center faceoff dot
+  ctx.strokeStyle = (homePalette && homePalette.hex && homePalette.hex !== '#f1f5f9') ? homePalette.hex : 'rgba(37, 99, 235, 0.68)';
+  ctx.save();
+  ctx.globalAlpha = 0.68;
+  ctx.lineWidth = 0.78;
   ctx.beginPath();
   ctx.arc(100, 50, 15, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.restore();
 
-  ctx.fillStyle = 'rgba(37, 99, 235, 0.88)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
   ctx.beginPath();
-  ctx.arc(100, 50, 1.25, 0, Math.PI * 2);
+  ctx.arc(100, 50, 1.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(37, 99, 235, 0.92)';
+  ctx.beginPath();
+  ctx.arc(100, 50, 1.15, 0, Math.PI * 2);
   ctx.fill();
 
   // Four zone faceoff circles, hashmarks & dots
@@ -209,12 +252,19 @@ function createIceCanvasTexture(maxAnisotropy = 8) {
   ctx.stroke();
 
   ctx.restore();
+}
+
+function createIceCanvasTexture(maxAnisotropy = 8) {
+  const c = document.createElement('canvas');
+  c.width = 2048;
+  c.height = 1024;
+  drawIceSheetCanvas(c, null, null);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAnisotropy;
   tex.needsUpdate = true;
-  return tex;
+  return { canvas: c, texture: tex };
 }
 
 function buildPerimeterBandGeometry(radiusOffset, yBottom, yTop, segments = 128) {
@@ -325,15 +375,15 @@ function buildHollowWallGroup() {
   });
   group.add(new THREE.Mesh(capGeo, capMat));
 
-  // Tempered arena plexiglass above boards + vertical aluminum stanchions
+  // Tempered arena plexiglass above boards (single-pass MeshStandardMaterial avoids
+  // Three.js's expensive full-scene transmissionRenderTarget double-render pass!)
   const glassGeo = buildPerimeterBandGeometry(0.62, 4.02, 9.1, 140);
-  const glassMat = new THREE.MeshPhysicalMaterial({
+  const glassMat = new THREE.MeshStandardMaterial({
     color: 0xcce6ff,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.18,
     roughness: 0.08,
-    metalness: 0.05,
-    transmission: 0.25,
+    metalness: 0.12,
     depthWrite: false,
     side: THREE.DoubleSide
   });
@@ -371,6 +421,7 @@ function buildFallbackPlayerMesh(isGoalie) {
   const skinMat = new THREE.MeshStandardMaterial({ name: 'Skin', color: 0xedc09f, roughness: 0.55 });
 
   const torso = new THREE.Mesh(new THREE.BoxGeometry(isGoalie ? 1.8 : 1.5, 2.3, isGoalie ? 3.0 : 2.4), jerseyMat);
+  torso.name = isGoalie ? 'GoalieTorso' : 'TorsoJersey';
   torso.position.set(0.1, 1.4, 0);
   torso.castShadow = true;
   hip.add(torso);
@@ -442,12 +493,16 @@ function buildFallbackNetMesh() {
   return root;
 }
 
+const TINY_DETAIL_RE = /eye|brow|nose|cagebar|badge|visor|dangler|blade|ring/i;
+
 function getModelSignature(player, hasCustomLoaded = false) {
   const b = player.build || {};
-  return `${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${player.teamId || player.team}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+  const colorKey = player.teamId || player.team || 'blue';
+  const pal = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
+  return `${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
 }
 
-function applyTeamStyleAndNormalize(modelRoot, player) {
+function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
   const colorKey = player.teamId || player.team || 'blue';
   const palette = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
   const primaryHex = palette.skater;
@@ -478,16 +533,28 @@ function applyTeamStyleAndNormalize(modelRoot, player) {
     modelRoot.position.y -= scaledBox.min.y;
   }
 
+  // Share cloned materials per source material within this player actor (reduces WebGL
+  // material state switches by ~6x on Windows ANGLE/D3D11 with 100% identical visuals!)
+  const matCache = new Map();
+  let torsoMesh = null;
+
   modelRoot.traverse(obj => {
     if (obj.name === 'CaptainBadge') {
       obj.visible = Boolean(player.isCaptain);
     }
     if (!obj.isMesh) return;
-    obj.castShadow = true;
-    obj.receiveShadow = true;
+    if (obj.name === 'TorsoJersey' || obj.name === 'GoalieTorso') {
+      torsoMesh = obj;
+    }
+
+    // Cast shadows onto the ice from primary body/gear parts; skip 9-tap soft-shadow
+    // self-sampling on character sub-meshes so integrated GPUs stay fast and crisp.
+    obj.castShadow = !TINY_DETAIL_RE.test(obj.name || '');
+    obj.receiveShadow = false;
 
     const recolorMat = mat => {
       if (!mat) return mat;
+      if (matCache.has(mat)) return matCache.get(mat);
       const cloned = mat.clone();
       const mName = (cloned.name || '').toLowerCase();
       if (mName.includes('jerseyprimary') || mName.includes('jerseytrim') || mName === 'jersey') {
@@ -501,6 +568,7 @@ function applyTeamStyleAndNormalize(modelRoot, player) {
       } else if (mName.includes('captaingold') && colorKey === 'yellow') {
         cloned.color.setHex(0x1e293b);
       }
+      matCache.set(mat, cloned);
       return cloned;
     };
 
@@ -510,12 +578,43 @@ function applyTeamStyleAndNormalize(modelRoot, player) {
       obj.material = recolorMat(obj.material);
     }
   });
+
+  // 3. Attach Team Logo Crest flush onto the front of the Skater or Goalie Jersey!
+  if (torsoMesh && crestTexture) {
+    const oldCrest = torsoMesh.getObjectByName('JerseyCrest');
+    if (oldCrest) torsoMesh.remove(oldCrest);
+
+    if (!torsoMesh.geometry.boundingBox) {
+      torsoMesh.geometry.computeBoundingBox();
+    }
+    const frontX = torsoMesh.geometry.boundingBox ? torsoMesh.geometry.boundingBox.max.x : (player.isGoalie ? 0.91 : 0.76);
+    const crestSize = player.isGoalie ? 1.46 : 1.24;
+    const crestGeo = new THREE.PlaneGeometry(crestSize, crestSize);
+    const crestMat = new THREE.MeshStandardMaterial({
+      map: crestTexture,
+      transparent: true,
+      alphaTest: 0.04,
+      roughness: 0.50,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
+    });
+    const crestMesh = new THREE.Mesh(crestGeo, crestMat);
+    crestMesh.name = 'JerseyCrest';
+    crestMesh.position.set(frontX + 0.014, player.isGoalie ? 0.08 : 0.04, 0);
+    crestMesh.rotation.y = Math.PI / 2;
+    crestMesh.castShadow = false;
+    crestMesh.receiveShadow = false;
+    torsoMesh.add(crestMesh);
+  }
 }
 
 export class HockeyRenderer3D {
   constructor(containerEl) {
     this.container = containerEl;
     this.cameraMode = 'broadcast'; // 'broadcast' | 'action' | 'orbit'
+    this.qualityPreset = 'high';   // 'high' | 'balanced' | 'performance'
     this.disposed = false;
 
     // 1. WebGL Renderer
@@ -551,11 +650,14 @@ export class HockeyRenderer3D {
     this.raycaster = new THREE.Raycaster();
     this.icePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-    // Model templates & per-character custom .glb cache
+    // Model templates, team logo textures & per-character custom .glb cache
     this.gltfLoader = new GLTFLoader();
     this.templates = { skater: null, goalie: null, goalNet: null, puck: null };
     this.customTemplates = new Map();
     this.loadingCustomModels = new Set();
+    this.logoTextures = new Map();
+    this.lastHomeCenterKey = '';
+    this.currentHomeTeamId = 'red';
     this.playerActors = new Map();
     this.goalNetAnchors = [];
     this.passPillPool = [];
@@ -568,6 +670,7 @@ export class HockeyRenderer3D {
     this._buildPuckAndTrails();
     this._buildAIOverlayObjects();
     this._loadGLBModels();
+    this._unsubscribeLogos = onLogoLoaded(() => this._refreshLogos());
     this.resize();
   }
 
@@ -589,6 +692,7 @@ export class HockeyRenderer3D {
     keyLight.shadow.camera.near = 25;
     keyLight.shadow.camera.far = 260;
     keyLight.shadow.bias = -0.0006;
+    this.keyLight = keyLight;
     this.scene.add(keyLight, keyLight.target);
 
     // Arena rim light from far stands for crisp jersey shoulder highlights
@@ -653,7 +757,9 @@ export class HockeyRenderer3D {
 
     // Ice Sheet clipped to exact rounded rink perimeter
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-    const iceTex = createIceCanvasTexture(maxAniso);
+    const { canvas: iceCanvas, texture: iceTex } = createIceCanvasTexture(maxAniso);
+    this.iceCanvas = iceCanvas;
+    this.iceTexture = iceTex;
     const iceShape = makeRoundedRinkShape(0);
     const iceGeo = new THREE.ShapeGeometry(iceShape, 40);
     // Map planar UVs [0..200] x [0..100] -> [0..1] x [0..1] (canvas top y=0 maps to world z=0)
@@ -894,6 +1000,101 @@ export class HockeyRenderer3D {
     }
   }
 
+  _getLogoTexture(teamId) {
+    const pal = TEAM_COLORS[teamId] || TEAM_COLORS.blue;
+    const src = getTeamLogoSrc(teamId, pal);
+    const cacheKey = `${teamId}|${src}`;
+
+    if (this.logoTextures.has(cacheKey)) {
+      const entry = this.logoTextures.get(cacheKey);
+      const img = getTeamLogoImage(teamId, pal);
+      if (img && img.complete && img.naturalWidth > 0 && entry.sourceImg !== img) {
+        entry.sourceImg = img;
+        entry.ctx.clearRect(0, 0, 256, 256);
+        entry.ctx.drawImage(img, 0, 0, 256, 256);
+        entry.texture.needsUpdate = true;
+      }
+      return entry.texture;
+    }
+
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+
+    const img = getTeamLogoImage(teamId, pal);
+    if (img && img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, 0, 0, 256, 256);
+      tex.needsUpdate = true;
+    }
+
+    this.logoTextures.set(cacheKey, { canvas: c, ctx, texture: tex, sourceImg: img });
+    return tex;
+  }
+
+  _refreshLogos() {
+    if (this.disposed) return;
+    // Update any cached jersey logo canvas textures whose images just finished decoding
+    for (const [key, entry] of this.logoTextures.entries()) {
+      const teamId = key.split('|')[0];
+      const pal = TEAM_COLORS[teamId] || TEAM_COLORS.blue;
+      const img = getTeamLogoImage(teamId, pal);
+      if (img && img.complete && img.naturalWidth > 0) {
+        entry.sourceImg = img;
+        entry.ctx.clearRect(0, 0, 256, 256);
+        entry.ctx.drawImage(img, 0, 0, 256, 256);
+        entry.texture.needsUpdate = true;
+      }
+    }
+    // Force center-ice logo re-check on next frame
+    this.lastHomeCenterKey = '';
+  }
+
+  _updateCenterIceLogo(state) {
+    if (!this.iceCanvas || !this.iceTexture) return;
+    const homeTeamId = (state.matchup && state.matchup.right) || 'red';
+    this.currentHomeTeamId = homeTeamId;
+    const pal = TEAM_COLORS[homeTeamId] || TEAM_COLORS.red;
+    const src = getTeamLogoSrc(homeTeamId, pal);
+    const img = getTeamLogoImage(homeTeamId, pal);
+    const imgReady = Boolean(img && img.complete && img.naturalWidth > 0);
+    const key = `${homeTeamId}|${src}|${pal.hex}|${imgReady ? 1 : 0}`;
+
+    if (this.lastHomeCenterKey !== key) {
+      this.lastHomeCenterKey = key;
+      drawIceSheetCanvas(this.iceCanvas, imgReady ? img : null, pal);
+      this.iceTexture.needsUpdate = true;
+    }
+  }
+
+  setQualityPreset(preset) {
+    this.qualityPreset = preset || 'high';
+    const rawDpr = window.devicePixelRatio || 1;
+    if (this.qualityPreset === 'performance') {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+    } else if (this.qualityPreset === 'balanced') {
+      this.renderer.setPixelRatio(Math.min(rawDpr, 1.25));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      if (this.keyLight) this.keyLight.shadow.mapSize.set(1024, 1024);
+    } else {
+      this.renderer.setPixelRatio(Math.min(rawDpr, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      if (this.keyLight) this.keyLight.shadow.mapSize.set(1536, 1536);
+    }
+    if (this.keyLight && this.keyLight.shadow && this.keyLight.shadow.map) {
+      this.keyLight.shadow.map.dispose();
+      this.keyLight.shadow.map = null;
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.resize();
+  }
+
   _populateActorModel(actor) {
     actor.VisualMount.clear();
     actor.mixer = null;
@@ -916,7 +1117,9 @@ export class HockeyRenderer3D {
       instance = buildFallbackPlayerMesh(actor.player.isGoalie);
     }
 
-    applyTeamStyleAndNormalize(instance, actor.player);
+    const teamKey = actor.player.teamId || actor.player.team || 'blue';
+    const crestTex = this._getLogoTexture(teamKey);
+    applyTeamStyleAndNormalize(instance, actor.player, crestTex);
     actor.VisualMount.add(instance);
 
     // Cache named articulation pivots for real-time procedural skating/stick/save animation
@@ -1652,6 +1855,8 @@ export class HockeyRenderer3D {
   }
 
   render(state, dt) {
+    this._updateCenterIceLogo(state);
+
     for (const p of state.players) {
       const actor = this._ensureActor(p);
       this._animateActor(actor, state, dt);

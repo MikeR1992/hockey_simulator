@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="Real-time 3D &amp; 2D 3v3 + Goalie hockey simulator featuring 8 Middle-earth teams, linear player ratings, Three.js, and Blender .glb models." />
-  <title>3v3 Hockey AI Simulator — 3D &amp; 2D</title>
+  <meta name="description" content="Real-time 3D &amp; 2D 3v3 + Goalie hockey simulator featuring Main Menu, 3-Period Game Mode, Test Sandbox, MEHL integration, jersey &amp; center-ice logos, Three.js, and Blender .glb models." />
+  <title>3v3 Hockey AI Simulator — Middle-earth Edition</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='18' rx='13' ry='7' fill='%230f172a' stroke='%2338bdf8' stroke-width='2'/%3E%3Cellipse cx='16' cy='14' rx='13' ry='7' fill='%231e293b' stroke='%2394a3b8' stroke-width='1.5'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
@@ -17,42 +17,185 @@
   </script>
 </head>
 <body>
-  <main class="container">
-    <!-- Top Broadcast Scoreboard with Team Matchup Selectors -->
+  <!-- ======================================================================
+       MAIN MENU SCREEN (Shown on Launch)
+       ====================================================================== -->
+  <section id="mainMenuScreen" class="menu-screen">
+    <div class="menu-hero">
+      <h1>3v3 Hockey Simulator — Middle-earth Edition</h1>
+      <p>
+        Real-time 3D &amp; 2D Utility-AI hockey engine with custom Blender character models, procedural Web Audio SFX,
+        team jersey &amp; center-ice logos, full 3-period + overtime games, and MEHL league integration.
+      </p>
+    </div>
+
+    <div class="menu-grid">
+      <!-- Option 1: Full 3-Period Game Mode -->
+      <div class="menu-card">
+        <div style="display:flex; flex-direction:column; gap:12px">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px">
+            <h2>Game Mode <span class="menu-pill">3 Periods + Box Score</span></h2>
+            <button id="btnSwapMenuTeams" title="Swap Away &amp; Home Ice Teams">⇄ Swap Away / Home</button>
+          </div>
+          <div style="font-size:0.81rem; color:#94a3b8">
+            Select your <strong>Away</strong> and <strong>Home</strong> teams ahead of time (Home Team paints its logo at Center Ice), then play a regulation 3-period game with full stats &amp; MEHL box score export.
+          </div>
+
+          <div class="matchup-picker-grid">
+            <div class="team-pick-box">
+              <span class="venue-tag">AWAY TEAM</span>
+              <img id="menuCrestAway" class="team-crest-lg" alt="Away Team Crest" />
+              <select id="menuSelectAway" class="team-select" style="width:100%; max-width:240px"></select>
+              <div id="menuRosterAway" class="pick-roster-preview"></div>
+            </div>
+
+            <div style="font-weight:900; color:#64748b; font-size:1.05rem; text-align:center">@</div>
+
+            <div class="team-pick-box">
+              <span class="venue-tag" style="background:rgba(251,191,36,0.16); color:#fde68a">HOME TEAM (CENTER ICE)</span>
+              <img id="menuCrestHome" class="team-crest-lg" alt="Home Team Crest" />
+              <select id="menuSelectHome" class="team-select" style="width:100%; max-width:240px"></select>
+              <div id="menuRosterHome" class="pick-roster-preview"></div>
+            </div>
+          </div>
+
+          <div class="menu-options-row">
+            <label>
+              <span>Period Clock Format</span>
+              <select id="menuPeriodClock">
+                <option value="broadcast20" selected>20:00 Broadcast Clock (~5 min game)</option>
+                <option value="real120">2:00 Real Clock (6 min game)</option>
+                <option value="real180">3:00 Real Clock (9 min game)</option>
+                <option value="real300">5:00 Real Clock (15 min game)</option>
+              </select>
+            </label>
+            <label>
+              <span>Overtime Rule</span>
+              <select id="menuOvertimeRule">
+                <option value="suddenDeath" selected>Sudden-Death OT (No Ties — MEHL)</option>
+                <option value="regulationOnly">Regulation Only (Allow Tie)</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- Optional MEHL Franchise / Custom Matchup JSON Importer -->
+          <details class="mehl-loader-box">
+            <summary style="cursor:pointer; font-weight:700; color:#cbd5e1">
+              MEHL League Integration — Load Custom Rosters, Colors &amp; Logos (JSON)
+            </summary>
+            <div style="margin-top:8px; color:#94a3b8; line-height:1.4">
+              Test how the <code>MEHL</code> repo passes custom team names, hex jersey colors, logo URLs, and player ratings into this simulator:
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px">
+              <button type="button" data-mehl-demo="bounders_at_arrows">Demo: Bounders @ Arrows</button>
+              <button type="button" data-mehl-demo="breakers_at_riders">Demo: Breakers @ Riders</button>
+              <button type="button" data-mehl-demo="brigands_at_hammers">Demo: Brigands @ Hammers</button>
+              <label style="display:inline-flex; align-items:center; padding:5px 10px; border:1px solid #334155; border-radius:7px; background:#1e293b; cursor:pointer">
+                <span>Upload .json</span>
+                <input id="inpMehlFile" type="file" accept=".json,application/json" style="display:none" />
+              </label>
+            </div>
+            <textarea id="txtMehlJson" class="mehl-json-area" placeholder='Paste a MEHL matchup JSON object here ({ "away": {...}, "home": {...} })...'></textarea>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px; gap:8px">
+              <span id="mehlLoadStatus" style="color:#10b981; font-size:0.74rem"></span>
+              <button id="btnApplyMehlJson" type="button" class="btn-primary">Load Matchup JSON into Setup</button>
+            </div>
+          </details>
+        </div>
+
+        <button id="btnStartGameMode" class="btn-lg btn-success">Drop the Puck — Play 3-Period Game</button>
+      </div>
+
+      <!-- Option 2: Test / Sandbox Mode + Graphics Settings -->
+      <div style="display:flex; flex-direction:column; gap:16px">
+        <div class="menu-card" style="flex:1">
+          <div style="display:flex; flex-direction:column; gap:10px">
+            <h2>Test Mode <span class="menu-pill" style="background:rgba(16,185,129,0.18); border-color:rgba(52,211,153,0.45); color:#6ee7b7">AI &amp; Physics Lab</span></h2>
+            <p style="margin:0; color:#94a3b8; font-size:0.84rem; line-height:1.5">
+              Jump directly into the open sandbox we built: switch any of the 8 teams on the fly, drag live player rating sliders, test sandbox presets, customize names, and inspect real-time Utility AI decision lanes with no period limit.
+            </p>
+          </div>
+          <button id="btnStartTestMode" class="btn-lg btn-primary">Launch Test Mode (Sandbox)</button>
+        </div>
+
+        <div class="menu-card">
+          <div style="display:flex; flex-direction:column; gap:8px">
+            <strong style="font-size:0.92rem">Display &amp; Audio Preferences</strong>
+            <div style="font-size:0.77rem; color:#94a3b8; line-height:1.4">
+              Default <strong>High</strong> preserves full resolution &amp; soft stadium shadows. If running on an integrated-GPU laptop with high Windows display scaling, try <strong>Balanced</strong>.
+            </div>
+            <div class="menu-options-row" style="margin-top:4px">
+              <label>
+                <span>3D Graphics Preset</span>
+                <select id="menuQualitySelect">
+                  <option value="high" selected>High (Full Quality — Default)</option>
+                  <option value="balanced">Balanced (1.25x DPR — Laptop)</option>
+                  <option value="performance">Performance (1x DPR, No Shadows)</option>
+                </select>
+              </label>
+              <label>
+                <span>Arena Sound Effects</span>
+                <button id="btnMenuSound" type="button" style="height:31px">Sound: On</button>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       SIMULATOR VIEW (Active in both Test Mode & 3-Period Game Mode)
+       ====================================================================== -->
+  <main id="simulatorView" class="container hidden">
+    <!-- Top Broadcast Scoreboard -->
     <header class="card">
       <div class="scoreboard-grid">
         <div class="team-side left">
-          <div>
-            <div class="team-title-row">
-              <span id="dotLeft" class="team-dot" style="background:#2563eb"></span>
-              <select id="selectTeamLeft" class="team-select" aria-label="Select Left Team"></select>
+          <div style="display:flex; align-items:center; gap:10px">
+            <img id="crestLeft" class="team-crest-sm" alt="Left Team Crest" />
+            <div>
+              <div class="team-title-row">
+                <span id="dotLeft" class="team-dot" style="background:#2563eb"></span>
+                <select id="selectTeamLeft" class="team-select" aria-label="Select Left Team"></select>
+                <span id="labelTeamLeft" class="game-team-label hidden">TEAM RED</span>
+                <span id="venueTagLeft" class="venue-tag hidden">AWAY</span>
+              </div>
+              <div id="rosterSubLeft" class="roster-sub">Aragorn • Legolas • Frodo • Merry</div>
+              <div class="sog-text">SOG: <strong id="sogLeft" style="color:#f8fafc">0</strong></div>
             </div>
-            <div id="rosterSubLeft" class="roster-sub">Aragorn • Legolas • Frodo • Merry</div>
-            <div class="sog-text">SOG: <strong id="sogLeft" style="color:#f8fafc">0</strong></div>
           </div>
           <div id="scoreLeft" class="score-num">0</div>
         </div>
 
         <div class="clock-box">
+          <div id="periodBadge" class="period-badge">TEST SANDBOX</div>
           <div id="clockDisplay" class="clock-time">05:00</div>
           <div id="phaseDisplay" class="status-pill">CENTER FACEOFF</div>
+          <div id="periodSplits" class="period-splits-line hidden"></div>
         </div>
 
         <div class="team-side right">
           <div id="scoreRight" class="score-num">0</div>
-          <div style="text-align:right">
-            <div class="team-title-row" style="justify-content:flex-end">
-              <select id="selectTeamRight" class="team-select" aria-label="Select Right Team"></select>
-              <span id="dotRight" class="team-dot" style="background:#dc2626"></span>
+          <div style="display:flex; align-items:center; gap:10px; justify-content:flex-end">
+            <div style="text-align:right">
+              <div class="team-title-row" style="justify-content:flex-end">
+                <span id="venueTagRight" class="venue-tag hidden" style="background:rgba(251,191,36,0.16); color:#fde68a">HOME</span>
+                <span id="labelTeamRight" class="game-team-label hidden">TEAM BLUE</span>
+                <select id="selectTeamRight" class="team-select" aria-label="Select Right Team"></select>
+                <span id="dotRight" class="team-dot" style="background:#dc2626"></span>
+              </div>
+              <div id="rosterSubRight" class="roster-sub">Boromir • Gimli • Pippin • Sam</div>
+              <div class="sog-text">SOG: <strong id="sogRight" style="color:#f8fafc">0</strong></div>
             </div>
-            <div id="rosterSubRight" class="roster-sub">Boromir • Gimli • Pippin • Sam</div>
-            <div class="sog-text">SOG: <strong id="sogRight" style="color:#f8fafc">0</strong></div>
+            <img id="crestRight" class="team-crest-sm" alt="Right Team Crest" />
           </div>
         </div>
       </div>
 
       <div class="control-strip">
         <div class="control-group">
+          <button id="btnBackMenu" title="Return to Main Menu">← Main Menu</button>
           <button id="btnPlayPause" class="btn-primary">Pause</button>
           <div class="speed-group" title="Camera &amp; Render Mode">
             <button data-view="broadcast" class="view-btn active">3D Broadcast</button>
@@ -64,10 +207,18 @@
             <button data-speed="0.5" class="speed-btn">0.5x</button>
             <button data-speed="1" class="speed-btn active">1x</button>
             <button data-speed="2" class="speed-btn">2x</button>
+            <button data-speed="4" class="speed-btn">4x</button>
           </div>
-          <button id="btnFaceoff">Center Faceoff</button>
-          <button id="btnSwapSides" title="Swap Left &amp; Right Teams">Swap Sides</button>
-          <button id="btnToggleNames">Edit Names</button>
+          <button id="btnSimToEnd" class="hidden" title="Simulate remaining periods immediately to Final Box Score">Sim to Final</button>
+          <button id="btnShowBoxScore" class="btn-success hidden">Box Score &amp; Export</button>
+          <button id="btnFaceoff" class="test-only-ctrl">Center Faceoff</button>
+          <button id="btnSwapSides" class="test-only-ctrl" title="Swap Left &amp; Right Teams">Swap Sides</button>
+          <button id="btnToggleNames" class="test-only-ctrl">Edit Names</button>
+          <select id="qualitySelect" title="3D Graphics Preset">
+            <option value="high" selected>GFX: High</option>
+            <option value="balanced">GFX: Balanced</option>
+            <option value="performance">GFX: Fast</option>
+          </select>
           <button id="btnSound" title="Toggle Arena &amp; Ice Sound Effects">Sound: On</button>
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
             <input id="chkOverlay" type="checkbox" checked />
@@ -83,7 +234,7 @@
             &nbsp;•&nbsp;
             Hits: <strong id="hitsStat" style="color:#f8fafc">0 - 0</strong>
           </span>
-          <select id="presetSelect">
+          <select id="presetSelect" class="test-only-ctrl">
             <option value="official">Ratings: Official Sheet (Linear)</option>
             <option value="equal88">Ratings: Equalized (88 All)</option>
             <option value="leftStars">Sandbox: Left Stars vs Right Rookies</option>
@@ -124,7 +275,7 @@
         <div id="camHintBadge" class="cam-hint-badge hidden-view">Drag to rotate 360° • Scroll to zoom • Right-drag to pan</div>
       </div>
       <div class="rink-footer">
-        <span>Pick any 2 of the 8 teams above • Click any player on the ice to inspect AI decisions &amp; linear ratings • Solid-color models in <code>./models/*.glb</code></span>
+        <span id="rinkFooterHint">Click any player on the ice to inspect live AI decisions &amp; stats • Home Team logo painted at Center Ice</span>
         <span id="faceoffSpotLabel">Faceoff Spot: Center Ice</span>
       </div>
     </section>
@@ -148,7 +299,7 @@
 
         <div class="utility-box">
           <div style="display:flex; justify-content:space-between">
-            <h1 style="font-size:0.8rem; margin:0; font-weight:600">Live Utility AI Scores (Puck-Carrier Decision Engine)</h1>
+            <h2 style="font-size:0.8rem; margin:0; font-weight:600">Live Utility AI Scores (Puck-Carrier Decision Engine)</h2>
             <span id="selPossessionTag" style="color:#94a3b8">Off-Puck</span>
           </div>
           <div class="utility-bars">
@@ -189,23 +340,125 @@
     </section>
   </main>
 
+  <!-- ======================================================================
+       POST-GAME FINAL BOX SCORE & MEHL JSON EXPORT MODAL
+       ====================================================================== -->
+  <div id="boxScoreModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="boxscore-header">
+        <div style="display:flex; align-items:center; gap:10px">
+          <img id="boxCrestAway" class="team-crest-lg" style="width:52px; height:52px" alt="Away Crest" />
+          <div>
+            <div class="venue-tag">AWAY</div>
+            <div id="boxNameAway" style="font-weight:900; font-size:1.05rem; margin-top:2px">AWAY</div>
+            <div id="boxSogAway" style="font-size:0.76rem; color:#94a3b8">SOG: 0</div>
+          </div>
+        </div>
+
+        <div style="text-align:center">
+          <div id="boxFinalBadge" class="period-badge" style="font-size:0.82rem">FINAL</div>
+          <div id="boxFinalScore" style="font-size:2.1rem; font-weight:900; font-family:monospace">0 - 0</div>
+          <div id="boxGwgNote" style="font-size:0.74rem; color:#94a3b8; margin-top:2px"></div>
+        </div>
+
+        <div style="display:flex; align-items:center; gap:10px; justify-content:flex-end; text-align:right">
+          <div>
+            <div class="venue-tag" style="background:rgba(251,191,36,0.16); color:#fde68a">HOME</div>
+            <div id="boxNameHome" style="font-weight:900; font-size:1.05rem; margin-top:2px">HOME</div>
+            <div id="boxSogHome" style="font-size:0.76rem; color:#94a3b8">SOG: 0</div>
+          </div>
+          <img id="boxCrestHome" class="team-crest-lg" style="width:52px; height:52px" alt="Home Crest" />
+        </div>
+      </div>
+
+      <!-- Three Stars -->
+      <div id="boxStarsStrip" class="stars-strip"></div>
+
+      <!-- Period Breakdown -->
+      <div style="margin-top:10px">
+        <strong style="font-size:0.82rem; color:#cbd5e1">Period-by-Period Summary</strong>
+        <table id="boxPeriodTable" class="box-table"></table>
+      </div>
+
+      <!-- Scoring Summary -->
+      <div style="margin-top:14px">
+        <strong style="font-size:0.82rem; color:#cbd5e1">Scoring Summary (Goals &amp; Assists)</strong>
+        <div id="boxScoringList" style="margin-top:6px; font-size:0.79rem; color:#cbd5e1; max-height:145px; overflow-y:auto"></div>
+      </div>
+
+      <!-- Skater & Goalie Box Scores -->
+      <div class="drawer-grid" style="margin-top:14px">
+        <div>
+          <strong id="boxRosterTitleAway" style="font-size:0.82rem; color:#cbd5e1">Away Box Score</strong>
+          <table id="boxPlayersAway" class="box-table"></table>
+        </div>
+        <div>
+          <strong id="boxRosterTitleHome" style="font-size:0.82rem; color:#cbd5e1">Home Box Score</strong>
+          <table id="boxPlayersHome" class="box-table"></table>
+        </div>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-top:18px; padding-top:12px; border-top:1px solid #334155">
+        <div style="display:flex; flex-wrap:wrap; gap:8px">
+          <button id="btnCopyMehlResult" class="btn-primary">Copy MEHL Result JSON</button>
+          <button id="btnDownloadMehlResult">Download Result .json</button>
+          <span id="copyResultStatus" style="font-size:0.75rem; color:#10b981; align-self:center"></span>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px">
+          <button id="btnCloseBoxModal">Inspect Rink</button>
+          <button id="btnRematchGame" class="btn-success">Play Rematch</button>
+          <button id="btnBoxToMenu">Main Menu</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script type="module">
     import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, isLeftSide } from './ai.js';
-    import { stepSimulation } from './physics.js';
+    import { stepSimulation, ensurePlayerGameStats } from './physics.js';
     import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
     import { HockeyRenderer3D } from './renderer3d.js';
     import { HockeyAudioEngine } from './audio.js';
+    import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded } from './logos.js';
+    import {
+      normalizeMatchupInput,
+      normalizeTeamSpec,
+      formatClockMMSS,
+      getPeriodLabel,
+      getShortPeriodCode,
+      recordGoalWithAssists,
+      buildMEHLGameResult,
+      SAMPLE_MEHL_MATCHUPS,
+      installBrowserMEHLBridge,
+      emitMEHLGameComplete
+    } from './mehl_bridge.js';
 
     const sfx = new HockeyAudioEngine();
 
+    // Registry of selectable teams (starts with the 8 built-in teams; custom MEHL teams register here too!)
+    const teamRegistry = new Map();
+    for (const key of TEAM_ORDER) {
+      teamRegistry.set(key, normalizeTeamSpec(key, key));
+    }
+
+    let appMode = 'menu'; // 'menu' | 'test' | 'game'
+    let lastGameResult = null;
+    let activeGameConfig = null;
+
     const state = {
       sfx,
-      paused: false,
+      paused: true,
       simSpeed: 1,
       showOverlay: true,
+      gameId: 'sandbox',
+      gameRules: { regulationPeriods: 3, periodDurationSec: 1200, clockRate: 12, overtimeEnabled: true, overtimeDurationSec: 1200 },
+      period: 1,
+      isOvertime: false,
+      clockRate: 1,
       clock: 300,
       phase: 'faceoff',
       phaseTimer: 0.95,
+      pendingFinalAfterGoal: false,
       statusText: 'CENTER FACEOFF',
       statusTeam: null,
       nextFaceoffDot: FACEOFF_DOTS.center,
@@ -218,28 +471,34 @@
         steals: { left: 0, right: 0 },
         hits: { left: 0, right: 0 }
       },
+      currentPeriodGoals: { left: 0, right: 0 },
+      currentPeriodShots: { left: 0, right: 0 },
+      periodHistory: [],
+      goalEvents: [],
       selectedId: 'L1',
       players: [],
-      puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, trail: [] },
+      puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] },
       logs: []
     };
 
-    function createPlayerInstance(side, teamKey, tpl, idx) {
+    function createPlayerInstance(side, teamObj, tpl, idx) {
       const build = tpl.build
         ? { ...tpl.build }
         : { heightFt: 6.0, widthScale: 1.0, reachScale: 1.0, mass: 1.0, radius: RINK.SKATER_R };
-      return {
+      const p = {
         id: `${side === 'left' ? 'L' : 'R'}${idx + 1}`,
-        team: side,          // Active matchup side ('left' defends left net, 'right' defends right net)
-        teamId: teamKey,     // Team color/identity ('blue' | 'red' | 'green' | 'yellow' | 'cyan' | 'purple' | 'black' | 'white')
+        player_id: tpl.player_id || tpl.name.toLowerCase().replace(/[^a-z0-9]+/g, ''),
+        team: side,
+        teamId: teamObj.teamId || teamObj.id,
         name: tpl.name,
         model: tpl.model || null,
         role: tpl.role,
+        position: tpl.position || tpl.role,
         race: tpl.race || 'man',
         overall: tpl.overall || 85,
-        title: tpl.title,
-        isCaptain: tpl.isCaptain,
-        num: tpl.num,
+        title: tpl.title || `${tpl.role} (${tpl.overall || 85} OVR)`,
+        isCaptain: Boolean(tpl.isCaptain),
+        num: tpl.num || 10,
         isGoalie: tpl.role === 'G',
         build,
         r: tpl.role === 'G' ? RINK.GOALIE_R : (build.radius || RINK.SKATER_R),
@@ -253,49 +512,119 @@
         justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
         aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
       };
+      ensurePlayerGameStats(p);
+      return p;
     }
 
-    function populateTeamSelects() {
+    function getTeamObj(key) {
+      if (teamRegistry.has(key)) return teamRegistry.get(key);
+      const norm = normalizeTeamSpec(key, 'blue');
+      teamRegistry.set(norm.teamId, norm);
+      return norm;
+    }
+
+    function refreshAllTeamDropdowns() {
+      const optionsHtml = Array.from(teamRegistry.values()).map(t => {
+        const names = t.players.map(p => p.name).join(', ');
+        return `<option value="${t.teamId}">${t.name} (${names})</option>`;
+      }).join('');
+
       const selL = document.getElementById('selectTeamLeft');
       const selR = document.getElementById('selectTeamRight');
-      const optionsHtml = TEAM_ORDER.map(key => {
-        const t = DEFAULT_TEAMS[key];
-        const names = t.players.map(p => p.name).join(', ');
-        return `<option value="${key}">${t.name} (${names})</option>`;
-      }).join('');
+      const menuA = document.getElementById('menuSelectAway');
+      const menuH = document.getElementById('menuSelectHome');
+
+      const prevA = menuA.value || 'red';
+      const prevH = menuH.value || 'blue';
       selL.innerHTML = optionsHtml;
       selR.innerHTML = optionsHtml;
-      selL.value = state.matchup.left;
-      selR.value = state.matchup.right;
+      menuA.innerHTML = optionsHtml;
+      menuH.innerHTML = optionsHtml;
+
+      selL.value = teamRegistry.has(state.matchup.left) ? state.matchup.left : 'blue';
+      selR.value = teamRegistry.has(state.matchup.right) ? state.matchup.right : 'red';
+      menuA.value = teamRegistry.has(prevA) ? prevA : 'red';
+      menuH.value = teamRegistry.has(prevH) ? prevH : 'blue';
+      updateMenuMatchupPreview();
     }
 
+    function updateMenuMatchupPreview() {
+      const awayKey = document.getElementById('menuSelectAway').value || 'red';
+      const homeKey = document.getElementById('menuSelectHome').value || 'blue';
+      const awayObj = getTeamObj(awayKey);
+      const homeObj = getTeamObj(homeKey);
+
+      const awayPal = TEAM_PALETTES[awayObj.teamId] || TEAM_PALETTES.red;
+      const homePal = TEAM_PALETTES[homeObj.teamId] || TEAM_PALETTES.blue;
+
+      document.getElementById('menuCrestAway').src = getTeamLogoSrc(awayObj.teamId, awayPal, awayObj.logoUrl);
+      document.getElementById('menuCrestHome').src = getTeamLogoSrc(homeObj.teamId, homePal, homeObj.logoUrl);
+      // Warm image cache for 3D textures
+      getTeamLogoImage(awayObj.teamId, awayPal, awayObj.logoUrl);
+      getTeamLogoImage(homeObj.teamId, homePal, homeObj.logoUrl);
+
+      document.getElementById('menuRosterAway').innerHTML = awayObj.players
+        .map(p => `<strong>${p.name}</strong> (${p.role}•${p.overall})`)
+        .join(' &bull; ');
+      document.getElementById('menuRosterHome').innerHTML = homeObj.players
+        .map(p => `<strong>${p.name}</strong> (${p.role}•${p.overall})`)
+        .join(' &bull; ');
+    }
+
+    function updateScoreboardHeaderVisuals() {
+      const leftKey = state.matchup.left;
+      const rightKey = state.matchup.right;
+      const leftObj = getTeamObj(leftKey);
+      const rightObj = getTeamObj(rightKey);
+      const palL = TEAM_PALETTES[leftKey] || TEAM_PALETTES.blue;
+      const palR = TEAM_PALETTES[rightKey] || TEAM_PALETTES.red;
+
+      document.getElementById('dotLeft').style.background = palL.dotHex;
+      document.getElementById('dotRight').style.background = palR.dotHex;
+      document.getElementById('crestLeft').src = getTeamLogoSrc(leftKey, palL, leftObj.logoUrl);
+      document.getElementById('crestRight').src = getTeamLogoSrc(rightKey, palR, rightObj.logoUrl);
+      getTeamLogoImage(leftKey, palL, leftObj.logoUrl);
+      getTeamLogoImage(rightKey, palR, rightObj.logoUrl);
+
+      document.getElementById('labelTeamLeft').textContent = state.teamNames.left;
+      document.getElementById('labelTeamRight').textContent = state.teamNames.right;
+    }
+
+    onLogoLoaded(() => {
+      updateMenuMatchupPreview();
+      updateScoreboardHeaderVisuals();
+    });
+
     function buildMatchupPlayers(leftKey, rightKey) {
-      state.matchup.left = leftKey;
-      state.matchup.right = rightKey;
-      state.teamNames.left = DEFAULT_TEAMS[leftKey].name;
-      state.teamNames.right = DEFAULT_TEAMS[rightKey].name;
+      const leftObj = getTeamObj(leftKey);
+      const rightObj = getTeamObj(rightKey);
+
+      state.matchup.left = leftObj.teamId;
+      state.matchup.right = rightObj.teamId;
+      state.teamNames.left = leftObj.name;
+      state.teamNames.right = rightObj.name;
 
       state.players = [
-        ...DEFAULT_TEAMS[leftKey].players.map((tpl, idx) => createPlayerInstance('left', leftKey, tpl, idx)),
-        ...DEFAULT_TEAMS[rightKey].players.map((tpl, idx) => createPlayerInstance('right', rightKey, tpl, idx))
+        ...leftObj.players.map((tpl, idx) => createPlayerInstance('left', leftObj, tpl, idx)),
+        ...rightObj.players.map((tpl, idx) => createPlayerInstance('right', rightObj, tpl, idx))
       ];
 
       if (!state.players.some(p => p.id === state.selectedId)) {
         state.selectedId = 'L1';
       }
 
-      document.getElementById('selectTeamLeft').value = leftKey;
-      document.getElementById('selectTeamRight').value = rightKey;
+      const selL = document.getElementById('selectTeamLeft');
+      const selR = document.getElementById('selectTeamRight');
+      if (teamRegistry.has(leftObj.teamId)) selL.value = leftObj.teamId;
+      if (teamRegistry.has(rightObj.teamId)) selR.value = rightObj.teamId;
       document.getElementById('inpTeamLeft').value = state.teamNames.left;
       document.getElementById('inpTeamRight').value = state.teamNames.right;
 
-      const palL = TEAM_PALETTES[leftKey] || TEAM_PALETTES.blue;
-      const palR = TEAM_PALETTES[rightKey] || TEAM_PALETTES.red;
-      document.getElementById('dotLeft').style.background = palL.dotHex;
-      document.getElementById('dotRight').style.background = palR.dotHex;
-
+      updateScoreboardHeaderVisuals();
       updateRosterSubtitles();
-      applySelectedRatingPreset(false);
+      if (appMode === 'test') {
+        applySelectedRatingPreset(false);
+      }
     }
 
     function updateRosterSubtitles() {
@@ -309,9 +638,9 @@
       const mode = document.getElementById('presetSelect').value;
       for (const side of ['left', 'right']) {
         const teamKey = state.matchup[side];
-        const templates = DEFAULT_TEAMS[teamKey].players;
+        const templates = getTeamObj(teamKey).players;
         state.players.filter(p => p.team === side).forEach((p, idx) => {
-          const base = templates[idx];
+          const base = templates[idx] || p;
           if (mode === 'official') {
             p.ratings = { ...base.ratings };
           } else if (mode === 'equal88') {
@@ -336,7 +665,7 @@
       }
     }
 
-    function resetScoreAndFaceoff() {
+    function resetAllStatsAndClock(initialClockSec = 300, clockRate = 1) {
       state.score = { left: 0, right: 0 };
       state.stats = {
         sog: { left: 0, right: 0 },
@@ -344,21 +673,37 @@
         steals: { left: 0, right: 0 },
         hits: { left: 0, right: 0 }
       };
-      state.clock = 300;
+      state.period = 1;
+      state.isOvertime = false;
+      state.pendingFinalAfterGoal = false;
+      state.clockRate = clockRate;
+      state.clock = initialClockSec;
+      state.currentPeriodGoals = { left: 0, right: 0 };
+      state.currentPeriodShots = { left: 0, right: 0 };
+      state.periodHistory = [];
+      state.goalEvents = [];
       state.logs = [];
+      lastGameResult = null;
+
+      for (const p of state.players) {
+        p.gameStats = null;
+        ensurePlayerGameStats(p);
+      }
+      document.getElementById('btnShowBoxScore').classList.add('hidden');
       setupFaceoff(FACEOFF_DOTS.center);
     }
 
     function onLog(text, side = null, isHighlight = false) {
-      const m = String(Math.floor(state.clock / 60)).padStart(2, '0');
-      const s = String(Math.floor(state.clock % 60)).padStart(2, '0');
+      const timePrefix = appMode === 'game'
+        ? `${getShortPeriodCode(state.period, state.gameRules.regulationPeriods)} ${formatClockMMSS(state.clock)}`
+        : formatClockMMSS(state.clock);
       let dotColor = '#94a3b8';
       if (side) {
         const tKey = isLeftSide(side) ? state.matchup.left : state.matchup.right;
         dotColor = (TEAM_PALETTES[tKey] && TEAM_PALETTES[tKey].dotHex) || '#94a3b8';
       }
-      state.logs.unshift({ timeStr: `${m}:${s}`, text, dotColor, isHighlight });
-      if (state.logs.length > 45) state.logs.pop();
+      state.logs.unshift({ timeStr: timePrefix, text, dotColor, isHighlight });
+      if (state.logs.length > 60) state.logs.pop();
       renderLogs();
     }
 
@@ -366,7 +711,7 @@
       const el = document.getElementById('pbpFeed');
       el.innerHTML = state.logs.map(item => `
         <div class="pbp-row ${item.isHighlight ? 'highlight' : ''}">
-          <span style="font-family:monospace; color:#94a3b8">${item.timeStr}</span>
+          <span style="font-family:monospace; color:#94a3b8; white-space:nowrap">${item.timeStr}</span>
           <span style="width:8px; height:8px; border-radius:999px; background:${item.dotColor}; border:1px solid rgba(255,255,255,0.25); margin-top:5px; flex-shrink:0"></span>
           <span>${item.text}</span>
         </div>
@@ -408,7 +753,8 @@
       }
       Object.assign(state.puck, {
         x: fx, y: fy, vx: 0, vy: 0, owner: null,
-        isShot: false, isSlapshot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null, trail: []
+        isShot: false, isSlapshot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null,
+        assistChain: [], assistTeam: null, trail: []
       });
       state.phase = 'faceoff';
       state.phaseTimer = 0.95;
@@ -417,17 +763,244 @@
       document.getElementById('faceoffSpotLabel').textContent = `Faceoff Spot: ${dot.name}`;
     }
 
+    function archiveCurrentPeriod() {
+      const reg = state.gameRules.regulationPeriods || 3;
+      state.periodHistory.push({
+        period: state.period,
+        periodCode: getShortPeriodCode(state.period, reg),
+        goals: { ...state.currentPeriodGoals },
+        shots: { ...state.currentPeriodShots }
+      });
+      state.currentPeriodGoals = { left: 0, right: 0 };
+      state.currentPeriodShots = { left: 0, right: 0 };
+    }
+
+    function finalizeGameMode() {
+      state.phase = 'final';
+      const reg = state.gameRules.regulationPeriods || 3;
+      const otCount = Math.max(0, state.period - reg);
+      state.statusText = otCount > 0 ? (otCount === 1 ? 'FINAL / OT' : `FINAL / ${otCount}OT`) : 'FINAL';
+      document.getElementById('btnSimToEnd').classList.add('hidden');
+      document.getElementById('btnShowBoxScore').classList.remove('hidden');
+
+      lastGameResult = buildMEHLGameResult(state);
+      emitMEHLGameComplete(lastGameResult);
+      onLog(`${state.statusText}! Final Score: ${state.teamNames.left} ${state.score.left} — ${state.teamNames.right} ${state.score.right}.`, null, true);
+      updateUI(true);
+      renderAndOpenBoxScoreModal(lastGameResult);
+    }
+
     function onGoal(scoringSide) {
       state.score[scoringSide]++;
       state.phase = 'goal';
       state.phaseTimer = 2.4;
       if (state.sfx) state.sfx.goalHorn();
-      const scorer = state.players.find(p => p.id === state.puck.lastPasserId);
+
+      const event = recordGoalWithAssists(state, scoringSide);
       const tName = state.teamNames[scoringSide];
-      const scorerName = scorer && scorer.team === scoringSide ? scorer.name : tName;
-      state.statusText = `GOAL! ${scorerName.toUpperCase()}`;
-      state.statusTeam = scoringSide;
-      onLog(`GOAL! ${scorerName} scores for ${tName}! (${state.score.left}-${state.score.right})`, scoringSide, true);
+      const assistStr = event.assists.length > 0
+        ? `Assists: ${event.assists.map(a => a.name).join(', ')}`
+        : 'Unassisted';
+
+      if (appMode === 'game' && state.isOvertime) {
+        state.pendingFinalAfterGoal = true;
+        state.statusText = `OT WINNER! ${event.scorer.name.toUpperCase()}`;
+        state.statusTeam = scoringSide;
+        archiveCurrentPeriod();
+        onLog(`OVERTIME WINNER! ${event.scorer.name} (${assistStr}) wins it for ${tName}! (${state.score.left}-${state.score.right})`, scoringSide, true);
+      } else {
+        state.statusText = `GOAL! ${event.scorer.name.toUpperCase()}`;
+        state.statusTeam = scoringSide;
+        onLog(`GOAL! ${event.scorer.name} scores for ${tName} (${assistStr})! (${state.score.left}-${state.score.right})`, scoringSide, true);
+      }
+    }
+
+    function onPeriodEnd() {
+      if (appMode !== 'game') {
+        state.clock = 300;
+        onLog('New 5:00 3-on-3 sandbox period begins!', null, true);
+        setupFaceoff(FACEOFF_DOTS.center);
+        return;
+      }
+
+      archiveCurrentPeriod();
+      const reg = state.gameRules.regulationPeriods || 3;
+
+      if (state.period < reg) {
+        const endedLabel = getPeriodLabel(state.period, reg);
+        state.phase = 'intermission';
+        state.phaseTimer = 2.2;
+        state.statusText = `END OF ${endedLabel}`;
+        state.statusTeam = null;
+        onLog(`Horn sounds — End of ${endedLabel}! Score: ${state.teamNames.left} ${state.score.left}, ${state.teamNames.right} ${state.score.right}.`, null, true);
+      } else if (state.score.left === state.score.right && state.gameRules.overtimeEnabled) {
+        state.phase = 'intermission';
+        state.phaseTimer = 2.4;
+        state.statusText = 'HEADING TO OVERTIME';
+        state.statusTeam = null;
+        onLog(`Tied ${state.score.left}-${state.score.right} after ${ getPeriodLabel(state.period, reg) } — sudden-death Overtime coming up!`, null, true);
+      } else {
+        if (state.sfx) state.sfx.goalHorn();
+        finalizeGameMode();
+      }
+    }
+
+    function onIntermissionEnd() {
+      const reg = state.gameRules.regulationPeriods || 3;
+      state.period++;
+      state.isOvertime = state.period > reg;
+      state.clock = state.isOvertime ? state.gameRules.overtimeDurationSec : state.gameRules.periodDurationSec;
+      const nextLbl = getPeriodLabel(state.period, reg);
+      onLog(`${nextLbl} underway at Center Ice!`, null, true);
+      setupFaceoff(FACEOFF_DOTS.center);
+    }
+
+    function simRemainingGameInstant() {
+      if (appMode !== 'game' || state.phase === 'final') return;
+      const prevSfx = state.sfx;
+      state.sfx = null; // Mute rapid-fire SFX during instant fast-forward
+      state.paused = false;
+      document.getElementById('btnPlayPause').textContent = 'Pause';
+
+      let guard = 0;
+      const maxSteps = 60 * 60 * 40;
+      while (state.phase !== 'final' && guard < maxSteps) {
+        if (state.phase === 'intermission') {
+          onIntermissionEnd();
+        } else if (state.phase === 'goal' && state.pendingFinalAfterGoal) {
+          state.pendingFinalAfterGoal = false;
+          state.sfx = prevSfx;
+          finalizeGameMode();
+          return;
+        } else {
+          stepSimulation(state, 1 / 60, {
+            onLog,
+            onGoal,
+            setupFaceoff,
+            onPeriodEnd,
+            onIntermissionEnd,
+            onGoalCelebrationEnd: finalizeGameMode
+          });
+        }
+        guard++;
+      }
+      state.sfx = prevSfx;
+      updateUI(true);
+    }
+
+    function renderAndOpenBoxScoreModal(result) {
+      if (!result) return;
+      const awayPal = TEAM_PALETTES[result.teams.away.team_id] || TEAM_PALETTES.red;
+      const homePal = TEAM_PALETTES[result.teams.home.team_id] || TEAM_PALETTES.blue;
+      const awayObj = getTeamObj(result.teams.away.team_id);
+      const homeObj = getTeamObj(result.teams.home.team_id);
+
+      document.getElementById('boxCrestAway').src = getTeamLogoSrc(result.teams.away.team_id, awayPal, awayObj.logoUrl);
+      document.getElementById('boxCrestHome').src = getTeamLogoSrc(result.teams.home.team_id, homePal, homeObj.logoUrl);
+      document.getElementById('boxNameAway').textContent = result.teams.away.name;
+      document.getElementById('boxNameHome').textContent = result.teams.home.name;
+      document.getElementById('boxSogAway').textContent = `SOG: ${result.teams.away.shotsOnGoal} • Hits: ${result.teams.away.hits}`;
+      document.getElementById('boxSogHome').textContent = `SOG: ${result.teams.home.shotsOnGoal} • Hits: ${result.teams.home.hits}`;
+      document.getElementById('boxFinalBadge').textContent = result.finalStatus;
+      document.getElementById('boxFinalScore').textContent = `${result.teams.away.goals} - ${result.teams.home.goals}`;
+      document.getElementById('boxGwgNote').textContent = result.gameWinningGoal
+        ? `GWG: ${result.gameWinningGoal.name} (${result.gameWinningGoal.period} ${result.gameWinningGoal.clock})`
+        : 'Regulation Draw';
+
+      // Three Stars
+      document.getElementById('boxStarsStrip').innerHTML = (result.threeStars || []).map(st => `
+        <div class="star-card">
+          <div style="color:#fbbf24; font-weight:800; font-size:0.72rem">${'★'.repeat(4 - st.rank)} ${st.rank === 1 ? '1ST' : (st.rank === 2 ? '2ND' : '3RD')} STAR</div>
+          <div style="font-weight:800; margin-top:2px">${st.name} <span style="color:#94a3b8; font-weight:500">(${st.team_name})</span></div>
+          <div style="color:#94a3b8; margin-top:2px">${st.statLine}</div>
+        </div>
+      `).join('');
+
+      // Period Table
+      const pCols = result.teams.away.periodBreakdown || [];
+      document.getElementById('boxPeriodTable').innerHTML = `
+        <thead>
+          <tr>
+            <th>Team</th>
+            ${pCols.map(p => `<th>${p.period}</th>`).join('')}
+            <th>Total</th>
+            <th>SOG</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>${result.teams.away.name}</strong></td>
+            ${result.teams.away.periodBreakdown.map(p => `<td>${p.goals} <span style="color:#64748b">(${p.shots})</span></td>`).join('')}
+            <td><strong>${result.teams.away.goals}</strong></td>
+            <td>${result.teams.away.shotsOnGoal}</td>
+          </tr>
+          <tr>
+            <td><strong>${result.teams.home.name}</strong></td>
+            ${result.teams.home.periodBreakdown.map(p => `<td>${p.goals} <span style="color:#64748b">(${p.shots})</span></td>`).join('')}
+            <td><strong>${result.teams.home.goals}</strong></td>
+            <td>${result.teams.home.shotsOnGoal}</td>
+          </tr>
+        </tbody>
+      `;
+
+      // Scoring Summary
+      const scEl = document.getElementById('boxScoringList');
+      if (!result.scoringSummary || result.scoringSummary.length === 0) {
+        scEl.innerHTML = `<div style="color:#94a3b8; padding:6px 0">Scoreless game — 0 goals scored.</div>`;
+      } else {
+        scEl.innerHTML = result.scoringSummary.map(g => {
+          const aText = g.assists.length > 0 ? g.assists.map(a => a.name).join(', ') : 'unassisted';
+          const badge = g.isOTWinner
+            ? `<span class="venue-tag" style="background:rgba(239,68,68,0.22); color:#fca5a5">OTW</span>`
+            : (g.isGWG ? `<span class="venue-tag" style="background:rgba(251,191,36,0.2); color:#fde68a">GWG</span>` : '');
+          return `
+            <div style="padding:4px 0; border-bottom:1px solid rgba(51,65,85,0.45); display:flex; justify-content:space-between; gap:8px">
+              <span><strong style="font-family:monospace; color:#94a3b8">${g.periodCode} ${g.clock}</strong> — <strong>${g.teamName}</strong>: <strong>${g.scorer.name}</strong> <span style="color:#94a3b8">(${aText})</span> ${badge}</span>
+              <span style="font-family:monospace; color:#cbd5e1">${g.scoreAfter.away}-${g.scoreAfter.home}</span>
+            </div>
+          `;
+        }).join('');
+      }
+
+      // Player Box Score Tables
+      const renderSideBox = (side, titleId, tableId, teamName) => {
+        document.getElementById(titleId).textContent = `${teamName} — Skaters & Goalie`;
+        const pList = result.playerStats.filter(ps => ps.side === side);
+        const skaters = pList.filter(ps => ps.role !== 'G');
+        const goalies = pList.filter(ps => ps.role === 'G');
+        document.getElementById(tableId).innerHTML = `
+          <thead>
+            <tr><th>Skater</th><th>Pos</th><th>G</th><th>A</th><th>PTS</th><th>SOG</th><th>HIT</th></tr>
+          </thead>
+          <tbody>
+            ${skaters.map(s => `
+              <tr>
+                <td><strong>${s.name}</strong></td>
+                <td>${s.role}</td>
+                <td>${s.goals}</td>
+                <td>${s.assists}</td>
+                <td><strong>${s.points}</strong></td>
+                <td>${s.shots_taken}</td>
+                <td>${s.hits}</td>
+              </tr>
+            `).join('')}
+            ${goalies.map(g => `
+              <tr style="background:rgba(15,23,42,0.45)">
+                <td><strong>${g.name}</strong> <span style="color:#94a3b8">(G)</span></td>
+                <td colspan="6" style="text-align:right; color:#cbd5e1">
+                  <strong>${g.saves} SV</strong> / ${g.shots_seen} SA &bull; ${g.goals_against} GA &bull; SV% ${(g.save_pct ?? 1).toFixed(3)}${g.shutout ? ' &bull; SO' : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        `;
+      };
+
+      renderSideBox('away', 'boxRosterTitleAway', 'boxPlayersAway', result.teams.away.name);
+      renderSideBox('home', 'boxRosterTitleHome', 'boxPlayersHome', result.teams.home.name);
+
+      document.getElementById('copyResultStatus').textContent = '';
+      document.getElementById('boxScoreModal').classList.remove('hidden');
     }
 
     function renderRosterEditorInputs() {
@@ -475,7 +1048,7 @@
           state.selectedId = btn.dataset.pid;
           renderRosterPills();
           renderInspectorSliders();
-          updateUI();
+          updateUI(true);
         });
       });
     }
@@ -495,6 +1068,7 @@
 
     function renderInspectorSliders() {
       const p = state.players.find(pl => pl.id === state.selectedId) || state.players[0];
+      if (!p) return;
       const pal = TEAM_PALETTES[p.teamId] || TEAM_PALETTES.blue;
       const badge = document.getElementById('selBadge');
       badge.style.background = pal.hex;
@@ -504,19 +1078,21 @@
         : (pal.pillBorder !== 'transparent' ? `1px solid ${pal.pillBorder}` : 'none');
       badge.textContent = p.role;
       document.getElementById('selNameInput').value = p.name;
+      document.getElementById('selNameInput').disabled = appMode === 'game';
       document.getElementById('selRoleSubtitle').textContent = `— ${p.title}`;
 
       const attrs = p.isGoalie ? GOALIE_ATTRS : SKATER_ATTRS;
       const ovrVal = getCurrentOverall(p);
       const container = document.getElementById('slidersContainer');
+      const disabledAttr = appMode === 'game' ? 'disabled' : '';
 
       const masterHtml = `
         <label style="grid-column: 1 / -1; padding-bottom: 6px; border-bottom: 1px solid rgba(51, 65, 85, 0.65)">
           <div style="display:flex; justify-content:space-between; margin-bottom:3px">
-            <span style="color:#f8fafc; font-weight:700">Overall Rating (Linear Ability Scale)</span>
+            <span style="color:#f8fafc; font-weight:700">Overall Rating (Linear Ability Scale)${appMode === 'game' ? ' — Locked in Game Mode' : ''}</span>
             <strong id="lbl_overall" style="color:#fbbf24">${ovrVal}</strong>
           </div>
-          <input id="inpMasterOverall" type="range" min="40" max="99" value="${ovrVal}" />
+          <input id="inpMasterOverall" type="range" min="40" max="99" value="${ovrVal}" ${disabledAttr} />
         </label>
       `;
 
@@ -528,12 +1104,13 @@
               <span style="color:#94a3b8">${attr.name}</span>
               <strong id="lbl_${attr.key}">${val}</strong>
             </div>
-            <input type="range" min="40" max="99" value="${val}" data-rkey="${attr.key}" />
+            <input type="range" min="40" max="99" value="${val}" data-rkey="${attr.key}" ${disabledAttr} />
           </label>
         `;
       }).join('');
 
       container.innerHTML = masterHtml + subHtml;
+      if (appMode === 'game') return;
 
       document.getElementById('inpMasterOverall').addEventListener('input', e => {
         const val = Number(e.target.value);
@@ -563,51 +1140,175 @@
       });
     }
 
-    function updateUI() {
-      document.getElementById('scoreLeft').textContent = state.score.left;
-      document.getElementById('scoreRight').textContent = state.score.right;
-      document.getElementById('sogLeft').textContent = state.stats.sog.left;
-      document.getElementById('sogRight').textContent = state.stats.sog.right;
-      document.getElementById('passesStat').textContent = `${state.stats.passes.left} - ${state.stats.passes.right}`;
-      document.getElementById('stealsStat').textContent = `${state.stats.steals.left} - ${state.stats.steals.right}`;
-      document.getElementById('hitsStat').textContent = `${state.stats.hits.left} - ${state.stats.hits.right}`;
+    const uiCache = {};
+    function setTextIfChanged(id, val) {
+      const s = String(val);
+      if (uiCache[id] === s) return;
+      uiCache[id] = s;
+      const el = document.getElementById(id);
+      if (el) el.textContent = s;
+    }
 
-      const m = String(Math.floor(state.clock / 60)).padStart(2, '0');
-      const s = String(Math.floor(state.clock % 60)).padStart(2, '0');
-      document.getElementById('clockDisplay').textContent = `${m}:${s}`;
+    function updateUI(force = false) {
+      if (force) {
+        for (const k of Object.keys(uiCache)) delete uiCache[k];
+      }
+      setTextIfChanged('scoreLeft', state.score.left);
+      setTextIfChanged('scoreRight', state.score.right);
+      setTextIfChanged('sogLeft', state.stats.sog.left);
+      setTextIfChanged('sogRight', state.stats.sog.right);
+      setTextIfChanged('passesStat', `${state.stats.passes.left} - ${state.stats.passes.right}`);
+      setTextIfChanged('stealsStat', `${state.stats.steals.left} - ${state.stats.steals.right}`);
+      setTextIfChanged('hitsStat', `${state.stats.hits.left} - ${state.stats.hits.right}`);
+      setTextIfChanged('clockDisplay', formatClockMMSS(state.clock));
 
-      const phaseEl = document.getElementById('phaseDisplay');
-      phaseEl.textContent = state.phase === 'play' ? '3v3 LIVE' : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText);
+      if (appMode === 'game') {
+        const reg = state.gameRules.regulationPeriods || 3;
+        const pLbl = state.phase === 'final' ? state.statusText : getPeriodLabel(state.period, reg);
+        setTextIfChanged('periodBadge', pLbl);
+
+        const splits = state.periodHistory.map(ph => `${ph.periodCode}: ${ph.goals.left}-${ph.goals.right}`);
+        if (state.phase !== 'final') {
+          splits.push(`${getShortPeriodCode(state.period, reg)}: ${state.currentPeriodGoals.left}-${state.currentPeriodGoals.right}`);
+        }
+        setTextIfChanged('periodSplits', splits.join('  •  '));
+      } else {
+        setTextIfChanged('periodBadge', 'TEST SANDBOX');
+      }
+
+      const phaseStr = state.phase === 'play'
+        ? '3v3 LIVE'
+        : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText);
+      setTextIfChanged('phaseDisplay', phaseStr);
 
       const p = state.players.find(pl => pl.id === state.selectedId);
       if (p) {
-        document.getElementById('selActionText').textContent = `[${p.aiTag}] ${p.aiDetail}`;
+        const gs = ensurePlayerGameStats(p);
+        const statSuffix = p.isGoalie
+          ? ` • [${gs.saves} SV / ${gs.shotsAgainst} SA]`
+          : ` • [${gs.goals}G ${gs.assists}A ${gs.shots}SOG]`;
+        setTextIfChanged('selActionText', `[${p.aiTag}] ${p.aiDetail}${statSuffix}`);
         const hasPuck = state.puck.owner === p;
-        document.getElementById('selPossessionTag').textContent = hasPuck
-          ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)')
-          : (p.isGoalie ? 'In Crease' : 'Off-Puck Role');
+        setTextIfChanged(
+          'selPossessionTag',
+          hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role')
+        );
         const sc = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
-        document.getElementById('valUtilShoot').textContent = sc.shoot;
-        document.getElementById('valUtilPass').textContent = sc.pass;
-        document.getElementById('valUtilCarry').textContent = sc.carry;
+        setTextIfChanged('valUtilShoot', sc.shoot);
+        setTextIfChanged('valUtilPass', sc.pass);
+        setTextIfChanged('valUtilCarry', sc.carry);
         document.getElementById('barUtilShoot').style.width = `${sc.shoot}%`;
         document.getElementById('barUtilPass').style.width = `${sc.pass}%`;
         document.getElementById('barUtilCarry').style.width = `${sc.carry}%`;
       }
     }
 
-    function applyNewTeamMatchup(newLeftKey, newRightKey) {
-      buildMatchupPlayers(newLeftKey, newRightKey);
-      resetScoreAndFaceoff();
+    // ========================================================================
+    // Mode Transitions: Main Menu <-> Test Mode <-> 3-Period Game Mode
+    // ========================================================================
+    function applyModeVisibility() {
+      const isMenu = appMode === 'menu';
+      const isGame = appMode === 'game';
+
+      document.getElementById('mainMenuScreen').classList.toggle('hidden', !isMenu);
+      document.getElementById('simulatorView').classList.toggle('hidden', isMenu);
+
+      document.getElementById('selectTeamLeft').classList.toggle('hidden', isGame);
+      document.getElementById('selectTeamRight').classList.toggle('hidden', isGame);
+      document.getElementById('labelTeamLeft').classList.toggle('hidden', !isGame);
+      document.getElementById('labelTeamRight').classList.toggle('hidden', !isGame);
+      document.getElementById('venueTagLeft').classList.toggle('hidden', !isGame);
+      document.getElementById('venueTagRight').classList.toggle('hidden', !isGame);
+      document.getElementById('periodSplits').classList.toggle('hidden', !isGame);
+      document.getElementById('btnSimToEnd').classList.toggle('hidden', !isGame || state.phase === 'final');
+
+      document.querySelectorAll('.test-only-ctrl').forEach(el => {
+        el.classList.toggle('hidden', isGame);
+      });
+      if (isGame) {
+        document.getElementById('rosterEditorDrawer').classList.add('hidden');
+      }
+      document.getElementById('btnResetMatch').textContent = isGame ? 'Restart Match' : 'Reset Sandbox';
+    }
+
+    function openMainMenu() {
+      appMode = 'menu';
+      state.paused = true;
+      document.getElementById('boxScoreModal').classList.add('hidden');
+      applyModeVisibility();
+      updateMenuMatchupPreview();
+    }
+
+    function launchTestMode(leftKey = 'blue', rightKey = 'red') {
+      appMode = 'test';
+      activeGameConfig = null;
+      document.getElementById('boxScoreModal').classList.add('hidden');
+      applyModeVisibility();
+      resize();
+
+      buildMatchupPlayers(leftKey, rightKey);
+      resetAllStatsAndClock(300, 1);
+      state.paused = false;
+      document.getElementById('btnPlayPause').textContent = 'Pause';
+
       renderRosterEditorInputs();
       renderRosterPills();
       renderInspectorSliders();
-      updateUI();
+      updateUI(true);
+
+      const lNames = state.players.filter(p => p.team === 'left').map(p => p.name).join(', ');
+      const rNames = state.players.filter(p => p.team === 'right').map(p => p.name).join(', ');
+      onLog(`Test Sandbox ready: ${state.teamNames.left} (${lNames}) vs ${state.teamNames.right} (${rNames})!`, null, true);
+      sfx.ensureContext();
+    }
+
+    function launchGameModeFromConfig(rawMatchupInput) {
+      const config = normalizeMatchupInput(rawMatchupInput);
+      activeGameConfig = config;
+      teamRegistry.set(config.away.teamId, config.away);
+      teamRegistry.set(config.home.teamId, config.home);
+      refreshAllTeamDropdowns();
+
+      appMode = 'game';
+      state.gameId = config.gameId;
+      state.gameRules = config.rules;
+      document.getElementById('boxScoreModal').classList.add('hidden');
+      applyModeVisibility();
+      resize();
+
+      buildMatchupPlayers(config.away.teamId, config.home.teamId);
+      resetAllStatsAndClock(config.rules.periodDurationSec, config.rules.clockRate);
+      state.paused = false;
+      document.getElementById('btnPlayPause').textContent = 'Pause';
+      document.getElementById('btnSimToEnd').classList.remove('hidden');
+
+      renderRosterPills();
+      renderInspectorSliders();
+      updateUI(true);
+
+      onLog(
+        `GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`,
+        null,
+        true
+      );
+      sfx.ensureContext();
+    }
+
+    function applyNewTeamMatchupInTest(newLeftKey, newRightKey) {
+      buildMatchupPlayers(newLeftKey, newRightKey);
+      resetAllStatsAndClock(300, 1);
+      renderRosterEditorInputs();
+      renderRosterPills();
+      renderInspectorSliders();
+      updateUI(true);
       const lNames = state.players.filter(p => p.team === 'left').map(p => p.name).join(', ');
       const rNames = state.players.filter(p => p.team === 'right').map(p => p.name).join(', ');
       onLog(`${state.teamNames.left} (${lNames}) takes the ice against ${state.teamNames.right} (${rNames})!`, null, true);
     }
 
+    // ========================================================================
+    // 3D WebGL & 2D Canvas Setup
+    // ========================================================================
     const canvas = document.getElementById('rinkCanvas');
     const ctx = canvas.getContext('2d');
     const threeMount = document.getElementById('threeMount');
@@ -623,10 +1324,12 @@
       threeMount.classList.add('hidden-view');
       canvas.classList.remove('hidden-view');
     }
-    window.__sim = { state, renderer3d };
 
     function resize() {
-      const rect = document.getElementById('canvasWrap').getBoundingClientRect();
+      const wrap = document.getElementById('canvasWrap');
+      if (!wrap || appMode === 'menu') return;
+      const rect = wrap.getBoundingClientRect();
+      if (rect.width < 10) return;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.max(320, Math.floor(rect.width * dpr));
       canvas.height = Math.max(160, Math.floor(rect.height * dpr));
@@ -639,7 +1342,7 @@
       state.selectedId = closest.id;
       renderRosterPills();
       renderInspectorSliders();
-      updateUI();
+      updateUI(true);
     }
 
     canvas.addEventListener('click', e => {
@@ -671,6 +1374,122 @@
       selectPlayerObj(picked);
     });
 
+    // ========================================================================
+    // Event Listeners (Main Menu, Game Mode, Test Mode & Box Score Modal)
+    // ========================================================================
+    document.getElementById('menuSelectAway').addEventListener('change', e => {
+      const chosen = e.target.value;
+      const homeSel = document.getElementById('menuSelectHome');
+      if (chosen === homeSel.value) {
+        homeSel.value = TEAM_ORDER.find(k => k !== chosen) || 'blue';
+      }
+      updateMenuMatchupPreview();
+    });
+    document.getElementById('menuSelectHome').addEventListener('change', e => {
+      const chosen = e.target.value;
+      const awaySel = document.getElementById('menuSelectAway');
+      if (chosen === awaySel.value) {
+        awaySel.value = TEAM_ORDER.find(k => k !== chosen) || 'red';
+      }
+      updateMenuMatchupPreview();
+    });
+    document.getElementById('btnSwapMenuTeams').addEventListener('click', () => {
+      const a = document.getElementById('menuSelectAway');
+      const h = document.getElementById('menuSelectHome');
+      const tmp = a.value;
+      a.value = h.value;
+      h.value = tmp;
+      updateMenuMatchupPreview();
+    });
+
+    document.querySelectorAll('[data-mehl-demo]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sample = SAMPLE_MEHL_MATCHUPS[btn.dataset.mehlDemo];
+        if (!sample) return;
+        document.getElementById('txtMehlJson').value = JSON.stringify(sample, null, 2);
+        applyCustomMehlJsonFromTextarea();
+      });
+    });
+
+    document.getElementById('inpMehlFile').addEventListener('change', e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        document.getElementById('txtMehlJson').value = String(reader.result || '');
+        applyCustomMehlJsonFromTextarea();
+      };
+      reader.readAsText(file);
+    });
+
+    function applyCustomMehlJsonFromTextarea() {
+      const rawText = document.getElementById('txtMehlJson').value.trim();
+      const statusEl = document.getElementById('mehlLoadStatus');
+      if (!rawText) return;
+      try {
+        const parsed = JSON.parse(rawText);
+        const norm = normalizeMatchupInput(parsed);
+        teamRegistry.set(norm.away.teamId, norm.away);
+        teamRegistry.set(norm.home.teamId, norm.home);
+        refreshAllTeamDropdowns();
+        document.getElementById('menuSelectAway').value = norm.away.teamId;
+        document.getElementById('menuSelectHome').value = norm.home.teamId;
+        updateMenuMatchupPreview();
+        statusEl.style.color = '#10b981';
+        statusEl.textContent = `Loaded ${norm.away.name} @ ${norm.home.name}!`;
+      } catch (err) {
+        statusEl.style.color = '#ef4444';
+        statusEl.textContent = `Invalid JSON: ${err.message}`;
+      }
+    }
+    document.getElementById('btnApplyMehlJson').addEventListener('click', applyCustomMehlJsonFromTextarea);
+
+    document.getElementById('btnStartGameMode').addEventListener('click', () => {
+      const awayKey = document.getElementById('menuSelectAway').value || 'red';
+      const homeKey = document.getElementById('menuSelectHome').value || 'blue';
+      const clockPreset = document.getElementById('menuPeriodClock').value;
+      const otRule = document.getElementById('menuOvertimeRule').value;
+
+      let periodDurationSec = 1200;
+      let clockRate = 12;
+      if (clockPreset === 'real120') { periodDurationSec = 120; clockRate = 1; }
+      else if (clockPreset === 'real180') { periodDurationSec = 180; clockRate = 1; }
+      else if (clockPreset === 'real300') { periodDurationSec = 300; clockRate = 1; }
+
+      launchGameModeFromConfig({
+        away: getTeamObj(awayKey),
+        home: getTeamObj(homeKey),
+        rules: {
+          periods: 3,
+          periodDurationSec,
+          clockRate,
+          overtime: otRule === 'suddenDeath'
+        }
+      });
+    });
+
+    document.getElementById('btnStartTestMode').addEventListener('click', () => {
+      launchTestMode('blue', 'red');
+    });
+    document.getElementById('btnBackMenu').addEventListener('click', openMainMenu);
+
+    function syncQualityPreset(val) {
+      document.getElementById('menuQualitySelect').value = val;
+      document.getElementById('qualitySelect').value = val;
+      if (renderer3d) renderer3d.setQualityPreset(val);
+    }
+    document.getElementById('menuQualitySelect').addEventListener('change', e => syncQualityPreset(e.target.value));
+    document.getElementById('qualitySelect').addEventListener('change', e => syncQualityPreset(e.target.value));
+
+    function toggleSound() {
+      sfx.setEnabled(!sfx.enabled);
+      const txt = sfx.enabled ? 'Sound: On' : 'Sound: Off';
+      document.getElementById('btnSound').textContent = txt;
+      document.getElementById('btnMenuSound').textContent = txt;
+    }
+    document.getElementById('btnSound').onclick = toggleSound;
+    document.getElementById('btnMenuSound').onclick = toggleSound;
+
     document.querySelectorAll('.view-btn').forEach(btn => {
       btn.onclick = () => {
         const nextView = btn.dataset.view;
@@ -692,24 +1511,24 @@
       };
     });
 
-    // Team selector dropdowns (auto-swap if user picks the opponent's current team)
     document.getElementById('selectTeamLeft').addEventListener('change', e => {
       const chosen = e.target.value;
       const prevLeft = state.matchup.left;
       const nextRight = chosen === state.matchup.right ? prevLeft : state.matchup.right;
-      applyNewTeamMatchup(chosen, nextRight);
+      applyNewTeamMatchupInTest(chosen, nextRight);
     });
     document.getElementById('selectTeamRight').addEventListener('change', e => {
       const chosen = e.target.value;
       const prevRight = state.matchup.right;
       const nextLeft = chosen === state.matchup.left ? prevRight : state.matchup.left;
-      applyNewTeamMatchup(nextLeft, chosen);
+      applyNewTeamMatchupInTest(nextLeft, chosen);
     });
     document.getElementById('btnSwapSides').addEventListener('click', () => {
-      applyNewTeamMatchup(state.matchup.right, state.matchup.left);
+      applyNewTeamMatchupInTest(state.matchup.right, state.matchup.left);
     });
 
     document.getElementById('selNameInput').addEventListener('input', e => {
+      if (appMode === 'game') return;
       const p = state.players.find(pl => pl.id === state.selectedId);
       if (!p) return;
       p.name = e.target.value.trim() || p.role;
@@ -718,10 +1537,10 @@
       renderRosterEditorInputs();
     });
     document.getElementById('inpTeamLeft').addEventListener('input', e => {
-      state.teamNames.left = e.target.value.trim() || DEFAULT_TEAMS[state.matchup.left].name;
+      state.teamNames.left = e.target.value.trim() || getTeamObj(state.matchup.left).name;
     });
     document.getElementById('inpTeamRight').addEventListener('input', e => {
-      state.teamNames.right = e.target.value.trim() || DEFAULT_TEAMS[state.matchup.right].name;
+      state.teamNames.right = e.target.value.trim() || getTeamObj(state.matchup.right).name;
     });
     document.getElementById('btnToggleNames').onclick = () => document.getElementById('rosterEditorDrawer').classList.toggle('hidden');
     document.getElementById('btnCloseNames').onclick = () => document.getElementById('rosterEditorDrawer').classList.add('hidden');
@@ -736,9 +1555,9 @@
         document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b === btn));
       };
     });
-    document.getElementById('btnSound').onclick = e => {
-      sfx.setEnabled(!sfx.enabled);
-      e.target.textContent = sfx.enabled ? 'Sound: On' : 'Sound: Off';
+    document.getElementById('btnSimToEnd').onclick = simRemainingGameInstant;
+    document.getElementById('btnShowBoxScore').onclick = () => {
+      if (lastGameResult) renderAndOpenBoxScoreModal(lastGameResult);
     };
     document.getElementById('btnFaceoff').onclick = () => setupFaceoff(FACEOFF_DOTS.center);
     document.getElementById('chkOverlay').onchange = e => { state.showOverlay = e.target.checked; };
@@ -749,35 +1568,112 @@
       renderInspectorSliders();
     };
     document.getElementById('btnResetMatch').onclick = () => {
-      resetScoreAndFaceoff();
-      onLog('Scoreboard & Shots on Goal reset — puck ready at center ice!', null, true);
+      if (appMode === 'game' && activeGameConfig) {
+        launchGameModeFromConfig(activeGameConfig);
+      } else {
+        resetAllStatsAndClock(300, 1);
+        onLog('Scoreboard & stats reset — puck ready at center ice!', null, true);
+        updateUI(true);
+      }
     };
 
-    window.__sim = { state, renderer3d, sfx };
-    populateTeamSelects();
-    resize();
-    applyNewTeamMatchup('blue', 'red');
-    // Attempt immediate Web Audio init if browser permits autoplay; otherwise unlocks on first click
-    sfx.ensureContext();
+    // Box Score Modal Controls
+    document.getElementById('btnCloseBoxModal').onclick = () => {
+      document.getElementById('boxScoreModal').classList.add('hidden');
+    };
+    document.getElementById('btnBoxToMenu').onclick = openMainMenu;
+    document.getElementById('btnRematchGame').onclick = () => {
+      if (activeGameConfig) launchGameModeFromConfig(activeGameConfig);
+    };
+    document.getElementById('btnCopyMehlResult').onclick = async () => {
+      if (!lastGameResult) return;
+      const jsonStr = JSON.stringify(lastGameResult, null, 2);
+      try {
+        await navigator.clipboard.writeText(jsonStr);
+        document.getElementById('copyResultStatus').textContent = 'Copied MEHL Result JSON to clipboard!';
+      } catch (_) {
+        document.getElementById('copyResultStatus').textContent = 'Use Download Result .json below.';
+      }
+    };
+    document.getElementById('btnDownloadMehlResult').onclick = () => {
+      if (!lastGameResult) return;
+      const blob = new Blob([JSON.stringify(lastGameResult, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${lastGameResult.gameId || 'mehl_game_result'}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    // Expose controller for testing & external MEHL scripting
+    window.__sim = {
+      state,
+      renderer3d,
+      sfx,
+      getMode: () => appMode,
+      getLastResult: () => lastGameResult,
+      launchTestMode,
+      launchGameMode: launchGameModeFromConfig,
+      simToFinal: simRemainingGameInstant,
+      openMainMenu
+    };
+
+    // Initialize Team Dropdowns & Default Roster State
+    refreshAllTeamDropdowns();
+    document.getElementById('menuSelectAway').value = 'red';
+    document.getElementById('menuSelectHome').value = 'blue';
+    updateMenuMatchupPreview();
+    buildMatchupPlayers('blue', 'red');
+
+    // Support URL params (?mode=test) & MEHL browser postMessage / ?demo= / ?matchup= bridge
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('mode') === 'test') {
+      launchTestMode('blue', 'red');
+    } else {
+      openMainMenu();
+    }
+
+    installBrowserMEHLBridge({
+      onStartMatchup: payload => launchGameModeFromConfig(payload),
+      onFastFinish: () => simRemainingGameInstant()
+    });
 
     let last = performance.now();
     let uiTick = 0;
     function loop(now) {
       const rawDt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      if (!state.paused) {
+
+      // Stay completely idle on Main Menu so zero GPU/CPU is burned before choosing a mode
+      if (appMode === 'menu') {
+        sfx.updateSkating({ ...state, paused: true }, rawDt);
+        requestAnimationFrame(loop);
+        return;
+      }
+
+      if (!state.paused && state.phase !== 'final') {
         const scaledDt = rawDt * state.simSpeed;
-        const steps = state.simSpeed > 1 ? 2 : 1;
+        const steps = Math.max(1, Math.ceil(state.simSpeed));
         for (let i = 0; i < steps; i++) {
-          stepSimulation(state, scaledDt / steps, { onLog, onGoal, setupFaceoff });
+          stepSimulation(state, scaledDt / steps, {
+            onLog,
+            onGoal,
+            setupFaceoff,
+            onPeriodEnd,
+            onIntermissionEnd,
+            onGoalCelebrationEnd: finalizeGameMode
+          });
         }
       }
+
       sfx.updateSkating(state, rawDt);
       if (viewMode === '2d' || !renderer3d) {
         drawRinkAndPlayers(canvas, ctx, state);
       } else {
         renderer3d.render(state, rawDt);
       }
+
       uiTick += rawDt;
       if (uiTick > 0.1) {
         uiTick = 0;

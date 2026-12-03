@@ -2,7 +2,26 @@
 // physics.js — Ice Skating Momentum, Rounded Boards, Linear Ratings & Saves
 // ============================================================================
 
-import { RINK, FACEOFF_DOTS, clamp, lerp, isLeftSide, getAttackDir, updateAIDecisions } from './ai.js';
+import { RINK, FACEOFF_DOTS, clamp, lerp, isLeftSide, getAttackDir, updateAIDecisions, recordTeamTouch } from './ai.js';
+
+export function ensurePlayerGameStats(player) {
+  if (!player.gameStats) {
+    player.gameStats = {
+      goals: 0,
+      assists: 0,
+      primaryAssists: 0,
+      secondaryAssists: 0,
+      points: 0,
+      shots: 0,
+      hits: 0,
+      takeaways: 0,
+      saves: 0,
+      shotsAgainst: 0,
+      goalsAgainst: 0
+    };
+  }
+  return player.gameStats;
+}
 
 export function assignPuckTo(player, state) {
   const puck = state.puck;
@@ -19,6 +38,7 @@ export function assignPuckTo(player, state) {
   puck.beatGoalieId = null;
   puck.passTargetId = null;
   puck.lastTouchTeam = player.team;
+  recordTeamTouch(puck, player);
 
   player.holdTimer = 0;
   player.slapWindupTimer = 0;
@@ -128,9 +148,31 @@ function collidePuckWithGoals(puck, prevX, prevY, onLog, sfx = null) {
 }
 
 export function stepSimulation(state, dt, callbacks) {
-  const { onLog, onGoal, setupFaceoff } = callbacks;
+  const { onLog, onGoal, setupFaceoff, onPeriodEnd, onIntermissionEnd, onGoalCelebrationEnd } = callbacks;
   const leftTeamKey = (state.players.find(pl => isLeftSide(pl.team)) || { team: 'left' }).team;
   const rightTeamKey = (state.players.find(pl => !isLeftSide(pl.team)) || { team: 'right' }).team;
+
+  if (state.phase === 'final') {
+    return;
+  }
+
+  if (state.phase === 'intermission') {
+    state.phaseTimer -= dt;
+    for (const p of state.players) {
+      p.vx *= 0.88;
+      p.vy *= 0.88;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+    if (state.phaseTimer <= 0) {
+      if (onIntermissionEnd) {
+        onIntermissionEnd();
+      } else {
+        setupFaceoff(FACEOFF_DOTS.center);
+      }
+    }
+    return;
+  }
 
   const triggerGoalieWhistle = (goalie) => {
     const topSide = state.puck.y <= 50;
@@ -180,6 +222,8 @@ export function stepSimulation(state, dt, callbacks) {
         state.puck.vy = Math.sin(ang) * spd;
         state.puck.lastTouchTeam = winTeam;
         state.puck.passTargetId = winD.id;
+        state.puck.lastPasserId = winCenter.id;
+        recordTeamTouch(state.puck, winCenter);
         lC.pickupCooldown = 0.38;
         rC.pickupCooldown = 0.38;
         onLog(`${winCenter.name} wins the draw cleanly back to ${winD.name} (${dotName})!`, winTeam);
@@ -191,6 +235,8 @@ export function stepSimulation(state, dt, callbacks) {
         state.puck.vy = Math.sin(ang) * spd;
         state.puck.lastTouchTeam = winTeam;
         state.puck.passTargetId = winF.id;
+        state.puck.lastPasserId = winCenter.id;
+        recordTeamTouch(state.puck, winCenter);
         lC.pickupCooldown = 0.38;
         rC.pickupCooldown = 0.38;
         onLog(`${winCenter.name} snaps the faceoff over to ${winF.name} on the wing!`, winTeam);
@@ -202,6 +248,8 @@ export function stepSimulation(state, dt, callbacks) {
         state.puck.vy = Math.sin(ang) * spd;
         state.puck.lastTouchTeam = null;
         state.puck.passTargetId = null;
+        state.puck.assistTeam = null;
+        state.puck.assistChain = [];
         lC.pickupCooldown = 0.48;
         rC.pickupCooldown = 0.48;
         onLog(`Tie-up on the draw at ${dotName} — loose puck scrambles free!`, null);
@@ -212,6 +260,8 @@ export function stepSimulation(state, dt, callbacks) {
         state.puck.vy = Math.sin(pushAng) * spd;
         state.puck.lastTouchTeam = winTeam;
         state.puck.passTargetId = winCenter.id;
+        state.puck.lastPasserId = winCenter.id;
+        recordTeamTouch(state.puck, winCenter);
         lC.pickupCooldown = isLeftSide(winTeam) ? 0.20 : 0.52;
         rC.pickupCooldown = !isLeftSide(winTeam) ? 0.20 : 0.52;
         onLog(`${winCenter.name} chips the faceoff forward past his man and bursts after it!`, winTeam);
@@ -228,15 +278,31 @@ export function stepSimulation(state, dt, callbacks) {
     state.phaseTimer -= dt;
     state.puck.vx *= 0.9;
     state.puck.vy *= 0.9;
-    if (state.phaseTimer <= 0) setupFaceoff(FACEOFF_DOTS.center);
+    if (state.phaseTimer <= 0) {
+      if (state.pendingFinalAfterGoal) {
+        state.pendingFinalAfterGoal = false;
+        if (onGoalCelebrationEnd) {
+          onGoalCelebrationEnd();
+        } else {
+          state.phase = 'final';
+        }
+      } else {
+        setupFaceoff(FACEOFF_DOTS.center);
+      }
+    }
     return;
   }
 
-  state.clock = Math.max(0, state.clock - dt);
+  const clockRate = state.clockRate || 1;
+  state.clock = Math.max(0, state.clock - dt * clockRate);
   if (state.clock <= 0) {
-    state.clock = 300;
-    onLog('New 5:00 3-on-3 period begins!', null, true);
-    setupFaceoff(FACEOFF_DOTS.center);
+    if (onPeriodEnd) {
+      onPeriodEnd();
+    } else {
+      state.clock = 300;
+      onLog('New 5:00 3-on-3 period begins!', null, true);
+      setupFaceoff(FACEOFF_DOTS.center);
+    }
     return;
   }
 
@@ -389,6 +455,8 @@ export function stepSimulation(state, dt, callbacks) {
 
             state.stats.steals[def.team]++;
             if (state.stats.hits) state.stats.hits[def.team]++;
+            ensurePlayerGameStats(def).hits++;
+            ensurePlayerGameStats(def).takeaways++;
 
             state.puck.owner = null;
             const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 1.45;
@@ -436,6 +504,7 @@ export function stepSimulation(state, dt, callbacks) {
           carrier.pickupCooldown = 0.72;
           carrier.slapWindupTimer = 0;
           state.stats.steals[def.team]++;
+          ensurePlayerGameStats(def).takeaways++;
           if (state.sfx) state.sfx.stickTap();
           if (Math.random() < 0.65) {
             assignPuckTo(def, state);
@@ -497,6 +566,39 @@ export function stepSimulation(state, dt, callbacks) {
     return;
   }
 
+  const findAttackerForShot = (atkTeam) => {
+    const byShooter = puck.lastShooterId && state.players.find(pl => pl.id === puck.lastShooterId && pl.team === atkTeam);
+    if (byShooter) return byShooter;
+    const byPasser = puck.lastPasserId && state.players.find(pl => pl.id === puck.lastPasserId && pl.team === atkTeam);
+    if (byPasser) return byPasser;
+    if (Array.isArray(puck.assistChain) && puck.assistTeam === atkTeam && puck.assistChain.length > 0) {
+      const lastId = puck.assistChain[puck.assistChain.length - 1];
+      const byChain = state.players.find(pl => pl.id === lastId && pl.team === atkTeam);
+      if (byChain) return byChain;
+    }
+    return state.players.find(pl => !pl.isGoalie && pl.team === atkTeam) || null;
+  };
+
+  const creditGoalieAndShooterForGoal = (scoringTeamKey) => {
+    const defGoalie = state.players.find(pl => pl.isGoalie && pl.team !== scoringTeamKey);
+    if (!puck.sogCountedForShot) {
+      state.stats.sog[scoringTeamKey]++;
+      if (state.currentPeriodShots) state.currentPeriodShots[scoringTeamKey]++;
+      const shooter = findAttackerForShot(scoringTeamKey);
+      if (shooter) ensurePlayerGameStats(shooter).shots++;
+      if (defGoalie) {
+        const gs = ensurePlayerGameStats(defGoalie);
+        gs.shotsAgainst++;
+        gs.goalsAgainst++;
+      }
+      puck.sogCountedForShot = true;
+    } else if (defGoalie) {
+      const gs = ensurePlayerGameStats(defGoalie);
+      if (gs.saves > 0) gs.saves--;
+      gs.goalsAgainst++;
+    }
+  };
+
   const subSteps = 4;
   const subDt = dt / subSteps;
 
@@ -512,18 +614,12 @@ export function stepSimulation(state, dt, callbacks) {
     puck.vy *= drag;
 
     if (prevX >= RINK.GOAL_LEFT_X - 0.4 && puck.x < RINK.GOAL_LEFT_X && puck.y > RINK.GOAL_Y_MIN + 0.45 && puck.y < RINK.GOAL_Y_MAX - 0.45) {
-      if (!puck.sogCountedForShot) {
-        state.stats.sog[rightTeamKey]++;
-        puck.sogCountedForShot = true;
-      }
+      creditGoalieAndShooterForGoal(rightTeamKey);
       onGoal(rightTeamKey);
       return;
     }
     if (prevX <= RINK.GOAL_RIGHT_X + 0.4 && puck.x > RINK.GOAL_RIGHT_X && puck.y > RINK.GOAL_Y_MIN + 0.45 && puck.y < RINK.GOAL_Y_MAX - 0.45) {
-      if (!puck.sogCountedForShot) {
-        state.stats.sog[leftTeamKey]++;
-        puck.sogCountedForShot = true;
-      }
+      creditGoalieAndShooterForGoal(leftTeamKey);
       onGoal(leftTeamKey);
       return;
     }
@@ -559,6 +655,12 @@ export function stepSimulation(state, dt, callbacks) {
           if ((puck.isShot && puck.shotTeam === oppTeam && !puck.sogCountedForShot) ||
               (puck.lastTouchTeam === oppTeam && puckSpeed > 36 && !puck.sogCountedForShot)) {
             state.stats.sog[oppTeam]++;
+            if (state.currentPeriodShots) state.currentPeriodShots[oppTeam]++;
+            const shooter = findAttackerForShot(oppTeam);
+            if (shooter) ensurePlayerGameStats(shooter).shots++;
+            const gs = ensurePlayerGameStats(p);
+            gs.shotsAgainst++;
+            gs.saves++;
             puck.sogCountedForShot = true;
           }
 

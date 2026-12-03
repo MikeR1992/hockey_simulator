@@ -3,6 +3,7 @@
 // ============================================================================
 
 import { RINK, TEAM_PALETTES, getOpponentGoalX, isLeftSide } from './ai.js';
+import { getTeamLogoImage } from './logos.js';
 
 function rinkPath(ctx) {
   ctx.beginPath();
@@ -43,7 +44,7 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
   ctx.save();
   ctx.clip();
 
-  // 2. Rink Markings
+  // 2. Rink Markings + Home Team Center-Ice Logo
   ctx.strokeStyle = 'rgba(220, 38, 38, 0.55)';
   ctx.lineWidth = 0.65;
   ctx.beginPath();
@@ -58,9 +59,28 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
   ctx.moveTo(128, 0); ctx.lineTo(128, RINK.H);
   ctx.stroke();
 
+  const homeTeamId = (state.matchup && state.matchup.right) || 'red';
+  const homePal = TEAM_PALETTES[homeTeamId] || TEAM_PALETTES.red;
+  const homeLogo = getTeamLogoImage(homeTeamId, homePal);
+  const hasLogo = Boolean(homeLogo && homeLogo.complete && homeLogo.naturalWidth > 0);
+  if (hasLogo) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(100, 50, 14.2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.globalAlpha = 0.72;
+    ctx.drawImage(homeLogo, 100 - 11.2, 50 - 11.2, 22.4, 22.4);
+    ctx.restore();
+  }
+
   ctx.strokeStyle = 'rgba(220, 38, 38, 0.62)';
   ctx.beginPath();
-  ctx.moveTo(100, 0); ctx.lineTo(100, RINK.H);
+  if (hasLogo) {
+    ctx.moveTo(100, 0); ctx.lineTo(100, 35.5);
+    ctx.moveTo(100, 64.5); ctx.lineTo(100, RINK.H);
+  } else {
+    ctx.moveTo(100, 0); ctx.lineTo(100, RINK.H);
+  }
   ctx.stroke();
 
   // Faceoff Circles & Dots

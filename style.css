@@ -433,3 +433,306 @@ input[type="range"] {
   color: var(--text);
   font-weight: 600;
 }
+
+/* ==========================================================================
+   Main Menu, Game Mode Header Crests, Period Indicator & Box Score Modal
+   ========================================================================== */
+
+.hidden {
+  display: none !important;
+}
+
+.team-crest-sm {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.game-team-label {
+  font-weight: 800;
+  font-size: 1.02rem;
+  letter-spacing: 0.03em;
+}
+
+.venue-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  vertical-align: middle;
+}
+
+.period-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.period-splits-line {
+  font-size: 0.69rem;
+  color: var(--muted);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Main Menu Screen */
+.menu-screen {
+  max-width: 1060px;
+  margin: 14px auto 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.menu-hero {
+  background: linear-gradient(145deg, #1e293b 0%, #0b1220 100%);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 24px 26px;
+  text-align: center;
+}
+
+.menu-hero h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+}
+
+.menu-hero p {
+  margin: 8px auto 0;
+  max-width: 720px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.menu-grid {
+  display: grid;
+  grid-template-columns: 7fr 5fr;
+  gap: 16px;
+  align-items: stretch;
+}
+
+@media (max-width: 880px) {
+  .menu-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.menu-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.menu-card h2 {
+  margin: 0;
+  font-size: 1.18rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.menu-pill {
+  font-size: 0.68rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.22);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  color: #93c5fd;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.matchup-picker-grid {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 12px;
+  align-items: center;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+}
+
+@media (max-width: 620px) {
+  .matchup-picker-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.team-pick-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 7px;
+}
+
+.team-crest-lg {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55));
+}
+
+.pick-roster-preview {
+  font-size: 0.73rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.menu-options-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  font-size: 0.79rem;
+}
+
+@media (max-width: 560px) {
+  .menu-options-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.menu-options-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.btn-lg {
+  padding: 11px 18px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  border-radius: 9px;
+  letter-spacing: 0.02em;
+}
+
+.btn-success {
+  background: #059669;
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+.btn-success:hover {
+  background: #047857;
+}
+
+.mehl-loader-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 0.77rem;
+}
+
+.mehl-json-area {
+  width: 100%;
+  min-height: 92px;
+  margin-top: 8px;
+  background: #070d19;
+  color: #e2e8f0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.73rem;
+  resize: vertical;
+}
+
+/* Post-Game Final Box Score Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 10, 20, 0.80);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  z-index: 50;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 920px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid #475569;
+  border-radius: 14px;
+  padding: 20px 22px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.boxscore-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.box-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.box-table th,
+.box-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+  text-align: right;
+}
+
+.box-table th:first-child,
+.box-table td:first-child {
+  text-align: left;
+}
+
+.box-table th {
+  color: var(--muted);
+  font-weight: 700;
+  background: rgba(11, 18, 32, 0.55);
+}
+
+.stars-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 12px 0;
+}
+
+@media (max-width: 680px) {
+  .stars-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+.star-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-size: 0.77rem;
+}

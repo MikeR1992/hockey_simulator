@@ -76,10 +76,90 @@ export const TEAM_PALETTES = {
   white: {
     label: 'Team White', short: 'WHITE',
     skater: 0xf8fafc, goalie: 0xf1f5f9, helmet: 0xe2e8f0, pants: 0x1e293b,
-    hex: '#f1f5f9', goalieHex: '#e2e8f0', textHex: '#0f172a', strokeHex: '#334155',
+    hex: '#f1f5f9', goalieHex: '#e2e8f0', secondaryHex: '#334155', textHex: '#0f172a', strokeHex: '#334155',
     pillBorder: '#94a3b8', lineRgba: 'rgba(71, 85, 105, 0.38)', dotHex: '#f8fafc'
   }
 };
+
+function parseHexToInt(hexStr, fallback = 0x2563eb) {
+  if (typeof hexStr === 'number') return hexStr;
+  if (typeof hexStr !== 'string') return fallback;
+  const cleaned = hexStr.trim().replace(/^#/, '');
+  if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return fallback;
+  return parseInt(cleaned, 16);
+}
+
+function darkenHex(hexInt, factor = 0.82) {
+  const r = Math.max(0, Math.min(255, Math.round(((hexInt >> 16) & 255) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(((hexInt >> 8) & 255) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round((hexInt & 255) * factor)));
+  return (r << 16) | (g << 8) | b;
+}
+
+function intToHexStr(hexInt) {
+  return `#${(hexInt >>> 0).toString(16).padStart(6, '0')}`;
+}
+
+function hexLuminance(hexInt) {
+  const r = ((hexInt >> 16) & 255) / 255;
+  const g = ((hexInt >> 8) & 255) / 255;
+  const b = (hexInt & 255) / 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+export function registerTeamPalette(teamId, spec = {}) {
+  if (!teamId) return TEAM_PALETTES.blue;
+  const primaryInt = parseHexToInt(spec.primary || spec.hex || '#2563eb', 0x2563eb);
+  const goalieInt = spec.goalie ? parseHexToInt(spec.goalie, darkenHex(primaryInt, 0.86)) : darkenHex(primaryInt, 0.86);
+  const helmetInt = spec.helmet ? parseHexToInt(spec.helmet, darkenHex(primaryInt, 0.76)) : darkenHex(primaryInt, 0.76);
+  const pantsInt = spec.pants ? parseHexToInt(spec.pants, 0x0f172a) : 0x0f172a;
+  const lum = hexLuminance(primaryInt);
+  const isLight = lum > 0.64;
+  const isVeryDark = lum < 0.14;
+  const r = (primaryInt >> 16) & 255;
+  const g = (primaryInt >> 8) & 255;
+  const b = primaryInt & 255;
+
+  const entry = {
+    label: spec.label || spec.name || String(teamId),
+    short: (spec.short || spec.abbrev || String(teamId).slice(0, 4)).toUpperCase(),
+    skater: primaryInt,
+    goalie: goalieInt,
+    helmet: helmetInt,
+    pants: pantsInt,
+    hex: intToHexStr(primaryInt),
+    goalieHex: intToHexStr(goalieInt),
+    secondaryHex: spec.secondary || spec.secondaryHex || (isLight ? '#1e293b' : '#fbbf24'),
+    textHex: spec.textHex || (isLight ? '#0f172a' : '#ffffff'),
+    strokeHex: spec.strokeHex || (isLight ? '#334155' : '#ffffff'),
+    pillBorder: isLight ? '#94a3b8' : (isVeryDark ? '#475569' : 'transparent'),
+    lineRgba: isLight ? 'rgba(71, 85, 105, 0.40)' : `rgba(${r}, ${g}, ${b}, 0.38)`,
+    dotHex: isVeryDark ? '#64748b' : intToHexStr(primaryInt),
+    logoUrl: spec.logo || spec.logoUrl || null
+  };
+  TEAM_PALETTES[teamId] = entry;
+  return entry;
+}
+
+export function getTeamPalette(teamId) {
+  return TEAM_PALETTES[teamId] || TEAM_PALETTES.blue;
+}
+
+export function recordTeamTouch(puck, player) {
+  if (!puck || !player) return;
+  if (puck.assistTeam !== player.team) {
+    puck.assistTeam = player.team;
+    puck.assistChain = [];
+  }
+  if (!Array.isArray(puck.assistChain)) {
+    puck.assistChain = [];
+  }
+  puck.assistChain = puck.assistChain.filter(id => id !== player.id);
+  puck.assistChain.push(player.id);
+  if (puck.assistChain.length > 3) {
+    puck.assistChain.shift();
+  }
+}
 
 function skaterRatings(ovr) {
   return { overall: ovr, skating: ovr, shooting: ovr, passing: ovr, defense: ovr, iq: ovr };
@@ -606,6 +686,8 @@ export function executeShot(shooter, state, onLog, isSlapshot = false) {
   puck.lastTouchTeam = shooter.team;
   puck.passTargetId = null;
   puck.lastPasserId = shooter.id;
+  puck.lastShooterId = shooter.id;
+  recordTeamTouch(puck, shooter);
 
   shooter.facing = angle;
   shooter.slapWindupTimer = 0;
@@ -656,6 +738,7 @@ export function executePass(passer, option, state, onLog) {
   puck.lastTouchTeam = passer.team;
   puck.passTargetId = tm.id;
   puck.lastPasserId = passer.id;
+  recordTeamTouch(puck, passer);
 
   passer.facing = angle;
   passer.slapWindupTimer = 0;
