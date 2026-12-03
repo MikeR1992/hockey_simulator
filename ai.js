@@ -267,8 +267,9 @@ export const DEFAULT_TEAMS = {
       },
       {
         name: 'Eomer', role: 'F', isCaptain: false, num: 22, race: 'man', overall: 93,
+        model: './models/eomer.glb',
         title: 'Forward (6\'1" Man • 93 OVR)',
-        build: { heightFt: 6.10, widthScale: 1.03, reachScale: 1.01, mass: 1.06, radius: 3.40 },
+        build: { heightFt: 6.12, widthScale: 1.04, reachScale: 1.01, mass: 1.07, radius: 3.40 },
         ratings: skaterRatings(93)
       },
       {
@@ -291,14 +292,16 @@ export const DEFAULT_TEAMS = {
     players: [
       {
         name: 'Faramir', role: 'C', isCaptain: true, num: 14, race: 'man', overall: 90,
-        title: 'Center / Captain (6\'1" Man • 90 OVR)',
-        build: { heightFt: 6.05, widthScale: 0.96, reachScale: 1.00, mass: 0.98, radius: 3.30 },
+        model: './models/faramir.glb',
+        title: 'Center / Captain (6\'1" Lean Man • 90 OVR)',
+        build: { heightFt: 6.05, widthScale: 0.90, reachScale: 1.00, mass: 0.94, radius: 3.25 },
         ratings: skaterRatings(90)
       },
       {
         name: 'Eowyn', role: 'F', isCaptain: false, num: 18, race: 'man', overall: 88,
-        title: 'Forward (5\'8" Man • 88 OVR)',
-        build: { heightFt: 5.70, widthScale: 0.82, reachScale: 0.94, mass: 0.84, radius: 3.00 },
+        model: './models/eowyn.glb',
+        title: 'Forward (5\'9" Shieldmaiden • 88 OVR)',
+        build: { heightFt: 5.72, widthScale: 0.80, reachScale: 0.94, mass: 0.83, radius: 3.00 },
         ratings: skaterRatings(88)
       },
       {
@@ -321,6 +324,7 @@ export const DEFAULT_TEAMS = {
     players: [
       {
         name: 'Balin', role: 'C', isCaptain: true, num: 8, race: 'dwarf', overall: 84,
+        model: './models/balin.glb',
         title: 'Center / Captain (5\'0" Dwarf • 84 OVR)',
         build: { heightFt: 4.95, widthScale: 1.24, reachScale: 0.89, mass: 1.22, radius: 3.45 },
         ratings: skaterRatings(84)
@@ -351,6 +355,7 @@ export const DEFAULT_TEAMS = {
     players: [
       {
         name: 'Azog', role: 'C', isCaptain: true, num: 99, race: 'orc', overall: 95,
+        model: './models/azog.glb',
         title: 'Center / Captain (6\'7" Pale Orc • 95 OVR)',
         build: { heightFt: 6.55, widthScale: 1.22, reachScale: 1.07, mass: 1.35, radius: 3.65 },
         ratings: skaterRatings(95)
@@ -411,14 +416,16 @@ export const DEFAULT_TEAMS = {
     players: [
       {
         name: 'Haldir', role: 'C', isCaptain: true, num: 10, race: 'elf', overall: 92,
+        model: './models/haldir.glb',
         title: 'Center / Captain (6\'1" Elf • 92 OVR)',
-        build: { heightFt: 6.10, widthScale: 0.83, reachScale: 0.99, mass: 0.88, radius: 3.10 },
+        build: { heightFt: 6.12, widthScale: 0.91, reachScale: 1.00, mass: 0.95, radius: 3.22 },
         ratings: skaterRatings(92)
       },
       {
         name: 'Arwen', role: 'F', isCaptain: false, num: 20, race: 'elf', overall: 88,
-        title: 'Forward (5\'10" Elf • 88 OVR)',
-        build: { heightFt: 5.85, widthScale: 0.77, reachScale: 0.96, mass: 0.80, radius: 3.00 },
+        model: './models/arwen.glb',
+        title: 'Forward (5\'10" Slim Elf • 88 OVR)',
+        build: { heightFt: 5.85, widthScale: 0.72, reachScale: 0.95, mass: 0.76, radius: 2.95 },
         ratings: skaterRatings(88)
       },
       {

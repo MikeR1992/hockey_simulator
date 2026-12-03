@@ -36,7 +36,14 @@ const CHARACTER_MODEL_MAP = {
   merry: './models/merry.glb',
   'merry brandybuck': './models/merry.glb',
   pippin: './models/pippin.glb',
-  'pippin took': './models/pippin.glb'
+  'pippin took': './models/pippin.glb',
+  faramir: './models/faramir.glb',
+  eowyn: './models/eowyn.glb',
+  arwen: './models/arwen.glb',
+  haldir: './models/haldir.glb',
+  eomer: './models/eomer.glb',
+  azog: './models/azog.glb',
+  balin: './models/balin.glb'
 };
 
 // ============================================================================
@@ -250,9 +257,16 @@ for (const tid of MEHL_FRANCHISE_ORDER) {
     KNOWN_PLAYER_RACES[p.name.toLowerCase()] = p.race;
   }
 }
+const KNOWN_PLAYER_BUILDS = {};
 for (const key of Object.keys(DEFAULT_TEAMS)) {
   for (const p of DEFAULT_TEAMS[key].players) {
-    if (p.race) KNOWN_PLAYER_RACES[p.name.toLowerCase()] = p.race;
+    const lowName = p.name.toLowerCase();
+    const normPid = lowName.replace(/[^a-z0-9_]+/g, '');
+    if (p.race) KNOWN_PLAYER_RACES[lowName] = p.race;
+    if (p.build) {
+      KNOWN_PLAYER_BUILDS[lowName] = p.build;
+      KNOWN_PLAYER_BUILDS[normPid] = p.build;
+    }
   }
 }
 
@@ -425,7 +439,8 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
       'man'
     ).toLowerCase().trim();
     const autoModel = rp.model || CHARACTER_MODEL_MAP[pid] || CHARACTER_MODEL_MAP[pName.toLowerCase()] || null;
-    const build = buildForRaceAndRole(race, isGoalie, rp.build);
+    const knownBuild = rp.build || KNOWN_PLAYER_BUILDS[pid] || KNOWN_PLAYER_BUILDS[pName.toLowerCase()] || null;
+    const build = buildForRaceAndRole(race, isGoalie, knownBuild);
     return {
       player_id: pid,
       name: pName,
