@@ -128,9 +128,10 @@
               <label>
                 <span>3D Graphics Preset</span>
                 <select id="menuQualitySelect">
+                  <option value="ultra">Ultra (2x DPR + Realtime Shadow Map)</option>
                   <option value="high" selected>High (Full Quality — Default)</option>
-                  <option value="balanced">Balanced (1.25x DPR — Laptop)</option>
-                  <option value="performance">Performance (1x DPR, No Shadows)</option>
+                  <option value="balanced">Balanced (1x DPR)</option>
+                  <option value="performance">Fast (0.85x DPR)</option>
                 </select>
               </label>
               <label>
@@ -216,6 +217,7 @@
           <button id="btnSwapSides" class="test-only-ctrl" title="Swap Left &amp; Right Teams">Swap Sides</button>
           <button id="btnToggleNames" class="test-only-ctrl">Edit Names</button>
           <select id="qualitySelect" title="3D Graphics Preset">
+            <option value="ultra">GFX: Ultra</option>
             <option value="high" selected>GFX: High</option>
             <option value="balanced">GFX: Balanced</option>
             <option value="performance">GFX: Fast</option>

@@ -688,40 +688,68 @@ def build_eomer():
 
 
 def build_azog():
-    """Azog the Defiler: Towering Pale Orc with a large chalk-white bald head, heavy brow ridge, scars & tusks."""
+    """Azog the Defiler: Giant Pale Orc with a large chalk-white bald head, heavy brow ridge, prominent facial scars & tusks."""
     reset_scene()
     m = build_shared_materials()
-    pale_orc_skin = make_material("SkinAzogWhite", (0.89, 0.90, 0.91, 1.0), metallic=0.02, roughness=0.48)
-    scar_dark = make_material("AzogBattleScar", (0.28, 0.24, 0.26, 1.0), metallic=0.0, roughness=0.65)
-    orc_eye = make_material("EyeAzogPaleIce", (0.72, 0.86, 0.95, 1.0), metallic=0.05, roughness=0.20)
-    orc_pupil = make_material("EyeAzogPupil", (0.04, 0.05, 0.07, 1.0), metallic=0.0, roughness=0.25)
-    tusk_ivory = make_material("AzogTuskIvory", (0.94, 0.91, 0.80, 1.0), metallic=0.04, roughness=0.35)
+    pale_orc_skin = make_material("SkinAzogWhite", (0.91, 0.92, 0.93, 1.0), metallic=0.02, roughness=0.46)
+    scar_crimson = make_material("AzogBattleScar", (0.24, 0.05, 0.06, 1.0), metallic=0.0, roughness=0.58)
+    orc_eye = make_material("EyeAzogPaleIce", (0.70, 0.88, 1.0, 1.0), metallic=0.05, roughness=0.16)
+    orc_pupil = make_material("EyeAzogPupil", (0.03, 0.04, 0.06, 1.0), metallic=0.0, roughness=0.22)
+    tusk_ivory = make_material("AzogTuskIvory", (0.95, 0.92, 0.80, 1.0), metallic=0.04, roughness=0.35)
 
-    # Noticeably oversized white bald head (head_radius=1.04 vs standard 0.78!) + broad muscular frame
+    # Massive white bald head (Rx=1.145, Ry=1.113, Rz=1.166 around z=0.55) + broad muscular Pale Orc torso
     _, _, head_piv = build_skater_rig(
         m,
         skin_mat=pale_orc_skin,
-        body_w=1.08,
-        head_radius=1.04,
-        head_scale=(1.08, 1.04, 1.10),
+        body_w=1.18,
+        head_radius=1.06,
+        head_scale=(1.08, 1.05, 1.10),
     )
 
     # Heavy scowling white Orc brow ridge, broad square jaw & flattened nose
-    make_box("AzogBrowRidge", (0.48, 1.48, 0.28), loc=(0.88, 0.0, 0.86), rot=(0, math.radians(14), 0), mat=pale_orc_skin, parent=head_piv, bevel=0.08)
-    make_box("AzogHeavyJaw", (0.88, 1.38, 0.56), loc=(0.56, 0.0, 0.02), mat=pale_orc_skin, parent=head_piv, bevel=0.14)
-    make_box("AzogBroadNose", (0.28, 0.34, 0.28), loc=(1.02, 0.0, 0.56), rot=(0, math.radians(-8), 0), mat=pale_orc_skin, parent=head_piv, bevel=0.07)
+    make_box("AzogBrowRidge", (0.52, 1.56, 0.30), loc=(0.94, 0.0, 0.88), rot=(0, math.radians(14), 0), mat=pale_orc_skin, parent=head_piv, bevel=0.08)
+    make_box("AzogHeavyJaw", (0.96, 1.48, 0.60), loc=(0.62, 0.0, 0.02), mat=pale_orc_skin, parent=head_piv, bevel=0.14)
+    make_box("AzogBroadNose", (0.34, 0.38, 0.28), loc=(1.10, 0.0, 0.56), rot=(0, math.radians(-8), 0), mat=pale_orc_skin, parent=head_piv, bevel=0.07)
 
     for side, y_s in (("L", 1.0), ("R", -1.0)):
-        make_uv_sphere(f"AzogEye_{side}", 0.11, loc=(0.94, y_s * 0.34, 0.68), mat=orc_eye, parent=head_piv)
-        make_uv_sphere(f"AzogPupil_{side}", 0.055, loc=(1.03, y_s * 0.34, 0.68), mat=orc_pupil, parent=head_piv)
+        make_uv_sphere(f"AzogEye_{side}", 0.125, loc=(1.06, y_s * 0.38, 0.68), mat=orc_eye, parent=head_piv)
+        make_uv_sphere(f"AzogPupil_{side}", 0.062, loc=(1.17, y_s * 0.38, 0.68), mat=orc_pupil, parent=head_piv)
         # Pointed jagged Pale Orc ears
-        make_box(f"AzogOrcEar_{side}", (0.40, 0.20, 0.34), loc=(-0.02, y_s * 1.06, 0.62), rot=(math.radians(y_s * 22), math.radians(-18), math.radians(y_s * -14)), mat=pale_orc_skin, parent=head_piv, bevel=0.04)
+        make_box(f"AzogOrcEar_{side}", (0.44, 0.22, 0.38), loc=(-0.02, y_s * 1.12, 0.62), rot=(math.radians(y_s * 22), math.radians(-18), math.radians(y_s * -14)), mat=pale_orc_skin, parent=head_piv, bevel=0.04)
         # Lower Orc fangs / tusks jutting upward from jaw
-        make_cylinder(f"AzogTusk_{side}", 0.065, 0.015, 0.28, loc=(1.00, y_s * 0.32, 0.26), rot=(math.radians(y_s * -8), math.radians(-16), 0), segments=10, mat=tusk_ivory, parent=head_piv)
+        make_cylinder(f"AzogTusk_{side}", 0.078, 0.018, 0.36, loc=(1.10, y_s * 0.36, 0.26), rot=(math.radians(y_s * -8), math.radians(-16), 0), segments=10, mat=tusk_ivory, parent=head_piv)
 
-    # Iconic Pale Orc cranial & facial battle scars
-    make_box("AzogBrowScar", (0.14, 0.08, 0.62), loc=(0.88, 0.36, 0.92), rot=(math.radians(18), math.radians(24), 0), mat=scar_dark, parent=head_piv, bevel=0.02)
-    make_box("AzogCrownScar", (0.72, 0.08, 0.14), loc=(0.24, -0.34, 1.52), rot=(0, math.radians(12), math.radians(-24)), mat=scar_dark, parent=head_piv, bevel=0.02)
+    # Prominent exterior Defiler battle scars hugging Azog's pale white skull, brow & cheeks flush on the skin:
+    scar_crimson = make_material("AzogBattleScar", (0.38, 0.11, 0.12, 1.0), metallic=0.0, roughness=0.58)
+
+    def azog_skin_scar(name, y0, z0, length, width=0.058, roll_deg=0.0, x_extra=0.0):
+        ny = y0 / 1.1130
+        nz = (z0 - 0.55) / 1.1660
+        nx = math.sqrt(max(0.12, 1.0 - ny * ny - nz * nz))
+        x_surf = 1.1448 * nx + x_extra
+        pitch = -math.atan2(nz / 1.1660, nx / 1.1448)
+        yaw = math.atan2(ny / 1.1130, nx / 1.1448)
+        make_box(
+            name,
+            (0.055, width, length),
+            loc=(x_surf + 0.012, y0, z0),
+            rot=(math.radians(roll_deg), pitch, yaw),
+            mat=scar_crimson,
+            parent=head_piv,
+            bevel=0.012,
+        )
+
+    # 1. Iconic long slash cutting across left forehead & brow Ridge, continuing below left eye down left cheek
+    azog_skin_scar("AzogSlashLeftForehead", 0.34, 1.08, 0.34, width=0.062, roll_deg=-14)
+    make_box("AzogSlashLeftBrow", (0.06, 0.065, 0.28), loc=(1.19, 0.38, 0.88), rot=(math.radians(-12), math.radians(12), 0), mat=scar_crimson, parent=head_piv, bevel=0.012)
+    azog_skin_scar("AzogSlashLeftCheek", 0.42, 0.44, 0.38, width=0.062, roll_deg=10, x_extra=0.03)
+    # 2. Carved V-shaped Defiler brand on forehead + horizontal nose-bridge stitch scar
+    for side, y_s in (("L", 1.0), ("R", -1.0)):
+        azog_skin_scar(f"AzogForeheadBrand_{side}", y_s * 0.18, 1.14, 0.34, width=0.054, roll_deg=y_s * -26)
+    azog_skin_scar("AzogNoseBridgeScar", 0.0, 0.68, 0.055, width=0.42, roll_deg=6, x_extra=0.02)
+    # 3. Parallel jagged blade scars across right cheek
+    azog_skin_scar("AzogRightCheekScar1", -0.46, 0.48, 0.36, width=0.058, roll_deg=-24, x_extra=0.02)
+    azog_skin_scar("AzogRightCheekScar2", -0.58, 0.34, 0.30, width=0.052, roll_deg=-26, x_extra=0.03)
 
     save_blend_and_glb("azog")
 

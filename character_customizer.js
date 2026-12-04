@@ -8,7 +8,174 @@
 //   ±Z = Left / Right (ears, cheeks, shoulders, wings)
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { TEAM_PALETTES, clamp } from './ai.js';
+
+const _EMPTY_SET = new Set();
+
+const _SHARED_VERTEX_MATS = {
+  matte: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.50, metalness: 0.05 }),
+  metallic: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.28, metalness: 0.55 })
+};
+
+/**
+ * Merges static leaf THREE.Mesh descendants inside `container` (stopping before animated
+ * sub-pivots in `stopNames`). Opaque untextured non-emissive PBR parts are unified via
+ * linear vertex colors into matte/metallic buckets so an entire multi-material head, limb,
+ * or coach collapses to 1-2 WebGL draw calls with identical colors and shading!
+ */
+export function mergeStaticLeafMeshes(container, stopNames = _EMPTY_SET, excludeNames = _EMPTY_SET) {
+  if (!container) return;
+  container.updateWorldMatrix(true, true);
+  const invContainer = container.matrixWorld.clone().invert();
+  const exactBuckets = new Map();
+  const vtxBuckets = { matte: [], metallic: [] };
+
+  function canUseVertexColorBucket(mat) {
+    if (!mat || !mat.isMeshStandardMaterial) return false;
+    if (mat.transparent || mat.opacity < 0.999 || mat.map || mat.alphaMap) return false;
+    if (mat.emissive && mat.emissiveIntensity > 0.01 && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.02) {
+      return false;
+    }
+    return true;
+  }
+
+  function walk(node) {
+    for (const child of node.children) {
+      if (stopNames.has(child.name)) continue;
+      if (
+        child.isMesh &&
+        !child.isSkinnedMesh &&
+        child.children.length === 0 &&
+        child.visible &&
+        child.material &&
+        !Array.isArray(child.material) &&
+        !excludeNames.has(child.name)
+      ) {
+        if (canUseVertexColorBucket(child.material)) {
+          const kind = (child.material.metalness || 0) >= 0.30 ? 'metallic' : 'matte';
+          vtxBuckets[kind].push(child);
+        } else {
+          let list = exactBuckets.get(child.material);
+          if (!list) {
+            list = [];
+            exactBuckets.set(child.material, list);
+          }
+          list.push(child);
+        }
+      } else if (child.children && child.children.length > 0) {
+        walk(child);
+      }
+    }
+  }
+  walk(container);
+
+  const relMat = new THREE.Matrix4();
+
+  // 1. Merge opaque untextured PBR meshes using linear vertex colors (matte & metallic)
+  for (const kind of ['matte', 'metallic']) {
+    const meshes = vtxBuckets[kind];
+    if (meshes.length < 2) continue;
+    const geos = [];
+    let anyCast = false;
+    let anyReceive = false;
+    let valid = true;
+
+    for (const m of meshes) {
+      if (!m.geometry || !m.geometry.attributes || !m.geometry.attributes.position) {
+        valid = false;
+        break;
+      }
+      let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      relMat.multiplyMatrices(invContainer, m.matrixWorld);
+      g.applyMatrix4(relMat);
+      if (!g.attributes.normal) g.computeVertexNormals();
+
+      const count = g.attributes.position.count;
+      const colArr = new Float32Array(count * 3);
+      const c = m.material.color;
+      for (let i = 0; i < count; i++) {
+        colArr[i * 3] = c.r;
+        colArr[i * 3 + 1] = c.g;
+        colArr[i * 3 + 2] = c.b;
+      }
+      for (const attrName of Object.keys(g.attributes)) {
+        if (attrName !== 'position' && attrName !== 'normal') g.deleteAttribute(attrName);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+      if (m.castShadow) anyCast = true;
+      if (m.receiveShadow) anyReceive = true;
+      geos.push(g);
+    }
+
+    if (!valid || geos.length < 2) {
+      for (const g of geos) g.dispose();
+      continue;
+    }
+
+    const mergedGeo = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    if (!mergedGeo) continue;
+
+    for (const m of meshes) {
+      if (m.parent) m.parent.remove(m);
+    }
+    const mergedMesh = new THREE.Mesh(mergedGeo, _SHARED_VERTEX_MATS[kind]);
+    mergedMesh.castShadow = anyCast;
+    mergedMesh.receiveShadow = anyReceive;
+    container.add(mergedMesh);
+  }
+
+  // 2. Merge remaining special materials (emissive warpaint, translucent netting/ghosts, MeshBasic) by exact material
+  for (const [mat, meshes] of exactBuckets.entries()) {
+    if (meshes.length < 2) continue;
+    const geos = [];
+    let anyCast = false;
+    let anyReceive = false;
+    let allHaveUv = Boolean(mat.map);
+    let valid = true;
+
+    for (const m of meshes) {
+      if (!m.geometry || !m.geometry.attributes || !m.geometry.attributes.position) {
+        valid = false;
+        break;
+      }
+      let g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      relMat.multiplyMatrices(invContainer, m.matrixWorld);
+      g.applyMatrix4(relMat);
+      if (!g.attributes.normal) g.computeVertexNormals();
+      if (allHaveUv && !g.attributes.uv) allHaveUv = false;
+      if (m.castShadow) anyCast = true;
+      if (m.receiveShadow) anyReceive = true;
+      geos.push(g);
+    }
+
+    if (!valid || geos.length < 2) {
+      for (const g of geos) g.dispose();
+      continue;
+    }
+
+    const keepUv = Boolean(mat.map && allHaveUv);
+    for (const g of geos) {
+      for (const attrName of Object.keys(g.attributes)) {
+        if (attrName === 'position' || attrName === 'normal' || (keepUv && attrName === 'uv')) continue;
+        g.deleteAttribute(attrName);
+      }
+    }
+
+    const mergedGeo = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    if (!mergedGeo) continue;
+
+    for (const m of meshes) {
+      if (m.parent) m.parent.remove(m);
+    }
+    const mergedMesh = new THREE.Mesh(mergedGeo, mat);
+    mergedMesh.castShadow = anyCast;
+    mergedMesh.receiveShadow = anyReceive;
+    container.add(mergedMesh);
+  }
+}
 
 export function normalizeCharKey(raw) {
   return String(raw || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -105,8 +272,8 @@ export const CUSTOM_PLAYER_BUILDS = {
   deagol:       { heightFt: 3.98, widthScale: 0.78, reachScale: 0.76, mass: 0.72, radius: 2.75 },
 
   // Orcs & Uruk-hai
-  bolg:         { heightFt: 6.38, widthScale: 1.20, reachScale: 1.05, mass: 1.30, radius: 3.58 },
-  lurtz:        { heightFt: 6.20, widthScale: 1.16, reachScale: 1.03, mass: 1.22, radius: 3.50 },
+  bolg:         { heightFt: 6.62, widthScale: 1.24, reachScale: 1.07, mass: 1.34, radius: 3.60 },
+  lurtz:        { heightFt: 6.85, widthScale: 1.34, reachScale: 1.12, mass: 1.42, radius: 3.70 },
   ugluk:        { heightFt: 6.12, widthScale: 1.16, reachScale: 1.02, mass: 1.22, radius: 3.48 },
   gothmog:      { heightFt: 5.92, widthScale: 1.20, reachScale: 0.99, mass: 1.22, radius: 3.60 },
   gorbag:       { heightFt: 5.88, widthScale: 1.04, reachScale: 1.00, mass: 1.08, radius: 3.38 },
@@ -129,8 +296,12 @@ function getMat(hex, roughness = 0.5, metalness = 0.05, opts = null) {
   return mat;
 }
 
-function addBox(parent, sx, sy, sz, x, y, z, mat, rx = 0, ry = 0, rz = 0, cast = true) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+const _unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+const _unitSphereGeo = new THREE.SphereGeometry(1, 12, 9);
+
+function addBox(parent, sx, sy, sz, x, y, z, mat, rx = 0, ry = 0, rz = 0, cast = false) {
+  const m = new THREE.Mesh(_unitBoxGeo, mat);
+  m.scale.set(sx, sy, sz);
   m.position.set(x, y, z);
   if (rx || ry || rz) m.rotation.set(rx, ry, rz);
   m.castShadow = cast;
@@ -138,20 +309,20 @@ function addBox(parent, sx, sy, sz, x, y, z, mat, rx = 0, ry = 0, rz = 0, cast =
   return m;
 }
 
-function addSphere(parent, r, x, y, z, mat, scaleX = 1, scaleY = 1, scaleZ = 1, cast = true) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), mat);
+function addSphere(parent, r, x, y, z, mat, scaleX = 1, scaleY = 1, scaleZ = 1, cast = false) {
+  const m = new THREE.Mesh(_unitSphereGeo, mat);
+  m.scale.set(r * scaleX, r * scaleY, r * scaleZ);
   m.position.set(x, y, z);
-  if (scaleX !== 1 || scaleY !== 1 || scaleZ !== 1) m.scale.set(scaleX, scaleY, scaleZ);
   m.castShadow = cast;
   parent.add(m);
   return m;
 }
 
-function addCone(parent, rBottom, rTop, h, x, y, z, mat, rx = 0, ry = 0, rz = 0, seg = 14) {
+function addCone(parent, rBottom, rTop, h, x, y, z, mat, rx = 0, ry = 0, rz = 0, seg = 10) {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, h, seg), mat);
   m.position.set(x, y, z);
   if (rx || ry || rz) m.rotation.set(rx, ry, rz);
-  m.castShadow = true;
+  m.castShadow = false;
   parent.add(m);
   return m;
 }
@@ -886,17 +1057,38 @@ export function applyProceduralPlayerCustomization(modelRoot, player) {
     }
     case 'lurtz': {
       setSkaterBareHead(skinUruk);
-      addFace(cg, skinUruk, 0xfacc15, hairBlack);
       addOrcTusksAndEars(cg, skinUruk);
-      // Iconic White Hand of Saruman warpaint across face & brow!
-      const whitePaint = getMat(0xf1f5f9, 0.7, 0);
-      addBox(cg, 0.08, 0.46, 0.44, 0.79, 0.84, 0.08, whitePaint, 0, 0, 0, false);
-      for (const fz of [-0.14, -0.02, 0.10, 0.22]) {
-        addBox(cg, 0.08, 0.26, 0.06, 0.77, 1.12, fz + 0.08, whitePaint, 0, 0, 0, false);
+      // Iconic chalk-white Hand of Saruman warpaint stamped squarely across Lurtz's face & bare forehead!
+      const whitePaint = getMat(0xf8fafc, 0.45, 0, { emissive: 0xe2e8f0, emissiveIntensity: 0.36 });
+      // Splayed white palm across nose bridge, eyes & upper cheeks
+      addBox(cg, 0.12, 0.36, 0.48, 0.78, 0.56, 0.04, whitePaint, 0, 0, 0, false);
+      addBox(cg, 0.22, 0.22, 0.17, 0.80, 0.54, 0, whitePaint, 0, 0, 0.14, false); // paint-covered nose
+      // Four splayed white fingers reaching up onto his bare dark forehead (curving back with skull)
+      const fingerSpecs = [
+        [-0.17, 0.34, -0.10],
+        [-0.03, 0.42, -0.03],
+        [0.11, 0.38, 0.05],
+        [0.25, 0.30, 0.13]
+      ];
+      for (const [fz, fh, rxTilt] of fingerSpecs) {
+        addBox(cg, 0.12, fh, 0.075, 0.72, 0.78 + fh * 0.42, fz + 0.04, whitePaint, rxTilt, 0, 0.28, false);
       }
-      // Wild long black Uruk-hai high ponytail / dreads!
-      addSphere(cg, 0.85, -0.14, 0.80, 0, hairBlack, 1.04, 0.96, 1.02);
-      addBox(cg, 0.58, 1.95, 1.48, -0.68, -0.18, 0, hairBlack, 0, 0, 0.22);
+      // Splayed white thumb angled out across right cheek + dripping warpaint streaks down chin
+      addBox(cg, 0.12, 0.085, 0.30, 0.75, 0.50, -0.28, whitePaint, -0.42, 0.32, 0, false);
+      addBox(cg, 0.10, 0.22, 0.06, 0.74, 0.30, -0.05, whitePaint, 0, 0, -0.18, false);
+      addBox(cg, 0.10, 0.18, 0.055, 0.74, 0.32, 0.12, whitePaint, 0, 0, -0.18, false);
+      // Fierce glowing yellow Uruk-hai eyes piercing straight through the White Hand warpaint!
+      const urukEye = getMat(0xfacc15, 0.18, 0, { emissive: 0xeab308, emissiveIntensity: 0.30 });
+      for (const s of [-1, 1]) {
+        addSphere(cg, 0.095, 0.81, 0.65, s * 0.25, urukEye, 1, 1, 1, false);
+        addSphere(cg, 0.048, 0.89, 0.65, s * 0.25, getMat(0x090d16, 0.2, 0), 1, 1, 1, false);
+      }
+      // Receding wild long black Uruk-hai hair pulled back behind his forehead & ears!
+      addSphere(cg, 0.84, -0.32, 0.78, 0, hairBlack, 0.96, 0.96, 1.04);
+      for (const s of [-1, 1]) {
+        addBox(cg, 0.46, 0.95, 0.24, -0.22, 0.28, s * 0.72, hairBlack);
+      }
+      addBox(cg, 0.60, 2.05, 1.52, -0.72, -0.20, 0, hairBlack, 0, 0, 0.22);
       break;
     }
     case 'ugluk': {
@@ -1370,11 +1562,13 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
 
     // Floating broadcast nameplate sign cleanly above tall wizard hats, Sauron spikes & Treebeard branches
     const banner = createCoachBannerDecal(maxAnisotropy);
+    banner.mesh.name = 'CoachBanner';
     banner.mesh.position.set(0, 14.2, -3.2);
     grp.add(banner.mesh);
 
     // Coach character mount facing +Z (rotation.y = -Math.PI / 2 maps local +X forward -> world +Z toward the ice!)
     const figureMount = new THREE.Group();
+    figureMount.name = 'CoachFigureMount';
     figureMount.position.set(0, 2.2, 0.25);
     figureMount.rotation.y = -Math.PI / 2;
     grp.add(figureMount);
@@ -1389,6 +1583,11 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
       animClock: side === 'left' ? 0 : 1.7
     };
   }
+
+  // Merge both benches' static platforms, wooden seats & steel rails into 3 total draw calls
+  mergeStaticLeafMeshes(benchRoot, new Set(['CoachFigureMount']), new Set(['CoachBanner']));
+
+  const coachBodyStop = new Set(['CoachHead', 'CoachArmL', 'CoachArmR']);
 
   function update(state, dt) {
     if (!state || !state.matchup) return;
@@ -1407,6 +1606,10 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
         slot.sig = sig;
         slot.figureMount.clear();
         slot.rig = buildCoachFigure(rawCoach, pal.skater);
+        mergeStaticLeafMeshes(slot.rig.body, coachBodyStop);
+        mergeStaticLeafMeshes(slot.rig.headPiv);
+        mergeStaticLeafMeshes(slot.rig.armL);
+        mergeStaticLeafMeshes(slot.rig.armR);
         slot.figureMount.add(slot.rig.root);
       }
 

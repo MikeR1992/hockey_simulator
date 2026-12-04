@@ -356,20 +356,20 @@ export const DEFAULT_TEAMS = {
       {
         name: 'Azog', role: 'C', isCaptain: true, num: 99, race: 'orc', overall: 95,
         model: './models/azog.glb',
-        title: 'Center / Captain (6\'7" Pale Orc • 95 OVR)',
-        build: { heightFt: 6.55, widthScale: 1.22, reachScale: 1.07, mass: 1.35, radius: 3.65 },
+        title: 'Center / Captain (7\'4" Giant Pale Orc • 95 OVR)',
+        build: { heightFt: 7.35, widthScale: 1.44, reachScale: 1.18, mass: 1.55, radius: 3.85 },
         ratings: skaterRatings(95)
       },
       {
         name: 'Bolg', role: 'F', isCaptain: false, num: 77, race: 'orc', overall: 92,
-        title: 'Forward (6\'4" Orc • 92 OVR)',
-        build: { heightFt: 6.35, widthScale: 1.18, reachScale: 1.04, mass: 1.28, radius: 3.55 },
+        title: 'Forward (6\'7" Orc • 92 OVR)',
+        build: { heightFt: 6.62, widthScale: 1.24, reachScale: 1.07, mass: 1.34, radius: 3.60 },
         ratings: skaterRatings(92)
       },
       {
         name: 'Lurtz', role: 'D', isCaptain: false, num: 55, race: 'orc', overall: 91,
-        title: 'Defender (6\'2" Uruk-hai • 91 OVR)',
-        build: { heightFt: 6.15, widthScale: 1.12, reachScale: 1.02, mass: 1.18, radius: 3.45 },
+        title: 'Defender (6\'10" Uruk-hai Commander • 91 OVR)',
+        build: { heightFt: 6.85, widthScale: 1.34, reachScale: 1.12, mass: 1.42, radius: 3.70 },
         ratings: skaterRatings(91)
       },
       {

@@ -142,6 +142,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
               <button id="btnSimToEnd" title="Simulate remaining periods immediately to Final Box Score">Sim to Final</button>
               <button id="btnShowBoxScore" class="btn-success hidden">Box Score &amp; Log</button>
               <select id="qualitySelect" title="3D Graphics Preset">
+                <option value="ultra">GFX: Ultra</option>
                 <option value="high" selected>GFX: High</option>
                 <option value="balanced">GFX: Balanced</option>
                 <option value="performance">GFX: Fast</option>

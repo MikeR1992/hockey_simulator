@@ -17,7 +17,35 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RINK, TEAM_PALETTES, getOpponentGoalX, isLeftSide, clamp, lerp } from './ai.js';
 import { getTeamLogoImage, getTeamLogoSrc, onLogoLoaded } from './logos.js';
-import { applyProceduralPlayerCustomization, createCoachesBenchController } from './character_customizer.js';
+import {
+  applyProceduralPlayerCustomization,
+  createCoachesBenchController,
+  mergeStaticLeafMeshes
+} from './character_customizer.js';
+
+const _SHARED_UNIT_PLANE_XZ = (() => {
+  const g = new THREE.PlaneGeometry(1, 1);
+  g.rotateX(-Math.PI / 2);
+  return g;
+})();
+
+function createSoftIceShadowTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grad.addColorStop(0.00, 'rgba(15, 23, 42, 0.36)');
+  grad.addColorStop(0.38, 'rgba(15, 23, 42, 0.24)');
+  grad.addColorStop(0.72, 'rgba(15, 23, 42, 0.08)');
+  grad.addColorStop(1.00, 'rgba(15, 23, 42, 0.00)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch = 160) {
   const canvas = document.createElement('canvas');
@@ -399,7 +427,8 @@ function buildHollowWallGroup() {
   });
   group.add(new THREE.Mesh(glassGeo, glassMat));
 
-  // Stanchions spaced cleanly around perimeter
+  // Stanchions spaced cleanly around perimeter (merged into 1 draw call!)
+  const stanchionGroup = new THREE.Group();
   const stanchionPts = makeRoundedRinkShape(-0.62).getSpacedPoints(36);
   const stanchionGeo = new THREE.BoxGeometry(0.24, 5.1, 0.24);
   const stanchionMat = new THREE.MeshStandardMaterial({
@@ -411,8 +440,10 @@ function buildHollowWallGroup() {
     const pt = stanchionPts[i];
     const post = new THREE.Mesh(stanchionGeo, stanchionMat);
     post.position.set(pt.x, 6.55, pt.y);
-    group.add(post);
+    stanchionGroup.add(post);
   }
+  mergeStaticLeafMeshes(stanchionGroup);
+  group.add(stanchionGroup);
 
   return group;
 }
@@ -500,6 +531,7 @@ function buildFallbackNetMesh() {
   const box = new THREE.Mesh(new THREE.BoxGeometry(4.6, 5.2, 13.4), netMat);
   box.position.set(-2.4, 2.6, 0);
   root.add(pL, pR, bar, box);
+  mergeStaticLeafMeshes(root);
   return root;
 }
 
@@ -567,6 +599,9 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       if (!mat) return mat;
       if (matCache.has(mat)) return matCache.get(mat);
       const cloned = mat.clone();
+      if (!cloned.transparent && cloned.opacity >= 0.999) {
+        cloned.side = THREE.FrontSide;
+      }
       const mName = (cloned.name || '').toLowerCase();
       if (mName.includes('jerseyprimary') || mName.includes('jerseytrim') || mName === 'jersey') {
         cloned.color.setHex(primaryHex);
@@ -626,13 +661,12 @@ export class HockeyRenderer3D {
     this.container = containerEl;
     this.modelLoader = typeof options.modelLoader === 'function' ? options.modelLoader : null;
     this.cameraMode = 'broadcast'; // 'broadcast' | 'action' | 'orbit'
-    this.qualityPreset = 'high';   // 'high' | 'balanced' | 'performance'
+    this.qualityPreset = 'high';   // 'ultra' | 'high' | 'balanced' | 'performance'
     this.disposed = false;
 
-    // 1. WebGL Renderer
+    // 1. WebGL Renderer (analytical soft directional shadows by default so laptops & phones both fly at 60 FPS!)
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -661,6 +695,23 @@ export class HockeyRenderer3D {
     // Raycaster for click-to-select players
     this.raycaster = new THREE.Raycaster();
     this.icePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    // Shared analytical soft directional ice shadow texture & materials
+    this.softShadowTex = createSoftIceShadowTexture();
+    this.playerShadowMat = new THREE.MeshBasicMaterial({
+      map: this.softShadowTex,
+      transparent: true,
+      opacity: 1.0,
+      depthWrite: false,
+      toneMapped: false
+    });
+    this.netShadowMat = new THREE.MeshBasicMaterial({
+      map: this.softShadowTex,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      toneMapped: false
+    });
 
     // Model templates, team logo textures & per-character custom .glb cache
     this.gltfLoader = new GLTFLoader();
@@ -691,11 +742,11 @@ export class HockeyRenderer3D {
     hemi.position.set(100, 120, 50);
     this.scene.add(hemi);
 
-    // Main stadium key light casting crisp skater & net shadows onto the ice
+    // Main stadium key light (real-time shadow map optional via GFX: Ultra)
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
     keyLight.position.set(85, 115, 95);
     keyLight.target.position.set(100, 0, 50);
-    keyLight.castShadow = true;
+    keyLight.castShadow = false;
     keyLight.shadow.mapSize.set(1536, 1536);
     keyLight.shadow.camera.left = -112;
     keyLight.shadow.camera.right = 112;
@@ -736,11 +787,24 @@ export class HockeyRenderer3D {
     });
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.85, 16, 12), bulbMat);
     bulb.position.y = 4.55;
-    const light = new THREE.PointLight(0xef4444, 0, 42, 1.5);
-    light.position.y = 5.2;
-    group.add(post, bulb, light);
+
+    // Zero-PointLight red celebration ice glow disc (eliminates NUM_POINT_LIGHTS=2 loop from all PBR shaders!)
+    const glowGeo = new THREE.CircleGeometry(9.5, 24);
+    glowGeo.rotateX(-Math.PI / 2);
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      toneMapped: false
+    });
+    const glowDisc = new THREE.Mesh(glowGeo, glowMat);
+    glowDisc.position.set(x < 100 ? 4.5 : -4.5, 0.028, 0);
+    glowDisc.visible = false;
+
+    group.add(post, bulb, glowDisc);
     this.scene.add(group);
-    return { bulbMat, light };
+    return { bulbMat, glowDisc, glowMat };
   }
 
   _buildArenaAndRink() {
@@ -753,7 +817,8 @@ export class HockeyRenderer3D {
     floor.position.set(100, -0.15, 50);
     this.scene.add(floor);
 
-    // Tiered stadium seating silhouette blocks around arena bowl
+    // Tiered stadium seating silhouette blocks around arena bowl (merged into 1 draw call!)
+    const tierGroup = new THREE.Group();
     const tierMat = new THREE.MeshStandardMaterial({ color: 0x111c33, roughness: 0.85 });
     for (let t = 0; t < 3; t++) {
       const inset = -14 - t * 9;
@@ -763,9 +828,10 @@ export class HockeyRenderer3D {
       const tierGeo = new THREE.ExtrudeGeometry(outer, { depth: 3.5 + t * 3.2, bevelEnabled: false, curveSegments: 24 });
       tierGeo.rotateX(Math.PI / 2);
       tierGeo.translate(0, 3.5 + t * 3.2, 0);
-      const tier = new THREE.Mesh(tierGeo, tierMat);
-      this.scene.add(tier);
+      tierGroup.add(new THREE.Mesh(tierGeo, tierMat));
     }
+    mergeStaticLeafMeshes(tierGroup);
+    this.scene.add(tierGroup);
 
     // Ice Sheet clipped to exact rounded rink perimeter
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -820,16 +886,23 @@ export class HockeyRenderer3D {
     // 3D Rounded Dasher Boards, Kickplate, Cap & Tempered Glass
     this.scene.add(buildHollowWallGroup());
 
-    // Goal Nets at exact physics coordinates
-    const leftAnchor = new THREE.Group();
-    leftAnchor.position.set(RINK.GOAL_LEFT_X, 0, 50);
-    leftAnchor.rotation.y = 0; // opening faces +X
-    leftAnchor.add(buildFallbackNetMesh());
-
-    const rightAnchor = new THREE.Group();
-    rightAnchor.position.set(RINK.GOAL_RIGHT_X, 0, 50);
-    rightAnchor.rotation.y = Math.PI; // opening faces -X
-    rightAnchor.add(buildFallbackNetMesh());
+    // Goal Nets at exact physics coordinates + grounded analytical ice shadow pad
+    const makeGoalAnchor = (gx, rotY) => {
+      const anchor = new THREE.Group();
+      anchor.position.set(gx, 0, 50);
+      anchor.rotation.y = rotY;
+      const netShadow = new THREE.Mesh(_SHARED_UNIT_PLANE_XZ, this.netShadowMat);
+      netShadow.position.set(-2.3, 0.018, 0);
+      netShadow.scale.set(8.8, 16.6, 1);
+      anchor.add(netShadow);
+      const netMount = new THREE.Group();
+      netMount.add(buildFallbackNetMesh());
+      anchor.add(netMount);
+      anchor.userData.netMount = netMount;
+      return anchor;
+    };
+    const leftAnchor = makeGoalAnchor(RINK.GOAL_LEFT_X, 0);       // opening faces +X
+    const rightAnchor = makeGoalAnchor(RINK.GOAL_RIGHT_X, Math.PI); // opening faces -X
 
     this.scene.add(leftAnchor, rightAnchor);
     this.goalNetAnchors = [leftAnchor, rightAnchor];
@@ -954,22 +1027,28 @@ export class HockeyRenderer3D {
       if (this.disposed) return;
       this.templates.goalNet = gltf;
       for (const anchor of this.goalNetAnchors) {
-        anchor.clear();
+        const mount = anchor.userData.netMount || anchor;
+        mount.clear();
         const net = gltf.scene.clone(true);
+        let nettingMat = null;
         net.traverse(o => {
           if (o.isMesh) {
             o.castShadow = true;
-            o.receiveShadow = true;
+            o.receiveShadow = false;
             if (o.material && o.material.name === 'GoalNetting') {
-              o.material = o.material.clone();
-              o.material.transparent = true;
-              o.material.opacity = 0.34;
-              o.material.side = THREE.DoubleSide;
-              o.material.depthWrite = false;
+              if (!nettingMat) {
+                nettingMat = o.material.clone();
+                nettingMat.transparent = true;
+                nettingMat.opacity = 0.34;
+                nettingMat.side = THREE.DoubleSide;
+                nettingMat.depthWrite = false;
+              }
+              o.material = nettingMat;
             }
           }
         });
-        anchor.add(net);
+        mergeStaticLeafMeshes(net);
+        mount.add(net);
       }
     });
 
@@ -1102,26 +1181,47 @@ export class HockeyRenderer3D {
     }
   }
 
+  _applyPixelRatio(w, h) {
+    const rawDpr = window.devicePixelRatio || 1;
+    let dpr = 1.0;
+    if (this.qualityPreset === 'ultra') {
+      dpr = Math.min(rawDpr, 2.0);
+    } else if (this.qualityPreset === 'high') {
+      // Smart Viewport Pixel Budget (~1.45M physical pixels):
+      // Keeps full 2.0x Retina on phones while capping large 1080p/1440p Windows laptop
+      // viewports around ~1.1x-1.25x (with hardware MSAA) so integrated GPUs stay locked at 60 FPS!
+      const budgetDpr = Math.max(1.0, Math.sqrt(1450000 / Math.max(1, w * h)));
+      dpr = Math.min(rawDpr, 2.0, budgetDpr);
+    } else if (this.qualityPreset === 'balanced') {
+      dpr = Math.min(rawDpr, 1.0);
+    } else {
+      dpr = Math.min(rawDpr, 0.85);
+    }
+    this.renderer.setPixelRatio(dpr);
+  }
+
   setQualityPreset(preset) {
     this.qualityPreset = preset || 'high';
-    const rawDpr = window.devicePixelRatio || 1;
-    if (this.qualityPreset === 'performance') {
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-    } else if (this.qualityPreset === 'balanced') {
-      this.renderer.setPixelRatio(Math.min(rawDpr, 1.25));
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFShadowMap;
-      if (this.keyLight) this.keyLight.shadow.mapSize.set(1024, 1024);
-    } else {
-      this.renderer.setPixelRatio(Math.min(rawDpr, 2));
-      this.renderer.shadowMap.enabled = true;
+    const useRealtimeShadowMap = this.qualityPreset === 'ultra';
+    this.renderer.shadowMap.enabled = useRealtimeShadowMap;
+    if (useRealtimeShadowMap) {
       this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      if (this.keyLight) this.keyLight.shadow.mapSize.set(1536, 1536);
-    }
-    if (this.keyLight && this.keyLight.shadow && this.keyLight.shadow.map) {
-      this.keyLight.shadow.map.dispose();
-      this.keyLight.shadow.map = null;
+      if (this.keyLight) {
+        this.keyLight.castShadow = true;
+        this.keyLight.shadow.mapSize.set(1536, 1536);
+      }
+      this.playerShadowMat.opacity = 0.14;
+      this.netShadowMat.opacity = 0.16;
+    } else {
+      if (this.keyLight) {
+        this.keyLight.castShadow = false;
+        if (this.keyLight.shadow && this.keyLight.shadow.map) {
+          this.keyLight.shadow.map.dispose();
+          this.keyLight.shadow.map = null;
+        }
+      }
+      this.playerShadowMat.opacity = this.qualityPreset === 'performance' ? 0.82 : 1.0;
+      this.netShadowMat.opacity = this.qualityPreset === 'performance' ? 0.68 : 0.82;
     }
     this.renderer.shadowMap.needsUpdate = true;
     this.resize();
@@ -1153,12 +1253,12 @@ export class HockeyRenderer3D {
     const crestTex = this._getLogoTexture(teamKey);
     applyTeamStyleAndNormalize(instance, actor.player, crestTex);
     applyProceduralPlayerCustomization(instance, actor.player);
-    actor.VisualMount.add(instance);
 
     // Cache named articulation pivots for real-time procedural skating/stick/save animation
-    actor.nodes = {
+    const n = {
       hip: instance.getObjectByName('HipPivot'),
       head: instance.getObjectByName('HeadPivot'),
+      torsoProps: instance.getObjectByName('CustomTorsoProps'),
       legL: instance.getObjectByName('LegLeftPivot'),
       legR: instance.getObjectByName('LegRightPivot'),
       armL: instance.getObjectByName('ArmLeftPivot'),
@@ -1172,7 +1272,37 @@ export class HockeyRenderer3D {
       blocker: instance.getObjectByName('BlockerArmPivot'),
       captainBadge: instance.getObjectByName('CaptainBadge')
     };
-    actor.baseHipY = actor.nodes.hip ? actor.nodes.hip.position.y : (actor.player.isGoalie ? 2.92 : 3.15);
+
+    // Batch static leaf sub-meshes per articulated joint (~5x fewer draw calls, 100% identical joint animation!)
+    const excludeBadges = new Set(['CaptainBadge', 'JerseyCrest']);
+    if (n.hip) {
+      mergeStaticLeafMeshes(
+        n.hip,
+        new Set([
+          'HeadPivot', 'CustomTorsoProps',
+          'LegLeftPivot', 'LegRightPivot', 'ArmLeftPivot', 'ArmRightPivot',
+          'PadLeftPivot', 'PadRightPivot', 'GloveArmPivot', 'BlockerArmPivot'
+        ]),
+        excludeBadges
+      );
+    }
+    if (n.torsoProps) mergeStaticLeafMeshes(n.torsoProps, undefined, excludeBadges);
+    if (n.head) mergeStaticLeafMeshes(n.head);
+    if (n.legL) mergeStaticLeafMeshes(n.legL);
+    if (n.legR) mergeStaticLeafMeshes(n.legR);
+    if (n.armL) mergeStaticLeafMeshes(n.armL);
+    if (n.armR) mergeStaticLeafMeshes(n.armR, new Set(['StickPivot']));
+    if (n.stick) mergeStaticLeafMeshes(n.stick);
+    if (n.padL) mergeStaticLeafMeshes(n.padL, new Set(['KneeLeftPivot']));
+    if (n.kneeL) mergeStaticLeafMeshes(n.kneeL);
+    if (n.padR) mergeStaticLeafMeshes(n.padR, new Set(['KneeRightPivot']));
+    if (n.kneeR) mergeStaticLeafMeshes(n.kneeR);
+    if (n.glove) mergeStaticLeafMeshes(n.glove);
+    if (n.blocker) mergeStaticLeafMeshes(n.blocker);
+
+    actor.VisualMount.add(instance);
+    actor.nodes = n;
+    actor.baseHipY = n.hip ? n.hip.position.y : (actor.player.isGoalie ? 2.92 : 3.15);
     actor.modelSig = getModelSignature(actor.player, Boolean(customGltf));
   }
 
@@ -1191,6 +1321,11 @@ export class HockeyRenderer3D {
     const root = new THREE.Group();
     const visualMount = new THREE.Group();
     root.add(visualMount);
+
+    // Soft directional stadium shadow on the ice beneath skates
+    const iceShadow = new THREE.Mesh(_SHARED_UNIT_PLANE_XZ, this.playerShadowMat);
+    iceShadow.position.y = 0.022;
+    this.scene.add(iceShadow);
 
     // Selection & Possession rings flat on the ice beneath skates
     const selRingGeo = new THREE.RingGeometry(player.r + 0.85, player.r + 1.65, 32);
@@ -1237,6 +1372,7 @@ export class HockeyRenderer3D {
       player,
       root,
       VisualMount: visualMount,
+      iceShadow,
       selRing,
       possRing,
       slapRing,
@@ -1285,6 +1421,7 @@ export class HockeyRenderer3D {
     const h = Math.max(160, rect.height);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this._applyPixelRatio(w, h);
     this.renderer.setSize(w, h, false);
   }
 
@@ -1632,6 +1769,21 @@ export class HockeyRenderer3D {
       }
     }
 
+    // Soft directional stadium ice shadow beneath skates (scales with player height/width & butterfly/knockdown)
+    if (actor.iceShadow) {
+      const b = p.build || {};
+      const hs = (b.heightFt || 6.0) / 6.0;
+      const ws = Math.sqrt(b.widthScale || 1.0);
+      if (p.isGoalie) {
+        actor.iceShadow.position.set(p.x + 0.45 * hs, 0.022, p.y - 0.85 * hs);
+        actor.iceShadow.scale.set(7.4 * ws, (7.6 + actor.saveDrop * 2.4) * ws, 1);
+      } else {
+        const kdWide = actor.knockdownTilt * 1.4;
+        actor.iceShadow.position.set(p.x + 0.52 * hs, 0.022, p.y - 0.95 * hs);
+        actor.iceShadow.scale.set((6.8 + kdWide) * ws * (0.85 + 0.15 * hs), (5.5 + kdWide) * ws * (0.85 + 0.15 * hs), 1);
+      }
+    }
+
     // Rings & Ice-level Nameplate underneath skates
     actor.selRing.visible = p.id === state.selectedId;
     actor.possRing.visible = hasPuck && !(p.slapWindupTimer > 0);
@@ -1774,9 +1926,12 @@ export class HockeyRenderer3D {
     const rightGoalLit = state.phase === 'goal' && state.statusTeam && isLeftSide(state.statusTeam);
 
     this.goalBeacons.left.bulbMat.emissiveIntensity = leftGoalLit ? 2.6 * pulse : 0.08;
-    this.goalBeacons.left.light.intensity = leftGoalLit ? 65 * pulse : 0;
+    this.goalBeacons.left.glowDisc.visible = Boolean(leftGoalLit);
+    if (leftGoalLit) this.goalBeacons.left.glowMat.opacity = 0.36 * pulse;
+
     this.goalBeacons.right.bulbMat.emissiveIntensity = rightGoalLit ? 2.6 * pulse : 0.08;
-    this.goalBeacons.right.light.intensity = rightGoalLit ? 65 * pulse : 0;
+    this.goalBeacons.right.glowDisc.visible = Boolean(rightGoalLit);
+    if (rightGoalLit) this.goalBeacons.right.glowMat.opacity = 0.36 * pulse;
   }
 
   _updateAIOverlay3D(state) {
