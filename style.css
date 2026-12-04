@@ -297,6 +297,53 @@ canvas {
   cursor: pointer;
 }
 
+.booth-ticker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 7px 12px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.86));
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  font-size: 0.83rem;
+  min-height: 36px;
+}
+
+.booth-ticker.hidden {
+  display: none;
+}
+
+.booth-speaker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.booth-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #38bdf8;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.booth-text {
+  color: #f8fafc;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
 .rink-footer {
   display: flex;
   flex-wrap: wrap;

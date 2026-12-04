@@ -73,15 +73,23 @@ export class HockeyAudioEngine {
     if (this.enabled) {
       this.ensureContext();
     }
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.enabled ? this.volume : 0, this.ctx.currentTime, 0.03);
-    }
+    this._syncMasterGain();
   }
 
   setVolume(vol) {
     this.volume = clamp(Number(vol) || 0, 0, 1);
-    if (this.masterGain && this.ctx && this.enabled) {
-      this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.03);
+    this._syncMasterGain();
+  }
+
+  setCommentaryDucking(isSpeaking) {
+    this.duckFactor = isSpeaking ? 0.58 : 1.0;
+    this._syncMasterGain();
+  }
+
+  _syncMasterGain() {
+    if (this.masterGain && this.ctx) {
+      const target = this.enabled ? this.volume * (this.duckFactor ?? 1.0) : 0;
+      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
     }
   }
 

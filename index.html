@@ -225,6 +225,7 @@
             <option value="performance">GFX: Fast</option>
           </select>
           <button id="btnSound" title="Toggle Arena &amp; Ice Sound Effects">Sound: On</button>
+          <button id="btnBooth" title="Cycle Two-Announcer Broadcast Booth (Voice / Captions / Off)">Booth: Voice</button>
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
             <input id="chkOverlay" type="checkbox" checked />
             <span>AI Brain Overlay</span>
@@ -278,6 +279,13 @@
         <div id="threeMount" class="three-mount"></div>
         <canvas id="rinkCanvas" class="hidden-view"></canvas>
         <div id="camHintBadge" class="cam-hint-badge hidden-view">Drag to rotate 360° • Scroll to zoom • Right-drag to pan</div>
+      </div>
+      <div id="boothTicker" class="booth-ticker hidden">
+        <span id="boothSpeakerPill" class="booth-speaker-pill" style="color:#38bdf8; border-color:rgba(56,189,248,0.45)">
+          <span id="boothDot" class="booth-dot" style="background:#38bdf8"></span>
+          <span id="boothSpeakerName">HALBARAD • PLAY-BY-PLAY</span>
+        </span>
+        <span id="boothText" class="booth-text"></span>
       </div>
       <div class="rink-footer">
         <span id="rinkFooterHint">Click any player on the ice to inspect live AI decisions &amp; stats • Home Team logo painted at Center Ice</span>
@@ -445,6 +453,7 @@
     import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
     import { HockeyRenderer3D } from './renderer3d.js';
     import { HockeyAudioEngine } from './audio.js';
+    import { CommentaryDirector } from './commentary.js';
     import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded } from './logos.js';
     import {
       MEHL_FRANCHISE_ORDER,
@@ -461,6 +470,27 @@
     } from './mehl_bridge.js';
 
     const sfx = new HockeyAudioEngine();
+    let isFastSimming = false;
+    const commentary = new CommentaryDirector({
+      sfx,
+      onSubtitle: line => {
+        const ticker = document.getElementById('boothTicker');
+        if (!ticker) return;
+        if (!line || !line.text) {
+          ticker.classList.add('hidden');
+          return;
+        }
+        ticker.classList.remove('hidden');
+        ticker.style.borderColor = line.speaker === 'color' ? 'rgba(251, 191, 36, 0.36)' : 'rgba(56, 189, 248, 0.36)';
+        const pill = document.getElementById('boothSpeakerPill');
+        const dot = document.getElementById('boothDot');
+        pill.style.color = line.color;
+        pill.style.borderColor = line.speaker === 'color' ? 'rgba(251, 191, 36, 0.45)' : 'rgba(56, 189, 248, 0.45)';
+        dot.style.background = line.color;
+        document.getElementById('boothSpeakerName').textContent = `${line.name} • ${line.badge}`;
+        document.getElementById('boothText').textContent = line.text;
+      }
+    });
     const urlParams = new URLSearchParams(window.location.search);
     const isMehlEmbed = urlParams.get('embed') === 'mehl';
 
@@ -771,6 +801,9 @@
       state.logs.unshift({ timeStr: timePrefix, text, dotColor, isHighlight });
       if (state.logs.length > 60) state.logs.pop();
       renderLogs();
+      if (!isFastSimming && appMode !== 'menu') {
+        commentary.onLogEvent(state, text, side, isHighlight);
+      }
     }
 
     function renderLogs() {
@@ -852,6 +885,7 @@
       lastGameResult = buildMEHLGameResult(state);
       emitMEHLGameComplete(lastGameResult);
       onLog(`${state.statusText}! Final Score: ${state.teamNames.left} ${state.score.left} — ${state.teamNames.right} ${state.score.right}.`, null, true);
+      commentary.onGameFinal(state, lastGameResult);
       updateUI(true);
       renderAndOpenBoxScoreModal(lastGameResult);
     }
@@ -879,6 +913,9 @@
         state.statusTeam = scoringSide;
         onLog(`GOAL! ${event.scorer.name} scores for ${tName} (${assistStr})! (${state.score.left}-${state.score.right})`, scoringSide, true);
       }
+      if (!isFastSimming) {
+        commentary.onGoal(state, event, scoringSide);
+      }
     }
 
     function onPeriodEnd() {
@@ -899,12 +936,14 @@
         state.statusText = `END OF ${endedLabel}`;
         state.statusTeam = null;
         onLog(`Horn sounds — End of ${endedLabel}! Score: ${state.teamNames.left} ${state.score.left}, ${state.teamNames.right} ${state.score.right}.`, null, true);
+        if (!isFastSimming) commentary.onPeriodEnd(state, state.period, reg);
       } else if (state.score.left === state.score.right && state.gameRules.overtimeEnabled) {
         state.phase = 'intermission';
         state.phaseTimer = 2.4;
         state.statusText = 'HEADING TO OVERTIME';
         state.statusTeam = null;
         onLog(`Tied ${state.score.left}-${state.score.right} after ${ getPeriodLabel(state.period, reg) } — sudden-death Overtime coming up!`, null, true);
+        if (!isFastSimming) commentary.onPeriodEnd(state, state.period, reg);
       } else {
         if (state.sfx) state.sfx.goalHorn();
         finalizeGameMode();
@@ -923,6 +962,8 @@
 
     function simRemainingGameInstant() {
       if (appMode !== 'game' || state.phase === 'final') return;
+      commentary.stopAll(false);
+      isFastSimming = true;
       const prevSfx = state.sfx;
       state.sfx = null; // Mute rapid-fire SFX during instant fast-forward
       state.paused = false;
@@ -936,6 +977,7 @@
         } else if (state.phase === 'goal' && state.pendingFinalAfterGoal) {
           state.pendingFinalAfterGoal = false;
           state.sfx = prevSfx;
+          isFastSimming = false;
           finalizeGameMode();
           return;
         } else {
@@ -945,11 +987,15 @@
             setupFaceoff,
             onPeriodEnd,
             onIntermissionEnd,
-            onGoalCelebrationEnd: finalizeGameMode
+            onGoalCelebrationEnd: () => {
+              isFastSimming = false;
+              finalizeGameMode();
+            }
           });
         }
         guard++;
       }
+      isFastSimming = false;
       state.sfx = prevSfx;
       updateUI(true);
     }
@@ -1334,6 +1380,7 @@
       if (isMehlEmbed) return;
       appMode = 'menu';
       state.paused = true;
+      commentary.stopAll(true);
       document.getElementById('boxScoreModal').classList.add('hidden');
       applyModeVisibility();
       updateMenuMatchupPreview();
@@ -1361,6 +1408,7 @@
       const rNames = state.players.filter(p => p.team === 'right').map(p => p.name).join(', ');
       onLog(`Test Sandbox ready: ${state.teamNames.left} (${lNames}) vs ${state.teamNames.right} (${rNames})!`, null, true);
       sfx.ensureContext();
+      commentary.resetForNewMatch(state);
     }
 
     function launchGameModeFromConfig(rawMatchupInput) {
@@ -1396,6 +1444,7 @@
         true
       );
       sfx.ensureContext();
+      commentary.resetForNewMatch(state);
     }
 
     function applyNewTeamMatchupInTest(newLeftKey, newRightKey) {
@@ -1405,6 +1454,7 @@
       renderRosterPills();
       renderInspectorSliders();
       updateUI(true);
+      commentary.resetForNewMatch(state);
       const lNames = state.players.filter(p => p.team === 'left').map(p => p.name).join(', ');
       const rNames = state.players.filter(p => p.team === 'right').map(p => p.name).join(', ');
       onLog(`${state.teamNames.left} (${lNames}) takes the ice against ${state.teamNames.right} (${rNames})!`, null, true);
@@ -1593,6 +1643,10 @@
     }
     document.getElementById('btnSound').onclick = toggleSound;
     document.getElementById('btnMenuSound').onclick = toggleSound;
+    document.getElementById('btnBooth').onclick = e => {
+      commentary.cycleMode();
+      e.target.textContent = commentary.getModeLabel();
+    };
 
     document.querySelectorAll('.view-btn').forEach(btn => {
       btn.onclick = () => {
@@ -1813,6 +1867,7 @@
       }
 
       sfx.updateSkating(state, rawDt);
+      commentary.tick(state, rawDt);
       if (viewMode === '2d' || !renderer3d) {
         drawRinkAndPlayers(canvas, ctx, state);
       } else {

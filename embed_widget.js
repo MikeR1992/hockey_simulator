@@ -10,6 +10,7 @@ import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, PLAYER_ST
 import { stepSimulation, ensurePlayerGameStats, LIVE_BROADCAST_PACE } from './physics.js';
 import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
 import { HockeyAudioEngine } from './audio.js';
+import { CommentaryDirector } from './commentary.js';
 import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded, registerTeamLogoOverrides } from './logos.js';
 import { HockeyRenderer3D } from './renderer3d.js';
 import {
@@ -150,6 +151,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
                 <option value="performance">GFX: Fast</option>
               </select>
               <button id="btnSound" title="Toggle Arena &amp; Ice Sound Effects">Sound: On</button>
+              <button id="btnBooth" title="Cycle Two-Announcer Broadcast Booth (Voice / Captions / Off)">Booth: Voice</button>
               <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
                 <input id="chkOverlay" type="checkbox" checked />
                 <span>AI Brain Overlay</span>
@@ -173,6 +175,13 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
             <div id="threeMount" class="three-mount"></div>
             <canvas id="rinkCanvas" class="hidden-view"></canvas>
             <div id="camHintBadge" class="cam-hint-badge hidden-view">Drag to rotate 360° &bull; Scroll to zoom &bull; Right-drag to pan</div>
+          </div>
+          <div id="boothTicker" class="booth-ticker hidden">
+            <span id="boothSpeakerPill" class="booth-speaker-pill" style="color:#38bdf8; border-color:rgba(56,189,248,0.45)">
+              <span id="boothDot" class="booth-dot" style="background:#38bdf8"></span>
+              <span id="boothSpeakerName">HALBARAD &bull; PLAY-BY-PLAY</span>
+            </span>
+            <span id="boothText" class="booth-text"></span>
           </div>
           <div class="rink-footer">
             <span>Click any player on the ice to inspect live AI decisions &amp; stats &bull; Home Team logo painted at Center Ice</span>
@@ -323,6 +332,28 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
   const $ = id => shadow.getElementById(id);
   const sfx = new HockeyAudioEngine();
+  let isFastSimming = false;
+  const commentary = new CommentaryDirector({
+    sfx,
+    ttsEndpoint: options.ttsEndpoint || '/api/tts',
+    onSubtitle: line => {
+      const ticker = $('boothTicker');
+      if (!ticker) return;
+      if (!line || !line.text) {
+        ticker.classList.add('hidden');
+        return;
+      }
+      ticker.classList.remove('hidden');
+      ticker.style.borderColor = line.speaker === 'color' ? 'rgba(251, 191, 36, 0.36)' : 'rgba(56, 189, 248, 0.36)';
+      const pill = $('boothSpeakerPill');
+      const dot = $('boothDot');
+      pill.style.color = line.color;
+      pill.style.borderColor = line.speaker === 'color' ? 'rgba(251, 191, 36, 0.45)' : 'rgba(56, 189, 248, 0.45)';
+      dot.style.background = line.color;
+      $('boothSpeakerName').textContent = `${line.name} • ${line.badge}`;
+      $('boothText').textContent = line.text;
+    }
+  });
   const teamRegistry = new Map();
   for (const key of MEHL_FRANCHISE_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, 'blue'));
   for (const key of TEAM_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, key));
@@ -510,6 +541,9 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
         <span>${item.text}</span>
       </div>
     `).join('');
+    if (!isFastSimming && visible) {
+      commentary.onLogEvent(state, text, side, isHighlight);
+    }
   }
 
   function archiveCurrentPeriod() {
@@ -643,6 +677,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
     lastGameResult = buildMEHLGameResult(state);
     onLog(`${state.statusText}! Final Score: ${state.teamNames.left} ${state.score.left} — ${state.teamNames.right} ${state.score.right}.`, null, true);
+    commentary.onGameFinal(state, lastGameResult);
     updateUI(true);
     renderAndOpenBoxScoreModal(lastGameResult);
     if (onGameComplete) {
@@ -677,6 +712,9 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       state.statusTeam = scoringSide;
       onLog(`GOAL! ${event.scorer.name} scores for ${tName} (${assistStr})! (${state.score.left}-${state.score.right})`, scoringSide, true);
     }
+    if (!isFastSimming) {
+      commentary.onGoal(state, event, scoringSide);
+    }
   }
 
   function onPeriodEnd() {
@@ -689,12 +727,14 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       state.statusText = `END OF ${endedLabel}`;
       state.statusTeam = null;
       onLog(`Horn sounds — End of ${endedLabel}! Score: ${state.teamNames.left} ${state.score.left}, ${state.teamNames.right} ${state.score.right}.`, null, true);
+      if (!isFastSimming) commentary.onPeriodEnd(state, state.period, reg);
     } else if (state.score.left === state.score.right && state.gameRules.overtimeEnabled) {
       state.phase = 'intermission';
       state.phaseTimer = 2.4;
       state.statusText = 'HEADING TO OVERTIME';
       state.statusTeam = null;
       onLog(`Tied ${state.score.left}-${state.score.right} after ${getPeriodLabel(state.period, reg)} — sudden-death Overtime coming up!`, null, true);
+      if (!isFastSimming) commentary.onPeriodEnd(state, state.period, reg);
     } else {
       if (state.sfx) state.sfx.goalHorn();
       finalizeGame();
@@ -712,6 +752,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
   function simToFinal() {
     if (state.phase === 'final') return;
+    commentary.stopAll(false);
+    isFastSimming = true;
     const prevSfx = state.sfx;
     state.sfx = null;
     state.paused = false;
@@ -725,6 +767,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       } else if (state.phase === 'goal' && state.pendingFinalAfterGoal) {
         state.pendingFinalAfterGoal = false;
         state.sfx = prevSfx;
+        isFastSimming = false;
         finalizeGame();
         return;
       } else {
@@ -734,11 +777,15 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
           setupFaceoff,
           onPeriodEnd,
           onIntermissionEnd,
-          onGoalCelebrationEnd: finalizeGame
+          onGoalCelebrationEnd: () => {
+            isFastSimming = false;
+            finalizeGame();
+          }
         });
       }
       guard++;
     }
+    isFastSimming = false;
     state.sfx = prevSfx;
     updateUI(true);
   }
@@ -941,6 +988,10 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     sfx.setEnabled(!sfx.enabled);
     $('btnSound').textContent = sfx.enabled ? 'Sound: On' : 'Sound: Off';
   };
+  $('btnBooth').onclick = () => {
+    commentary.cycleMode();
+    $('btnBooth').textContent = commentary.getModeLabel();
+  };
   $('chkOverlay').onchange = e => {
     state.showOverlay = e.target.checked;
   };
@@ -1047,6 +1098,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     const seriesPrefix = state.gameMeta && state.gameMeta.seriesBanner ? `[${state.gameMeta.seriesBanner}] ` : '';
     onLog(`${seriesPrefix}GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`, null, true);
     sfx.ensureContext();
+    commentary.resetForNewMatch(state);
   }
 
   if (options.initialMatchup) {
@@ -1095,6 +1147,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
 
     sfx.updateSkating(state, rawDt);
+    commentary.tick(state, rawDt);
     if (viewMode === '2d' || !renderer3d) {
       drawRinkAndPlayers(canvas, ctx, state);
     } else {
@@ -1113,6 +1166,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
   return {
     state,
     renderer3d,
+    commentary,
     startMatchup,
     simToFinal,
     registerLogos: registerTeamLogoOverrides,
@@ -1120,10 +1174,14 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     setVisible: v => {
       visible = Boolean(v);
       if (visible) resize();
-      else state.paused = true;
+      else {
+        state.paused = true;
+        commentary.stopAll(true);
+      }
     },
     destroy: () => {
       destroyed = true;
+      commentary.stopAll(true);
       resizeObserver.disconnect();
       if (renderer3d && typeof renderer3d.dispose === 'function') renderer3d.dispose();
     }

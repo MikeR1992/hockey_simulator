@@ -64,4 +64,13 @@ To add or tweak a character via Blender:
 All three paths share the exact same matchup input & `buildMEHLGameResult` output contract in `mehl_bridge.js`:
 1. **Direct Shadow-DOM Widget (`embed_widget.js` / `dist/hockey_sim_widget.iife.js`):** Primary live 3D/2D broadcast mount used by `MEHL` (`window.HockeySimulatorWidget.mountHockeySimulatorWidget(hostEl, { logosMap, modelLoader, initialMatchup, onGameComplete })`).
 2. **Headless CLI (`scripts/sim_game_cli.mjs`):** Used by `MEHL` when clicking `Sim Game` / `Sim Day N` or running terminal batch sims (`node scripts/sim_game_cli.mjs input.json output.json`). Executes the exact same 60Hz `stepSimulation` physics & Utility AI loop at ~15–25ms per full 3-period game.
-3. **Standalone Web App (`index.html`):** Hosted on GitHub Pages at `https://miker1992.github.io/hockey_simulator/` with Main Menu, 3-Period Game Mode (all 17 MEHL franchises + 8 Color teams), and Test Sandbox.
+3. **Standalone Web App (`index.html`):** Hosted on GitHub Pages at `https://miker1992.github.io/hockey_simulator/` with Main Menu, 3-Period Game Mode (all 17 MEHL franchises + 8 Color teams), and Test Sandbox (or locally with TTS proxy via `python3 scripts/serve_with_tts.py`).
+
+---
+
+## 4. Gameplay Traits, TV Broadcast Pace & Two-Announcer Commentary
+
+- **Handedness & Tunable Styles (`PLAYER_TRAITS` in `ai.js`, `mirrorSubtreeAcrossZ` in `renderer3d.js`):** Elves + Faramir & Eowyn shoot Left (`'L'`); Men/Dwarves/Hobbits/Orcs default Right (`'R'`). Styles (`sniper`, `playmaker`, `grinder`, `aggressive`, `elusive`, `balanced`) and Team Defense (`auto`, `man`, `zone`) are live-tunable in the Inspector UI.
+- **TV Broadcast Pace (`LIVE_BROADCAST_PACE = 0.75` in `physics.js`):** Scales `1x` visual playback to ~18–20.4 mph skating speed on the 200-ft rink while keeping game clock & stats 100% identical to headless simulations.
+- **Two-Announcer Broadcast Booth (`commentary.js`):** Pairs **Halbarad** (Play-by-Play) and **Bilbo** (Color & Lore Analyst) via `/api/tts` (Piper Local Neural TTS with Turn-2 background prefetching, falling back to browser `speechSynthesis` on static hosts) + live `Booth: Voice / Captions / Off` toggle.
+
