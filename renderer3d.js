@@ -1520,7 +1520,7 @@ export class HockeyRenderer3D {
     return null;
   }
 
-  _animateActor(actor, state, dt) {
+  _animateActor(actor, state, dt, simDt = dt) {
     const p = actor.player;
     const hasPuck = state.puck.owner === p;
     const speed = Math.hypot(p.vx, p.vy);
@@ -1533,12 +1533,12 @@ export class HockeyRenderer3D {
     while (angDiff > Math.PI) angDiff -= Math.PI * 2;
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
     actor.prevFacing = p.facing;
-    const angVel = dt > 1e-4 ? angDiff / dt : 0;
+    const angVel = simDt > 1e-4 ? angDiff / simDt : 0;
     const targetBank = (p.isGoalie || p.knockdownTimer > 0) ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
     actor.smoothBank = lerp(actor.smoothBank, targetBank, clamp(dt * 10, 0, 1));
 
-    if (actor.mixer) {
-      actor.mixer.update(dt * clamp(speed / 28, 0.35, 1.6));
+    if (actor.mixer && simDt > 0) {
+      actor.mixer.update(simDt * clamp(speed / 28, 0.35, 1.6));
     }
 
     const n = actor.nodes;
@@ -1759,9 +1759,9 @@ export class HockeyRenderer3D {
 
       const strideRatio = isKnockedDown ? 0 : clamp(speed / 36, 0, 1);
       if (speed > 1.2 && !isKnockedDown && !(p.slapWindupTimer > 0)) {
-        actor.stridePhase += dt * (4.2 + strideRatio * 7.8) * cadenceMult;
-      } else {
-        actor.stridePhase = lerp(actor.stridePhase, 0, clamp(dt * 6, 0, 1));
+        actor.stridePhase += simDt * (4.2 + strideRatio * 7.8) * cadenceMult;
+      } else if (simDt > 0) {
+        actor.stridePhase = lerp(actor.stridePhase, 0, clamp(simDt * 6, 0, 1));
       }
 
       const swing = Math.sin(actor.stridePhase) * 0.58 * strideRatio;
@@ -1806,12 +1806,13 @@ export class HockeyRenderer3D {
       }
       actor.actionSwing = lerp(actor.actionSwing, targetSwing, clamp(dt * 16, 0, 1));
 
+      const weavePhase = (this._simTime || 0) * 11.0;
       if (n.armR) {
-        const carryWeave = (hasPuck && !isWindingSlap) ? Math.sin(performance.now() * 0.011) * 0.09 : 0;
+        const carryWeave = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.09 : 0;
         n.armR.rotation.z = actor.actionSwing + carryWeave + swing * 0.18;
       }
       if (n.stick) {
-        n.stick.rotation.y = (hasPuck && !isWindingSlap) ? Math.sin(performance.now() * 0.011) * 0.12 : 0;
+        n.stick.rotation.y = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.12 : 0;
       }
 
       actor.slapRing.visible = isWindingSlap;
@@ -2094,16 +2095,17 @@ export class HockeyRenderer3D {
     }
   }
 
-  render(state, dt) {
+  render(state, dt, simDt = dt) {
+    this._simTime = (this._simTime || 0) + simDt;
     this._updateCenterIceLogo(state);
 
     for (const p of state.players) {
       const actor = this._ensureActor(p);
-      this._animateActor(actor, state, dt);
+      this._animateActor(actor, state, dt, simDt);
     }
 
     if (this.coachesBench) {
-      this.coachesBench.update(state, dt);
+      this.coachesBench.update(state, simDt);
     }
     this._updatePuckAndBeacons(state, dt);
     this._updateAIOverlay3D(state);

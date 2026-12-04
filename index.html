@@ -205,11 +205,13 @@
             <button data-view="orbit" class="view-btn">3D Free Cam</button>
             <button data-view="2d" class="view-btn">2D Classic</button>
           </div>
-          <div class="speed-group" title="Simulation Speed">
-            <button data-speed="0.5" class="speed-btn">0.5x</button>
-            <button data-speed="1" class="speed-btn active">1x</button>
-            <button data-speed="2" class="speed-btn">2x</button>
-            <button data-speed="4" class="speed-btn">4x</button>
+          <div class="speed-group" title="Simulation Speed (1x = Real TV Broadcast Pace)">
+            <button data-speed="0.5" class="speed-btn" title="0.5x Slow-Motion Replay">0.5x</button>
+            <button data-speed="0.8" class="speed-btn" title="0.8x Relaxed TV Pace">0.8x</button>
+            <button data-speed="1" class="speed-btn active" title="1x Real TV Broadcast Pace">1x</button>
+            <button data-speed="1.3" class="speed-btn" title="1.3x Brisk Pace">1.3x</button>
+            <button data-speed="2" class="speed-btn" title="2x Fast-Forward">2x</button>
+            <button data-speed="4" class="speed-btn" title="4x Rapid Sim">4x</button>
           </div>
           <button id="btnSimToEnd" class="hidden" title="Simulate remaining periods immediately to Final Box Score">Sim to Final</button>
           <button id="btnShowBoxScore" class="btn-success hidden">Box Score &amp; Export</button>
@@ -439,7 +441,7 @@
 
   <script type="module">
     import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, PLAYER_STYLE_LABELS, resolvePlayerTraits, isLeftSide } from './ai.js';
-    import { stepSimulation, ensurePlayerGameStats } from './physics.js';
+    import { stepSimulation, ensurePlayerGameStats, LIVE_BROADCAST_PACE } from './physics.js';
     import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
     import { HockeyRenderer3D } from './renderer3d.js';
     import { HockeyAudioEngine } from './audio.js';
@@ -1793,11 +1795,13 @@
         return;
       }
 
+      let simDt = 0;
       if (!state.paused && state.phase !== 'final') {
-        const scaledDt = rawDt * state.simSpeed;
-        const steps = Math.max(1, Math.ceil(state.simSpeed));
+        const effSpeed = LIVE_BROADCAST_PACE * state.simSpeed;
+        simDt = rawDt * effSpeed;
+        const steps = Math.max(1, Math.ceil(effSpeed));
         for (let i = 0; i < steps; i++) {
-          stepSimulation(state, scaledDt / steps, {
+          stepSimulation(state, simDt / steps, {
             onLog,
             onGoal,
             setupFaceoff,
@@ -1812,7 +1816,7 @@
       if (viewMode === '2d' || !renderer3d) {
         drawRinkAndPlayers(canvas, ctx, state);
       } else {
-        renderer3d.render(state, rawDt);
+        renderer3d.render(state, rawDt, simDt);
       }
 
       uiTick += rawDt;

@@ -4,6 +4,10 @@
 
 import { RINK, FACEOFF_DOTS, clamp, lerp, isLeftSide, getAttackDir, updateAIDecisions, recordTeamTouch } from './ai.js';
 
+// Calibrates 1x live visual playback to authentic TV hockey broadcast pace (~18–20.5 mph skating
+// across the 200-ft rink, crisp trackable passes & shots) while keeping 100% identical game stats & balance.
+export const LIVE_BROADCAST_PACE = 0.75;
+
 export function ensurePlayerGameStats(player) {
   if (!player.gameStats) {
     player.gameStats = {
