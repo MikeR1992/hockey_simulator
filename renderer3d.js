@@ -542,7 +542,53 @@ function getModelSignature(player, hasCustomLoaded = false) {
   const colorKey = player.teamId || player.team || 'blue';
   const pal = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
   const charId = player.player_id || player.name || '';
-  return `${charId}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+  const hand = player.hand || 'R';
+  return `${charId}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+}
+
+/**
+ * Reflects an Object3D subtree (e.g. ArmLeftPivot & ArmRightPivot + StickPivot) across
+ * the local Z = 0 sagittal plane so Left-handed ('L') skaters hold their stick on the
+ * left side while preserving 100% of head/face/jersey/scar asymmetry and FrontSide normals!
+ */
+function mirrorSubtreeAcrossZ(rootNode) {
+  if (!rootNode) return;
+  rootNode.traverse(node => {
+    node.position.z = -node.position.z;
+    node.quaternion.x = -node.quaternion.x;
+    node.quaternion.y = -node.quaternion.y;
+    node.rotation.setFromQuaternion(node.quaternion);
+
+    if (node.isMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
+      const g = node.geometry.index ? node.geometry.toNonIndexed() : node.geometry.clone();
+      const pos = g.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        pos.setZ(i, -pos.getZ(i));
+      }
+      const norm = g.attributes.normal;
+      if (norm) {
+        for (let i = 0; i < norm.count; i++) {
+          norm.setZ(i, -norm.getZ(i));
+        }
+      }
+      // Swap vertices (i+1 <-> i+2) on each triangle so outward FrontSide winding stays intact
+      for (const attr of Object.values(g.attributes)) {
+        const itemSize = attr.itemSize;
+        const arr = attr.array;
+        for (let tri = 0; tri + 2 < attr.count; tri += 3) {
+          const i1 = (tri + 1) * itemSize;
+          const i2 = (tri + 2) * itemSize;
+          for (let k = 0; k < itemSize; k++) {
+            const tmp = arr[i1 + k];
+            arr[i1 + k] = arr[i2 + k];
+            arr[i2 + k] = tmp;
+          }
+        }
+        attr.needsUpdate = true;
+      }
+      node.geometry = g;
+    }
+  });
 }
 
 function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
@@ -1272,6 +1318,12 @@ export class HockeyRenderer3D {
       blocker: instance.getObjectByName('BlockerArmPivot'),
       captainBadge: instance.getObjectByName('CaptainBadge')
     };
+
+    // Left-handed ('L') skaters (Elves, Faramir, Eowyn, etc.) hold the stick on their left side!
+    if (!actor.player.isGoalie && actor.player.hand === 'L') {
+      mirrorSubtreeAcrossZ(n.armL);
+      mirrorSubtreeAcrossZ(n.armR);
+    }
 
     // Batch static leaf sub-meshes per articulated joint (~5x fewer draw calls, 100% identical joint animation!)
     const excludeBadges = new Set(['CaptainBadge', 'JerseyCrest']);

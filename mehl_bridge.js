@@ -16,6 +16,8 @@ import {
   FACEOFF_DOTS,
   DEFAULT_TEAMS,
   TEAM_PALETTES,
+  PLAYER_STYLE_LABELS,
+  resolvePlayerTraits,
   registerTeamPalette,
   clamp,
   isLeftSide
@@ -499,6 +501,7 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     const autoModel = rp.model || CHARACTER_MODEL_MAP[pid] || CHARACTER_MODEL_MAP[pName.toLowerCase()] || null;
     const knownBuild = rp.build || KNOWN_PLAYER_BUILDS[pid] || KNOWN_PLAYER_BUILDS[pName.toLowerCase()] || null;
     const build = buildForRaceAndRole(race, isGoalie, knownBuild);
+    const traits = resolvePlayerTraits({ player_id: pid, name: pName, race, hand: rp.hand || rp.shoots, style: rp.style });
     return {
       player_id: pid,
       name: pName,
@@ -507,9 +510,11 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
       isCaptain: rp.isCaptain !== undefined ? Boolean(rp.isCaptain) : norm.isCaptain,
       num: rp.num || (isGoalie ? 30 : (i + 1) * 9),
       race,
+      hand: traits.hand,
+      style: traits.style,
       overall: ovr,
       model: autoModel,
-      title: rp.title || `${norm.posLabel} (${race[0].toUpperCase() + race.slice(1)} • ${ovr} OVR)`,
+      title: rp.title || `${norm.posLabel} (${race[0].toUpperCase() + race.slice(1)} • ${ovr} OVR • ${traits.hand} • ${PLAYER_STYLE_LABELS[traits.style] || traits.style})`,
       build,
       ratings: buildRatingsFromSpec(ovr, isGoalie, rp.ratings)
     };
@@ -1018,6 +1023,8 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
       race: tpl.race,
       overall: tpl.overall,
       title: tpl.title,
+      hand: tpl.hand || 'R',
+      style: tpl.style || 'balanced',
       isCaptain: tpl.isCaptain,
       num: tpl.num,
       isGoalie: tpl.role === 'G',

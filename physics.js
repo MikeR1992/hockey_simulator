@@ -352,13 +352,23 @@ export function stepSimulation(state, dt, callbacks) {
     let navX = p.targetX;
     let navY = p.targetY;
 
+    // Smooth bidirectional steering around Left & Right goal cages for behind-the-net plays & wraparounds!
     if (!p.isGoalie) {
-      if (p.x < RINK.GOAL_LEFT_X + 1 && navX > RINK.GOAL_LEFT_X + 2 && Math.abs(p.y - 50) < 10.5) {
-        navY = p.y < 50 ? 35 : 65;
-        navX = p.x + 2;
-      } else if (p.x > RINK.GOAL_RIGHT_X - 1 && navX < RINK.GOAL_RIGHT_X - 2 && Math.abs(p.y - 50) < 10.5) {
-        navY = p.y < 50 ? 35 : 65;
-        navX = p.x - 2;
+      const midY = (p.y + navY) * 0.5;
+      const postBypassY = (Math.abs(p.y - 50) > 2 ? p.y < 50 : midY < 50) ? 35.2 : 64.8;
+
+      // Left net box: x in [9.0, 14.2], y in [42.9, 57.1]
+      const straddlesLeftX = (p.x < 14.8 && navX > 13.5) || (p.x > 8.4 && navX < 9.6);
+      if (straddlesLeftX && Math.abs(p.y - 50) < 11.2) {
+        navY = postBypassY;
+        navX = navX < p.x ? 7.2 : 16.5;
+      }
+
+      // Right net box: x in [185.8, 191.0], y in [42.9, 57.1]
+      const straddlesRightX = (p.x > 185.2 && navX < 186.5) || (p.x < 191.6 && navX > 190.4);
+      if (straddlesRightX && Math.abs(p.y - 50) < 11.2) {
+        navY = postBypassY;
+        navX = navX > p.x ? 192.8 : 183.5;
       }
     }
 
@@ -387,7 +397,7 @@ export function stepSimulation(state, dt, callbacks) {
       // Direct linear ability scaling from skater's rating
       const skateAbility = clamp(p.ratings.skating / 100, 0.25, 1.0);
       const maxSpeed = 42.0 * skateAbility * windupGlide;
-      const accel = 6.8 * skateAbility;
+      const accel = 6.8 * skateAbility * (p.style === 'elusive' ? 1.12 : 1.0);
       const arriveFactor = dist < 5.5 ? dist / 5.5 : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
       const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
@@ -418,29 +428,37 @@ export function stepSimulation(state, dt, callbacks) {
       const dx = carrier.x - def.x;
       const dy = carrier.y - def.y;
       const d = Math.hypot(dx, dy);
+      const defStyle = def.style || 'balanced';
+      const carrierStyle = carrier.style || 'balanced';
+      const isGrinder = defStyle === 'grinder';
+      const isAggro = defStyle === 'aggressive';
 
-      if (d <= carrier.r + def.r + 0.45 && d > 0.01 && (def.hitCooldown || 0) <= 0) {
+      if (d <= carrier.r + def.r + 0.55 && d > 0.01 && (def.hitCooldown || 0) <= 0) {
         const nx = dx / d;
         const ny = dy / d;
         const defSpeed = Math.hypot(def.vx, def.vy);
         const alignCos = defSpeed > 1 ? (def.vx * nx + def.vy * ny) / defSpeed : 0;
         const closingSpeed = (def.vx - carrier.vx) * nx + (def.vy - carrier.vy) * ny;
+        const minHitSpd = isGrinder ? 22.0 : (isAggro ? 24.0 : 26.0);
+        const minClosing = isGrinder ? 31.5 : (isAggro ? 33.5 : 36.0);
+        const minAlign = (isGrinder || isAggro) ? 0.89 : 0.92;
 
-        if (defSpeed >= 26 && alignCos >= 0.92 && closingSpeed >= 36) {
-          def.hitCooldown = 16.0;
+        if (defSpeed >= minHitSpd && alignCos >= minAlign && closingSpeed >= minClosing) {
+          def.hitCooldown = isGrinder ? 10.5 : (isAggro ? 12.5 : 16.0);
           def.hitAnimTimer = 0.45;
 
           const defMass = (def.build && def.build.mass) || 1.0;
           const carrierMass = (carrier.build && carrier.build.mass) || 1.0;
           const massEdge = (defMass - carrierMass) * 0.14;
+          const brawlerBonus = isGrinder ? 0.10 : (isAggro ? 0.06 : 0.0);
 
-          const contactQuality = clamp((closingSpeed - 35) / 26, 0, 1) * clamp((alignCos - 0.91) / 0.09, 0, 1);
+          const contactQuality = clamp((closingSpeed - 32) / 26, 0, 1) * clamp((alignCos - 0.88) / 0.12, 0, 1);
           const poise = carrier.ratings.skating * 0.55 + carrier.ratings.iq * 0.45;
           const skillEdge = (def.ratings.defense - poise) * 0.004;
           const windupVuln = carrier.slapWindupTimer > 0 ? 0.15 : 0;
-          const bigHitProb = clamp(0.08 + contactQuality * 0.24 + skillEdge + massEdge + windupVuln, 0.03, 0.38);
+          const bigHitProb = clamp(0.08 + contactQuality * 0.24 + skillEdge + massEdge + brawlerBonus + windupVuln, 0.03, 0.46);
 
-          if (alignCos >= 0.94 && closingSpeed >= 38 && Math.random() < bigHitProb) {
+          if (alignCos >= minAlign + 0.02 && closingSpeed >= minClosing + 1.5 && Math.random() < bigHitProb) {
             carrier.knockdownTimer = 1.35;
             carrier.pickupCooldown = 1.50;
             carrier.slapWindupTimer = 0;
@@ -497,9 +515,10 @@ export function stepSimulation(state, dt, callbacks) {
         const angleDiff = Math.abs(Math.atan2(Math.sin(toDefAngle - carrier.facing), Math.cos(toDefAngle - carrier.facing)));
         const bodyShieldFactor = angleDiff > Math.PI * 0.58 ? 0.42 : 1.0;
         const windupFactor = carrier.slapWindupTimer > 0 ? 1.35 : 1.0;
+        const elusiveFactor = carrierStyle === 'elusive' ? 0.82 : 1.0;
 
         const atkPoise = (carrier.ratings.skating + carrier.ratings.iq) * 0.5;
-        const stealChance = clamp(0.16 + (def.ratings.defense - atkPoise) * 0.006, 0.04, 0.42) * bodyShieldFactor * windupFactor;
+        const stealChance = clamp(0.16 + (def.ratings.defense - atkPoise) * 0.006, 0.04, 0.42) * bodyShieldFactor * windupFactor * elusiveFactor;
 
         if (Math.random() < stealChance) {
           const wasWindingUp = carrier.slapWindupTimer > 0;
@@ -559,8 +578,9 @@ export function stepSimulation(state, dt, callbacks) {
     const o = puck.owner;
     const reachScale = (o.build && o.build.reachScale) || 1.0;
     const stickDist = o.isGoalie ? o.r * 0.48 : (4.65 * reachScale);
-    puck.x = clamp(o.x + Math.cos(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
-    puck.y = clamp(o.y + Math.sin(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+    const handAng = o.isGoalie ? 0 : (o.hand === 'L' ? -0.17 : 0.17);
+    puck.x = clamp(o.x + Math.cos(o.facing + handAng) * stickDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
+    puck.y = clamp(o.y + Math.sin(o.facing + handAng) * stickDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
     puck.vx = o.vx;
     puck.vy = o.vy;
     const cSpeed = Math.hypot(o.vx, o.vy);

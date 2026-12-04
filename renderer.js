@@ -196,12 +196,13 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
       ctx.stroke();
     }
 
-    // Stick indicator
+    // Stick indicator (Left-handed 'L' vs Right-handed 'R' blade side!)
+    const handSign = p.hand === 'L' ? -1 : 1;
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 0.7;
     ctx.beginPath();
-    ctx.moveTo(p.x + Math.cos(p.facing + 0.5) * drawR * 0.7, p.y + Math.sin(p.facing + 0.5) * drawR * 0.7);
-    ctx.lineTo(p.x + Math.cos(p.facing) * (drawR + 1.8), p.y + Math.sin(p.facing) * (drawR + 1.8));
+    ctx.moveTo(p.x + Math.cos(p.facing + 0.52 * handSign) * drawR * 0.7, p.y + Math.sin(p.facing + 0.52 * handSign) * drawR * 0.7);
+    ctx.lineTo(p.x + Math.cos(p.facing + 0.14 * handSign) * (drawR + 1.85), p.y + Math.sin(p.facing + 0.14 * handSign) * (drawR + 1.85));
     ctx.stroke();
 
     // Circle (gold trim for Captain, dimmed if knocked down)

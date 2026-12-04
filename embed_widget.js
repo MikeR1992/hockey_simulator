@@ -6,7 +6,7 @@
 // Eliminates all sandboxed-preview `frame-src` / nested-iframe restrictions while
 // keeping 100% of game physics, AI, 3D models, sound, and UI inside this repo.
 
-import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, isLeftSide } from './ai.js';
+import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, PLAYER_STYLE_LABELS, resolvePlayerTraits, isLeftSide } from './ai.js';
 import { stepSimulation, ensurePlayerGameStats } from './physics.js';
 import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
 import { HockeyAudioEngine } from './audio.js';
@@ -189,6 +189,26 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
                     <span id="selRoleSubtitle" style="font-size:0.78rem; color:#94a3b8">— Captain</span>
                   </div>
                   <div id="selActionText" style="font-size:0.78rem; color:#94a3b8; margin-top:3px">State: Evaluating ice...</div>
+                  <div id="selTraitSummary" style="font-size:0.74rem; color:#fbbf24; margin-top:3px; font-weight:600">Shoots: R • Balanced Two-Way • Def: MAN</div>
+                  <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; align-items:center">
+                    <select id="selHandSelect" title="Stick Handedness (Left / Right)" style="font-size:0.74rem; padding:3px 6px">
+                      <option value="L">Shoots: Left (L)</option>
+                      <option value="R">Shoots: Right (R)</option>
+                    </select>
+                    <select id="selStyleSelect" title="Player AI Style Archetype" style="font-size:0.74rem; padding:3px 6px">
+                      <option value="sniper">Style: Sniper (Corner-Picker)</option>
+                      <option value="playmaker">Style: Strategic Playmaker</option>
+                      <option value="grinder">Style: Bang &amp; Crash</option>
+                      <option value="aggressive">Style: Aggressive Power</option>
+                      <option value="elusive">Style: Elusive Skater</option>
+                      <option value="balanced">Style: Balanced Two-Way</option>
+                    </select>
+                    <select id="selDefModeSelect" title="Team Defensive Scheme" style="font-size:0.74rem; padding:3px 6px">
+                      <option value="auto">Team Def: Hybrid (Auto)</option>
+                      <option value="man">Team Def: Man-to-Man</option>
+                      <option value="zone">Team Def: 1-2 Zone</option>
+                    </select>
+                  </div>
                 </div>
               </div>
               <div id="rosterPills" class="pills"></div>
@@ -330,6 +350,9 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     matchup: { left: 'buckland', right: 'rivendell' },
     teamNames: { left: 'Buckland Bounders', right: 'Rivendell Arrows' },
     teamCoaches: { left: '', right: '' },
+    teamDefenseMode: { left: 'auto', right: 'auto' },
+    activeDefenseScheme: { left: 'man', right: 'man' },
+    defSchemeTimers: { left: 0, right: 0 },
     score: { left: 0, right: 0 },
     stats: { sog: { left: 0, right: 0 }, passes: { left: 0, right: 0 }, steals: { left: 0, right: 0 }, hits: { left: 0, right: 0 } },
     currentPeriodGoals: { left: 0, right: 0 },
@@ -352,9 +375,17 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
   function createPlayerInstance(side, teamObj, tpl, idx) {
     const build = tpl.build ? { ...tpl.build } : { heightFt: 6.0, widthScale: 1.0, reachScale: 1.0, mass: 1.0, radius: RINK.SKATER_R };
+    const pid = tpl.player_id || tpl.name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const traits = resolvePlayerTraits({
+      player_id: pid,
+      name: tpl.name,
+      race: tpl.race,
+      hand: tpl.hand,
+      style: tpl.style
+    });
     const p = {
       id: `${side === 'left' ? 'L' : 'R'}${idx + 1}`,
-      player_id: tpl.player_id || tpl.name.toLowerCase().replace(/[^a-z0-9]+/g, ''),
+      player_id: pid,
       team: side,
       teamId: teamObj.teamId || teamObj.id,
       name: tpl.name,
@@ -362,6 +393,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       role: tpl.role,
       position: tpl.position || tpl.role,
       race: tpl.race || 'man',
+      hand: traits.hand,
+      style: traits.style,
       overall: tpl.overall || 85,
       title: tpl.title || `${tpl.role} (${tpl.overall || 85} OVR)`,
       isCaptain: Boolean(tpl.isCaptain),
@@ -376,6 +409,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       knockdownTimer: 0, holdTimer: 0, slapWindupTimer: 0, slapWindupTotal: 0.45, slapFollowTimer: 0,
       saveType: null, saveTimer: 0, saveSide: 1,
       routeTimer: 0, routeBiasX: 0, routeBiasY: 0, driveStyle: 0.5,
+      maneuverTimer: 0, maneuverMode: 'drive', behindNetTimer: 0, recentWrapTimer: 0,
       justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
       aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
     };
@@ -734,6 +768,21 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     badge.textContent = p.role;
     $('selNameLabel').textContent = p.name;
     $('selRoleSubtitle').textContent = `— ${p.title}`;
+
+    const handSel = $('selHandSelect');
+    const styleSel = $('selStyleSelect');
+    const defSel = $('selDefModeSelect');
+    if (handSel) {
+      handSel.value = p.hand === 'L' ? 'L' : 'R';
+      handSel.disabled = Boolean(p.isGoalie);
+    }
+    if (styleSel) {
+      styleSel.value = p.style || 'balanced';
+      styleSel.disabled = Boolean(p.isGoalie);
+    }
+    if (defSel) {
+      defSel.value = (state.teamDefenseMode && state.teamDefenseMode[p.team]) || 'auto';
+    }
   }
 
   const uiCache = {};
@@ -776,6 +825,14 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
         ? ` • [${gs.saves} SV / ${gs.shotsAgainst} SA]`
         : ` • [${gs.goals}G ${gs.assists}A ${gs.shots}SOG]`;
       setText('selActionText', `[${p.aiTag}] ${p.aiDetail}${statSuffix}`);
+      const defPref = (state.teamDefenseMode && state.teamDefenseMode[p.team]) || 'auto';
+      const activeDef = defPref === 'auto'
+        ? `AUTO (${((state.activeDefenseScheme && state.activeDefenseScheme[p.team]) || 'man').toUpperCase()})`
+        : defPref.toUpperCase();
+      const traitStr = p.isGoalie
+        ? `Goalie • Post-Seal Tracking • Team Def: ${activeDef}`
+        : `Shoots: ${p.hand || 'R'} • ${PLAYER_STYLE_LABELS[p.style] || p.style || 'Balanced'} • Team Def: ${activeDef}`;
+      setText('selTraitSummary', traitStr);
       const hasPuck = state.puck.owner === p;
       setText('selPossessionTag', hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role'));
       const sc = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
@@ -851,6 +908,26 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       shadow.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b === btn));
     };
   });
+  $('selHandSelect').onchange = e => {
+    const p = state.players.find(pl => pl.id === state.selectedId);
+    if (!p || p.isGoalie) return;
+    p.hand = e.target.value === 'L' ? 'L' : 'R';
+    updateUI(true);
+  };
+  $('selStyleSelect').onchange = e => {
+    const p = state.players.find(pl => pl.id === state.selectedId);
+    if (!p || p.isGoalie) return;
+    p.style = e.target.value;
+    p.maneuverTimer = 0;
+    updateUI(true);
+  };
+  $('selDefModeSelect').onchange = e => {
+    const p = state.players.find(pl => pl.id === state.selectedId);
+    if (!p) return;
+    if (!state.teamDefenseMode) state.teamDefenseMode = { left: 'auto', right: 'auto' };
+    state.teamDefenseMode[p.team] = e.target.value;
+    updateUI(true);
+  };
   $('btnSimToEnd').onclick = simToFinal;
   $('btnShowBoxScore').onclick = () => {
     if (lastGameResult) renderAndOpenBoxScoreModal(lastGameResult);
