@@ -11,7 +11,7 @@ Long-term league logistics (34-day regular-season schedules, conference standing
 
 `MEHL` embeds this simulator directly into its DOM (inside a Shadow Root — **no `<iframe>`**) using the pre-bundled IIFE file **`dist/hockey_sim_widget.iife.js`**.
 
-Whenever you modify **`ai.js`**, **`physics.js`**, **`renderer3d.js`**, **`renderer.js`**, **`logos.js`**, **`audio.js`**, **`mehl_bridge.js`**, **`embed_widget.js`**, or **`style.css`**, **always rebuild `dist/hockey_sim_widget.iife.js`** before committing and pushing:
+Whenever you modify **`ai.js`**, **`physics.js`**, **`renderer3d.js`**, **`character_customizer.js`**, **`renderer.js`**, **`logos.js`**, **`audio.js`**, **`mehl_bridge.js`**, **`embed_widget.js`**, or **`style.css`**, **always rebuild `dist/hockey_sim_widget.iife.js`** before committing and pushing:
 
 ```bash
 # Install build-only dependencies in /tmp (keeps this repo free of node_modules)
@@ -26,15 +26,19 @@ NODE_PATH=/tmp/hsim_build/node_modules node scripts/build_embed_bundle.mjs
 
 ---
 
-## 2. Step-by-Step Checklist for Adding Custom 3D Player Models
+## 2. 3D Player & Coach Customizations (`models/` + `character_customizer.js`)
 
-Currently customized characters in `models/` (`*.blend` + `*.glb`):
-- **Fellowship / Hobbits / Dwarves / Elves / Men / Orcs (15 custom models):**
+**All 68 MEHL players and all 17 MEHL coaches have bespoke 3D appearances & tailored physical builds:**
+- **15 Blender `.blend` + `.glb` character models in `models/`:**
   `aragorn`, `legolas`, `boromir`, `gimli`, `frodo`, `pippin`, `merry` (goalie), `sam` (goalie), `faramir`, `eowyn`, `arwen`, `haldir`, `eomer`, `azog`, `balin`
+- **53 Procedural 3D character customizations in `character_customizer.js` (`applyProceduralPlayerCustomization`):**
+  Customizes all remaining 39 skaters and 14 goalies directly on top of `skater.glb` / `goalie.glb` with zero extra network downloads (winged Gondor/Dol Amroth helms, Thranduil's antler/berry crown, Dain's red mohawk & boar-tusk braids, Dwalin's tattooed bald head & war-axes, Bofur's ear-flap hat, Bifur's embedded orc axe, Bombur's belly & chin-loop beard, Mouth of Sauron's tall miter helm & teeth, Beregrond's winged goalie mask, Torch Orc's blazing torch, Lurtz's White Hand warpaint, Smeagol's giant pale eyes, Rosie Cotton's ribbon, etc.).
+- **17 Far-Side Bench Coaches in `character_customizer.js` (`createCoachesBenchController`):**
+  Renders Away (`x=76, z=-5`) & Home (`x=124, z=-5`) Coaches' Benches right behind the far-side glass (`Will Whitfoot`, `Gaffer Gamgee`, `Mr. Grubb`, `Gandalf`, `Saruman`, `Radagast`, `Alatar`, `Pallando`, `Galadriel`, `Cirdan`, `Gwaihir` Great Eagle, `Treebeard` Ent, `Beorn`, `Sauron`, `Witch-king of Angmar`, `Khamul`, and `King of the Dead`), tracking the puck and celebrating goals!
 - **Base rigs & arena props (4 core models):**
   `skater`, `goalie`, `goal_net`, `puck`
 
-To customize another Middle-earth player:
+To add or tweak a character via Blender:
 
 1. **Sculpt in `scripts/generate_models.py`:**
    - Add a `build_<player>()` function using `build_skater_rig(m, skin_mat=..., body_w=..., head_radius=..., head_scale=...)` (or `build_goalie_rig(m)` for a goalie) and `save_blend_and_glb("<player_id>")`.

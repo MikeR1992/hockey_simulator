@@ -1,0 +1,1436 @@
+// ============================================================================
+// character_customizer.js — Lore-Accurate 3D Customizer for All 68 MEHL Players
+//                           + 17 Legendary Coaches Behind the Far-Side Glass
+// ============================================================================
+// Coordinate space inside `HeadPivot` / `TorsoJersey` (Three.js +Y Up, +X Forward):
+//   +X = Forward (face / chest), -X = Back (nape / flowing hair / cape)
+//   +Y = Up (crown / helmet crest), -Y = Down (chin / long beard / boots)
+//   ±Z = Left / Right (ears, cheeks, shoulders, wings)
+
+import * as THREE from 'three';
+import { TEAM_PALETTES, clamp } from './ai.js';
+
+export function normalizeCharKey(raw) {
+  return String(raw || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+// Default coaches for all 17 official MEHL franchises + 8 Fellowship/Color teams
+export const DEFAULT_TEAM_COACHES = {
+  minastirith: 'Will Whitfoot',
+  breeland: 'Gaffer Gamgee',
+  moria: 'Alatar',
+  rohan: 'Gwaihir',
+  rivendell: 'Cirdan',
+  mirkwood: 'Radagast',
+  erebor: 'Galadriel',
+  dale: 'Gandalf',
+  micheldelving: 'Beorn',
+  laketown: 'Pallando',
+  lothlorien: 'Saruman',
+  hobbiton: 'King of the Dead',
+  thorinshall: 'Sauron',
+  lindon: 'Witch King of Angmar',
+  buckland: 'Mr. Grubb',
+  ironhills: 'Treebeard',
+  osgiliath: 'Khamul the Easterling',
+  // Fellowship / Color sandbox teams
+  blue: 'Gandalf',
+  red: 'Galadriel',
+  green: 'Gwaihir',
+  yellow: 'Cirdan',
+  cyan: 'Beorn',
+  purple: 'Sauron',
+  black: 'Treebeard',
+  white: 'Saruman'
+};
+
+// Tailored physical builds for all remaining MEHL players (merged into KNOWN_PLAYER_BUILDS)
+export const CUSTOM_PLAYER_BUILDS = {
+  // Kings, Lords & Rangers of Gondor / Arnor / Laketown
+  elendil:       { heightFt: 6.60, widthScale: 1.06, reachScale: 1.06, mass: 1.16, radius: 3.50 },
+  isildur:       { heightFt: 6.30, widthScale: 1.02, reachScale: 1.03, mass: 1.08, radius: 3.40 },
+  anarion:       { heightFt: 6.25, widthScale: 1.01, reachScale: 1.02, mass: 1.06, radius: 3.38 },
+  imrahil:       { heightFt: 6.28, widthScale: 1.00, reachScale: 1.02, mass: 1.04, radius: 3.38 },
+  denethor:      { heightFt: 6.08, widthScale: 0.91, reachScale: 0.99, mass: 0.94, radius: 3.25 },
+  beregrond:     { heightFt: 6.10, widthScale: 1.02, reachScale: 1.01, mass: 1.04, radius: 3.55 },
+  irolas:        { heightFt: 6.00, widthScale: 0.99, reachScale: 1.00, mass: 1.00, radius: 3.35 },
+  madril:        { heightFt: 6.02, widthScale: 0.93, reachScale: 1.00, mass: 0.95, radius: 3.28 },
+  mablung:       { heightFt: 6.00, widthScale: 0.94, reachScale: 1.00, mass: 0.96, radius: 3.28 },
+  bard:          { heightFt: 6.12, widthScale: 0.94, reachScale: 1.02, mass: 0.97, radius: 3.30 },
+
+  // Rohan, Bree, Laketown & Mordor Men
+  theoden:       { heightFt: 5.95, widthScale: 1.00, reachScale: 0.99, mass: 1.00, radius: 3.35 },
+  theodred:      { heightFt: 6.10, widthScale: 1.04, reachScale: 1.01, mass: 1.06, radius: 3.55 },
+  hama:          { heightFt: 6.00, widthScale: 1.00, reachScale: 1.00, mass: 1.00, radius: 3.55 },
+  gamling:       { heightFt: 6.00, widthScale: 1.02, reachScale: 1.00, mass: 1.02, radius: 3.55 },
+  grimbold:      { heightFt: 6.08, widthScale: 1.06, reachScale: 1.01, mass: 1.08, radius: 3.40 },
+  wormtongue:    { heightFt: 5.75, widthScale: 0.80, reachScale: 0.94, mass: 0.80, radius: 3.00 },
+  alfrid:        { heightFt: 5.80, widthScale: 0.84, reachScale: 0.95, mass: 0.84, radius: 3.05 },
+  billferney:    { heightFt: 5.92, widthScale: 0.89, reachScale: 0.98, mass: 0.92, radius: 3.20 },
+  billferny:     { heightFt: 5.92, widthScale: 0.89, reachScale: 0.98, mass: 0.92, radius: 3.20 },
+  mouthofsauron: { heightFt: 6.42, widthScale: 0.96, reachScale: 1.05, mass: 1.06, radius: 3.55 },
+
+  // Elves
+  elrond:        { heightFt: 6.25, widthScale: 0.86, reachScale: 1.02, mass: 0.92, radius: 3.18 },
+  thranduil:     { heightFt: 6.32, widthScale: 0.85, reachScale: 1.03, mass: 0.91, radius: 3.18 },
+  tauriel:       { heightFt: 5.95, widthScale: 0.77, reachScale: 0.96, mass: 0.81, radius: 3.02 },
+  celeborn:      { heightFt: 6.25, widthScale: 0.85, reachScale: 1.02, mass: 0.90, radius: 3.55 },
+  celebrimbor:   { heightFt: 6.18, widthScale: 0.93, reachScale: 1.01, mass: 0.98, radius: 3.26 },
+  rumil:         { heightFt: 6.10, widthScale: 0.88, reachScale: 1.00, mass: 0.92, radius: 3.18 },
+  lindir:        { heightFt: 6.02, widthScale: 0.80, reachScale: 0.98, mass: 0.85, radius: 3.08 },
+
+  // Dwarves
+  thorin:             { heightFt: 5.18, widthScale: 1.24, reachScale: 0.92, mass: 1.25, radius: 3.50 },
+  thorinoakenshield:  { heightFt: 5.18, widthScale: 1.24, reachScale: 0.92, mass: 1.25, radius: 3.50 },
+  dainii:             { heightFt: 5.08, widthScale: 1.36, reachScale: 0.91, mass: 1.36, radius: 3.58 },
+  dainironfoot:       { heightFt: 5.08, widthScale: 1.36, reachScale: 0.91, mass: 1.36, radius: 3.58 },
+  dwalin:             { heightFt: 5.15, widthScale: 1.38, reachScale: 0.93, mass: 1.38, radius: 3.58 },
+  kili:               { heightFt: 5.12, widthScale: 1.12, reachScale: 0.91, mass: 1.14, radius: 3.38 },
+  fili:               { heightFt: 5.00, widthScale: 1.20, reachScale: 0.90, mass: 1.20, radius: 3.55 },
+  bofur:              { heightFt: 5.00, widthScale: 1.22, reachScale: 0.90, mass: 1.22, radius: 3.45 },
+  bifur:              { heightFt: 5.00, widthScale: 1.26, reachScale: 0.90, mass: 1.26, radius: 3.55 },
+  bombur:             { heightFt: 5.00, widthScale: 1.48, reachScale: 0.90, mass: 1.52, radius: 3.65 },
+  gloin:              { heightFt: 5.00, widthScale: 1.32, reachScale: 0.90, mass: 1.32, radius: 3.55 },
+  oin:                { heightFt: 4.98, widthScale: 1.24, reachScale: 0.89, mass: 1.24, radius: 3.45 },
+  ori:                { heightFt: 4.92, widthScale: 1.14, reachScale: 0.88, mass: 1.14, radius: 3.38 },
+  dori:               { heightFt: 5.00, widthScale: 1.24, reachScale: 0.90, mass: 1.24, radius: 3.55 },
+  nori:               { heightFt: 5.00, widthScale: 1.20, reachScale: 0.90, mass: 1.20, radius: 3.55 },
+  duriniv:            { heightFt: 5.08, widthScale: 1.34, reachScale: 0.91, mass: 1.34, radius: 3.55 },
+
+  // Hobbits
+  bilbo:        { heightFt: 4.02, widthScale: 0.82, reachScale: 0.77, mass: 0.76, radius: 2.78 },
+  rosie:        { heightFt: 3.92, widthScale: 0.76, reachScale: 0.75, mass: 0.70, radius: 2.72 },
+  rosiecotton:  { heightFt: 3.92, widthScale: 0.76, reachScale: 0.75, mass: 0.70, radius: 2.72 },
+  smeagol:      { heightFt: 3.88, widthScale: 0.68, reachScale: 0.79, mass: 0.66, radius: 2.70 },
+  deagol:       { heightFt: 3.98, widthScale: 0.78, reachScale: 0.76, mass: 0.72, radius: 2.75 },
+
+  // Orcs & Uruk-hai
+  bolg:         { heightFt: 6.38, widthScale: 1.20, reachScale: 1.05, mass: 1.30, radius: 3.58 },
+  lurtz:        { heightFt: 6.20, widthScale: 1.16, reachScale: 1.03, mass: 1.22, radius: 3.50 },
+  ugluk:        { heightFt: 6.12, widthScale: 1.16, reachScale: 1.02, mass: 1.22, radius: 3.48 },
+  gothmog:      { heightFt: 5.92, widthScale: 1.20, reachScale: 0.99, mass: 1.22, radius: 3.60 },
+  gorbag:       { heightFt: 5.88, widthScale: 1.04, reachScale: 1.00, mass: 1.08, radius: 3.38 },
+  shagrat:      { heightFt: 6.12, widthScale: 1.18, reachScale: 1.03, mass: 1.24, radius: 3.60 },
+  grishnakh:    { heightFt: 5.62, widthScale: 0.98, reachScale: 1.09, mass: 1.02, radius: 3.32 },
+  torchorc:     { heightFt: 6.18, widthScale: 1.16, reachScale: 1.03, mass: 1.24, radius: 3.50 },
+  snaga:        { heightFt: 5.68, widthScale: 0.95, reachScale: 0.98, mass: 0.96, radius: 3.28 }
+};
+
+// Shared material cache (prevents duplicate GPU shaders across frames/re-mounts)
+const _matPool = new Map();
+function getMat(hex, roughness = 0.5, metalness = 0.05, opts = null) {
+  const key = `${hex}|${roughness}|${metalness}|${opts ? JSON.stringify(opts) : ''}`;
+  if (_matPool.has(key)) return _matPool.get(key);
+  const params = { color: hex, roughness, metalness, ...(opts || {}) };
+  const mat = opts && opts.emissiveOnly
+    ? new THREE.MeshBasicMaterial({ color: hex, transparent: Boolean(opts.transparent), opacity: opts.opacity ?? 1.0 })
+    : new THREE.MeshStandardMaterial(params);
+  _matPool.set(key, mat);
+  return mat;
+}
+
+function addBox(parent, sx, sy, sz, x, y, z, mat, rx = 0, ry = 0, rz = 0, cast = true) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+  m.position.set(x, y, z);
+  if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+  m.castShadow = cast;
+  parent.add(m);
+  return m;
+}
+
+function addSphere(parent, r, x, y, z, mat, scaleX = 1, scaleY = 1, scaleZ = 1, cast = true) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), mat);
+  m.position.set(x, y, z);
+  if (scaleX !== 1 || scaleY !== 1 || scaleZ !== 1) m.scale.set(scaleX, scaleY, scaleZ);
+  m.castShadow = cast;
+  parent.add(m);
+  return m;
+}
+
+function addCone(parent, rBottom, rTop, h, x, y, z, mat, rx = 0, ry = 0, rz = 0, seg = 14) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, h, seg), mat);
+  m.position.set(x, y, z);
+  if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+  m.castShadow = true;
+  parent.add(m);
+  return m;
+}
+
+// ============================================================================
+// Reusable Lore Sub-Builders for Skaters & Goalies
+// ============================================================================
+function addFace(headPiv, skinMat, eyeHex = 0x111827, browMat = null, opts = {}) {
+  addBox(headPiv, 0.22, 0.22, 0.17, 0.78, 0.54, 0, skinMat, 0, 0, 0.14, false);
+  const eyeMat = getMat(eyeHex, 0.25, 0.05);
+  const eyeR = opts.bigEyes ? 0.14 : 0.085;
+  for (const s of [-1, 1]) {
+    addSphere(headPiv, eyeR, 0.73, 0.64, s * 0.25, eyeMat, 1, 1, 1, false);
+    if (opts.bigEyes) {
+      addSphere(headPiv, 0.055, 0.84, 0.64, s * 0.25, getMat(0x050810, 0.2, 0), 1, 1, 1, false);
+    }
+    if (browMat && !opts.noBrows) {
+      addBox(headPiv, 0.12, 0.07, 0.24, 0.75, 0.76, s * 0.26, browMat, s * 0.08, 0, 0, false);
+    }
+  }
+  if (opts.unibrow && browMat) {
+    addBox(headPiv, 0.14, 0.09, 0.68, 0.76, 0.76, 0, browMat, 0, 0, 0, false);
+  }
+}
+
+function addPointedEars(headPiv, skinMat, scale = 1.0) {
+  for (const s of [-1, 1]) {
+    addBox(headPiv, 0.34 * scale, 0.24 * scale, 0.15, 0.02, 0.58, s * 0.80, skinMat, s * -0.28, s * 0.26, 0.32, false);
+  }
+}
+
+function addOrcTusksAndEars(headPiv, skinMat) {
+  const tuskMat = getMat(0xf1ead8, 0.35, 0.05);
+  for (const s of [-1, 1]) {
+    addBox(headPiv, 0.38, 0.28, 0.16, -0.02, 0.60, s * 0.84, skinMat, s * -0.34, s * 0.24, 0.28, false);
+    addCone(headPiv, 0.06, 0.015, 0.25, 0.80, 0.28, s * 0.25, tuskMat, s * 0.1, 0, -0.25, 8);
+  }
+}
+
+function addLongFlowingHair(headPiv, hairMat, len = 1.9, shoulderLocks = true) {
+  addSphere(headPiv, 0.84, -0.08, 0.79, 0, hairMat, 1.06, 0.93, 1.03);
+  for (const s of [-1, 1]) {
+    addBox(headPiv, 0.52, 0.62, 0.24, 0.22, 0.56, s * 0.65, hairMat, s * -0.1, s * 0.12, -0.14);
+    if (shoulderLocks) {
+      addBox(headPiv, 0.30, 1.15, 0.25, 0.16, -0.18, s * 0.66, hairMat, 0, 0, -0.12);
+    }
+  }
+  addBox(headPiv, 0.52, len, 1.48, -0.64, 0.35 - len * 0.36, 0, hairMat, 0, 0, 0.20);
+}
+
+function addCollarHair(headPiv, hairMat) {
+  addSphere(headPiv, 0.84, -0.06, 0.78, 0, hairMat, 1.04, 0.92, 1.03);
+  for (const s of [-1, 1]) {
+    addBox(headPiv, 0.52, 0.60, 0.26, 0.26, 0.56, s * 0.63, hairMat, 0, s * 0.14, -0.16);
+    addBox(headPiv, 0.60, 0.94, 0.30, -0.08, 0.22, s * 0.72, hairMat);
+  }
+  addBox(headPiv, 0.52, 1.06, 1.44, -0.54, 0.20, 0, hairMat, 0, 0, 0.16);
+}
+
+function addTrimmedBeard(headPiv, beardMat) {
+  addBox(headPiv, 0.23, 0.14, 0.58, 0.76, 0.36, 0, beardMat, 0, 0, 0, false);
+  addBox(headPiv, 0.64, 0.38, 1.04, 0.45, 0.08, 0, beardMat);
+  addBox(headPiv, 0.32, 0.34, 0.48, 0.71, 0.02, 0, beardMat);
+}
+
+function addDwarfLongBeard(headPiv, beardMat, claspMat = null, forked = true, extraWide = false) {
+  const wMul = extraWide ? 1.22 : 1.0;
+  addBox(headPiv, 0.36, 0.25, 1.02 * wMul, 0.82, 0.34, 0, beardMat);
+  addBox(headPiv, 0.62, 0.74, 1.24 * wMul, 0.64, -0.06, 0, beardMat);
+  addBox(headPiv, 0.54, 0.84, 1.06 * wMul, 0.75, -0.64, 0, beardMat, 0, 0, -0.12);
+  if (forked) {
+    for (const s of [-1, 1]) {
+      addBox(headPiv, 0.36, 0.78, 0.34, 0.82, -1.18, s * 0.34 * wMul, beardMat, s * 0.08, 0, -0.14);
+      if (claspMat) {
+        addBox(headPiv, 0.40, 0.13, 0.38, 0.82, -0.96, s * 0.34 * wMul, claspMat, s * 0.08, 0, -0.14, false);
+      }
+    }
+  } else {
+    addBox(headPiv, 0.42, 0.82, 0.54 * wMul, 0.84, -1.20, 0, beardMat, 0, 0, -0.14);
+    if (claspMat) addBox(headPiv, 0.46, 0.14, 0.58 * wMul, 0.84, -0.98, 0, claspMat, 0, 0, -0.14, false);
+  }
+}
+
+function addHobbitCurls(headPiv, hairMat, skinMat) {
+  addSphere(headPiv, 0.85, -0.05, 0.78, 0, hairMat, 1.05, 0.94, 1.05);
+  const spots = [
+    [0.46, 1.02, 0, 0.30], [0.40, 0.96, 0.35, 0.28], [0.40, 0.96, -0.35, 0.28],
+    [0.14, 0.78, 0.66, 0.30], [0.14, 0.78, -0.66, 0.30],
+    [-0.22, 0.56, 0.68, 0.31], [-0.22, 0.56, -0.68, 0.31],
+    [-0.58, 0.38, 0, 0.35]
+  ];
+  for (const [cx, cy, cz, cr] of spots) {
+    addSphere(headPiv, cr, cx, cy, cz, hairMat, 1, 1, 1, false);
+  }
+  addPointedEars(headPiv, skinMat, 0.78);
+}
+
+function addWingedGondorHelm(headPiv, helmMat, wingMat, trimMat, tall = false, wingSize = 1.0) {
+  const hMul = tall ? 1.26 : 1.0;
+  // Conical Gondor/Numenor steel crown
+  addCone(headPiv, 0.89, 0.18, 1.38 * hMul, -0.02, 1.18 * hMul, 0, helmMat);
+  addBox(headPiv, 0.94, 0.22, 1.64, 0.34, 0.86, 0, trimMat);
+  addBox(headPiv, 0.18, 0.44, 0.18, 0.86, 0.66, 0, trimMat, 0, 0, 0, false);
+  addBox(headPiv, 0.48, 0.54, 1.58, -0.56, 0.48, 0, helmMat, 0, 0, 0.26);
+  for (const s of [-1, 1]) {
+    addBox(headPiv, 0.66, 0.68, 0.22, 0.42, 0.46, s * 0.75, helmMat, 0, s * -0.14, 0);
+    // Iconic swept white/silver seabird wings!
+    if (wingSize > 0) {
+      const wg = new THREE.Group();
+      wg.position.set(0.08, 1.06, s * 0.86);
+      wg.rotation.set(s * -0.26, s * -0.22, 0.24);
+      addBox(wg, 0.95 * wingSize, 0.72 * wingSize, 0.12, -0.22 * wingSize, 0.22 * wingSize, 0, wingMat);
+      addBox(wg, 0.78 * wingSize, 0.52 * wingSize, 0.10, -0.52 * wingSize, 0.56 * wingSize, 0, wingMat, 0, 0, 0.22);
+      addBox(wg, 0.54 * wingSize, 0.34 * wingSize, 0.09, -0.78 * wingSize, 0.84 * wingSize, 0, wingMat, 0, 0, 0.36);
+      headPiv.add(wg);
+    }
+  }
+}
+
+function addCirclet(headPiv, mat, y = 0.92) {
+  const torus = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.065, 8, 24), mat);
+  torus.rotation.x = Math.PI / 2;
+  torus.rotation.y = 0.08;
+  torus.position.set(-0.02, y, 0);
+  headPiv.add(torus);
+  return torus;
+}
+
+function addRangerHood(headPiv, hoodMat) {
+  addSphere(headPiv, 0.94, -0.06, 0.76, 0, hoodMat, 1.14, 1.06, 1.08);
+  addCone(headPiv, 0.52, 0.08, 0.86, -0.72, 0.86, 0, hoodMat, 0, 0, 0.92, 12);
+  addBox(headPiv, 0.52, 0.22, 1.56, 0.48, 1.08, 0, hoodMat, 0, 0, -0.22);
+  for (const s of [-1, 1]) {
+    addBox(headPiv, 0.76, 0.95, 0.26, 0.18, 0.38, s * 0.78, hoodMat);
+  }
+  // Hood mantle around neck/shoulders
+  addCone(headPiv, 1.38, 0.92, 0.62, -0.08, -0.06, 0, hoodMat, 0, 0, 0, 16);
+}
+
+// ============================================================================
+// Apply Procedural Customization to Any Skater or Goalie Actor
+// ============================================================================
+export function applyProceduralPlayerCustomization(modelRoot, player) {
+  // Leave the 15 dedicated Blender .glb character models untouched
+  if (player.model) return;
+
+  const key = normalizeCharKey(player.player_id || player.name);
+  const headPiv = modelRoot.getObjectByName('HeadPivot');
+  if (!headPiv) return;
+
+  // Prevent double-application on cloned instances
+  if (headPiv.getObjectByName('CustomCharGroup')) return;
+  const cg = new THREE.Group();
+  cg.name = 'CustomCharGroup';
+  headPiv.add(cg);
+
+  const torso = modelRoot.getObjectByName('TorsoJersey') || modelRoot.getObjectByName('GoalieTorso');
+  let tg = null;
+  if (torso) {
+    tg = new THREE.Group();
+    tg.name = 'CustomTorsoProps';
+    torso.add(tg);
+  }
+
+  // Common material palette
+  const skinFair   = getMat(0xf2c6a6, 0.52, 0.0);
+  const skinElf    = getMat(0xf6cfb6, 0.46, 0.0);
+  const skinRuddy  = getMat(0xe8b08e, 0.55, 0.0);
+  const skinPale   = getMat(0xdbe0dc, 0.50, 0.0);
+  const skinUruk   = getMat(0x52261b, 0.56, 0.04);
+  const skinMorgul = getMat(0x6b7868, 0.58, 0.02);
+  const skinOrcTan = getMat(0x9a8866, 0.58, 0.02);
+  const skinBolg   = getMat(0xbec4be, 0.52, 0.04);
+
+  const silver     = getMat(0xdbe4ef, 0.24, 0.72);
+  const darkSteel  = getMat(0x2a3038, 0.30, 0.68);
+  const ironBlack  = getMat(0x17191e, 0.34, 0.65);
+  const gold       = getMat(0xd8a328, 0.26, 0.72);
+  const bronze     = getMat(0x9c641c, 0.30, 0.64);
+  const whiteWing  = getMat(0xf8fafc, 0.35, 0.12);
+
+  const hairBlack  = getMat(0x14161d, 0.44, 0.04);
+  const hairDarkBr = getMat(0x2b170b, 0.50, 0.03);
+  const hairMedBr  = getMat(0x593315, 0.50, 0.03);
+  const hairAuburn = getMat(0x7c2810, 0.48, 0.04);
+  const hairGinger = getMat(0xb84314, 0.48, 0.04);
+  const hairGold   = getMat(0xe6be42, 0.40, 0.05);
+  const hairPlat   = getMat(0xf0e8c8, 0.36, 0.06);
+  const hairSilver = getMat(0xd5dbe3, 0.38, 0.08);
+  const hairGrey   = getMat(0x88919b, 0.52, 0.03);
+
+  // Helper to hide generic skater helmet & set skin material on Head sphere
+  const setSkaterBareHead = (skinMat) => {
+    const helm = headPiv.getObjectByName('Helmet');
+    const visor = headPiv.getObjectByName('HelmetVisor');
+    if (helm) helm.visible = false;
+    if (visor) visor.visible = false;
+    const headMesh = headPiv.getObjectByName('Head');
+    if (headMesh && skinMat) headMesh.material = skinMat;
+  };
+
+  // ==========================================================================
+  // GOALIE CUSTOMIZATIONS (14 Remaining League Goalies)
+  // ==========================================================================
+  if (player.isGoalie) {
+    switch (key) {
+      case 'beregrond': {
+        // Citadel Guard of Minas Tirith: tall silver pointed mask ridge + huge white seabird wings!
+        addCone(cg, 0.55, 0.14, 0.95, 0.05, 1.48, 0, silver);
+        for (const s of [-1, 1]) {
+          addBox(cg, 0.96, 0.78, 0.13, -0.05, 1.18, s * 0.92, whiteWing, s * -0.25, s * -0.18, 0.25);
+          addBox(cg, 0.70, 0.52, 0.11, -0.38, 1.56, s * 1.02, whiteWing, s * -0.25, s * -0.18, 0.38);
+        }
+        addBox(cg, 0.48, 0.78, 1.38, -0.62, 0.10, 0, hairDarkBr);
+        return;
+      }
+      case 'mouthofsauron': {
+        // Towering black spiked Barad-dur miter helm covering eyes + grotesque grinning teeth!
+        for (const n of ['GoalieMaskCrown', 'GoalieMaskRidge', 'GoalieMaskBrow']) {
+          const o = headPiv.getObjectByName(n);
+          if (o) o.visible = false;
+        }
+        addCone(cg, 0.96, 0.42, 2.25, 0.04, 1.52, 0, ironBlack, 0, 0, -0.06, 12);
+        // Eye-less overhanging black visor plate
+        addBox(cg, 0.72, 0.46, 1.62, 0.56, 0.74, 0, ironBlack);
+        // Vertical Barad-dur spikes along top & temples
+        for (const s of [-1, 0, 1]) {
+          addCone(cg, 0.12, 0.02, 0.76, 0.06, 2.75, s * 0.38, ironBlack, 0, 0, 0, 8);
+        }
+        // Grotesque pale mouth & oversized vertical bared teeth!
+        addBox(cg, 0.38, 0.46, 0.92, 0.84, 0.28, 0, getMat(0x3a2628, 0.6, 0));
+        for (const tz of [-0.30, -0.15, 0, 0.15, 0.30]) {
+          addBox(cg, 0.14, 0.30, 0.09, 1.00, 0.28, tz, getMat(0xe8dfc8, 0.35, 0), 0, 0, 0, false);
+        }
+        return;
+      }
+      case 'gothmog': {
+        // Deformed pale-pinkish lumpy Orc commander cranium & swollen brow!
+        const gothSkin = getMat(0xd8b4b0, 0.58, 0.0);
+        const crown = headPiv.getObjectByName('GoalieMaskCrown');
+        if (crown) crown.visible = false;
+        addSphere(cg, 0.94, -0.04, 0.86, 0.06, gothSkin, 1.12, 1.02, 1.08);
+        addSphere(cg, 0.54, 0.46, 0.92, 0.46, gothSkin, 1.1, 0.95, 1.15);
+        addSphere(cg, 0.42, -0.28, 1.18, -0.34, gothSkin);
+        addBox(cg, 0.36, 0.55, 0.96, -0.64, 0.22, 0, getMat(0x524844, 0.7, 0));
+        return;
+      }
+      case 'shagrat': {
+        // Black Uruk of Cirith Ungol: jagged iron spikes + Red Eye crest + black mane & tusks!
+        for (const zOff of [-0.45, 0, 0.45]) {
+          addCone(cg, 0.14, 0.02, 0.58, 0.12, 1.48, zOff, ironBlack, 0, 0, -0.15, 8);
+        }
+        addSphere(cg, 0.20, 0.64, 1.18, 0, getMat(0xef4444, 0.2, 0.1, { emissive: 0xdc2626, emissiveIntensity: 0.5 }), 0.4, 0.8, 1.2, false);
+        addBox(cg, 0.54, 1.28, 1.56, -0.66, -0.05, 0, hairBlack);
+        addOrcTusksAndEars(cg, skinUruk);
+        return;
+      }
+      case 'theodred': {
+        // Golden Rohirrim Prince horse-crest + flowing blonde locks!
+        addBox(cg, 1.32, 0.34, 0.24, 0.06, 1.46, 0, gold);
+        addBox(cg, 0.46, 1.25, 0.22, -0.78, 0.95, 0, getMat(0xfef3c7, 0.5, 0), 0, 0, 0.32);
+        addBox(cg, 0.52, 1.38, 1.52, -0.64, -0.12, 0, hairGold);
+        return;
+      }
+      case 'hama': {
+        // Meduseld Royal Guard bronze crest + green-gold plume + sandy blonde hair
+        addBox(cg, 1.24, 0.30, 0.24, 0.08, 1.44, 0, bronze);
+        addBox(cg, 1.10, 0.28, 0.18, -0.10, 1.68, 0, getMat(0x3f6212, 0.55, 0));
+        addBox(cg, 0.50, 1.15, 1.44, -0.62, -0.06, 0, hairGold);
+        return;
+      }
+      case 'gamling': {
+        // Veteran Rohirrim bronze comb + grizzled tawny-grey hair & side-whiskers
+        addBox(cg, 1.22, 0.28, 0.24, 0.08, 1.42, 0, bronze);
+        addBox(cg, 0.52, 1.22, 1.52, -0.64, -0.08, 0, getMat(0x9a8462, 0.55, 0));
+        for (const s of [-1, 1]) {
+          addBox(cg, 0.34, 0.62, 0.26, 0.42, -0.06, s * 0.64, getMat(0x9a8462, 0.55, 0));
+        }
+        return;
+      }
+      case 'celeborn': {
+        // Lord of Lorien: silver circlet arch + cascading pure-silver Elven hair!
+        addCirclet(cg, silver, 1.18);
+        addPointedEars(cg, skinElf, 1.05);
+        addBox(cg, 0.52, 2.15, 1.54, -0.68, -0.38, 0, hairSilver, 0, 0, 0.18);
+        for (const s of [-1, 1]) {
+          addBox(cg, 0.28, 1.15, 0.24, 0.20, -0.24, s * 0.72, hairSilver);
+        }
+        return;
+      }
+      case 'fili': {
+        // Golden-blonde Dwarf lion-mane + iconic twin long braided golden mustache tails!
+        addBox(cg, 0.56, 1.25, 1.58, -0.64, 0.02, 0, hairGold);
+        for (const s of [-1, 1]) {
+          addBox(cg, 0.26, 1.05, 0.22, 0.76, -0.42, s * 0.36, hairGold, s * 0.10, 0, -0.15);
+          addBox(cg, 0.30, 0.12, 0.26, 0.78, -0.78, s * 0.38, gold, 0, 0, 0, false);
+        }
+        return;
+      }
+      case 'bifur': {
+        // Wild black-and-white boar-bristle hair/beard + notched Orc Axe Blade stuck in forehead!!
+        const bristle = getMat(0x2e3136, 0.62, 0);
+        addBox(cg, 0.62, 1.18, 1.66, -0.62, 0.12, 0, bristle);
+        addBox(cg, 0.32, 0.52, 0.56, -0.58, 0.68, 0, hairSilver);
+        addDwarfLongBeard(cg, bristle, null, false);
+        // Embedded notched steel Orc axe head jutting out of top-front of forehead!
+        addBox(cg, 0.78, 0.72, 0.12, 0.52, 1.54, 0, silver, 0, 0, -0.35);
+        addBox(cg, 0.38, 0.22, 0.16, 0.30, 1.26, 0, darkSteel, 0, 0, -0.35);
+        return;
+      }
+      case 'bombur': {
+        // Huge round jovial belly + thick ginger-red horizontal braided chin-loop beard!
+        if (torso) {
+          addSphere(tg, 1.36, 0.56, -0.18, 0, torso.material, 0.92, 0.96, 1.25);
+        }
+        addBox(cg, 0.56, 1.02, 1.68, -0.62, 0.04, 0, hairGinger);
+        // Iconic wide horizontal looped red beard sling under chin!
+        for (const s of [-1, 1]) {
+          addBox(cg, 0.36, 0.86, 0.34, 0.62, -0.36, s * 0.66, hairGinger);
+        }
+        addBox(cg, 0.42, 0.38, 1.56, 0.72, -0.78, 0, hairGinger);
+        return;
+      }
+      case 'gloin': {
+        // Gimli's father: huge fiery orange-red forked beard & bushy brows!
+        for (const s of [-1, 1]) {
+          addBox(cg, 0.24, 0.16, 0.44, 0.76, 1.02, s * 0.36, hairGinger);
+        }
+        addBox(cg, 0.56, 1.15, 1.64, -0.62, 0.02, 0, hairGinger);
+        addDwarfLongBeard(cg, hairGinger, gold, true, true);
+        return;
+      }
+      case 'duriniv': {
+        // Royal Prince of Khazad-dum: geometric golden Dwarven crown + lush russet beard!
+        addBox(cg, 0.96, 0.38, 1.62, 0.22, 1.36, 0, gold);
+        for (const zOff of [-0.52, 0, 0.52]) {
+          addBox(cg, 0.26, 0.32, 0.24, 0.56, 1.62, zOff, gold);
+        }
+        addDwarfLongBeard(cg, hairAuburn, gold, true, false);
+        return;
+      }
+      case 'dori': {
+        // Distinguished silver-haired Dwarf with neat beaded silver braids!
+        addBox(cg, 0.54, 1.12, 1.56, -0.62, 0.06, 0, hairSilver);
+        for (const s of [-1, 0, 1]) {
+          addBox(cg, 0.28, 0.92, 0.22, 0.72, -0.52, s * 0.32, hairSilver);
+          addBox(cg, 0.32, 0.12, 0.26, 0.74, -0.84, s * 0.32, getMat(0x7e22ce, 0.35, 0.3), 0, 0, 0, false);
+        }
+        return;
+      }
+      case 'nori': {
+        // Iconic 3-pointed star-shaped brown hair spikes (left, right, top) + braided chin spike!
+        addCone(cg, 0.34, 0.08, 0.95, 0.10, 1.62, 0, hairMedBr, 0, 0, -0.18, 10);
+        for (const s of [-1, 1]) {
+          addCone(cg, 0.32, 0.08, 0.98, 0.04, 0.88, s * 1.15, hairMedBr, s * 1.25, 0, 0, 10);
+        }
+        addCone(cg, 0.28, 0.06, 0.88, 0.78, -0.56, 0, hairMedBr, 0, 0, -2.9, 10);
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  // ==========================================================================
+  // SKATER CUSTOMIZATIONS (All 39 Remaining League Skaters)
+  // ==========================================================================
+  switch (key) {
+    case 'elendil': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1e3a5f, hairDarkBr);
+      addCollarHair(cg, hairDarkBr);
+      addTrimmedBeard(cg, hairGrey);
+      addWingedGondorHelm(cg, silver, whiteWing, gold, true, 1.22);
+      break;
+    }
+    case 'isildur': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1e3a5f, hairBlack);
+      addCollarHair(cg, hairBlack);
+      addTrimmedBeard(cg, hairBlack);
+      addWingedGondorHelm(cg, darkSteel, silver, silver, false, 0.85);
+      // The One Ring glinting on a chain at his collar!
+      if (tg) addSphere(tg, 0.16, 0.82, 0.72, 0, gold, 1, 1, 0.4, false);
+      break;
+    }
+    case 'anarion': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1e293b, hairMedBr);
+      addCollarHair(cg, hairMedBr);
+      addTrimmedBeard(cg, hairMedBr);
+      addWingedGondorHelm(cg, silver, gold, gold, false, 0.55);
+      // Radiant Golden Sun-disc of Anarion on helm brow!
+      addSphere(cg, 0.26, 0.84, 1.12, 0, gold, 0.35, 1, 1, false);
+      break;
+    }
+    case 'imrahil': {
+      setSkaterBareHead(skinElf);
+      addFace(cg, skinElf, 0x1d4ed8, hairBlack);
+      addCollarHair(cg, hairBlack);
+      // Clean-shaven Swan-Knight of Dol Amroth with sweeping double white swan-wings!
+      addWingedGondorHelm(cg, silver, whiteWing, getMat(0x1d4ed8, 0.3, 0.5), true, 1.32);
+      break;
+    }
+    case 'denethor': {
+      setSkaterBareHead(skinPale);
+      addFace(cg, skinPale, 0x1e293b, hairGrey);
+      addCirclet(cg, silver, 0.96);
+      addLongFlowingHair(cg, hairGrey, 1.35, true);
+      addBox(cg, 0.28, 0.26, 0.44, 0.70, 0.02, 0, hairGrey);
+      break;
+    }
+    case 'irolas': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x334155, hairGold);
+      addWingedGondorHelm(cg, silver, whiteWing, silver, true, 0.65);
+      break;
+    }
+    case 'madril': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x334155, hairGrey);
+      addTrimmedBeard(cg, getMat(0x6e5c49, 0.6, 0));
+      addRangerHood(cg, getMat(0x2d4228, 0.75, 0.02));
+      break;
+    }
+    case 'mablung': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1e293b, hairDarkBr);
+      addBox(cg, 0.26, 0.28, 0.42, 0.72, 0.05, 0, hairDarkBr);
+      addRangerHood(cg, getMat(0x3f3322, 0.75, 0.02));
+      break;
+    }
+    case 'bard': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1f2937, hairDarkBr);
+      addCollarHair(cg, hairDarkBr);
+      addBox(cg, 0.22, 0.12, 0.50, 0.77, 0.36, 0, hairDarkBr, 0, 0, 0, false);
+      addBox(cg, 0.26, 0.28, 0.34, 0.73, 0.03, 0, hairDarkBr, 0, 0, 0, false);
+      // Iconic Laketown Black Arrow & Quiver strapped across his back!
+      if (tg) {
+        addCone(tg, 0.24, 0.28, 1.95, -0.88, 0.25, 0.22, getMat(0x3b2313, 0.7, 0), 0.42, 0, 0);
+        addCone(tg, 0.05, 0.05, 2.55, -0.92, 0.52, 0.05, ironBlack, 0.42, 0, 0, 8);
+      }
+      break;
+    }
+    case 'theoden': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x2563eb, hairPlat);
+      addLongFlowingHair(cg, hairPlat, 1.55, true);
+      addTrimmedBeard(cg, hairPlat);
+      // Golden Sun-Crown of Rohan!
+      addCirclet(cg, gold, 0.98);
+      addBox(cg, 0.16, 0.28, 0.36, 0.80, 1.06, 0, gold, 0, 0, 0, false);
+      break;
+    }
+    case 'grimbold': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1e293b, hairMedBr);
+      addCollarHair(cg, hairMedBr);
+      addTrimmedBeard(cg, hairMedBr);
+      // Iron & bronze Rohirrim Marshal combat helm
+      addSphere(cg, 0.90, -0.02, 0.86, 0, darkSteel, 1.08, 1.02, 1.04);
+      addBox(cg, 0.96, 0.22, 1.64, 0.35, 0.86, 0, bronze);
+      addBox(cg, 0.18, 0.44, 0.18, 0.88, 0.66, 0, bronze, 0, 0, 0, false);
+      addBox(cg, 1.28, 0.22, 0.20, 0.0, 1.44, 0, bronze);
+      for (const s of [-1, 1]) addBox(cg, 0.66, 0.68, 0.20, 0.42, 0.44, s * 0.76, bronze);
+      break;
+    }
+    case 'wormtongue': {
+      const sallow = getMat(0xdadcd2, 0.56, 0);
+      setSkaterBareHead(sallow);
+      addFace(cg, sallow, 0x1e293b, null, { noBrows: true });
+      // Lank greasy stringy black shoulder-length hair + dark fur collar
+      addSphere(cg, 0.82, -0.10, 0.76, 0, hairBlack, 1.04, 0.90, 1.00);
+      for (const s of [-1, 1]) {
+        addBox(cg, 0.42, 1.25, 0.18, 0.18, 0.08, s * 0.68, hairBlack);
+        addBox(cg, 0.48, 1.32, 0.22, -0.18, 0.02, s * 0.72, hairBlack);
+      }
+      addBox(cg, 0.46, 1.35, 1.36, -0.58, 0.05, 0, hairBlack);
+      if (tg) addCone(tg, 1.35, 0.95, 0.48, 0.05, 1.08, 0, getMat(0x18181b, 0.85, 0), 0, 0, 0, 14);
+      break;
+    }
+    case 'alfrid': {
+      setSkaterBareHead(skinPale);
+      addFace(cg, skinPale, 0x1f2937, hairBlack, { unibrow: true });
+      // Greasy black medieval coif/skullcap + side-locks
+      addSphere(cg, 0.86, -0.06, 0.80, 0, getMat(0x27241f, 0.8, 0), 1.06, 0.96, 1.04);
+      for (const s of [-1, 1]) {
+        addBox(cg, 0.46, 0.82, 0.20, 0.12, 0.26, s * 0.74, hairBlack);
+      }
+      break;
+    }
+    case 'billferney':
+    case 'billferny': {
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x1e293b, hairDarkBr);
+      addCollarHair(cg, hairDarkBr);
+      addBox(cg, 0.58, 0.24, 0.96, 0.48, 0.06, 0, getMat(0x3a281c, 0.75, 0));
+      // Slouched Bree flat-cap!
+      const capMat = getMat(0x3f2e1e, 0.78, 0);
+      addSphere(cg, 0.88, 0.04, 1.04, 0, capMat, 1.15, 0.42, 1.08);
+      addBox(cg, 0.62, 0.12, 1.36, 0.68, 0.94, 0, capMat, 0, 0, -0.14);
+      break;
+    }
+    case 'elrond': {
+      setSkaterBareHead(skinElf);
+      addFace(cg, skinElf, 0x1e3a8a, hairDarkBr);
+      addPointedEars(cg, skinElf);
+      addLongFlowingHair(cg, hairDarkBr, 2.25, true);
+      // Iconic interwoven silver-and-gold Vilya circlet!
+      addCirclet(cg, silver, 0.96);
+      addBox(cg, 0.16, 0.22, 0.34, 0.80, 0.98, 0, gold, 0, 0, 0, false);
+      break;
+    }
+    case 'thranduil': {
+      setSkaterBareHead(skinElf);
+      addFace(cg, skinElf, 0x38bdf8, hairDarkBr); // Stark dark brows like movie Thranduil!
+      addPointedEars(cg, skinElf);
+      addLongFlowingHair(cg, hairPlat, 2.38, true);
+      // Iconic Woodland Crown of twisted bronze-gold branches, red berries & antler tines!
+      addCirclet(cg, bronze, 0.98);
+      const berryMat = getMat(0xdc2626, 0.3, 0.1);
+      for (const s of [-1, 1]) {
+        addCone(cg, 0.07, 0.015, 0.72, 0.38, 1.34, s * 0.52, gold, s * 0.26, 0, -0.22, 8);
+        addCone(cg, 0.06, 0.015, 0.64, -0.12, 1.32, s * 0.76, gold, s * 0.36, 0, 0.15, 8);
+        addSphere(cg, 0.09, 0.66, 1.04, s * 0.36, berryMat, 1, 1, 1, false);
+      }
+      break;
+    }
+    case 'tauriel': {
+      setSkaterBareHead(skinElf);
+      addFace(cg, skinElf, 0x15803d, hairAuburn);
+      addPointedEars(cg, skinElf);
+      addLongFlowingHair(cg, getMat(0x9a2c10, 0.42, 0.05), 2.35, true);
+      break;
+    }
+    case 'celebrimbor': {
+      setSkaterBareHead(skinElf);
+      addFace(cg, skinElf, 0x1d4ed8, hairBlack);
+      addPointedEars(cg, skinElf);
+      // High swept-back Feanorian Noldor hair + forged mithril headband & shoulder pauldrons!
+      addSphere(cg, 0.88, -0.14, 0.88, 0, hairBlack, 1.12, 1.06, 1.02);
+      addBox(cg, 0.54, 1.22, 1.44, -0.58, 0.24, 0, hairBlack, 0, 0, 0.20);
+      addCirclet(cg, silver, 0.95);
+      if (tg) {
+        for (const s of [-1, 1]) addSphere(tg, 0.58, 0.06, 0.88, s * 1.36, silver, 1.1, 0.62, 0.95);
+      }
+      break;
+    }
+    case 'rumil': {
+      setSkaterBareHead(skinElf);
+      addFace(cg, skinElf, 0x1e3a8a, hairPlat);
+      addPointedEars(cg, skinElf);
+      addLongFlowingHair(cg, hairPlat, 2.15, false);
+      // Golden-bronze Galadhrim War Helm (curved Elven eye-wings & high crest)!
+      addSphere(cg, 0.89, -0.04, 0.90, 0, gold, 1.10, 1.02, 1.02);
+      addBox(cg, 1.36, 0.42, 0.16, -0.08, 1.54, 0, gold, 0, 0, 0.16);
+      for (const s of [-1, 1]) {
+        addBox(cg, 0.72, 0.22, 0.48, 0.56, 0.84, s * 0.46, gold, s * 0.22, s * -0.25, -0.18);
+        addBox(cg, 0.64, 0.68, 0.18, 0.36, 0.46, s * 0.76, gold);
+      }
+      break;
+    }
+    case 'lindir': {
+      setSkaterBareHead(skinElf);
+      addFace(cg, skinElf, 0x1e293b, hairDarkBr);
+      addPointedEars(cg, skinElf);
+      addLongFlowingHair(cg, getMat(0x361e10, 0.42, 0.04), 2.20, true);
+      break;
+    }
+    case 'thorin':
+    case 'thorinoakenshield': {
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x2563eb, hairBlack);
+      // Majestic wavy raven-black hair streaked with silver + trim royal beard + jagged Erebor crown!
+      addLongFlowingHair(cg, hairBlack, 1.65, true);
+      for (const s of [-1, 1]) {
+        addBox(cg, 0.32, 1.18, 0.12, 0.22, -0.16, s * 0.72, hairSilver);
+      }
+      addTrimmedBeard(cg, hairBlack);
+      addCirclet(cg, silver, 0.98);
+      for (const zOff of [-0.52, -0.26, 0, 0.26, 0.52]) {
+        addCone(cg, 0.11, 0.02, 0.34, 0.68 - Math.abs(zOff) * 0.35, 1.16, zOff, silver, 0, 0, 0, 6);
+      }
+      break;
+    }
+    case 'dainii':
+    case 'dainironfoot': {
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x1e293b, hairGinger);
+      // Fiery ginger-red Mohawk + huge sideways boar-tusk braided mustache + spiked iron pauldrons!
+      addBox(cg, 1.38, 0.58, 0.30, -0.04, 1.34, 0, hairGinger);
+      addBox(cg, 0.56, 0.96, 1.24, 0.62, -0.18, 0, hairGinger);
+      for (const s of [-1, 1]) {
+        // Sideways jutting boar-tusk mustache braids!
+        addCone(cg, 0.24, 0.07, 1.28, 0.76, 0.22, s * 0.88, hairGinger, s * 1.28, 0, -0.15, 10);
+        addBox(cg, 0.28, 0.28, 0.14, 0.76, 0.14, s * 1.12, gold);
+      }
+      if (tg) {
+        for (const s of [-1, 1]) {
+          addSphere(tg, 0.66, 0.08, 0.88, s * 1.42, darkSteel, 1.15, 0.72, 1.05);
+          addCone(tg, 0.12, 0.02, 0.45, 0.08, 1.36, s * 1.56, bronze, s * 0.35, 0, 0, 8);
+        }
+      }
+      break;
+    }
+    case 'dwalin': {
+      // Shaved muscular bald head with dark Khuzdul scalp tattoos + fierce dark beard + twin back war-axes!
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x1e293b, hairDarkBr);
+      const tatMat = getMat(0x1e293b, 0.65, 0);
+      addBox(cg, 0.96, 0.06, 0.14, 0.04, 1.36, 0, tatMat, 0, 0, 0, false);
+      for (const s of [-1, 1]) {
+        addBox(cg, 0.76, 0.06, 0.12, 0.08, 1.22, s * 0.42, tatMat, s * 0.35, 0, 0, false);
+      }
+      addDwarfLongBeard(cg, hairDarkBr, bronze, false, false);
+      if (tg) {
+        for (const s of [-1, 1]) {
+          addCone(tg, 0.07, 0.07, 2.25, -0.88, 0.24, 0, hairDarkBr, s * 0.58, 0, 0, 8);
+          addBox(tg, 0.14, 0.56, 0.62, -0.94, 0.86, s * 0.62, silver, s * 0.58, 0, 0);
+        }
+      }
+      break;
+    }
+    case 'kili': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x291a10, hairDarkBr);
+      addCollarHair(cg, hairDarkBr);
+      // Youthful short dark scruff (no long beard!)
+      addBox(cg, 0.58, 0.26, 0.96, 0.48, 0.06, 0, hairDarkBr);
+      break;
+    }
+    case 'bofur': {
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x1e293b, hairDarkBr);
+      // Iconic fur-trimmed leather ear-flap miner's hat with sideways flaps + braided mustache!
+      const leather = getMat(0x4a2e19, 0.72, 0);
+      const fleece  = getMat(0xd6cbb5, 0.82, 0);
+      addSphere(cg, 0.89, -0.02, 0.94, 0, leather, 1.06, 0.88, 1.05);
+      addBox(cg, 0.36, 0.34, 1.38, 0.62, 1.02, 0, fleece);
+      for (const s of [-1, 1]) {
+        // Sideways sticking-out ear flaps!
+        addBox(cg, 0.52, 0.22, 0.76, 0.06, 0.72, s * 1.08, leather, s * 0.22, 0, 0);
+        addBox(cg, 0.48, 0.14, 0.70, 0.06, 0.64, s * 1.06, fleece, s * 0.22, 0, 0);
+        // Long braided mustache tails!
+        addBox(cg, 0.24, 0.95, 0.20, 0.76, -0.22, s * 0.36, hairDarkBr, s * 0.10, 0, -0.14);
+      }
+      break;
+    }
+    case 'oin': {
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x1e293b, hairGrey);
+      addCollarHair(cg, hairGrey);
+      addDwarfLongBeard(cg, hairGrey, bronze, true, false);
+      // Iconic brass Ear-Trumpet curving out from his right ear!
+      addCone(cg, 0.32, 0.07, 0.92, 0.28, 0.68, 1.18, gold, -1.25, 0, -0.35, 14);
+      break;
+    }
+    case 'ori': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1e293b, hairAuburn);
+      // Iconic auburn bowl-cut fringe + knitted burgundy scarf!
+      addSphere(cg, 0.88, 0.02, 0.90, 0, hairAuburn, 1.08, 0.82, 1.06);
+      addBox(cg, 0.36, 0.28, 1.28, 0.64, 0.90, 0, hairAuburn);
+      const scarf = getMat(0x6b1d2f, 0.85, 0);
+      addCone(cg, 1.08, 0.92, 0.58, 0.14, -0.08, 0, scarf, 0, 0, 0, 16);
+      addBox(cg, 0.28, 0.95, 0.42, 0.78, -0.58, 0.26, scarf, 0, 0, -0.15);
+      break;
+    }
+    case 'bilbo': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x2563eb, hairGinger);
+      addHobbitCurls(cg, getMat(0x9a5824, 0.52, 0), skinFair);
+      // Respectable burgundy ascot & brass waistcoat buttons!
+      if (tg) {
+        addBox(tg, 0.24, 0.46, 0.68, 0.78, 0.78, 0, getMat(0x7f1d1d, 0.7, 0), 0, 0, 0, false);
+        for (const by of [0.35, 0.0, -0.35]) addSphere(tg, 0.10, 0.82, by, 0, gold, 0.5, 1, 1, false);
+      }
+      break;
+    }
+    case 'rosie':
+    case 'rosiecotton': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1d4ed8, hairGold);
+      addHobbitCurls(cg, hairGold, skinFair);
+      addLongFlowingHair(cg, hairGold, 1.35, true);
+      // Pretty rose-pink Shire hair ribbon!
+      const ribbon = getMat(0xf43f5e, 0.45, 0.05);
+      addBox(cg, 0.28, 0.24, 1.36, 0.18, 1.18, 0, ribbon);
+      addSphere(cg, 0.24, 0.24, 1.28, 0.58, ribbon, 1, 0.7, 1.3, false);
+      break;
+    }
+    case 'smeagol': {
+      const stoorSkin = getMat(0xcbd5ce, 0.52, 0);
+      setSkaterBareHead(stoorSkin);
+      addFace(cg, stoorSkin, 0x60a5fa, null, { bigEyes: true, noBrows: true });
+      addPointedEars(cg, stoorSkin, 0.95);
+      // 6 thin wispy strands of hair across bald pate!
+      const wisp = getMat(0x475569, 0.6, 0);
+      for (const zOff of [-0.36, -0.12, 0.12, 0.36]) {
+        addBox(cg, 0.96, 0.05, 0.04, -0.10, 1.24, zOff, wisp, 0, 0, 0.22, false);
+      }
+      break;
+    }
+    case 'deagol': {
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1e293b, hairMedBr);
+      addHobbitCurls(cg, hairMedBr, skinFair);
+      // Woven river-reed fisherman's sun-hat!
+      const straw = getMat(0xd4b46a, 0.78, 0);
+      addCone(cg, 1.48, 0.72, 0.48, -0.02, 1.18, 0, straw, 0, 0, 0, 18);
+      addSphere(cg, 0.74, -0.02, 1.38, 0, straw, 1, 0.55, 1);
+      break;
+    }
+    case 'bolg': {
+      setSkaterBareHead(skinBolg);
+      // Blind milky-white right eye + fierce amber left eye!
+      addBox(cg, 0.26, 0.24, 0.24, 0.80, 0.54, 0, skinBolg, 0, 0, 0, false);
+      addSphere(cg, 0.10, 0.76, 0.65, 0.26, getMat(0xf8fafc, 0.2, 0), 1, 1, 1, false);
+      addSphere(cg, 0.10, 0.76, 0.65, -0.26, getMat(0xfacc15, 0.2, 0), 1, 1, 1, false);
+      addOrcTusksAndEars(cg, skinBolg);
+      // Iron plates riveted directly into Bolg's skull & shoulders!
+      addBox(cg, 0.98, 0.18, 0.46, 0.14, 1.28, 0, darkSteel);
+      addBox(cg, 0.22, 0.48, 1.28, 0.58, 0.96, 0, darkSteel);
+      if (tg) {
+        for (const s of [-1, 1]) {
+          addSphere(tg, 0.62, 0.06, 0.88, s * 1.38, darkSteel, 1.1, 0.65, 1.0);
+          addCone(tg, 0.11, 0.02, 0.52, 0.06, 1.38, s * 1.48, darkSteel, s * 0.28, 0, 0, 8);
+        }
+      }
+      break;
+    }
+    case 'lurtz': {
+      setSkaterBareHead(skinUruk);
+      addFace(cg, skinUruk, 0xfacc15, hairBlack);
+      addOrcTusksAndEars(cg, skinUruk);
+      // Iconic White Hand of Saruman warpaint across face & brow!
+      const whitePaint = getMat(0xf1f5f9, 0.7, 0);
+      addBox(cg, 0.08, 0.46, 0.44, 0.79, 0.84, 0.08, whitePaint, 0, 0, 0, false);
+      for (const fz of [-0.14, -0.02, 0.10, 0.22]) {
+        addBox(cg, 0.08, 0.26, 0.06, 0.77, 1.12, fz + 0.08, whitePaint, 0, 0, 0, false);
+      }
+      // Wild long black Uruk-hai high ponytail / dreads!
+      addSphere(cg, 0.85, -0.14, 0.80, 0, hairBlack, 1.04, 0.96, 1.02);
+      addBox(cg, 0.58, 1.95, 1.48, -0.68, -0.18, 0, hairBlack, 0, 0, 0.22);
+      break;
+    }
+    case 'ugluk': {
+      setSkaterBareHead(skinUruk);
+      addFace(cg, skinUruk, 0xfacc15, hairBlack);
+      addOrcTusksAndEars(cg, skinUruk);
+      // Angular flat-blade crest Isengard Uruk-hai Iron War-Helm + grey-white Uruk hair!
+      addBox(cg, 1.62, 0.86, 1.62, 0.02, 0.98, 0, darkSteel);
+      addBox(cg, 1.72, 0.58, 0.14, 0.08, 1.62, 0, darkSteel);
+      for (const s of [-1, 1]) addBox(cg, 0.72, 0.76, 0.20, 0.44, 0.46, s * 0.76, darkSteel);
+      addBox(cg, 0.54, 1.56, 1.46, -0.68, -0.14, 0, hairSilver);
+      break;
+    }
+    case 'gorbag': {
+      setSkaterBareHead(skinMorgul);
+      addFace(cg, skinMorgul, 0xfef08a, hairBlack);
+      addOrcTusksAndEars(cg, skinMorgul);
+      // Jagged dark-iron Minas Morgul spiked cap!
+      addSphere(cg, 0.88, -0.04, 0.92, 0, ironBlack, 1.08, 0.85, 1.05);
+      for (const zOff of [-0.46, 0, 0.46]) {
+        addCone(cg, 0.12, 0.02, 0.48, 0.16, 1.48, zOff, ironBlack, 0, 0, -0.15, 6);
+      }
+      break;
+    }
+    case 'grishnakh': {
+      const grishSkin = getMat(0x6e5d3e, 0.62, 0);
+      setSkaterBareHead(grishSkin);
+      addFace(cg, grishSkin, 0xfde047, hairBlack);
+      addBox(cg, 0.36, 0.28, 0.18, 0.88, 0.50, 0, grishSkin, 0, 0, -0.28, false); // Hooked nose
+      addOrcTusksAndEars(cg, grishSkin);
+      for (const s of [-1, 1]) {
+        addBox(cg, 0.52, 0.96, 0.20, -0.16, 0.22, s * 0.76, hairBlack);
+      }
+      break;
+    }
+    case 'torchorc': {
+      // Uruk-hai Berserker of Helm's Deep: white-ash skin + conical iron pot-helm + BLAZING FLAMING TORCH!
+      const ashUruk = getMat(0xa8a29e, 0.65, 0);
+      setSkaterBareHead(ashUruk);
+      addFace(cg, ashUruk, 0xfef08a, null, { noBrows: true });
+      addOrcTusksAndEars(cg, ashUruk);
+      addCone(cg, 0.94, 0.52, 1.05, 0.02, 1.12, 0, darkSteel, 0, 0, 0, 14);
+      addBox(cg, 0.20, 0.46, 0.22, 0.88, 0.68, 0, darkSteel, 0, 0, 0, false);
+      // Iconic Blazing Olympic-style Berserker Torch mounted over shoulder so flames dance above him!
+      if (tg) {
+        const torchGrp = new THREE.Group();
+        torchGrp.position.set(-0.56, 0.85, 1.12);
+        torchGrp.rotation.set(0.18, 0, -0.22);
+        addCone(torchGrp, 0.10, 0.24, 1.85, 0, 0.85, 0, getMat(0x3f2a18, 0.75, 0), 0, 0, 0, 10);
+        addCone(torchGrp, 0.28, 0.34, 0.32, 0, 1.82, 0, ironBlack, 0, 0, 0, 10);
+        // Glowing multi-layered fire!
+        const outerFire = getMat(0xf97316, 0.2, 0, { emissiveOnly: true, transparent: true, opacity: 0.92 });
+        const innerFire = getMat(0xfef08a, 0.1, 0, { emissiveOnly: true });
+        addCone(torchGrp, 0.44, 0.04, 1.25, 0, 2.48, 0, outerFire, 0, 0, 0.08, 10);
+        addCone(torchGrp, 0.26, 0.03, 0.86, 0.04, 2.34, 0, innerFire, 0, 0, -0.06, 8);
+        tg.add(torchGrp);
+      }
+      break;
+    }
+    case 'snaga': {
+      setSkaterBareHead(skinOrcTan);
+      addFace(cg, skinOrcTan, 0xfacc15, hairBlack);
+      addOrcTusksAndEars(cg, skinOrcTan);
+      addRangerHood(cg, getMat(0x3b2a1e, 0.78, 0.05));
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+// ============================================================================
+// Far-Side Arena Coaches' Bench & 17 Legendary Middle-Earth Coach Sculptors
+// ============================================================================
+function createCoachBannerDecal(maxAnisotropy) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = Math.min(4, maxAnisotropy || 4);
+
+  const geo = new THREE.PlaneGeometry(16.5, 4.1);
+  const mat = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    toneMapped: false,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  return { canvas, ctx, texture, mesh, lastKey: '' };
+}
+
+function updateCoachBannerCanvas(banner, coachName, teamName, hexStr) {
+  const key = `${coachName}|${teamName}|${hexStr}`;
+  if (banner.lastKey === key) return;
+  banner.lastKey = key;
+
+  const { canvas, ctx, texture } = banner;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Rounded dark broadcast nameplate with team-color accent bar
+  ctx.fillStyle = 'rgba(9, 17, 31, 0.88)';
+  ctx.strokeStyle = hexStr || '#fbbf24';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.roundRect(8, 8, canvas.width - 16, canvas.height - 16, 18);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '700 24px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(`${String(teamName || '').toUpperCase()} BENCH`, canvas.width / 2, 44);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '900 34px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillText(`COACH: ${String(coachName || 'HEAD COACH').toUpperCase()}`, canvas.width / 2, 92);
+
+  texture.needsUpdate = true;
+}
+
+export function buildCoachFigure(coachNameRaw, teamPrimaryHex = 0x3b82f6) {
+  const key = normalizeCharKey(coachNameRaw);
+  const root = new THREE.Group(); // Local +X = Forward, +Y = Up, ±Z = Left/Right
+  const body = new THREE.Group();
+  body.name = 'CoachBody';
+  root.add(body);
+
+  const headPiv = new THREE.Group();
+  headPiv.name = 'CoachHead';
+  body.add(headPiv);
+
+  const armL = new THREE.Group();
+  armL.name = 'CoachArmL';
+  body.add(armL);
+  const armR = new THREE.Group();
+  armR.name = 'CoachArmR';
+  body.add(armR);
+
+  const skinFair  = getMat(0xf2c6a6, 0.52, 0);
+  const skinRuddy = getMat(0xe8b08e, 0.55, 0);
+  const silver    = getMat(0xdbe4ef, 0.25, 0.72);
+  const gold      = getMat(0xd8a328, 0.25, 0.72);
+  const ironBlack = getMat(0x14161c, 0.32, 0.68);
+  const voidBlack = getMat(0x050608, 0.90, 0.0);
+  const woodStaff = getMat(0x4a2e16, 0.72, 0.02);
+
+  // Helper to build standard robed / costumed humanoid coach base
+  const buildHumanoidCoach = ({
+    scale = 1.0,
+    width = 1.0,
+    robeHex = teamPrimaryHex,
+    cloakHex = null,
+    skinMat = skinFair
+  }) => {
+    root.scale.set(scale, scale, scale * width);
+    const robeMat = getMat(robeHex, 0.68, 0.04);
+    // Lower robe / coat skirt & torso
+    addCone(body, 1.32, 0.96, 2.85, 0, 1.42, 0, robeMat, 0, 0, 0, 16);
+    addBox(body, 1.46, 2.35, 2.35, 0.08, 3.65, 0, robeMat);
+    if (cloakHex !== null) {
+      addBox(body, 0.42, 3.85, 2.52, -0.68, 2.85, 0, getMat(cloakHex, 0.74, 0.03), 0, 0, 0.08);
+    }
+    headPiv.position.set(0.16, 4.92, 0);
+    if (skinMat) {
+      addSphere(headPiv, 0.80, 0, 0.58, 0, skinMat, 1.02, 1.06, 0.96);
+    }
+    armL.position.set(0.12, 4.45, -1.36);
+    armR.position.set(0.12, 4.45, 1.36);
+    addCone(armL, 0.38, 0.34, 1.65, 0.28, -0.62, -0.15, robeMat, 0, 0, -0.35, 12);
+    addCone(armR, 0.38, 0.34, 1.65, 0.28, -0.62, 0.15, robeMat, 0, 0, -0.35, 12);
+  };
+
+  const addWizardHat = (hatHex) => {
+    const hatMat = getMat(hatHex, 0.72, 0.02);
+    // Wide wizard brim + tall slightly tilted pointed cone!
+    addCone(headPiv, 1.78, 0.92, 0.18, -0.02, 1.16, 0, hatMat, 0, 0, -0.06, 20);
+    addCone(headPiv, 0.88, 0.06, 2.15, -0.14, 2.24, 0, hatMat, 0, 0, 0.18, 16);
+  };
+
+  const addStaff = (staffMat, crystalHex = null) => {
+    addCone(armR, 0.11, 0.13, 5.4, 0.58, -0.45, 0.25, staffMat, 0, 0, -0.08, 10);
+    if (crystalHex !== null) {
+      addSphere(armR, 0.28, 0.78, 2.28, 0.25, getMat(crystalHex, 0.15, 0.1, { emissiveOnly: true }), 1, 1.3, 1, false);
+    }
+  };
+
+  // 1. GANDALF THE GREY (Dale)
+  if (key.includes('gandalf')) {
+    buildHumanoidCoach({ scale: 1.06, robeHex: 0x64748b, cloakHex: 0x475569 });
+    const beard = getMat(0xcbd5e1, 0.55, 0);
+    addFace(headPiv, skinFair, 0x1e293b, beard);
+    addLongFlowingHair(headPiv, beard, 1.75, true);
+    addDwarfLongBeard(headPiv, beard, null, false, false);
+    addWizardHat(0x526071);
+    addStaff(woodStaff, 0xe0f2fe);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 2. SARUMAN THE WHITE (Lothlorien)
+  if (key.includes('saruman')) {
+    buildHumanoidCoach({ scale: 1.07, robeHex: 0xf1f5f9, cloakHex: 0xe2e8f0 });
+    const whiteHair = getMat(0xf8fafc, 0.42, 0.04);
+    addFace(headPiv, skinFair, 0x111827, getMat(0x334155, 0.5, 0));
+    addLongFlowingHair(headPiv, whiteHair, 2.05, true);
+    addDwarfLongBeard(headPiv, whiteHair, null, false, false);
+    addStaff(ironBlack, 0xf8fafc);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 3. RADAGAST THE BROWN (Mirkwood)
+  if (key.includes('radagast')) {
+    buildHumanoidCoach({ scale: 1.02, robeHex: 0x5c3a21, cloakHex: 0x3f2817, skinMat: skinRuddy });
+    const radBeard = getMat(0x8a7968, 0.65, 0);
+    addFace(headPiv, skinRuddy, 0x1e293b, radBeard);
+    addDwarfLongBeard(headPiv, radBeard, null, true, true);
+    // Crooked brown ear-flapped wizard hat + green feather!
+    const hatBr = getMat(0x4a2c16, 0.78, 0);
+    addCone(headPiv, 1.32, 0.82, 0.22, 0, 1.12, 0, hatBr, 0, 0, 0, 16);
+    addCone(headPiv, 0.84, 0.14, 1.65, -0.18, 1.96, 0.12, hatBr, 0.18, 0, 0.26, 14);
+    for (const s of [-1, 1]) addBox(headPiv, 0.44, 0.78, 0.18, 0.08, 0.68, s * 0.84, hatBr);
+    addStaff(woodStaff, 0x86efac);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 4 & 5. ALATAR & PALLANDO — THE BLUE WIZARDS (Moria & Lake-Town)
+  if (key.includes('alatar') || key.includes('pallando')) {
+    const isAlatar = key.includes('alatar');
+    const robeCol = isAlatar ? 0x1d4ed8 : 0x0f766e;
+    const hatCol  = isAlatar ? 0x1e40af : 0x115e59;
+    buildHumanoidCoach({ scale: 1.05, robeHex: robeCol, cloakHex: hatCol });
+    const bMat = getMat(isAlatar ? 0xdbeafe : 0x94a3b8, 0.5, 0);
+    addFace(headPiv, skinFair, 0x1e293b, bMat);
+    addLongFlowingHair(headPiv, bMat, 1.7, false);
+    addDwarfLongBeard(headPiv, bMat, gold, !isAlatar, false);
+    addWizardHat(hatCol);
+    addStaff(woodStaff, 0x38bdf8);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 6. GALADRIEL — LADY OF LIGHT (Erebor)
+  if (key.includes('galadriel')) {
+    const skinElf = getMat(0xf8dac4, 0.44, 0);
+    buildHumanoidCoach({ scale: 1.04, width: 0.84, robeHex: 0xf8fafc, cloakHex: 0xe0f2fe, skinMat: skinElf });
+    const galGold = getMat(0xf6dc7a, 0.36, 0.08);
+    addFace(headPiv, skinElf, 0x2563eb, galGold);
+    addPointedEars(headPiv, skinElf);
+    addLongFlowingHair(headPiv, galGold, 2.45, true);
+    addCirclet(headPiv, silver, 0.98);
+    // Glowing Phial of Earendil!
+    addSphere(armR, 0.24, 0.62, -1.18, 0.18, getMat(0xe0f2fe, 0.1, 0, { emissiveOnly: true }), 0.8, 1.3, 0.8, false);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 7. CIRDAN THE SHIPWRIGHT — THE BEARDED ELF LORD (Rivendell)
+  if (key.includes('cirdan')) {
+    const skinElf = getMat(0xf4cfb6, 0.46, 0);
+    buildHumanoidCoach({ scale: 1.08, width: 0.92, robeHex: 0x475569, cloakHex: 0x334155, skinMat: skinElf });
+    const cirSilver = getMat(0xe2e8f0, 0.36, 0.08);
+    addFace(headPiv, skinElf, 0x38bdf8, cirSilver);
+    addPointedEars(headPiv, skinElf);
+    addCirclet(headPiv, silver, 0.96);
+    addLongFlowingHair(headPiv, cirSilver, 2.15, true);
+    addDwarfLongBeard(headPiv, cirSilver, silver, false, false);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 8. GWAIHIR THE WINDLORD — LORD OF THE GREAT EAGLES (Rohan)
+  if (key.includes('gwaihir')) {
+    root.scale.set(1.18, 1.18, 1.18);
+    const plumeDark = getMat(0x4a2e16, 0.68, 0.04);
+    const plumeGold = getMat(0x926024, 0.56, 0.06);
+    const beakGold  = getMat(0xf59e0b, 0.30, 0.25);
+    // Perched Great Eagle feathered body & golden breast
+    addCone(body, 1.48, 1.12, 3.65, -0.12, 2.15, 0, plumeDark, 0, 0, -0.12, 16);
+    addSphere(body, 1.24, 0.28, 3.05, 0, plumeGold, 0.95, 1.35, 1.05);
+    // Talons gripping the bench!
+    for (const s of [-1, 1]) addBox(body, 0.72, 0.26, 0.52, 0.55, 0.22, s * 0.68, beakGold);
+    // Eagle Head, fierce amber eyes & hooked golden beak!
+    headPiv.position.set(0.32, 4.65, 0);
+    addSphere(headPiv, 0.88, 0, 0.56, 0, plumeGold, 1.18, 1.02, 0.98);
+    addCone(headPiv, 0.38, 0.04, 1.05, 1.16, 0.42, 0, beakGold, 0, 0, -1.32, 12);
+    for (const s of [-1, 1]) {
+      addSphere(headPiv, 0.13, 0.68, 0.68, s * 0.44, getMat(0xfbbf24, 0.15, 0), 1, 1, 1, false);
+      addBox(headPiv, 0.78, 0.22, 0.18, -0.45, 0.98, s * 0.35, plumeDark, 0, 0, 0.35);
+    }
+    // Majestic folded/half-spread Great Eagle Wings on armL & armR!
+    armL.position.set(-0.08, 3.85, -1.25);
+    armR.position.set(-0.08, 3.85, 1.25);
+    addBox(armL, 1.45, 2.85, 0.32, -0.25, -0.25, -0.42, plumeDark, -0.28, 0.18, 0.12);
+    addBox(armR, 1.45, 2.85, 0.32, -0.25, -0.25, 0.42, plumeDark, 0.28, -0.18, 0.12);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 9. TREEBEARD / FANGORN THE ENT (Iron Hills)
+  if (key.includes('treebeard')) {
+    root.scale.set(1.26, 1.32, 1.24);
+    const bark = getMat(0x4a3525, 0.88, 0.0);
+    const moss = getMat(0x3f6212, 0.80, 0.0);
+    const leaf = getMat(0x4d7c0f, 0.72, 0.0);
+    // Towering gnarled tree-trunk torso & bark shoulders
+    addCone(body, 1.35, 1.18, 4.45, 0, 2.22, 0, bark, 0, 0, 0, 12);
+    headPiv.position.set(0.14, 4.55, 0);
+    // Tall wooden Ent head + glowing amber eyes + mossy twig beard!
+    addCone(headPiv, 0.96, 1.06, 2.05, 0, 0.92, 0, bark, 0, 0, 0, 10);
+    for (const s of [-1, 1]) {
+      addSphere(headPiv, 0.16, 0.88, 0.96, s * 0.34, getMat(0xf59e0b, 0.2, 0, { emissiveOnly: true }), 1, 1, 1, false);
+      // Leafy branches sprouting from Treebeard's crown!
+      addCone(headPiv, 0.14, 0.05, 1.65, -0.12, 2.45, s * 0.68, bark, s * 0.45, 0, 0.15, 8);
+      addSphere(headPiv, 0.72, -0.16, 3.12, s * 1.05, leaf, 1.1, 0.85, 1.15);
+    }
+    addSphere(headPiv, 0.78, -0.22, 3.35, 0, moss, 1.1, 0.85, 1.2);
+    addDwarfLongBeard(headPiv, moss, null, true, true);
+    armL.position.set(0.05, 4.15, -1.35);
+    armR.position.set(0.05, 4.15, 1.35);
+    addCone(armL, 0.26, 0.34, 2.15, 0.22, -0.85, -0.18, bark, 0, 0, -0.25, 8);
+    addCone(armR, 0.26, 0.34, 2.15, 0.22, -0.85, 0.18, bark, 0, 0, -0.25, 8);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 10. BEORN — GIANT BEAR SKIN-CHANGER (Michel Delving)
+  if (key.includes('beorn')) {
+    const bearHair = getMat(0x26170c, 0.68, 0);
+    buildHumanoidCoach({ scale: 1.22, width: 1.22, robeHex: 0x5c4028, cloakHex: 0x26170c, skinMat: skinRuddy });
+    addFace(headPiv, skinRuddy, 0x1e293b, bearHair);
+    // Wild towering swept-back bear-mane hair & huge connected beard!
+    addBox(headPiv, 1.18, 0.96, 1.68, -0.18, 1.18, 0, bearHair, 0, 0, 0.24);
+    addBox(headPiv, 0.68, 1.65, 1.72, -0.66, 0.18, 0, bearHair);
+    addDwarfLongBeard(headPiv, bearHair, null, false, true);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 11. SAURON — THE DARK LORD (Thorin's Hall)
+  if (key.includes('sauron') && !key.includes('mouth')) {
+    buildHumanoidCoach({ scale: 1.24, width: 1.10, robeHex: 0x181a20, cloakHex: 0x090a0d, skinMat: null });
+    // Black-iron spiked plate pauldrons + towering 6-spiked Morgul Helm + fiery glowing visor slit!
+    for (const s of [-1, 1]) {
+      addSphere(body, 0.72, 0.08, 4.65, s * 1.48, ironBlack, 1.1, 0.68, 1.05);
+      addCone(body, 0.12, 0.02, 0.62, 0.08, 5.18, s * 1.65, ironBlack, s * 0.35, 0, 0, 6);
+    }
+    addCone(headPiv, 0.88, 0.68, 1.55, 0, 0.82, 0, ironBlack, 0, 0, 0, 10);
+    addBox(headPiv, 0.18, 0.14, 0.92, 0.82, 0.78, 0, getMat(0xf97316, 0.1, 0, { emissiveOnly: true }), 0, 0, 0, false);
+    for (const zOff of [-0.62, -0.36, -0.12, 0.12, 0.36, 0.62]) {
+      const h = 1.35 - Math.abs(zOff) * 0.55;
+      addCone(headPiv, 0.11, 0.015, h, 0.28 - Math.abs(zOff) * 0.3, 1.55 + h * 0.42, zOff, ironBlack, 0, 0, 0, 6);
+    }
+    // Black Iron Mace of Sauron!
+    addCone(armR, 0.11, 0.13, 3.8, 0.58, 0.15, 0.25, ironBlack, 0, 0, -0.12, 8);
+    addSphere(armR, 0.52, 0.76, 2.08, 0.25, ironBlack, 0.9, 1.3, 0.9);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 12. WITCH-KING OF ANGMAR (Lindon)
+  if (key.includes('witchking')) {
+    buildHumanoidCoach({ scale: 1.14, robeHex: 0x0f1117, cloakHex: 0x07080c, skinMat: voidBlack });
+    addRangerHood(headPiv, getMat(0x0b0d12, 0.88, 0));
+    // Towering silver-steel jagged Angmar Crown & flared flared cheek/brow plates over void face!
+    addBox(headPiv, 0.98, 0.28, 1.62, 0.36, 0.96, 0, silver);
+    addBox(headPiv, 0.22, 0.72, 0.24, 0.92, 0.62, 0, silver);
+    for (const zOff of [-0.58, -0.28, 0, 0.28, 0.58]) {
+      const sh = zOff === 0 ? 1.45 : 1.05;
+      addCone(headPiv, 0.11, 0.015, sh, 0.42 - Math.abs(zOff) * 0.35, 1.52, zOff, silver, 0, 0, 0, 6);
+    }
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 13. KHAMUL THE EASTERLING — SECOND OF THE NAZGUL (Osgiliath)
+  if (key.includes('khamul')) {
+    buildHumanoidCoach({ scale: 1.10, robeHex: 0x7f1d1d, cloakHex: 0x090b10, skinMat: voidBlack });
+    addRangerHood(headPiv, getMat(0x11131a, 0.85, 0));
+    // Ornate golden-horned Easterling armor helm & pauldrons over Nazgul void!
+    addBox(headPiv, 0.96, 0.28, 1.68, 0.36, 0.94, 0, gold);
+    for (const s of [-1, 1]) {
+      addCone(headPiv, 0.16, 0.02, 1.15, 0.22, 1.38, s * 0.92, gold, s * 0.52, 0, -0.18, 8);
+      addSphere(body, 0.64, 0.08, 4.55, s * 1.42, gold, 1.1, 0.58, 1.0);
+    }
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 14. KING OF THE DEAD — SPECTRAL OATHBREAKER (Hobbiton)
+  if (key.includes('kingofthedead')) {
+    const ghostRobe = getMat(0x34d399, 0.3, 0, { transparent: true, opacity: 0.74, emissive: 0x10b981, emissiveIntensity: 0.55 });
+    const ghostBone = getMat(0xa7f3d0, 0.25, 0, { emissive: 0x34d399, emissiveIntensity: 0.65 });
+    root.scale.set(1.08, 1.08, 1.02);
+    addCone(body, 1.36, 0.96, 2.9, 0, 1.45, 0, ghostRobe, 0, 0, 0, 16);
+    addBox(body, 1.44, 2.35, 2.32, 0.08, 3.65, 0, ghostRobe);
+    headPiv.position.set(0.16, 4.92, 0);
+    addSphere(headPiv, 0.78, 0, 0.58, 0, ghostBone, 1.0, 1.08, 0.92);
+    for (const s of [-1, 1]) {
+      addSphere(headPiv, 0.14, 0.72, 0.66, s * 0.26, getMat(0xecfdf5, 0.1, 0, { emissiveOnly: true }), 1, 1, 1, false);
+    }
+    addLongFlowingHair(headPiv, ghostBone, 1.65, false);
+    addCirclet(headPiv, getMat(0x6ee7b7, 0.3, 0.5), 1.02);
+    armL.position.set(0.12, 4.45, -1.36);
+    armR.position.set(0.12, 4.45, 1.36);
+    addCone(armL, 0.36, 0.32, 1.6, 0.28, -0.62, -0.15, ghostRobe, 0, 0, -0.35, 12);
+    addCone(armR, 0.36, 0.32, 1.6, 0.28, -0.62, 0.15, ghostRobe, 0, 0, -0.35, 12);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 15. WILL WHITFOOT — PORTLY MAYOR OF MICHEL DELVING (Minas Tirith)
+  if (key.includes('whitfoot')) {
+    buildHumanoidCoach({ scale: 0.74, width: 1.32, robeHex: 0x1e3a5f, cloakHex: 0x7f1d1d, skinMat: skinFair });
+    const whiteWhiskers = getMat(0xf1f5f9, 0.5, 0);
+    addFace(headPiv, skinFair, 0x1e293b, whiteWhiskers);
+    for (const s of [-1, 1]) addSphere(headPiv, 0.36, 0.38, 0.28, s * 0.68, whiteWhiskers);
+    // Mayor's Top-Hat + Gold Chain of Office!
+    const topHat = getMat(0x1e293b, 0.55, 0.1);
+    addCone(headPiv, 1.22, 1.22, 0.14, 0, 1.12, 0, topHat, 0, 0, 0, 18);
+    addCone(headPiv, 0.78, 0.84, 1.18, 0, 1.72, 0, topHat, 0, 0, 0, 18);
+    addCirclet(body, gold, 4.55);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 16. GAFFER GAMGEE — SHIRE GARDENER (Breeland)
+  if (key.includes('gaffer') || key.includes('gamgee')) {
+    buildHumanoidCoach({ scale: 0.72, width: 1.12, robeHex: 0x785532, cloakHex: 0x4d6b3c, skinMat: skinRuddy });
+    const greyCurls = getMat(0x9ca3af, 0.58, 0);
+    addFace(headPiv, skinRuddy, 0x1e293b, greyCurls);
+    addHobbitCurls(headPiv, greyCurls, skinRuddy);
+    // Wide-brimmed Shire straw gardener's hat!
+    const straw = getMat(0xd9b96b, 0.78, 0);
+    addCone(headPiv, 1.56, 0.82, 0.18, 0, 1.14, 0, straw, 0, 0, 0, 18);
+    addCone(headPiv, 0.82, 0.72, 0.62, 0, 1.48, 0, straw, 0, 0, 0, 18);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 17. MR. GRUBB — BUCKLAND HOBBIT ELDER (Buckland)
+  if (key.includes('grubb')) {
+    buildHumanoidCoach({ scale: 0.73, width: 1.08, robeHex: 0x3f3224, cloakHex: 0x27201a, skinMat: skinFair });
+    const brGrey = getMat(0x6b5b4d, 0.55, 0);
+    addFace(headPiv, skinFair, 0x1e293b, brGrey);
+    addHobbitCurls(headPiv, brGrey, skinFair);
+    // Gold spectacles!
+    for (const s of [-1, 1]) addBox(headPiv, 0.08, 0.24, 0.28, 0.82, 0.64, s * 0.26, gold, 0, 0, 0, false);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // Fallback generic Middle-earth Coach in team coat
+  buildHumanoidCoach({ scale: 1.0, robeHex: teamPrimaryHex, cloakHex: 0x1e293b });
+  addFace(headPiv, skinFair, 0x1e293b, getMat(0x475569, 0.5, 0));
+  addCollarHair(headPiv, getMat(0x334155, 0.5, 0));
+  return { root, body, headPiv, armL, armR };
+}
+
+export function createCoachesBenchController(scene, maxAnisotropy = 4) {
+  const benchRoot = new THREE.Group();
+  benchRoot.name = 'FarSideCoachesBenches';
+  scene.add(benchRoot);
+
+  const platformMat = getMat(0x162136, 0.80, 0.12);
+  const woodBenchMat = getMat(0x6b4423, 0.65, 0.05);
+  const railMat = getMat(0x334155, 0.45, 0.55);
+
+  const slots = {};
+  for (const [side, benchX] of [['left', 76], ['right', 124]]) {
+    const grp = new THREE.Group();
+    grp.position.set(benchX, 0, -5.0);
+    benchRoot.add(grp);
+
+    // Raised bench deck & wooden coach bench right behind the far-side glass (z = -0.62)
+    addBox(grp, 22.0, 2.2, 6.2, 0, 1.1, 0, platformMat);
+    addBox(grp, 16.5, 1.15, 1.8, 0, 2.75, -0.9, woodBenchMat);
+    // Side & back safety rails
+    addBox(grp, 22.0, 3.4, 0.35, 0, 3.8, -2.95, railMat);
+    for (const sx of [-10.8, 10.8]) {
+      addBox(grp, 0.35, 3.4, 6.2, sx, 3.8, 0, railMat);
+    }
+
+    // Floating broadcast nameplate sign cleanly above tall wizard hats, Sauron spikes & Treebeard branches
+    const banner = createCoachBannerDecal(maxAnisotropy);
+    banner.mesh.position.set(0, 14.2, -3.2);
+    grp.add(banner.mesh);
+
+    // Coach character mount facing +Z (rotation.y = -Math.PI / 2 maps local +X forward -> world +Z toward the ice!)
+    const figureMount = new THREE.Group();
+    figureMount.position.set(0, 2.2, 0.25);
+    figureMount.rotation.y = -Math.PI / 2;
+    grp.add(figureMount);
+
+    slots[side] = {
+      group: grp,
+      benchX,
+      banner,
+      figureMount,
+      rig: null,
+      sig: '',
+      animClock: side === 'left' ? 0 : 1.7
+    };
+  }
+
+  function update(state, dt) {
+    if (!state || !state.matchup) return;
+
+    for (const side of ['left', 'right']) {
+      const slot = slots[side];
+      const teamKey = state.matchup[side] || (side === 'left' ? 'blue' : 'red');
+      const pal = TEAM_PALETTES[teamKey] || TEAM_PALETTES.blue;
+      const teamName = (state.teamNames && state.teamNames[side]) || pal.label || teamKey;
+      const rawCoach = (state.teamCoaches && state.teamCoaches[side]) || DEFAULT_TEAM_COACHES[teamKey] || 'Head Coach';
+
+      updateCoachBannerCanvas(slot.banner, rawCoach, teamName, pal.dotHex || pal.hex);
+
+      const sig = `${normalizeCharKey(rawCoach)}|${pal.skater}`;
+      if (slot.sig !== sig) {
+        slot.sig = sig;
+        slot.figureMount.clear();
+        slot.rig = buildCoachFigure(rawCoach, pal.skater);
+        slot.figureMount.add(slot.rig.root);
+      }
+
+      if (slot.rig) {
+        slot.animClock += dt;
+        const t = slot.animClock;
+        const puckX = state.puck ? state.puck.x : 100;
+        // Turn head gently to follow the puck left & right across the ice!
+        const dx = clamp((puckX - slot.benchX) / 75, -0.62, 0.62);
+        slot.rig.headPiv.rotation.y = -dx;
+
+        const isCelebrating = state.phase === 'goal' && state.statusTeam === side;
+        if (isCelebrating) {
+          slot.rig.body.position.y = Math.abs(Math.sin(t * 9.5)) * 0.65;
+          slot.rig.armL.rotation.z = 2.15 + Math.sin(t * 12) * 0.25;
+          slot.rig.armR.rotation.z = 2.15 - Math.sin(t * 12) * 0.25;
+        } else {
+          slot.rig.body.position.y = Math.sin(t * 2.1) * 0.08;
+          slot.rig.armL.rotation.z = Math.sin(t * 1.8) * 0.08;
+          slot.rig.armR.rotation.z = -Math.sin(t * 1.8) * 0.08;
+        }
+      }
+    }
+  }
+
+  return { update, benchRoot };
+}

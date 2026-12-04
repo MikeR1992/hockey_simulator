@@ -17,6 +17,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { RINK, TEAM_PALETTES, getOpponentGoalX, isLeftSide, clamp, lerp } from './ai.js';
 import { getTeamLogoImage, getTeamLogoSrc, onLogoLoaded } from './logos.js';
+import { applyProceduralPlayerCustomization, createCoachesBenchController } from './character_customizer.js';
 
 function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch = 160) {
   const canvas = document.createElement('canvas');
@@ -508,7 +509,8 @@ function getModelSignature(player, hasCustomLoaded = false) {
   const b = player.build || {};
   const colorKey = player.teamId || player.team || 'blue';
   const pal = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
-  return `${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+  const charId = player.player_id || player.name || '';
+  return `${charId}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
 }
 
 function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
@@ -831,6 +833,9 @@ export class HockeyRenderer3D {
 
     this.scene.add(leftAnchor, rightAnchor);
     this.goalNetAnchors = [leftAnchor, rightAnchor];
+
+    // Far-side Coaches' Benches right behind the glass (Away @ x=76, Home @ x=124, z=-5)
+    this.coachesBench = createCoachesBenchController(this.scene, maxAniso);
   }
 
   _buildPuckAndTrails() {
@@ -1147,6 +1152,7 @@ export class HockeyRenderer3D {
     const teamKey = actor.player.teamId || actor.player.team || 'blue';
     const crestTex = this._getLogoTexture(teamKey);
     applyTeamStyleAndNormalize(instance, actor.player, crestTex);
+    applyProceduralPlayerCustomization(instance, actor.player);
     actor.VisualMount.add(instance);
 
     // Cache named articulation pivots for real-time procedural skating/stick/save animation
@@ -1889,6 +1895,9 @@ export class HockeyRenderer3D {
       this._animateActor(actor, state, dt);
     }
 
+    if (this.coachesBench) {
+      this.coachesBench.update(state, dt);
+    }
     this._updatePuckAndBeacons(state, dt);
     this._updateAIOverlay3D(state);
     this._updateCamera(state, dt);

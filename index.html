@@ -626,6 +626,7 @@
       state.matchup.right = rightObj.teamId;
       state.teamNames.left = leftObj.name;
       state.teamNames.right = rightObj.name;
+      state.teamCoaches = { left: leftObj.coach || '', right: rightObj.coach || '' };
 
       state.players = [
         ...leftObj.players.map((tpl, idx) => createPlayerInstance('left', leftObj, tpl, idx)),
