@@ -68,11 +68,12 @@ All three paths share the exact same matchup input & `buildMEHLGameResult` outpu
 
 ---
 
-## 4. Gameplay Traits, TV Broadcast Pace, Commentary & Instant Replay
+## 4. Gameplay Traits, TV Broadcast Pace, Commentary, Pre-Game Show & Instant Replay
 
 - **Handedness & Tunable Styles (`PLAYER_TRAITS` in `ai.js`, `mirrorSubtreeAcrossZ` in `renderer3d.js`):** Elves + Faramir & Eowyn shoot Left (`'L'`); Men/Dwarves/Hobbits/Orcs default Right (`'R'`). Styles (`sniper`, `playmaker`, `grinder`, `aggressive`, `elusive`, `balanced`) and Team Defense (`auto`, `man`, `zone`) are live-tunable in the Inspector UI.
 - **TV Broadcast Pace (`LIVE_BROADCAST_PACE = 0.75` in `physics.js`):** Scales `1x` visual playback to ~18–20.4 mph skating speed on the 200-ft rink while keeping game clock & stats 100% identical to headless simulations.
 - **Two-Announcer Broadcast Booth (`commentary.js`):** Pairs **Halbarad** (Play-by-Play) and **Bilbo** (Color & Lore Analyst) via `/api/tts` (Piper Local Neural TTS with Turn-2 background prefetching, falling back to browser `speechSynthesis` on static hosts) + live `Booth: Voice / Captions / Off` toggle.
+- **Pre-Game Broadcast Show & Warmups (`pregame.js` + `renderer3d.js`):** Runs a ~45-second 5-chapter broadcast before opening faceoff (Arena Warmups & Tale of the Tape, Behind-the-Benches Coach Pan, Away & Home Skater/Goalie Warmup Spotlights with Good/Bad statistical lower-thirds, and Center-Ice Lineups), skippable via `Next ▸`, `Skip Warmup ⏭` (`Esc`), or `Pre-Game: On / Off`.
 - **Dual-Angle `0.5x` Instant Replay (`replay.js` + `renderer3d.js`):** Maintains a rolling 2.8 sim-second ring buffer and plays two `0.5x` slow-motion camera angles (`ANGLE 1/2 • SLOT CAM` and `ANGLE 2/2 • CREASE CAM`) by default after Goals and high-danger Significant Saves (`onSignificantSave`), with `Next Angle ▸`, `Skip Replay ⏭` (`Esc`), and `Replays: On / Off` controls.
 
 

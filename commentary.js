@@ -491,7 +491,46 @@ export class CommentaryDirector {
   // High-Level Game Lifecycle & Snappy Live Play-by-Play Hooks
   // ==========================================================================
 
-  resetForNewMatch(state) {
+  isBusy() {
+    return Boolean(this.currentSpeech || this.queue.length > 0);
+  }
+
+  playPreGameChapter(turns) {
+    if (this.mode === 'off' || !Array.isArray(turns) || turns.length === 0) return;
+    for (const tid of this.pendingTimers) clearTimeout(tid);
+    this.pendingTimers.clear();
+    this._stopCurrentAudioOnly();
+    this.queue.length = 0;
+
+    for (const t of turns) {
+      this.queue.push({ ...t, priority: 2, isBanter: false });
+    }
+    this._advanceQueue(0);
+    // Pre-fetch Turn 2 right away while Turn 1 decodes so Halbarad -> Bilbo handoff is instant!
+    this._prefetchNextInQueue();
+  }
+
+  onPreGamePuckDrop(state) {
+    if (this.mode === 'off') return;
+    for (const tid of this.pendingTimers) clearTimeout(tid);
+    this.pendingTimers.clear();
+    this._stopCurrentAudioOnly();
+    this.queue.length = 0;
+    this.pbpFlowCooldown = 2.2;
+    this.pbpExciteCooldown = 1.0;
+    this.banterCooldown = 10.0;
+    this.timeSinceAnySpeech = 0;
+
+    const away = state.teamNames.left;
+    const home = state.teamNames.right;
+    this.enqueueExchange(
+      [{ speaker: 'pbp', text: pick([`Puck is down — ${away} and ${home} are underway!`, `Opening faceoff — game on!`]) }],
+      2,
+      false
+    );
+  }
+
+  resetForNewMatch(state, opts = {}) {
     this.stopAll(true);
     this.usedTopics.clear();
     this.lastMatchId = state.gameId || `${state.matchup.left}_vs_${state.matchup.right}`;
@@ -499,6 +538,8 @@ export class CommentaryDirector {
     this.pbpExciteCooldown = 1.0;
     this.banterCooldown = 7.5;
     this.timeSinceAnySpeech = 99;
+
+    if (opts && opts.deferIntroForPreGame) return;
 
     const away = state.teamNames.left;
     const home = state.teamNames.right;

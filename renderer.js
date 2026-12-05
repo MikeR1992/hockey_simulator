@@ -241,11 +241,16 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     }
   }
 
-  // 6. Solid Black Puck
+  // 6. Solid Black Puck (+ secondary half-ice warmup puck during Pre-Game Show)
   ctx.fillStyle = '#000000';
   ctx.beginPath();
   ctx.arc(puck.x, puck.y, RINK.PUCK_R, 0, Math.PI * 2);
   ctx.fill();
+  if (state.extraWarmupPuck) {
+    ctx.beginPath();
+    ctx.arc(state.extraWarmupPuck.x, state.extraWarmupPuck.y, RINK.PUCK_R, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.restore();
 

@@ -12,6 +12,7 @@ import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
 import { HockeyAudioEngine } from './audio.js';
 import { CommentaryDirector } from './commentary.js';
 import { InstantReplayController } from './replay.js';
+import { PreGameShowController, renderPreGameCardHtml } from './pregame.js';
 import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded, registerTeamLogoOverrides } from './logos.js';
 import { HockeyRenderer3D } from './renderer3d.js';
 import {
@@ -153,6 +154,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
               </select>
               <button id="btnSound" title="Toggle Arena &amp; Ice Sound Effects">Sound: On</button>
               <button id="btnBooth" title="Cycle Two-Announcer Broadcast Booth (Voice / Captions / Off)">Booth: Voice</button>
+              <button id="btnPreGame" title="Toggle Pre-Game Warmups, Coaches &amp; Player Spotlight Broadcast">Pre-Game: On</button>
               <button id="btnReplays" title="Toggle Automatic 0.5x Instant Replays on Goals &amp; Huge Saves">Replays: On</button>
               <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
                 <input id="chkOverlay" type="checkbox" checked />
@@ -176,6 +178,21 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
           <div id="canvasWrap" class="rink-wrap">
             <div id="threeMount" class="three-mount"></div>
             <canvas id="rinkCanvas" class="hidden-view"></canvas>
+            <div id="pregameHud" class="pregame-hud hidden">
+              <div class="pregame-topbar">
+                <div class="pregame-live-pill">
+                  <span class="pregame-dot"></span>
+                  <span>PRE-GAME SHOW</span>
+                  <span id="pregameChapterTag" class="pregame-chapter-tag">CHAPTER 1/5 &bull; ARENA WARMUPS</span>
+                  <span id="pregameStepDots" class="pregame-step-dots"></span>
+                </div>
+                <div class="pregame-actions">
+                  <button id="btnPregameNext" type="button" title="Jump to Next Pre-Game Spotlight">Next &#9656;</button>
+                  <button id="btnPregameSkip" type="button" title="Skip Pre-Game Warmups to Opening Faceoff (Esc)">Skip Warmup &#9197;</button>
+                </div>
+              </div>
+              <div id="pregameLowerThird" class="pregame-lower-third"></div>
+            </div>
             <div id="replayHud" class="replay-hud hidden">
               <div class="replay-badge">
                 <span class="replay-dot"></span>
@@ -383,6 +400,41 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       $('btnReplayNextAngle').classList.toggle('hidden', !hud.hasNextAngle);
     },
     onAngle2Start: meta => commentary.onReplayAngle2(meta)
+  });
+  const pregame = new PreGameShowController({
+    commentary,
+    onHudChange: hud => {
+      const wrap = $('pregameHud');
+      if (!wrap) return;
+      if (!hud) {
+        wrap.classList.add('hidden');
+        return;
+      }
+      wrap.classList.remove('hidden');
+      $('pregameChapterTag').textContent = hud.chapterLabel;
+      $('btnPregameNext').classList.toggle('hidden', !hud.hasNext);
+      const dots = [];
+      for (let i = 0; i < hud.totalChapters; i++) {
+        const cls = i === hud.chapterIndex ? 'active' : (i < hud.chapterIndex ? 'done' : '');
+        dots.push(`<span class="pregame-step-dot ${cls}"></span>`);
+      }
+      $('pregameStepDots').innerHTML = dots.join('');
+      const lt = $('pregameLowerThird');
+      const tone = (hud.card && hud.card.tone) || 'neutral';
+      lt.className = `pregame-lower-third tone-${tone}`;
+      lt.innerHTML = renderPreGameCardHtml(hud.card, tid => {
+        const pal = TEAM_PALETTES[tid] || TEAM_PALETTES.blue;
+        const tObj = getTeamObj(tid);
+        return getTeamLogoSrc(tid, pal, tObj && tObj.logoUrl);
+      });
+    },
+    onComplete: () => {
+      setupFaceoff(FACEOFF_DOTS.center);
+      const seriesPrefix = state.gameMeta && state.gameMeta.seriesBanner ? `[${state.gameMeta.seriesBanner}] ` : '';
+      onLog(`${seriesPrefix}GAME ON! ${state.teamNames.left} (Away) at ${state.teamNames.right} (Home Ice) — 1st Period of ${state.gameRules.regulationPeriods}!`, null, true);
+      if (!isFastSimming && visible) commentary.onPreGamePuckDrop(state);
+      updateUI(true);
+    }
   });
   const teamRegistry = new Map();
   for (const key of MEHL_FRANCHISE_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, 'blue'));
@@ -783,6 +835,10 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
   function simToFinal() {
     if (state.phase === 'final') return;
+    if (pregame.isActive) {
+      pregame.cancel(true);
+      setupFaceoff(FACEOFF_DOTS.center);
+    }
     replay.cancelAll();
     commentary.stopAll(false);
     isFastSimming = true;
@@ -889,14 +945,19 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     setText('clockDisplay', formatClockMMSS(state.clock));
 
     const reg = state.gameRules.regulationPeriods || 3;
-    setText('periodBadge', state.phase === 'final' ? state.statusText : getPeriodLabel(state.period, reg));
+    const pBadge = pregame.isActive
+      ? 'PRE-GAME SHOW'
+      : (state.phase === 'final' ? state.statusText : getPeriodLabel(state.period, reg));
+    setText('periodBadge', pBadge);
     const splits = state.periodHistory.map(ph => `${ph.periodCode}: ${ph.goals.left}-${ph.goals.right}`);
     if (state.phase !== 'final') {
       splits.push(`${getShortPeriodCode(state.period, reg)}: ${state.currentPeriodGoals.left}-${state.currentPeriodGoals.right}`);
     }
     setText('periodSplits', splits.join('  •  '));
 
-    const phaseStr = state.phase === 'play' ? '3v3 LIVE' : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText);
+    const phaseStr = pregame.isActive
+      ? 'WARMUPS'
+      : (state.phase === 'play' ? '3v3 LIVE' : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
     setText('phaseDisplay', phaseStr);
 
     const p = state.players.find(pl => pl.id === state.selectedId);
@@ -1024,6 +1085,19 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     commentary.cycleMode();
     $('btnBooth').textContent = commentary.getModeLabel();
   };
+  $('btnPreGame').textContent = pregame.getButtonLabel();
+  $('btnPreGame').onclick = () => {
+    pregame.toggleEnabled();
+    $('btnPreGame').textContent = pregame.getButtonLabel();
+  };
+  $('btnPregameNext').onclick = e => {
+    e.stopPropagation();
+    pregame.nextSegment();
+  };
+  $('btnPregameSkip').onclick = e => {
+    e.stopPropagation();
+    pregame.skip();
+  };
   $('btnReplays').onclick = () => {
     replay.toggleEnabled();
     $('btnReplays').textContent = replay.getButtonLabel();
@@ -1037,8 +1111,9 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     replay.skip();
   };
   const onKeyDown = e => {
-    if (!destroyed && visible && e.key === 'Escape' && replay.isPlaying) {
-      replay.skip();
+    if (!destroyed && visible && e.key === 'Escape') {
+      if (replay.isPlaying) replay.skip();
+      else if (pregame.isActive) pregame.skip();
     }
   };
   window.addEventListener('keydown', onKeyDown);
@@ -1101,6 +1176,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     const config = normalizeMatchupInput(rawMatchupInput);
     teamRegistry.set(config.away.teamId, config.away);
     teamRegistry.set(config.home.teamId, config.home);
+    pregame.cancel(true);
     replay.reset();
 
     state.gameId = config.gameId;
@@ -1144,12 +1220,19 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     renderInspectorPills();
     updateInspectorHeader();
     resize();
-    updateUI(true);
-
-    const seriesPrefix = state.gameMeta && state.gameMeta.seriesBanner ? `[${state.gameMeta.seriesBanner}] ` : '';
-    onLog(`${seriesPrefix}GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`, null, true);
     sfx.ensureContext();
-    commentary.resetForNewMatch(state);
+
+    if (pregame.enabled) {
+      commentary.resetForNewMatch(state, { deferIntroForPreGame: true });
+      onLog(`PRE-GAME WARMUPS: ${config.away.name} and ${config.home.name} take the ice!`, null, false);
+      pregame.start(state);
+      updateUI(true);
+    } else {
+      updateUI(true);
+      const seriesPrefix = state.gameMeta && state.gameMeta.seriesBanner ? `[${state.gameMeta.seriesBanner}] ` : '';
+      onLog(`${seriesPrefix}GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`, null, true);
+      commentary.resetForNewMatch(state);
+    }
   }
 
   if (options.initialMatchup) {
@@ -1181,9 +1264,10 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
 
     let simDt = 0;
-    const replayStep = replay.isPlaying ? replay.update(rawDt, state) : null;
+    const pregameStep = pregame.isActive ? pregame.update(rawDt, state) : null;
+    const replayStep = (!pregameStep && replay.isPlaying) ? replay.update(rawDt, state) : null;
 
-    if (!replayStep) {
+    if (!pregameStep && !replayStep) {
       if (!state.paused && state.phase !== 'final') {
         const effSpeed = LIVE_BROADCAST_PACE * state.simSpeed;
         simDt = rawDt * effSpeed;
@@ -1209,11 +1293,18 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       }
     }
 
-    const activeRenderState = replayStep ? replayStep.renderState : state;
-    const activeSimDt = replayStep ? replayStep.replaySimDt : simDt;
+    const activeRenderState = pregameStep
+      ? pregameStep.renderState
+      : (replayStep ? replayStep.renderState : state);
+    const activeSimDt = pregameStep
+      ? pregameStep.simDt
+      : (replayStep ? replayStep.replaySimDt : simDt);
 
-    sfx.updateSkating(replayStep ? { ...state, paused: true } : state, rawDt);
-    if (!replayStep) commentary.tick(state, rawDt);
+    sfx.updateSkating(
+      replayStep ? { ...state, paused: true } : (pregameStep ? pregameStep.renderState : state),
+      rawDt
+    );
+    if (!pregameStep && !replayStep) commentary.tick(state, rawDt);
     if (viewMode === '2d' || !renderer3d) {
       drawRinkAndPlayers(canvas, ctx, activeRenderState);
     } else {
@@ -1234,6 +1325,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     renderer3d,
     commentary,
     replay,
+    pregame,
     startMatchup,
     simToFinal,
     registerLogos: registerTeamLogoOverrides,
@@ -1243,6 +1335,10 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       if (visible) resize();
       else {
         state.paused = true;
+        if (pregame.isActive) {
+          pregame.cancel(true);
+          setupFaceoff(FACEOFF_DOTS.center);
+        }
         replay.cancelAll();
         commentary.stopAll(true);
       }
@@ -1250,6 +1346,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     destroy: () => {
       destroyed = true;
       window.removeEventListener('keydown', onKeyDown);
+      pregame.cancel(true);
       replay.cancelAll();
       commentary.stopAll(true);
       resizeObserver.disconnect();

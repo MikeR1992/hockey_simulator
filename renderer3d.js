@@ -968,6 +968,14 @@ export class HockeyRenderer3D {
     this.puckAnchor.add(fallbackPuck);
     this.scene.add(this.puckAnchor);
 
+    this.extraWarmupPuck = new THREE.Mesh(
+      new THREE.CylinderGeometry(RINK.PUCK_R, RINK.PUCK_R, 0.30, 24),
+      new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false })
+    );
+    this.extraWarmupPuck.position.y = 0.15;
+    this.extraWarmupPuck.visible = false;
+    this.scene.add(this.extraWarmupPuck);
+
     // Subtle ice-level shadow under elevated shots
     const shadowGeo = new THREE.CircleGeometry(RINK.PUCK_R * 1.12, 20);
     shadowGeo.rotateX(-Math.PI / 2);
@@ -1968,6 +1976,15 @@ export class HockeyRenderer3D {
       this.trailRibbonMesh.visible = false;
     }
 
+    if (this.extraWarmupPuck) {
+      if (state.extraWarmupPuck) {
+        this.extraWarmupPuck.visible = true;
+        this.extraWarmupPuck.position.set(state.extraWarmupPuck.x, 0.15, state.extraWarmupPuck.y);
+      } else {
+        this.extraWarmupPuck.visible = false;
+      }
+    }
+
     // Faceoff spot ring & Goal Lamp Beacons
     this.faceoffRing.visible = state.phase === 'faceoff' || state.phase === 'whistle';
     if (this.faceoffRing.visible && state.nextFaceoffDot) {
@@ -2118,11 +2135,36 @@ export class HockeyRenderer3D {
       return;
     }
 
-    const justExitedReplay = Boolean(this._lastReplayCutKey);
+    // Pre-Game Show Broadcast Cameras (Wide Warmups, Behind-the-Benches Pan, Skater/Goalie Spotlights)
+    if (state.pregameCam) {
+      const pc = state.pregameCam;
+      const isNewCut = this._lastPregameCutKey !== pc.cutKey;
+      this._lastPregameCutKey = pc.cutKey;
+      if (isNewCut) {
+        this.prevPuckShot = false;
+        this.puckElevation = 0;
+      }
+      const desiredPos = new THREE.Vector3(pc.pos.x, pc.pos.y, pc.pos.z);
+      const desiredLook = new THREE.Vector3(pc.look.x, pc.look.y, pc.look.z);
+      if (isNewCut) {
+        this.camera.position.copy(desiredPos);
+        this.camTarget.copy(desiredLook);
+      } else {
+        const sp = pc.lerpSpeed || 4.2;
+        this.camera.position.lerp(desiredPos, clamp(dt * sp, 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * (sp * 1.25), 0, 1));
+      }
+      this.camera.lookAt(this.camTarget);
+      this.controls.target.copy(this.camTarget);
+      return;
+    }
+
+    const justExitedCut = Boolean(this._lastReplayCutKey || this._lastPregameCutKey);
     this._lastReplayCutKey = null;
+    this._lastPregameCutKey = null;
 
     if (this.cameraMode === 'orbit') {
-      if (justExitedReplay) {
+      if (justExitedCut) {
         this.camera.position.set(100, 76, 152);
         this.camTarget.set(100, 1.4, 48);
         this.controls.target.copy(this.camTarget);
@@ -2138,7 +2180,7 @@ export class HockeyRenderer3D {
       const desiredPos = new THREE.Vector3(focusX, 76, 152);
       const desiredLook = new THREE.Vector3(focusX, 1.4, focusZ - 2);
 
-      if (justExitedReplay) {
+      if (justExitedCut) {
         this.camera.position.copy(desiredPos);
         this.camTarget.copy(desiredLook);
       } else {
@@ -2153,7 +2195,7 @@ export class HockeyRenderer3D {
       const desiredPos = new THREE.Vector3(sideX, 34, 114);
       const desiredLook = new THREE.Vector3(clamp(puck.x, 22, 178), 2.2, clamp(puck.y, 18, 82));
 
-      if (justExitedReplay) {
+      if (justExitedCut) {
         this.camera.position.copy(desiredPos);
         this.camTarget.copy(desiredLook);
       } else {

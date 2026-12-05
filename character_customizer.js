@@ -1622,10 +1622,17 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
         slot.rig.headPiv.rotation.y = -dx;
 
         const isCelebrating = state.phase === 'goal' && state.statusTeam === side;
+        const isCoachSpotlight = state.pregameCoachFocus === 'both' || state.pregameCoachFocus === side;
         if (isCelebrating) {
           slot.rig.body.position.y = Math.abs(Math.sin(t * 9.5)) * 0.65;
           slot.rig.armL.rotation.z = 2.15 + Math.sin(t * 12) * 0.25;
           slot.rig.armR.rotation.z = 2.15 - Math.sin(t * 12) * 0.25;
+        } else if (isCoachSpotlight || state.isPreGame) {
+          // Animated tactical gestures pointing across the rink during pre-game warmups!
+          slot.rig.headPiv.rotation.y = Math.sin(t * 1.45) * 0.34;
+          slot.rig.body.position.y = Math.abs(Math.sin(t * 3.2)) * 0.14;
+          slot.rig.armL.rotation.z = 0.85 + Math.sin(t * 3.6) * 0.52;
+          slot.rig.armR.rotation.z = 0.35 + Math.max(0, Math.cos(t * 2.7)) * 0.95;
         } else {
           slot.rig.body.position.y = Math.sin(t * 2.1) * 0.08;
           slot.rig.armL.rotation.z = Math.sin(t * 1.8) * 0.08;

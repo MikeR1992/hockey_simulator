@@ -1,0 +1,1308 @@
+// ============================================================================
+// pregame.js — 3D Pre-Game Broadcast Show: Warmups, Coaches & Stat Spotlights
+// ============================================================================
+// Runs a ~45-second TV-style pre-game broadcast before Period 1 opening faceoff:
+//   1. Arena Warmups & Matchup Tale of the Tape (both teams running half-ice drills)
+//   2. Behind the Benches (panning across Away & Home Head Coaches behind the glass)
+//   3. Away Warmup Spotlight (close-up on a featured Skater or Goalie + Good/Bad stats)
+//   4. Home Warmup Spotlight (close-up on a featured Skater or Goalie + Good/Bad stats)
+//   5. Starting Lineups & Skate-In to Center Ice -> seamless Period 1 Puck Drop
+//
+// Zero gameplay/RNG impact: produces a pure visual `renderState` while live clock
+// stays at 20:00 until warmups complete or the user clicks "Skip to Puck Drop".
+
+import { RINK, PLAYER_STYLE_LABELS, clamp, lerp } from './ai.js';
+
+function lerpAngle(a, b, t) {
+  let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return a + diff * t;
+}
+
+function fmtPct(v) {
+  const num = Number(v) || 0;
+  return `${(num * 100).toFixed(1)}%`;
+}
+
+function fmtSvPct(v) {
+  const num = Number(v) || 0;
+  if (num <= 0) return '.000';
+  if (num >= 1) return '1.000';
+  return num.toFixed(3).replace(/^0/, '');
+}
+
+const SAVE_TYPES = ['glove', 'sprawl', 'pad', 'windmill'];
+
+function escHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function renderPreGameCardHtml(card, getCrestUrl) {
+  if (!card) return '';
+  const crest = tid => (typeof getCrestUrl === 'function' ? escHtml(getCrestUrl(tid)) : '');
+
+  if (card.type === 'matchup') {
+    const a = card.away;
+    const h = card.home;
+    return `
+      <div class="pg-kicker-row">
+        <span>${escHtml(card.kicker)}</span>
+        <span style="color:#fbbf24">${escHtml(card.title)}</span>
+      </div>
+      <div class="pg-dual-grid">
+        <div class="pg-side-box">
+          <img class="pg-crest" src="${crest(a.teamId)}" alt="" />
+          <div>
+            <div style="font-weight:800; font-size:0.9rem">${escHtml(a.name)} <span class="pg-tone-pill ${escHtml(a.tone)}">${escHtml(a.badge)}</span></div>
+            <div style="font-size:0.77rem; color:#cbd5e1; margin-top:1px"><strong>${escHtml(a.primaryStat)}</strong> &bull; ${escHtml(a.secondaryStat)}</div>
+          </div>
+        </div>
+        <div class="pg-vs-divider">AT</div>
+        <div class="pg-side-box right">
+          <div>
+            <div style="font-weight:800; font-size:0.9rem"><span class="pg-tone-pill ${escHtml(h.tone)}">${escHtml(h.badge)}</span> ${escHtml(h.name)}</div>
+            <div style="font-size:0.77rem; color:#cbd5e1; margin-top:1px"><strong>${escHtml(h.primaryStat)}</strong> &bull; ${escHtml(h.secondaryStat)}</div>
+          </div>
+          <img class="pg-crest" src="${crest(h.teamId)}" alt="" />
+        </div>
+      </div>
+    `;
+  }
+
+  if (card.type === 'coaches') {
+    const a = card.away;
+    const h = card.home;
+    return `
+      <div class="pg-kicker-row">
+        <span>${escHtml(card.kicker)}</span>
+        <span style="color:#38bdf8">HEAD COACH COMPARISON</span>
+      </div>
+      <div class="pg-dual-grid">
+        <div class="pg-side-box">
+          <img class="pg-crest" src="${crest(a.teamId)}" alt="" />
+          <div>
+            <div style="font-weight:900; font-size:0.92rem; color:#fde68a">Coach ${escHtml(a.coachName)}</div>
+            <div style="font-size:0.75rem; color:#cbd5e1">${escHtml(a.teamName)} &bull; <strong>${escHtml(a.statLine)}</strong></div>
+            <div style="font-size:0.7rem; color:#94a3b8">${escHtml(a.note)}</div>
+          </div>
+        </div>
+        <div class="pg-vs-divider">VS</div>
+        <div class="pg-side-box right">
+          <div>
+            <div style="font-weight:900; font-size:0.92rem; color:#fde68a">Coach ${escHtml(h.coachName)}</div>
+            <div style="font-size:0.75rem; color:#cbd5e1">${escHtml(h.teamName)} &bull; <strong>${escHtml(h.statLine)}</strong></div>
+            <div style="font-size:0.7rem; color:#94a3b8">${escHtml(h.note)}</div>
+          </div>
+          <img class="pg-crest" src="${crest(h.teamId)}" alt="" />
+        </div>
+      </div>
+    `;
+  }
+
+  if (card.type === 'spotlight') {
+    const tilesHtml = (card.tiles || [])
+      .map(
+        t => `
+        <div class="pg-stat-tile">
+          <div class="pg-stat-lbl">${escHtml(t.label)}</div>
+          <div class="pg-stat-val">${escHtml(t.value)}</div>
+        </div>`
+      )
+      .join('');
+    return `
+      <div class="pg-kicker-row">
+        <span>${escHtml(card.kicker)}</span>
+        <span class="pg-tone-pill ${escHtml(card.tone)}">${escHtml(card.badge)}</span>
+      </div>
+      <div class="pg-spotlight-wrap">
+        <div class="pg-player-id">
+          <img class="pg-crest" src="${crest(card.teamId)}" alt="" />
+          <div>
+            <div style="font-weight:900; font-size:1.0rem; letter-spacing:0.01em">${escHtml(card.playerName)}</div>
+            <div style="font-size:0.74rem; color:#94a3b8">${escHtml(card.teamName)} &bull; ${escHtml(card.roleLine)}</div>
+          </div>
+        </div>
+        <div class="pg-stat-tiles">${tilesHtml}</div>
+      </div>
+    `;
+  }
+
+  // Lineups card (Chapter 5)
+  const a = card.away;
+  const h = card.home;
+  return `
+    <div class="pg-kicker-row">
+      <span>${escHtml(card.kicker)}</span>
+      <span style="color:#10b981">OPENING FACEOFF NEXT</span>
+    </div>
+    <div class="pg-dual-grid">
+      <div class="pg-side-box">
+        <img class="pg-crest" src="${crest(a.teamId)}" alt="" />
+        <div>
+          <div style="font-weight:800; font-size:0.86rem">${escHtml(a.name)}</div>
+          <div style="font-size:0.71rem; color:#cbd5e1">${escHtml(a.lineup)}</div>
+        </div>
+      </div>
+      <div class="pg-vs-divider">3v3</div>
+      <div class="pg-side-box right">
+        <div>
+          <div style="font-weight:800; font-size:0.86rem">${escHtml(h.name)}</div>
+          <div style="font-size:0.71rem; color:#cbd5e1">${escHtml(h.lineup)}</div>
+        </div>
+        <img class="pg-crest" src="${crest(h.teamId)}" alt="" />
+      </div>
+    </div>
+  `;
+}
+
+export class PreGameShowController {
+  /**
+   * @param {object} opts
+   * @param {(hud: object | null) => void} [opts.onHudChange]
+   * @param {object} [opts.commentary] - CommentaryDirector instance
+   * @param {() => void} [opts.onComplete] - Invoked when Pre-Game finishes naturally or is skipped
+   */
+  constructor(opts = {}) {
+    this.onHudChange = opts.onHudChange || null;
+    this.commentary = opts.commentary || null;
+    this.onComplete = opts.onComplete || null;
+
+    this.enabled = true;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const saved = localStorage.getItem('hsim_pregame_enabled');
+        if (saved === '0') this.enabled = false;
+      }
+    } catch (_) {}
+
+    this.isActive = false;
+    this.elapsed = 0;
+    this.chapters = [];
+    this.chapterIdx = 0;
+    this.chapterTimer = 0;
+    this.halfDrills = null;
+    this.cutSeq = 0;
+  }
+
+  setEnabled(flag) {
+    this.enabled = Boolean(flag);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('hsim_pregame_enabled', this.enabled ? '1' : '0');
+      }
+    } catch (_) {}
+    if (!this.enabled && this.isActive) {
+      this.skip();
+    }
+  }
+
+  toggleEnabled() {
+    this.setEnabled(!this.enabled);
+    return this.enabled;
+  }
+
+  getButtonLabel() {
+    return this.enabled ? 'Pre-Game: On' : 'Pre-Game: Off';
+  }
+
+  cancel(silent = true) {
+    const wasActive = this.isActive;
+    this.isActive = false;
+    this.chapters = [];
+    this.chapterIdx = 0;
+    this.chapterTimer = 0;
+    this.halfDrills = null;
+    if (this.onHudChange) this.onHudChange(null);
+    if (wasActive && !silent && this.onComplete) {
+      this.onComplete();
+    }
+  }
+
+  skip() {
+    if (!this.isActive) return;
+    this.isActive = false;
+    this.chapters = [];
+    this.halfDrills = null;
+    if (this.onHudChange) this.onHudChange(null);
+    if (this.onComplete) this.onComplete();
+  }
+
+  nextSegment() {
+    if (!this.isActive) return;
+    if (this.chapterIdx + 1 < this.chapters.length) {
+      this._enterChapter(this.chapterIdx + 1);
+    } else {
+      this.skip();
+    }
+  }
+
+  /**
+   * Starts the 5-chapter pre-game warmup broadcast if `this.enabled` is true.
+   * Returns `true` if pre-game started, or `false` if disabled (caller should go straight to faceoff).
+   */
+  start(state) {
+    if (!this.enabled || !state || !state.players || state.players.length === 0) {
+      return false;
+    }
+
+    this.isActive = true;
+    this.elapsed = 0;
+    this.halfDrills = {
+      left: this._createHalfDrill(state, 'left'),
+      right: this._createHalfDrill(state, 'right')
+    };
+
+    // Advance warmup loops slightly so skaters are already in full stride on Frame 1
+    this._stepHalfDrill(this.halfDrills.left, state, 1.1, false);
+    this._stepHalfDrill(this.halfDrills.right, state, 2.4, false);
+
+    this.chapters = this._buildBroadcastChapters(state);
+    this._enterChapter(0);
+    return true;
+  }
+
+  _enterChapter(idx) {
+    this.chapterIdx = idx;
+    this.chapterTimer = 0;
+    this.cutSeq++;
+    const ch = this.chapters[idx];
+    if (!ch) {
+      this.skip();
+      return;
+    }
+
+    // Cue the featured skater/goalie drill action so they shoot or make a save right on camera!
+    if (ch.focusSide && this.halfDrills && this.halfDrills[ch.focusSide]) {
+      const drill = this.halfDrills[ch.focusSide];
+      if (ch.spotlightPlayer) {
+        if (ch.spotlightPlayer.isGoalie) {
+          drill.shotCooldown = 0.85; // Teammate rips a warmup shot right at the featured goalie!
+        } else {
+          const sIdx = drill.skaterIds.indexOf(ch.spotlightPlayer.id);
+          if (sIdx >= 0) {
+            drill.carrierIdx = sIdx;
+            drill.puckFlight = null;
+            drill.shotCooldown = 1.65; // Featured skater carries through slot then rips a shot!
+          }
+        }
+      }
+    }
+
+    if (this.commentary && ch.turns && ch.turns.length > 0) {
+      this.commentary.playPreGameChapter(ch.turns);
+    }
+
+    this._emitHud();
+  }
+
+  _emitHud() {
+    if (!this.onHudChange || !this.isActive) return;
+    const ch = this.chapters[this.chapterIdx];
+    if (!ch) return;
+    this.onHudChange({
+      chapterIndex: this.chapterIdx,
+      totalChapters: this.chapters.length,
+      chapterLabel: ch.chapterLabel,
+      hasNext: this.chapterIdx + 1 < this.chapters.length,
+      card: ch.card
+    });
+  }
+
+  // ==========================================================================
+  // Half-Ice Warmup Drill Simulation (Zero Mutation of Real `state`)
+  // ==========================================================================
+
+  _createHalfDrill(state, side) {
+    const teamPlayers = state.players.filter(p => p.team === side);
+    const skaters = teamPlayers.filter(p => !p.isGoalie);
+    const goalie = teamPlayers.find(p => p.isGoalie) || null;
+    const goalX = side === 'left' ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
+    const dir = side === 'left' ? 1 : -1; // +1 away from left goal toward center, -1 away from right goal
+
+    return {
+      side,
+      goalX,
+      dir,
+      skaterIds: skaters.map(s => s.id),
+      goalieId: goalie ? goalie.id : null,
+      t: side === 'left' ? 0.4 : 2.3,
+      carrierIdx: 0,
+      passTimer: 1.35,
+      shotCooldown: side === 'left' ? 2.1 : 1.4,
+      puckFlight: null, // { x, y, vx, vy, targetType: 'pass'|'shot', targetIdx, isSlap }
+      puckTrail: [],
+      goalieSaveType: null,
+      goalieSaveTimer: 0,
+      skaterStates: skaters.map((s, idx) => ({
+        id: s.id,
+        x: goalX + dir * (38 + idx * 14),
+        y: 26 + idx * 24,
+        vx: 0,
+        vy: 0,
+        facing: side === 'left' ? Math.PI : 0,
+        slapWindupTimer: 0,
+        slapFollowTimer: 0
+      })),
+      goalieState: {
+        id: goalie ? goalie.id : null,
+        x: goalX + dir * 3.9,
+        y: 50,
+        vx: 0,
+        vy: 0,
+        facing: side === 'left' ? 0 : Math.PI
+      }
+    };
+  }
+
+  _evalWarmupLoopPos(drill, idx, phaseT) {
+    // Smooth horseshoe / figure-8 loop in each team's half-ice zone (`distFromGoal` in [26..74])
+    const u = phaseT * 0.72 + idx * ((Math.PI * 2) / Math.max(1, drill.skaterStates.length));
+    const distFromGoal = 51 + 21 * Math.cos(u) - 4 * Math.cos(2 * u);
+    const x = drill.goalX + drill.dir * distFromGoal;
+    const y = 50 + 29 * Math.sin(u) + 5.5 * Math.sin(2 * u);
+    return { x, y };
+  }
+
+  _stepHalfDrill(drill, liveState, dt, allowAudio = true) {
+    drill.t += dt;
+    const count = drill.skaterStates.length;
+    if (count === 0) return;
+
+    // 1. Move skaters smoothly along half-ice warmup figure-8 / slot-curl loops
+    for (let i = 0; i < count; i++) {
+      const st = drill.skaterStates[i];
+      const p0 = this._evalWarmupLoopPos(drill, i, drill.t);
+      const p1 = this._evalWarmupLoopPos(drill, i, drill.t + 0.05);
+      const rawVx = (p1.x - p0.x) / 0.05;
+      const rawVy = (p1.y - p0.y) / 0.05;
+
+      st.x = p0.x;
+      st.y = p0.y;
+      st.vx = rawVx;
+      st.vy = rawVy;
+
+      const travelAngle = Math.atan2(rawVy, rawVx);
+      const aimGoalAngle = Math.atan2(50 - st.y, drill.goalX - st.x);
+      const isCarrier = !drill.puckFlight && drill.carrierIdx === i;
+      const desiredFacing = isCarrier && drill.shotCooldown < 0.75 ? aimGoalAngle : travelAngle;
+      st.facing = lerpAngle(st.facing, desiredFacing, clamp(dt * 8.0, 0, 1));
+
+      if (st.slapWindupTimer > 0) st.slapWindupTimer = Math.max(0, st.slapWindupTimer - dt);
+      if (st.slapFollowTimer > 0) st.slapFollowTimer = Math.max(0, st.slapFollowTimer - dt);
+    }
+
+    // 2. Step Warmup Puck (carried -> crisp pass -> slot warmup shot on own goalie!)
+    let px = drill.goalX + drill.dir * 42;
+    let py = 50;
+    let pvx = 0;
+    let pvy = 0;
+    let isShot = false;
+    let isSlapshot = false;
+    let ownerId = null;
+
+    if (drill.puckFlight) {
+      const pf = drill.puckFlight;
+      pf.x += pf.vx * dt;
+      pf.y += pf.vy * dt;
+      px = pf.x;
+      py = pf.y;
+      pvx = pf.vx;
+      pvy = pf.vy;
+      isShot = pf.targetType === 'shot';
+      isSlapshot = Boolean(pf.isSlap);
+
+      if (pf.targetType === 'pass') {
+        const rx = drill.skaterStates[pf.targetIdx];
+        if (!rx || Math.hypot(rx.x - pf.x, rx.y - pf.y) < 4.2 || (pf.age = (pf.age || 0) + dt) > 1.2) {
+          drill.carrierIdx = pf.targetIdx % count;
+          drill.puckFlight = null;
+          drill.passTimer = 1.15 + ((drill.carrierIdx * 0.37) % 0.65);
+        }
+      } else {
+        // Shot heading toward goalie in crease!
+        const gs = drill.goalieState;
+        const distG = Math.hypot(gs.x - pf.x, gs.y - pf.y);
+        const pastLine = drill.side === 'left' ? pf.x <= drill.goalX + 4.3 : pf.x >= drill.goalX - 4.3;
+        if (distG < 4.8 || pastLine || (pf.age = (pf.age || 0) + dt) > 1.1) {
+          // Goalie flashes a warmup save and kicks puck out to next wing skater!
+          drill.goalieSaveType = SAVE_TYPES[Math.floor((drill.t * 3.7) % SAVE_TYPES.length)];
+          drill.goalieSaveTimer = 0.58;
+          if (allowAudio && liveState.sfx && !liveState.paused) {
+            liveState.sfx.save(pf.isSlap ? 95 : 72);
+          }
+          const nextIdx = (drill.carrierIdx + 1) % count;
+          const nextSkater = drill.skaterStates[nextIdx];
+          const dx = nextSkater.x - gs.x;
+          const dy = nextSkater.y - gs.y;
+          const d = Math.max(1, Math.hypot(dx, dy));
+          drill.puckFlight = {
+            x: gs.x + drill.dir * 1.6,
+            y: gs.y,
+            vx: (dx / d) * 68,
+            vy: (dy / d) * 68,
+            targetType: 'pass',
+            targetIdx: nextIdx,
+            isSlap: false,
+            age: 0
+          };
+          drill.shotCooldown = 2.6 + ((nextIdx * 0.5) % 0.9);
+        }
+      }
+    } else {
+      const carrier = drill.skaterStates[drill.carrierIdx] || drill.skaterStates[0];
+      ownerId = carrier.id;
+      px = carrier.x + Math.cos(carrier.facing) * 2.4;
+      py = carrier.y + Math.sin(carrier.facing) * 2.4;
+      pvx = carrier.vx;
+      pvy = carrier.vy;
+
+      drill.shotCooldown -= dt;
+      drill.passTimer -= dt;
+
+      if (drill.shotCooldown < 0.32 && drill.shotCooldown > 0.24 && carrier.slapWindupTimer <= 0) {
+        carrier.slapWindupTimer = 0.26;
+      }
+
+      if (drill.shotCooldown <= 0) {
+        // Rip a warmup shot at the goalie!
+        const targetY = 50 + Math.sin(drill.t * 4.3) * 2.9;
+        const targetX = drill.goalX + drill.dir * 3.6;
+        const dx = targetX - px;
+        const dy = targetY - py;
+        const d = Math.max(1, Math.hypot(dx, dy));
+        const slap = (drill.carrierIdx % 2) === 0;
+        const spd = slap ? 104 : 88;
+        carrier.slapWindupTimer = 0;
+        carrier.slapFollowTimer = 0.32;
+        if (allowAudio && liveState.sfx && !liveState.paused) {
+          liveState.sfx.shot(slap);
+        }
+        drill.puckFlight = {
+          x: px,
+          y: py,
+          vx: (dx / d) * spd,
+          vy: (dy / d) * spd,
+          targetType: 'shot',
+          targetIdx: drill.carrierIdx,
+          isSlap: slap,
+          age: 0
+        };
+      } else if (drill.passTimer <= 0 && count > 1) {
+        // Crisp warmup tape-to-tape pass across the circles
+        const nextIdx = (drill.carrierIdx + 1) % count;
+        const mate = drill.skaterStates[nextIdx];
+        const leadX = mate.x + mate.vx * 0.22;
+        const leadY = mate.y + mate.vy * 0.22;
+        const dx = leadX - px;
+        const dy = leadY - py;
+        const d = Math.max(1, Math.hypot(dx, dy));
+        if (allowAudio && liveState.sfx && !liveState.paused) {
+          liveState.sfx.pass();
+        }
+        drill.puckFlight = {
+          x: px,
+          y: py,
+          vx: (dx / d) * 76,
+          vy: (dy / d) * 76,
+          targetType: 'pass',
+          targetIdx: nextIdx,
+          isSlap: false,
+          age: 0
+        };
+      }
+    }
+
+    // 3. Goalie crease tracking & warmup save recovery
+    const gs = drill.goalieState;
+    const trackY = clamp(50 + (py - 50) * 0.20, 45.2, 54.8);
+    const prevGy = gs.y;
+    gs.y = lerp(gs.y, trackY, clamp(dt * 7.5, 0, 1));
+    gs.vy = (gs.y - prevGy) / Math.max(0.001, dt);
+    gs.x = drill.goalX + drill.dir * 3.9;
+    gs.facing = Math.atan2(py - gs.y, px - gs.x);
+    if (drill.goalieSaveTimer > 0) {
+      drill.goalieSaveTimer = Math.max(0, drill.goalieSaveTimer - dt);
+      if (drill.goalieSaveTimer <= 0) drill.goalieSaveType = null;
+    }
+
+    // 4. Maintain short comet trail for warmup shots/passes
+    drill.puckTrail.push({ x: px, y: py });
+    if (drill.puckTrail.length > 14) drill.puckTrail.shift();
+
+    drill.puckSnapshot = {
+      x: px,
+      y: py,
+      vx: pvx,
+      vy: pvy,
+      ownerId,
+      isShot,
+      isSlapshot,
+      trail: drill.puckTrail.slice()
+    };
+  }
+
+  // ==========================================================================
+  // Main Frame Update (`update(rawDt, state)`) -> Pure Visual `renderState`
+  // ==========================================================================
+
+  update(rawDt, state) {
+    if (!this.isActive || !this.chapters.length) return null;
+
+    if (!state.paused) {
+      this.elapsed += rawDt;
+      this.chapterTimer += rawDt;
+
+      const ch = this.chapters[this.chapterIdx];
+      const speechBusy = Boolean(this.commentary && typeof this.commentary.isBusy === 'function' && this.commentary.isBusy());
+      const minDur = ch.minDuration || 8.5;
+      const maxDur = ch.maxDuration || (minDur + 4.2);
+
+      // Advance cleanly once minimum duration has elapsed AND announcers finish their sentence (up to maxDur)
+      if (this.chapterTimer >= maxDur || (this.chapterTimer >= minDur && !speechBusy)) {
+        if (this.chapterIdx + 1 < this.chapters.length) {
+          this._enterChapter(this.chapterIdx + 1);
+        } else {
+          this.skip();
+          return null;
+        }
+      }
+
+      const isLineupSkateIn = this.chapters[this.chapterIdx] && this.chapters[this.chapterIdx].kind === 'lineups';
+      if (!isLineupSkateIn) {
+        this._stepHalfDrill(this.halfDrills.left, state, rawDt, true);
+        this._stepHalfDrill(this.halfDrills.right, state, rawDt, false);
+      }
+    }
+
+    const ch = this.chapters[this.chapterIdx];
+    if (!ch) return null;
+
+    return {
+      renderState: this._buildRenderState(state, ch, rawDt),
+      simDt: state.paused ? 0 : rawDt
+    };
+  }
+
+  _buildRenderState(state, ch, dt) {
+    const isLineups = ch.kind === 'lineups';
+    const lineupBlend = isLineups ? clamp(this.chapterTimer / 4.2, 0, 1) : 0;
+    const smoothBlend = lineupBlend * lineupBlend * (3 - 2 * lineupBlend);
+
+    // Center-ice faceoff destinations for Chapter 5 skate-in
+    const faceoffSpots = {
+      left:  { C: [94.5, 50], F: [83, 28], D: [66, 62], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
+      right: { C: [105.5, 50], F: [117, 72], D: [134, 38], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
+    };
+
+    const byId = new Map();
+    for (const side of ['left', 'right']) {
+      const drill = this.halfDrills[side];
+      for (const s of drill.skaterStates) byId.set(s.id, { ...s, isGoalie: false });
+      if (drill.goalieState && drill.goalieState.id) {
+        byId.set(drill.goalieState.id, {
+          ...drill.goalieState,
+          isGoalie: true,
+          saveType: drill.goalieSaveType,
+          saveTimer: drill.goalieSaveTimer
+        });
+      }
+    }
+
+    const clonedPlayers = state.players.map(liveP => {
+      const w = byId.get(liveP.id);
+      if (!w) return liveP;
+
+      let x = w.x;
+      let y = w.y;
+      let vx = w.vx;
+      let vy = w.vy;
+      let facing = w.facing;
+
+      if (isLineups) {
+        const dest = (faceoffSpots[liveP.team] && faceoffSpots[liveP.team][liveP.role]) || [liveP.x, liveP.y];
+        const prevX = x;
+        const prevY = y;
+        x = lerp(w.x, dest[0], smoothBlend);
+        y = lerp(w.y, dest[1], smoothBlend);
+        const rem = 1 - smoothBlend;
+        vx = (dest[0] - prevX) * 0.9 * rem;
+        vy = (dest[1] - prevY) * 0.9 * rem;
+        const faceCenter = liveP.team === 'left' ? 0 : Math.PI;
+        facing = smoothBlend > 0.72
+          ? lerpAngle(w.facing, faceCenter, (smoothBlend - 0.72) / 0.28)
+          : Math.atan2(dest[1] - w.y, dest[0] - w.x);
+      }
+
+      return {
+        ...liveP,
+        x,
+        y,
+        targetX: x,
+        targetY: y,
+        vx,
+        vy,
+        facing,
+        slapWindupTimer: isLineups ? 0 : (w.slapWindupTimer || 0),
+        slapFollowTimer: isLineups ? 0 : (w.slapFollowTimer || 0),
+        hitAnimTimer: 0,
+        knockdownTimer: 0,
+        saveType: isLineups ? null : (w.saveType || null),
+        saveTimer: isLineups ? 0 : (w.saveTimer || 0),
+        aiTag: isLineups ? 'LINEUP' : 'WARMUP',
+        aiDetail: isLineups ? 'Skating to Center Ice' : 'Pre-Game Warmups'
+      };
+    });
+
+    const playerById = new Map(clonedPlayers.map(p => [p.id, p]));
+
+    // Primary puck follows whichever end is featured (so 3D shot arc & ribbon work on close-ups!)
+    const primarySide = ch.focusSide === 'right' ? 'right' : 'left';
+    const secondarySide = primarySide === 'left' ? 'right' : 'left';
+    const pSnap = this.halfDrills[primarySide].puckSnapshot;
+    const sSnap = this.halfDrills[secondarySide].puckSnapshot;
+
+    let puck;
+    let extraWarmupPuck = null;
+
+    if (isLineups) {
+      puck = {
+        ...state.puck,
+        x: 100,
+        y: 50,
+        vx: 0,
+        vy: 0,
+        owner: null,
+        isShot: false,
+        isSlapshot: false,
+        trail: []
+      };
+    } else {
+      puck = {
+        ...state.puck,
+        x: pSnap.x,
+        y: pSnap.y,
+        vx: pSnap.vx,
+        vy: pSnap.vy,
+        owner: pSnap.ownerId ? (playerById.get(pSnap.ownerId) || null) : null,
+        isShot: pSnap.isShot,
+        isSlapshot: pSnap.isSlapshot,
+        trail: pSnap.trail
+      };
+      extraWarmupPuck = {
+        x: sSnap.x,
+        y: sSnap.y
+      };
+    }
+
+    // Compute dynamic camera position & look-at target for the active chapter
+    const pregameCam = this._computeChapterCamera(ch, clonedPlayers, dt);
+
+    return {
+      ...state,
+      isPreGame: true,
+      phase: isLineups ? 'faceoff' : 'pregame',
+      statusText: 'PRE-GAME WARMUPS',
+      showOverlay: false, // Clean TV broadcast picture during Pre-Game Show
+      players: clonedPlayers,
+      selectedId: ch.spotlightPlayer ? ch.spotlightPlayer.id : state.selectedId,
+      puck,
+      extraWarmupPuck,
+      pregameCoachFocus: ch.kind === 'coaches' ? 'both' : (ch.focusSide || null),
+      pregameCam
+    };
+  }
+
+  _computeChapterCamera(ch, players) {
+    const prog = clamp(this.chapterTimer / Math.max(1, ch.minDuration || 9), 0, 1);
+    const cutKey = `pregame_${this.cutSeq}_${ch.kind}`;
+
+    if (ch.kind === 'wide') {
+      // Chapter 1: Sweeping arena crane shot gliding over center ice watching both teams warm up
+      const camX = lerp(80, 120, prog);
+      const camY = lerp(35, 26, prog);
+      const camZ = lerp(114, 92, prog);
+      return {
+        cutKey,
+        pos: { x: camX, y: camY, z: camZ },
+        look: { x: lerp(92, 108, prog), y: 2.4, z: 44 },
+        lerpSpeed: 3.5
+      };
+    }
+
+    if (ch.kind === 'coaches') {
+      // Chapter 2: Low rinkside pan from Away Coach (x=76, z=-5) across to Home Coach (x=124, z=-5)
+      // Smooth S-curve hold on Away Coach first half, pan to Home Coach second half!
+      const pan = prog < 0.38 ? 0 : (prog > 0.72 ? 1 : (prog - 0.38) / 0.34);
+      const ease = pan * pan * (3 - 2 * pan);
+      const focusBenchX = lerp(76, 124, ease);
+      return {
+        cutKey,
+        pos: { x: lerp(82, 118, ease), y: 8.6, z: 24.5 },
+        look: { x: focusBenchX, y: 6.0, z: -3.6 },
+        lerpSpeed: 4.5
+      };
+    }
+
+    if (ch.kind === 'spotlight' && ch.spotlightPlayer) {
+      const target = players.find(p => p.id === ch.spotlightPlayer.id);
+      const side = ch.focusSide || 'left';
+      const goalX = side === 'left' ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
+      const dir = side === 'left' ? 1 : -1;
+
+      if (target && target.isGoalie) {
+        // Tight Goalie Crease Warmup Cam — diagonal front view watching warmup saves!
+        const sway = Math.sin(this.chapterTimer * 0.55) * 6.5;
+        return {
+          cutKey,
+          pos: {
+            x: clamp(goalX + dir * 25, 24, 176),
+            y: 9.2,
+            z: clamp(66 + sway, 24, 78)
+          },
+          look: {
+            x: goalX + dir * 4.5,
+            y: 3.0,
+            z: lerp(50, target.y, 0.65)
+          },
+          lerpSpeed: 4.5
+        };
+      }
+
+      if (target) {
+        // On-Ice Skater Tracking Cam — follows featured skater wheeling & shooting toward the net!
+        const camX = clamp(target.x + dir * 22, 24, 176);
+        const camZ = clamp(target.y + 24, 22, 84);
+        return {
+          cutKey,
+          pos: { x: camX, y: 11.4, z: camZ },
+          look: {
+            x: lerp(target.x, goalX, 0.28),
+            y: 3.1,
+            z: lerp(target.y, 50, 0.22)
+          },
+          lerpSpeed: 5.2
+        };
+      }
+    }
+
+    // Chapter 5: Skate-in to Center Ice rising smoothly toward Broadcast framing
+    const rise = prog * prog * (3 - 2 * prog);
+    return {
+      cutKey,
+      pos: {
+        x: 100,
+        y: lerp(18, 74, rise),
+        z: lerp(68, 150, rise)
+      },
+      look: {
+        x: 100,
+        y: lerp(2.8, 1.4, rise),
+        z: lerp(50, 48, rise)
+      },
+      lerpSpeed: 3.8
+    };
+  }
+
+  // ==========================================================================
+  // Storyline & Statistics Builder (5 Chapters, Good & Bad Evaluations!)
+  // ==========================================================================
+
+  _buildBroadcastChapters(state) {
+    const ctx = (state.gameMeta && state.gameMeta.commentaryContext) || {};
+    const awayId = state.matchup.left;
+    const homeId = state.matchup.right;
+    const awayName = state.teamNames.left;
+    const homeName = state.teamNames.right;
+    const awayCoach = (state.teamCoaches && state.teamCoaches.left) || 'Head Coach';
+    const homeCoach = (state.teamCoaches && state.teamCoaches.right) || 'Head Coach';
+
+    const aRec = (ctx.teamRecords && ctx.teamRecords[awayId]) || null;
+    const hRec = (ctx.teamRecords && ctx.teamRecords[homeId]) || null;
+
+    // ------------------------------------------------------------------------
+    // Chapter 1: Wide Warmups & Matchup Tale of the Tape
+    // ------------------------------------------------------------------------
+    const ch1 = this._buildMatchupChapter(state, awayId, homeId, awayName, homeName, aRec, hRec);
+
+    // ------------------------------------------------------------------------
+    // Chapter 2: Behind the Benches (Away Coach & Home Coach)
+    // ------------------------------------------------------------------------
+    const ch2 = this._buildCoachesChapter(state, awayName, homeName, awayCoach, homeCoach, aRec, hRec);
+
+    // ------------------------------------------------------------------------
+    // Chapter 3 & 4: Away Spotlight + Home Spotlight (Player or Goalie, Good or Bad!)
+    // ------------------------------------------------------------------------
+    const awayPick = this._pickTeamSpotlight(state, 'left', null);
+    const homePick = this._pickTeamSpotlight(state, 'right', awayPick);
+
+    // ------------------------------------------------------------------------
+    // Chapter 5: Starting Lineups & Skate-In to Center Ice
+    // ------------------------------------------------------------------------
+    const ch5 = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
+
+    return [ch1, ch2, awayPick, homePick, ch5];
+  }
+
+  _teamSummaryMetrics(state, side, teamId, rec) {
+    const teamPlayers = state.players.filter(p => p.team === side);
+    const avgOvr = Math.round(teamPlayers.reduce((s, p) => s + (p.overall || 84), 0) / Math.max(1, teamPlayers.length));
+
+    if (rec && rec.gp > 0) {
+      const gfPg = (rec.gf / rec.gp).toFixed(1);
+      const gaPg = (rec.ga / rec.gp).toFixed(1);
+      const gd = rec.gf - rec.ga;
+      let badge = `${rec.conf || ''} #${rec.confRank || '-'}`.trim();
+      let tone = 'neutral';
+      if (rec.wins >= 2 && rec.losses === 0) {
+        badge = 'HOT START';
+        tone = 'good';
+      } else if (gd >= 4) {
+        badge = `+${gd} GOAL DIFF`;
+        tone = 'good';
+      } else if (rec.wins === 0 && rec.gp >= 2) {
+        badge = 'SEEKING 1ST WIN';
+        tone = 'bad';
+      } else if (rec.ga / rec.gp >= 5.0) {
+        badge = `${gaPg} GA/G ALLOWED`;
+        tone = 'bad';
+      }
+      return {
+        hasRecord: true,
+        recordText: `${rec.record} (${rec.points} PTS)`,
+        subText: `${gfPg} GF/G • ${gaPg} GA/G`,
+        gd,
+        gfPg: Number(gfPg),
+        gaPg: Number(gaPg),
+        badge,
+        tone,
+        avgOvr
+      };
+    }
+
+    const skaters = teamPlayers.filter(p => !p.isGoalie);
+    const goalie = teamPlayers.find(p => p.isGoalie);
+    const offOvr = Math.round(skaters.reduce((s, p) => s + (p.overall || 84), 0) / Math.max(1, skaters.length));
+    const gOvr = goalie ? (goalie.overall || 84) : 84;
+    return {
+      hasRecord: false,
+      recordText: `${avgOvr} OVR RATING`,
+      subText: `Skaters ${offOvr} • Goalie ${gOvr}`,
+      gd: 0,
+      gfPg: 0,
+      gaPg: 0,
+      badge: avgOvr >= 89 ? 'TITLE CONTENDER' : (avgOvr <= 81 ? 'UNDERDOG GRIT' : 'BALANCED CLUB'),
+      tone: avgOvr >= 89 ? 'good' : (avgOvr <= 81 ? 'bad' : 'neutral'),
+      avgOvr
+    };
+  }
+
+  _buildMatchupChapter(state, awayId, homeId, awayName, homeName, aRec, hRec) {
+    const aSum = this._teamSummaryMetrics(state, 'left', awayId, aRec);
+    const hSum = this._teamSummaryMetrics(state, 'right', homeId, hRec);
+    const banner = (state.gameMeta && state.gameMeta.seriesBanner) || 'MEHL BROADCAST';
+
+    let pbpText;
+    let colorText;
+
+    if (state.gameMeta && state.gameMeta.isPlayoff && state.gameMeta.seriesBanner) {
+      pbpText = `Welcome inside the arena as warmups get underway — ${awayName} visiting ${homeName}, ${state.gameMeta.seriesBanner}!`;
+      colorText = `Playoff intensity is already buzzing through the glass, Halbarad. Every loose puck in warmups has extra snap tonight.`;
+    } else if (aSum.hasRecord && hSum.hasRecord) {
+      pbpText = `Welcome to pre-game warmups! ${awayName} comes in at ${aRec.record}, taking on ${homeName} at ${hRec.record}.`;
+      if (aSum.tone === 'bad' && hSum.tone === 'good') {
+        colorText = `Contrast in fortunes right now, Halbarad. ${homeName} is rolling, while ${awayName} has been bleeding ${aSum.gaPg} goals a game and badly needs to tighten up.`;
+      } else if (hSum.tone === 'bad' && aSum.tone === 'good') {
+        colorText = `${awayName} enters red-hot, whereas ${homeName} is allowing ${hSum.gaPg} goals a night on home ice and desperately needs a response.`;
+      } else if (aSum.tone === 'bad' && hSum.tone === 'bad') {
+        colorText = `Both clubs have had defensive headaches early on, Halbarad — expect an urgent, high-event battle from the opening drop.`;
+      } else {
+        colorText = `Two quality lineups finishing up their half-ice drills, Halbarad — pace through the neutral zone will be electric tonight.`;
+      }
+    } else {
+      pbpText = `Welcome inside the arena for pre-game warmups as ${awayName} prepares to battle ${homeName}!`;
+      if (Math.abs(aSum.avgOvr - hSum.avgOvr) >= 5) {
+        const fav = aSum.avgOvr > hSum.avgOvr ? awayName : homeName;
+        const dog = aSum.avgOvr > hSum.avgOvr ? homeName : awayName;
+        colorText = `On paper ${fav} holds the talent edge at ${Math.max(aSum.avgOvr, hSum.avgOvr)} overall, so ${dog} will need relentless structure and goaltending tonight.`;
+      } else {
+        colorText = `Both clubs look crisp moving the puck in warmups, Halbarad — three-on-three space leaves nowhere to hide out there.`;
+      }
+    }
+
+    return {
+      kind: 'wide',
+      focusSide: 'left',
+      chapterLabel: 'CHAPTER 1/5 • ARENA WARMUPS',
+      minDuration: 8.8,
+      maxDuration: 13.0,
+      turns: [
+        { speaker: 'pbp', text: pbpText, delayAfter: 220 },
+        { speaker: 'color', text: colorText, delayAfter: 260 }
+      ],
+      card: {
+        type: 'matchup',
+        kicker: banner.toUpperCase(),
+        title: 'PRE-GAME TALE OF THE TAPE',
+        away: {
+          teamId: awayId,
+          name: awayName,
+          primaryStat: aSum.recordText,
+          secondaryStat: aSum.subText,
+          badge: aSum.badge,
+          tone: aSum.tone
+        },
+        home: {
+          teamId: homeId,
+          name: homeName,
+          primaryStat: hSum.recordText,
+          secondaryStat: hSum.subText,
+          badge: hSum.badge,
+          tone: hSum.tone
+        }
+      }
+    };
+  }
+
+  _buildCoachesChapter(state, awayName, homeName, awayCoach, homeCoach, aRec, hRec) {
+    const awayId = state.matchup.left;
+    const homeId = state.matchup.right;
+    const aSum = this._teamSummaryMetrics(state, 'left', awayId, aRec);
+    const hSum = this._teamSummaryMetrics(state, 'right', homeId, hRec);
+
+    const fmtDiff = gd => (gd > 0 ? `+${gd}` : `${gd}`);
+
+    const aCoachLine = aSum.hasRecord
+      ? `${aRec.record} • Diff ${fmtDiff(aSum.gd)}`
+      : `Club Rating: ${aSum.avgOvr} OVR`;
+    const hCoachLine = hSum.hasRecord
+      ? `${hRec.record} • Diff ${fmtDiff(hSum.gd)}`
+      : `Club Rating: ${hSum.avgOvr} OVR`;
+
+    const aNote = aSum.tone === 'bad'
+      ? 'Demanding cleaner slot coverage'
+      : (aSum.tone === 'good' ? 'Riding early-season momentum' : 'Preaching quick transition');
+    const hNote = hSum.tone === 'bad'
+      ? 'Looking to stop defensive leaks'
+      : (hSum.tone === 'good' ? 'Benches locked in & confident' : 'Emphasizing net-front traffic');
+
+    const pbpText = `Look behind the benches — ${awayCoach} for ${awayName} across from ${homeCoach} leading ${homeName}.`;
+    let colorText;
+    if (aSum.hasRecord && aSum.gd <= -5) {
+      colorText = `${awayCoach} cannot be happy with a minus ${Math.abs(aSum.gd)} goal differential so far. Expect a much tighter defensive leash tonight.`;
+    } else if (hSum.hasRecord && hSum.gd <= -5) {
+      colorText = `${homeCoach} has seen way too many odd-man rushes lately at minus ${Math.abs(hSum.gd)}. Adjusting their zone support is priority number one.`;
+    } else if (aSum.hasRecord && aSum.gd >= 4) {
+      colorText = `${awayCoach} has ${awayName} humming at plus ${aSum.gd}, and ${homeCoach} knows they cannot trade careless turnovers with them.`;
+    } else if (hSum.hasRecord && hSum.gd >= 4) {
+      colorText = `${homeCoach} has ${homeName} firing on all cylinders at plus ${hSum.gd} — huge tactical test for ${awayCoach} tonight.`;
+    } else {
+      colorText = `Two very different coaching personalities behind the glass, Halbarad — watch how quickly they toggle between man coverage and zone protection.`;
+    }
+
+    return {
+      kind: 'coaches',
+      focusSide: 'right',
+      chapterLabel: 'CHAPTER 2/5 • BEHIND THE BENCHES',
+      minDuration: 9.2,
+      maxDuration: 13.5,
+      turns: [
+        { speaker: 'pbp', text: pbpText, delayAfter: 220 },
+        { speaker: 'color', text: colorText, delayAfter: 260 }
+      ],
+      card: {
+        type: 'coaches',
+        kicker: 'COACHING MATCHUP • FAR-SIDE BENCHES',
+        title: `${awayCoach.toUpperCase()}  vs  ${homeCoach.toUpperCase()}`,
+        away: {
+          teamId: awayId,
+          coachName: awayCoach,
+          teamName: awayName,
+          statLine: aCoachLine,
+          note: aNote,
+          tone: aSum.tone
+        },
+        home: {
+          teamId: homeId,
+          coachName: homeCoach,
+          teamName: homeName,
+          statLine: hCoachLine,
+          note: hNote,
+          tone: hSum.tone
+        }
+      }
+    };
+  }
+
+  _pickTeamSpotlight(state, side, otherPick) {
+    const ctx = (state.gameMeta && state.gameMeta.commentaryContext) || {};
+    const curStatsMap = ctx.playerSeasonStats || {};
+    const priorStatsMap = ctx.priorSeasonStats || {};
+    const priorLabel = ctx.priorSeasonLabel || 'Prior Season';
+
+    const teamId = state.matchup[side];
+    const teamName = state.teamNames[side];
+    const players = state.players.filter(p => p.team === side);
+
+    const otherWasGoalie = Boolean(otherPick && otherPick.spotlightPlayer && otherPick.spotlightPlayer.isGoalie);
+    const otherTone = otherPick && otherPick.card ? otherPick.card.tone : null;
+
+    const candidates = [];
+
+    const pl = (n, s, pPlural) => `${n} ${Number(n) === 1 ? s : pPlural}`;
+
+    for (const p of players) {
+      const pid = String(p.player_id || '').toLowerCase();
+      const cur = curStatsMap[pid] || null;
+      const prior = priorStatsMap[pid] || null;
+      const activeSt = (cur && cur.gp > 0) ? cur : ((prior && prior.gp > 0) ? prior : null);
+      const statScope = (cur && cur.gp > 0) ? 'SEASON STATS' : ((prior && prior.gp > 0) ? `${priorLabel.toUpperCase()} STATS` : 'SCOUTING REPORT');
+      const isPrior = !(cur && cur.gp > 0) && Boolean(prior && prior.gp > 0);
+
+      if (p.isGoalie) {
+        let score = 5.0;
+        let tone = 'neutral';
+        let badge = `${p.overall || 84} OVR GOALIE`;
+        let pbpText = '';
+        let colorText = '';
+        let statsTiles = [];
+
+        if (activeSt && activeSt.gp > 0) {
+          const svPct = Number(activeSt.savePct) || (activeSt.shotsAgainst > 0 ? activeSt.saves / activeSt.shotsAgainst : 0);
+          const gaa = Number(activeSt.gaa) || (activeSt.gp > 0 ? activeSt.goalsAgainst / activeSt.gp : 0);
+          const svStr = fmtSvPct(svPct);
+          const scopePhrase = isPrior ? `last season` : `this season`;
+
+          statsTiles = [
+            { label: 'GP', value: `${activeSt.gp}` },
+            { label: 'SAVE %', value: svStr },
+            { label: 'GAA', value: gaa.toFixed(2) },
+            { label: 'SV / SA', value: `${activeSt.saves}/${activeSt.shotsAgainst || activeSt.saves}` }
+          ];
+
+          if (svPct >= 0.885 || (gaa <= 2.25 && activeSt.saves >= 18)) {
+            score = 12.5;
+            tone = 'good';
+            badge = `LOCKED IN • ${svStr} SV%`;
+            pbpText = `In the ${teamName} crease, ${p.name} has been dialed in ${scopePhrase} with a ${svStr} save percentage and ${gaa.toFixed(2)} goals against average.`;
+            colorText = `Look how calm ${p.name} looks tracking warmup shots right into the breadbasket, Halbarad. Shooters will have to earn every inch tonight.`;
+          } else if (svPct > 0 && (svPct <= 0.785 || gaa >= 4.5)) {
+            score = 13.0;
+            tone = 'bad';
+            badge = `TOUGH STRETCH • ${svStr} SV%`;
+            pbpText = `Between the pipes for ${teamName}, ${p.name} is looking to rebound ${scopePhrase} after posting a ${svStr} save percentage and ${gaa.toFixed(2)} goals against.`;
+            colorText = `Too many leaky rebounds have found the back of the net lately, Halbarad. ${p.name} needs a couple clean early stops tonight to settle the nerves.`;
+          } else {
+            score = 7.5;
+            tone = 'neutral';
+            badge = `STEADY • ${svStr} SV%`;
+            pbpText = `Getting loose in the ${teamName} crease is ${p.name}, carrying a ${svStr} save percentage across ${pl(activeSt.gp, 'appearance', 'appearances')} ${scopePhrase}.`;
+            colorText = `Solid lateral push from post to post in warmups — rebound control around the slot will be crucial tonight.`;
+          }
+        } else {
+          const ovr = p.overall || 84;
+          statsTiles = [
+            { label: 'RATING', value: `${ovr} OVR` },
+            { label: 'GLOVE/PAD', value: `${Math.round((p.reflex || 0.8) * 99)}` },
+            { label: 'POSITION', value: 'GOALIE' },
+            { label: 'STATUS', value: 'STARTER' }
+          ];
+          if (ovr >= 88) {
+            score = 9.5;
+            tone = 'good';
+            badge = `ELITE NETMINDER • ${ovr} OVR`;
+            pbpText = `Focusing on the ${teamName} crease — ${p.name} checks in at ${ovr} overall as teammates test the corners in warmups.`;
+            colorText = `Quick glove hand and textbook angles, Halbarad. Beating ${p.name} clean from distance rarely works.`;
+          } else if (ovr <= 81) {
+            score = 9.8;
+            tone = 'bad';
+            badge = `TESTED IN NET • ${ovr} OVR`;
+            pbpText = `All eyes on ${p.name} in the ${teamName} net tonight — rated ${ovr} overall and facing heavy firepower.`;
+            colorText = `Opposing shooters will test ${p.name} early and often from the slot, Halbarad. Defenders have to clear the porch in front.`;
+          } else {
+            score = 6.8;
+            pbpText = `${p.name} takes warmup shots in the ${teamName} crease at ${ovr} overall.`;
+            colorText = `Tracking the puck cleanly through traffic during drills — early confidence is everything for a goaltender.`;
+          }
+        }
+
+        if (!otherWasGoalie) score += 1.8; // Encourage featuring 1 skater + 1 goalie across the two teams when compelling!
+        if (otherTone && tone !== 'neutral' && tone !== otherTone) score += 1.4; // Contrast good & bad stories!
+
+        candidates.push({
+          player: p,
+          score,
+          tone,
+          badge,
+          statScope,
+          statsTiles,
+          pbpText,
+          colorText
+        });
+      } else {
+        // Skater evaluation (Good or Bad!)
+        let score = 5.5;
+        let tone = 'neutral';
+        const styleLbl = PLAYER_STYLE_LABELS[p.style] || 'Balanced';
+        let badge = `${p.hand || 'R'} SHOT • ${styleLbl.toUpperCase()}`;
+        let pbpText = '';
+        let colorText = '';
+        let statsTiles = [];
+
+        if (activeSt && activeSt.gp > 0) {
+          const shPct = activeSt.shots > 0 ? activeSt.goals / activeSt.shots : 0;
+          const ptsPg = activeSt.points / activeSt.gp;
+          const scopePhrase = isPrior ? `last season` : `this season`;
+
+          statsTiles = [
+            { label: 'GP', value: `${activeSt.gp}` },
+            { label: 'GOALS', value: `${activeSt.goals}` },
+            { label: 'ASSISTS', value: `${activeSt.assists}` },
+            { label: 'PTS (SH%)', value: `${activeSt.points} (${fmtPct(shPct)})` }
+          ];
+
+          if (ptsPg >= 2.4 || activeSt.goals >= 4 || activeSt.points >= 7) {
+            score = 13.2;
+            tone = 'good';
+            badge = `ON FIRE • ${activeSt.points} PTS IN ${activeSt.gp} GP`;
+            pbpText = `Watch ${p.name} wheeling for ${teamName} — ${pl(activeSt.goals, 'goal', 'goals')} and ${pl(activeSt.points, 'point', 'points')} in ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}!`;
+            colorText = `Everything ${p.name} touches is turning into offense right now, Halbarad. Even in warmups that release is jumping off the blade.`;
+          } else if (activeSt.goals === 0 && (activeSt.shots >= 5 || (p.overall || 84) >= 84)) {
+            score = 12.8;
+            tone = 'bad';
+            badge = `COLD STREAK • 0G ON ${activeSt.shots} SOG`;
+            pbpText = `Keep an eye on ${p.name} for ${teamName} — still searching for a goal ${scopePhrase} despite ${pl(activeSt.shots, 'shot', 'shots')} on net.`;
+            colorText = `Gripping the stick a little tight lately, Halbarad. ${teamName} really needs ${p.name} to crash the slot and cash in a dirty rebound tonight.`;
+          } else if (activeSt.shots >= 14 && shPct < 0.09) {
+            score = 12.2;
+            tone = 'bad';
+            badge = `SNAKEBITTEN • ${fmtPct(shPct)} SH%`;
+            pbpText = `${p.name} has fired ${pl(activeSt.shots, 'shot', 'shots')} ${scopePhrase} for ${teamName}, converting just ${fmtPct(shPct)} for ${pl(activeSt.goals, 'goal', 'goals')}.`;
+            colorText = `Generating plenty of looks, Halbarad, just fighting the puck around the iron. Let us see if warmups dial that accuracy back in.`;
+          } else if (activeSt.points === 0 && activeSt.gp >= 1) {
+            score = 11.4;
+            tone = 'bad';
+            badge = `HELD SCORELESS • 0 PTS`;
+            pbpText = `${p.name} enters tonight still looking to get on the scoresheet for ${teamName} after going pointless through ${pl(activeSt.gp, 'game', 'games')}.`;
+            colorText = `Quiet start so far, Halbarad — skating with extra jump in warmups trying to spark something early.`;
+          } else {
+            score = 8.4;
+            tone = ptsPg >= 1.5 ? 'good' : 'neutral';
+            badge = `${activeSt.goals}G ${activeSt.assists}A • ${styleLbl.toUpperCase()}`;
+            pbpText = `Spotlighting ${p.name} for ${teamName} — ${pl(activeSt.goals, 'goal', 'goals')} and ${pl(activeSt.assists, 'assist', 'assists')} across ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}.`;
+            colorText = `Playing that ${styleLbl.toLowerCase()} game with a ${p.hand === 'L' ? 'left' : 'right'}-handed stick, always dangerous with time in the circles.`;
+          }
+        } else {
+          const ovr = p.overall || 84;
+          statsTiles = [
+            { label: 'RATING', value: `${ovr} OVR` },
+            { label: 'STYLE', value: styleLbl.toUpperCase() },
+            { label: 'SHOOTS', value: p.hand === 'L' ? 'LEFT' : 'RIGHT' },
+            { label: 'ROLE', value: p.role }
+          ];
+          if (ovr >= 92) {
+            score = 11.5;
+            tone = 'good';
+            badge = `SUPERSTAR • ${ovr} OVR`;
+            pbpText = `Player to watch in ${teamName} warmups: ${p.name}, checking in at an elite ${ovr} overall rating.`;
+            colorText = `Dynamic ${styleLbl.toLowerCase()} instincts with a ${p.hand === 'L' ? 'left' : 'right'}-handed release — leave ${p.name} alone in the slot and the red light goes on.`;
+          } else if (ovr <= 78) {
+            score = 11.2;
+            tone = 'bad';
+            badge = `UNDERDOG • ${ovr} OVR`;
+            pbpText = `Interesting matchup test for ${teamName}'s ${p.name}, rated ${ovr} overall entering tonight's action.`;
+            colorText = `Giving up some raw firepower on paper, Halbarad — ${p.name} cannot afford turnovers at the blue line and has to win shifts with hustle.`;
+          } else {
+            score = 7.8;
+            pbpText = `Watching ${p.name} loosen up for ${teamName} — a ${ovr} overall ${styleLbl.toLowerCase()} shooting ${p.hand === 'L' ? 'left' : 'right'}.`;
+            colorText = `Crisp edges through the warmup cones, Halbarad. Look for ${p.name} to hunt open ice off the rush.`;
+          }
+        }
+
+        if (otherWasGoalie) score += 1.5;
+        if (otherTone && tone !== 'neutral' && tone !== otherTone) score += 1.4;
+
+        candidates.push({
+          player: p,
+          score,
+          tone,
+          badge,
+          statScope,
+          statsTiles,
+          pbpText,
+          colorText
+        });
+      }
+    }
+
+    candidates.sort((a, b) => (b.score + Math.random() * 1.6) - (a.score + Math.random() * 1.6));
+    const chosen = candidates[0];
+    const chNum = side === 'left' ? 3 : 4;
+    const sideTitle = side === 'left' ? 'AWAY WARMUP SPOTLIGHT' : 'HOME WARMUP SPOTLIGHT';
+    const roleLabel = chosen.player.isGoalie
+      ? 'Goalie'
+      : `${chosen.player.role} • Shoots ${chosen.player.hand === 'L' ? 'L' : 'R'} • ${PLAYER_STYLE_LABELS[chosen.player.style] || 'Balanced'}`;
+
+    return {
+      kind: 'spotlight',
+      focusSide: side,
+      spotlightPlayer: chosen.player,
+      chapterLabel: `CHAPTER ${chNum}/5 • ${sideTitle}`,
+      minDuration: 9.8,
+      maxDuration: 14.0,
+      turns: [
+        { speaker: 'pbp', text: chosen.pbpText, delayAfter: 220 },
+        { speaker: 'color', text: chosen.colorText, delayAfter: 260 }
+      ],
+      card: {
+        type: 'spotlight',
+        tone: chosen.tone,
+        kicker: `${teamName.toUpperCase()} • ${chosen.statScope}`,
+        playerName: chosen.player.name,
+        roleLine: roleLabel,
+        teamId,
+        teamName,
+        badge: chosen.badge,
+        tiles: chosen.statsTiles
+      }
+    };
+  }
+
+  _buildLineupsChapter(state, awayId, homeId, awayName, homeName) {
+    const fmtLine = side =>
+      state.players
+        .filter(p => p.team === side)
+        .map(p => `${p.name} (${p.role})`)
+        .join(' • ');
+
+    return {
+      kind: 'lineups',
+      focusSide: 'left',
+      chapterLabel: 'CHAPTER 5/5 • STARTING LINEUPS',
+      minDuration: 6.4,
+      maxDuration: 9.2,
+      turns: [
+        { speaker: 'pbp', text: `Warmups are complete — ${awayName} and ${homeName} gliding to center ice for the opening faceoff!`, delayAfter: 200 },
+        { speaker: 'color', text: `Sticks down at the center dot, Halbarad — let us drop the puck!`, delayAfter: 180 }
+      ],
+      card: {
+        type: 'lineups',
+        kicker: 'OPENING 3v3 LINEUPS • CENTER ICE',
+        title: `${awayName.toUpperCase()}  at  ${homeName.toUpperCase()}`,
+        away: {
+          teamId: awayId,
+          name: awayName,
+          lineup: fmtLine('left')
+        },
+        home: {
+          teamId: homeId,
+          name: homeName,
+          lineup: fmtLine('right')
+        }
+      }
+    };
+  }
+}
