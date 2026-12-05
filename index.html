@@ -174,6 +174,8 @@
           <div id="periodBadge" class="period-badge">TEST SANDBOX</div>
           <div id="clockDisplay" class="clock-time">05:00</div>
           <div id="phaseDisplay" class="status-pill">CENTER FACEOFF</div>
+          <div id="penaltyBanner" class="penalty-banner hidden"></div>
+          <div id="refereeBadge" class="referee-pill"></div>
           <div id="periodSplits" class="period-splits-line hidden"></div>
         </div>
 
@@ -478,8 +480,27 @@
   </div>
 
   <script type="module">
-    import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, PLAYER_STYLE_LABELS, resolvePlayerTraits, isLeftSide } from './ai.js';
-    import { stepSimulation, ensurePlayerGameStats, LIVE_BROADCAST_PACE } from './physics.js';
+    import {
+      RINK,
+      FACEOFF_DOTS,
+      TEAM_ORDER,
+      TEAM_PALETTES,
+      DEFAULT_TEAMS,
+      PLAYER_STYLE_LABELS,
+      resolvePlayerTraits,
+      resolvePlayerSkills,
+      syncRatingsFromSkills,
+      isPlayerPenalized,
+      isLeftSide
+    } from './ai.js';
+    import {
+      stepSimulation,
+      ensurePlayerGameStats,
+      ensureMatchReferee,
+      applyPenaltyFaceoffOverrides,
+      releasePowerPlayPenaltyOnGoal,
+      LIVE_BROADCAST_PACE
+    } from './physics.js';
     import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
     import { HockeyRenderer3D } from './renderer3d.js';
     import { HockeyAudioEngine } from './audio.js';
@@ -669,6 +690,7 @@
         x: 100, y: 50, vx: 0, vy: 0, facing: side === 'left' ? 0 : Math.PI,
         targetX: 100, targetY: 50,
         ratings: { ...tpl.ratings },
+        skills: tpl.skills ? { ...tpl.skills } : null,
         thinkTimer: 0.2, pickupCooldown: 0, checkCooldown: 0, hitCooldown: 0, hitAnimTimer: 0,
         knockdownTimer: 0, holdTimer: 0, slapWindupTimer: 0, slapWindupTotal: 0.45, slapFollowTimer: 0,
         saveType: null, saveTimer: 0, saveSide: 1,
@@ -677,6 +699,8 @@
         justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
         aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
       };
+      if (!p.skills) p.skills = resolvePlayerSkills(p);
+      syncRatingsFromSkills(p);
       ensurePlayerGameStats(p);
       return p;
     }
@@ -820,23 +844,31 @@
         state.players.filter(p => p.team === side).forEach((p, idx) => {
           const base = templates[idx] || p;
           if (mode === 'official') {
-            p.ratings = { ...base.ratings };
+            p.overall = base.overall || 85;
+            p.skills = base.skills ? { ...base.skills } : resolvePlayerSkills({ ...p, overall: p.overall });
+            syncRatingsFromSkills(p);
           } else if (mode === 'equal88') {
-            p.ratings = p.isGoalie
-              ? { overall: 88, reflexes: 88, positioning: 88, reboundCtrl: 88 }
-              : { overall: 88, skating: 88, shooting: 88, passing: 88, defense: 88, iq: 88 };
+            p.overall = 88;
+            p.skills = p.isGoalie
+              ? { reflexes: 88, positioning: 88, reboundCtrl: 88, athleticism: 88 }
+              : { speed: 88, strength: 88, shotPower: 88, shotAccuracy: 88, puckControl: 88, checking: 88 };
+            syncRatingsFromSkills(p);
           } else if (mode === 'leftStars') {
             const v = side === 'left' ? 96 : 65;
-            p.ratings = p.isGoalie
-              ? { overall: v, reflexes: v, positioning: v, reboundCtrl: v }
-              : { overall: v, skating: v, shooting: v, passing: v, defense: v, iq: v };
+            p.overall = v;
+            p.skills = resolvePlayerSkills({ ...p, overall: v });
+            syncRatingsFromSkills(p);
           } else if (mode === 'chaosSpeed') {
-            p.ratings = p.isGoalie
-              ? { overall: 78, reflexes: 78, positioning: 78, reboundCtrl: 74 }
-              : { overall: 96, skating: 99, shooting: 94, passing: 92, defense: 74, iq: 92 };
+            p.overall = p.isGoalie ? 78 : 93;
+            p.skills = p.isGoalie
+              ? { reflexes: 78, positioning: 78, reboundCtrl: 76, athleticism: 80 }
+              : { speed: 99, strength: 92, shotPower: 96, shotAccuracy: 94, puckControl: 95, checking: 82 };
+            syncRatingsFromSkills(p);
           }
         });
       }
+      renderInspectorSliders();
+      renderRosterPills();
       if (logChange) {
         const sel = document.getElementById('presetSelect');
         onLog(`Applied ${sel.options[sel.selectedIndex].text}.`, null, true);
@@ -849,7 +881,8 @@
         sog: { left: 0, right: 0 },
         passes: { left: 0, right: 0 },
         steals: { left: 0, right: 0 },
-        hits: { left: 0, right: 0 }
+        hits: { left: 0, right: 0 },
+        pim: { left: 0, right: 0 }
       };
       state.period = 1;
       state.isOvertime = false;
@@ -862,12 +895,20 @@
       state.goalEvents = [];
       state.chronologicalLogs = [];
       state.logs = [];
+      state.referee = null;
+      state.delayedPenalty = null;
+      state.lightningBolt = null;
+      state.penaltyCooldown = 0;
       lastGameResult = null;
 
       for (const p of state.players) {
         p.gameStats = null;
+        p.penaltyState = null;
+        p.penaltyClock = 0;
+        p.penaltyCall = null;
         ensurePlayerGameStats(p);
       }
+      ensureMatchReferee(state);
       document.getElementById('btnShowBoxScore').classList.add('hidden');
       setupFaceoff(FACEOFF_DOTS.center);
     }
@@ -881,7 +922,7 @@
         const tKey = isLeftSide(side) ? state.matchup.left : state.matchup.right;
         dotColor = (TEAM_PALETTES[tKey] && TEAM_PALETTES[tKey].dotHex) || '#94a3b8';
       }
-      if (isHighlight || state.chronologicalLogs.length < 240) {
+      if (isHighlight || state.chronologicalLogs.length < 360) {
         state.chronologicalLogs.push(`[${timePrefix}] ${text}`);
       }
       state.logs.unshift({ timeStr: timePrefix, text, dotColor, isHighlight });
@@ -936,9 +977,10 @@
         p.aiTag = 'FACEOFF';
         p.aiDetail = `Lined up at ${dot.name}`;
       }
+      applyPenaltyFaceoffOverrides(state);
       Object.assign(state.puck, {
         x: fx, y: fy, vx: 0, vy: 0, owner: null,
-        isShot: false, isSlapshot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null,
+        isShot: false, isSlapshot: false, sogCountedForShot: false, missedWideLogged: false, beatGoalieId: null, passTargetId: null,
         assistChain: [], assistTeam: null, trail: []
       });
       state.phase = 'faceoff';
@@ -982,22 +1024,24 @@
       state.phaseTimer = 2.4;
       if (state.sfx) state.sfx.goalHorn();
 
-      const event = recordGoalWithAssists(state, scoringSide);
+      const wasPPG = releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog);
+      const event = recordGoalWithAssists(state, scoringSide, wasPPG);
       const tName = state.teamNames[scoringSide];
       const assistStr = event.assists.length > 0
         ? `Assists: ${event.assists.map(a => a.name).join(', ')}`
         : 'Unassisted';
+      const ppSuffix = wasPPG ? ' [POWER-PLAY GOAL]' : '';
 
       if (appMode === 'game' && state.isOvertime) {
         state.pendingFinalAfterGoal = true;
         state.statusText = `OT WINNER! ${event.scorer.name.toUpperCase()}`;
         state.statusTeam = scoringSide;
         archiveCurrentPeriod();
-        onLog(`OVERTIME WINNER! ${event.scorer.name} (${assistStr}) wins it for ${tName}! (${state.score.left}-${state.score.right})`, scoringSide, true);
+        onLog(`OVERTIME WINNER! ${event.scorer.name} (${assistStr}) wins it for ${tName}!${ppSuffix} (${state.score.left}-${state.score.right})`, scoringSide, true);
       } else {
-        state.statusText = `GOAL! ${event.scorer.name.toUpperCase()}`;
+        state.statusText = `${wasPPG ? 'PPG! ' : 'GOAL! '}${event.scorer.name.toUpperCase()}`;
         state.statusTeam = scoringSide;
-        onLog(`GOAL! ${event.scorer.name} scores for ${tName} (${assistStr})! (${state.score.left}-${state.score.right})`, scoringSide, true);
+        onLog(`GOAL! ${event.scorer.name} scores for ${tName} (${assistStr})!${ppSuffix} (${state.score.left}-${state.score.right})`, scoringSide, true);
       }
       if (!isFastSimming) {
         commentary.onGoal(state, event, scoringSide);
@@ -1154,12 +1198,13 @@
       } else {
         scEl.innerHTML = result.scoringSummary.map(g => {
           const aText = g.assists.length > 0 ? g.assists.map(a => a.name).join(', ') : 'unassisted';
+          const ppTag = g.isPowerPlayGoal ? `<span class="venue-tag" style="background:rgba(56,189,248,0.22); color:#bae6fd">PPG</span> ` : '';
           const badge = g.isOTWinner
             ? `<span class="venue-tag" style="background:rgba(239,68,68,0.22); color:#fca5a5">OTW</span>`
             : (g.isGWG ? `<span class="venue-tag" style="background:rgba(251,191,36,0.2); color:#fde68a">GWG</span>` : '');
           return `
             <div style="padding:4px 0; border-bottom:1px solid rgba(51,65,85,0.45); display:flex; justify-content:space-between; gap:8px">
-              <span><strong style="font-family:monospace; color:#94a3b8">${g.periodCode} ${g.clock}</strong> — <strong>${g.teamName}</strong>: <strong>${g.scorer.name}</strong> <span style="color:#94a3b8">(${aText})</span> ${badge}</span>
+              <span><strong style="font-family:monospace; color:#94a3b8">${g.periodCode} ${g.clock}</strong> — <strong>${g.teamName}</strong>: <strong>${g.scorer.name}</strong> <span style="color:#94a3b8">(${aText})</span> ${ppTag}${badge}</span>
               <span style="font-family:monospace; color:#cbd5e1">${g.scoreAfter.away}-${g.scoreAfter.home}</span>
             </div>
           `;
@@ -1174,7 +1219,7 @@
         const goalies = pList.filter(ps => ps.role === 'G');
         document.getElementById(tableId).innerHTML = `
           <thead>
-            <tr><th>Skater</th><th>Pos</th><th>G</th><th>A</th><th>PTS</th><th>SOG</th><th>HIT</th></tr>
+            <tr><th>Skater</th><th>Pos</th><th>G</th><th>A</th><th>PTS</th><th>SOG</th><th>HIT</th><th>PIM</th></tr>
           </thead>
           <tbody>
             ${skaters.map(s => `
@@ -1186,12 +1231,13 @@
                 <td><strong>${s.points}</strong></td>
                 <td>${s.shots_taken}</td>
                 <td>${s.hits}</td>
+                <td>${s.pim || 0}</td>
               </tr>
             `).join('')}
             ${goalies.map(g => `
               <tr style="background:rgba(15,23,42,0.45)">
                 <td><strong>${g.name}</strong> <span style="color:#94a3b8">(G)</span></td>
-                <td colspan="6" style="text-align:right; color:#cbd5e1">
+                <td colspan="7" style="text-align:right; color:#cbd5e1">
                   <strong>${g.saves} SV</strong> / ${g.shots_seen} SA &bull; ${g.goals_against} GA &bull; SV% ${(g.save_pct ?? 1).toFixed(3)}${g.shutout ? ' &bull; SO' : ''}
                 </td>
               </tr>
@@ -1231,12 +1277,13 @@
     }
 
     function getCurrentOverall(p) {
-      if (p.isGoalie) {
-        return Math.round(((p.ratings.reflexes || 80) + (p.ratings.positioning || 80) + (p.ratings.reboundCtrl || 80)) / 3);
+      if (p.skills) {
+        const vals = Object.values(p.skills);
+        if (vals.length > 0) {
+          return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+        }
       }
-      return Math.round(
-        ((p.ratings.skating || 80) + (p.ratings.shooting || 80) + (p.ratings.passing || 80) + (p.ratings.defense || 80) + (p.ratings.iq || 80)) / 5
-      );
+      return p.overall || (p.ratings && p.ratings.overall) || 85;
     }
 
     function renderRosterPills() {
@@ -1258,21 +1305,27 @@
     }
 
     const SKATER_ATTRS = [
-      { key: 'skating',  name: 'Skating Speed & Accel' },
-      { key: 'shooting', name: 'Shooting Power & Snipe' },
-      { key: 'passing',  name: 'Passing Speed & Tape-to-Tape' },
-      { key: 'defense',  name: 'Defense / Poke-Check' },
-      { key: 'iq',       name: 'Hockey IQ (Decision Speed)' }
+      { key: 'speed',        name: 'Speed & Acceleration' },
+      { key: 'strength',     name: 'Strength & Balance' },
+      { key: 'shotPower',    name: 'Shot Power (MPH)' },
+      { key: 'shotAccuracy', name: 'Shot Accuracy (Snipe)' },
+      { key: 'puckControl',  name: 'Puck Control & Passing' },
+      { key: 'checking',     name: 'Checking & Defense' }
     ];
     const GOALIE_ATTRS = [
       { key: 'reflexes',    name: 'Glove & Pad Reflexes' },
-      { key: 'positioning', name: 'Crease Angle Depth' },
-      { key: 'reboundCtrl', name: 'Rebound Control (Freeze %)' }
+      { key: 'positioning', name: 'Crease Angle Positioning' },
+      { key: 'reboundCtrl', name: 'Rebound Control (Freeze %)' },
+      { key: 'athleticism', name: 'Lateral Athleticism' }
     ];
 
     function renderInspectorSliders() {
       const p = state.players.find(pl => pl.id === state.selectedId) || state.players[0];
       if (!p) return;
+      if (!p.skills) {
+        p.skills = resolvePlayerSkills(p);
+        syncRatingsFromSkills(p);
+      }
       const pal = TEAM_PALETTES[p.teamId] || TEAM_PALETTES.blue;
       const badge = document.getElementById('selBadge');
       badge.style.background = pal.hex;
@@ -1308,20 +1361,23 @@
       const masterHtml = `
         <label style="grid-column: 1 / -1; padding-bottom: 6px; border-bottom: 1px solid rgba(51, 65, 85, 0.65)">
           <div style="display:flex; justify-content:space-between; margin-bottom:3px">
-            <span style="color:#f8fafc; font-weight:700">Overall Rating (Linear Ability Scale)${appMode === 'game' ? ' — Locked in Game Mode' : ''}</span>
-            <strong id="lbl_overall" style="color:#fbbf24">${ovrVal}</strong>
+            <span style="color:#f8fafc; font-weight:700">Overall Rating (Mean of Individual Skills)${appMode === 'game' ? ' — Locked in Game Mode' : ''}</span>
+            <strong id="lbl_overall" style="color:#fbbf24">${ovrVal} OVR</strong>
           </div>
           <input id="inpMasterOverall" type="range" min="40" max="99" value="${ovrVal}" ${disabledAttr} />
         </label>
       `;
 
       const subHtml = attrs.map(attr => {
-        const val = p.ratings[attr.key] ?? ovrVal;
+        const val = p.skills[attr.key] ?? ovrVal;
+        const diff = val - ovrVal;
+        const diffColor = diff >= 2 ? '#34d399' : (diff <= -2 ? '#fbbf24' : '#f8fafc');
+        const diffTag = diff > 0 ? ` (+${diff})` : (diff < 0 ? ` (${diff})` : '');
         return `
           <label>
             <div style="display:flex; justify-content:space-between; margin-bottom:3px">
               <span style="color:#94a3b8">${attr.name}</span>
-              <strong id="lbl_${attr.key}">${val}</strong>
+              <strong id="lbl_${attr.key}" style="color:${diffColor}">${val}${diffTag}</strong>
             </div>
             <input type="range" min="40" max="99" value="${val}" data-rkey="${attr.key}" ${disabledAttr} />
           </label>
@@ -1333,26 +1389,41 @@
 
       document.getElementById('inpMasterOverall').addEventListener('input', e => {
         const val = Number(e.target.value);
-        p.ratings.overall = val;
+        p.overall = val;
+        p.skills = resolvePlayerSkills({ ...p, overall: val });
+        syncRatingsFromSkills(p);
         attrs.forEach(a => {
-          p.ratings[a.key] = val;
+          const sv = p.skills[a.key];
+          const d = sv - val;
           const lbl = document.getElementById(`lbl_${a.key}`);
-          if (lbl) lbl.textContent = val;
+          if (lbl) {
+            lbl.textContent = `${sv}${d > 0 ? ` (+${d})` : (d < 0 ? ` (${d})` : '')}`;
+            lbl.style.color = d >= 2 ? '#34d399' : (d <= -2 ? '#fbbf24' : '#f8fafc');
+          }
           const subInp = container.querySelector(`input[data-rkey="${a.key}"]`);
-          if (subInp) subInp.value = val;
+          if (subInp) subInp.value = sv;
         });
-        document.getElementById('lbl_overall').textContent = val;
+        document.getElementById('lbl_overall').textContent = `${val} OVR`;
         renderRosterPills();
       });
 
       container.querySelectorAll('input[data-rkey]').forEach(inp => {
         inp.addEventListener('input', e => {
           const val = Number(e.target.value);
-          p.ratings[e.target.dataset.rkey] = val;
-          document.getElementById(`lbl_${e.target.dataset.rkey}`).textContent = val;
+          p.skills[e.target.dataset.rkey] = val;
+          syncRatingsFromSkills(p);
           const newOvr = getCurrentOverall(p);
-          p.ratings.overall = newOvr;
-          document.getElementById('lbl_overall').textContent = newOvr;
+          p.overall = newOvr;
+          attrs.forEach(a => {
+            const sv = p.skills[a.key];
+            const d = sv - newOvr;
+            const lbl = document.getElementById(`lbl_${a.key}`);
+            if (lbl) {
+              lbl.textContent = `${sv}${d > 0 ? ` (+${d})` : (d < 0 ? ` (${d})` : '')}`;
+              lbl.style.color = d >= 2 ? '#34d399' : (d <= -2 ? '#fbbf24' : '#f8fafc');
+            }
+          });
+          document.getElementById('lbl_overall').textContent = `${newOvr} OVR`;
           document.getElementById('inpMasterOverall').value = newOvr;
           renderRosterPills();
         });
@@ -1397,17 +1468,52 @@
         setTextIfChanged('periodBadge', 'TEST SANDBOX');
       }
 
+      const leftActiveCnt = state.players.filter(pl => isLeftSide(pl.team) && !pl.isGoalie && !isPlayerPenalized(pl)).length;
+      const rightActiveCnt = state.players.filter(pl => !isLeftSide(pl.team) && !pl.isGoalie && !isPlayerPenalized(pl)).length;
+      const liveStrength = leftActiveCnt !== rightActiveCnt ? `${Math.max(leftActiveCnt, rightActiveCnt)}v${Math.min(leftActiveCnt, rightActiveCnt)} POWER PLAY` : `${leftActiveCnt}v${rightActiveCnt} LIVE`;
       const phaseStr = pregame.isActive
         ? 'WARMUPS'
-        : (state.phase === 'play' ? '3v3 LIVE' : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
+        : (state.phase === 'play' ? liveStrength : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
       setTextIfChanged('phaseDisplay', phaseStr);
+
+      // Referee & Penalty / Power-Play Status Badges
+      const refEl = document.getElementById('refereeBadge');
+      if (refEl && state.referee) {
+        const isWiz = state.referee.type === 'wizard';
+        refEl.classList.toggle('wizard', isWiz);
+        setTextIfChanged(
+          'refereeBadge',
+          isWiz ? `⚡ Wizard Ref: ${state.referee.name}` : `Ref: ${state.referee.name} (${state.referee.race})`
+        );
+      }
+
+      const penEl = document.getElementById('penaltyBanner');
+      if (penEl) {
+        const activePen = state.players.filter(pl => isPlayerPenalized(pl));
+        if (state.delayedPenalty) {
+          const dpPl = state.players.find(pl => pl.id === state.delayedPenalty.playerId);
+          penEl.classList.remove('hidden', 'wizard-zap');
+          setTextIfChanged('penaltyBanner', `✋ DELAYED PENALTY: ${dpPl ? dpPl.name : ''} (${state.delayedPenalty.callName})`);
+        } else if (activePen.length > 0) {
+          const ap = activePen[0];
+          const isZap = ap.penaltyState === 'lightning';
+          penEl.classList.remove('hidden');
+          penEl.classList.toggle('wizard-zap', isZap);
+          setTextIfChanged(
+            'penaltyBanner',
+            `${isZap ? '⚡ ZAPPED' : '🟨 SIN BIN'}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})`
+          );
+        } else {
+          penEl.classList.add('hidden');
+        }
+      }
 
       const p = state.players.find(pl => pl.id === state.selectedId);
       if (p) {
         const gs = ensurePlayerGameStats(p);
         const statSuffix = p.isGoalie
           ? ` • [${gs.saves} SV / ${gs.shotsAgainst} SA]`
-          : ` • [${gs.goals}G ${gs.assists}A ${gs.shots}SOG]`;
+          : ` • [${gs.goals}G ${gs.assists}A ${gs.shots}SOG${gs.pim ? ` ${gs.pim}PIM` : ''}]`;
         setTextIfChanged('selActionText', `[${p.aiTag}] ${p.aiDetail}${statSuffix}`);
         const defPref = (state.teamDefenseMode && state.teamDefenseMode[p.team]) || 'auto';
         const activeDef = defPref === 'auto'
@@ -1420,7 +1526,9 @@
         const hasPuck = state.puck.owner === p;
         setTextIfChanged(
           'selPossessionTag',
-          hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role')
+          isPlayerPenalized(p)
+            ? (p.penaltyState === 'lightning' ? '⚡ IMMOBILIZED' : '🟨 IN PENALTY BOX')
+            : (hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role'))
         );
         const sc = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
         setTextIfChanged('valUtilShoot', sc.shoot);

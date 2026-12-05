@@ -1536,6 +1536,52 @@ export function buildCoachFigure(coachNameRaw, teamPrimaryHex = 0x3b82f6) {
   return { root, body, headPiv, armL, armR };
 }
 
+function createSmallStatusSign(maxAnisotropy = 4, widthUnits = 15.5, heightUnits = 3.0) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 104;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy;
+  const geo = new THREE.PlaneGeometry(widthUnits, heightUnits);
+  const mat = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  return { canvas, ctx, texture, mesh, lastKey: '' };
+}
+
+function updateSmallStatusSign(sign, topLine, mainLine, borderHex = '#f59e0b', bgRgba = 'rgba(9, 17, 31, 0.90)') {
+  const key = `${topLine}|${mainLine}|${borderHex}|${bgRgba}`;
+  if (sign.lastKey === key) return;
+  sign.lastKey = key;
+
+  const { canvas, ctx, texture } = sign;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = bgRgba;
+  ctx.strokeStyle = borderHex;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, canvas.width - 12, canvas.height - 12, 16);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '700 20px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillText(topLine, canvas.width / 2, 36);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 28px system-ui, -apple-system, "Segoe UI", sans-serif';
+  ctx.fillText(mainLine, canvas.width / 2, 76);
+  texture.needsUpdate = true;
+}
+
 export function createCoachesBenchController(scene, maxAnisotropy = 4) {
   const benchRoot = new THREE.Group();
   benchRoot.name = 'FarSideCoachesBenches';
@@ -1544,6 +1590,8 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
   const platformMat = getMat(0x162136, 0.80, 0.12);
   const woodBenchMat = getMat(0x6b4423, 0.65, 0.05);
   const railMat = getMat(0x334155, 0.45, 0.55);
+  const sinBinTrimMat = getMat(0xf59e0b, 0.40, 0.25);
+  const sinBinGlassMat = getMat(0xbae6fd, 0.12, 0.10, { transparent: true, opacity: 0.22 });
 
   const slots = {};
   for (const [side, benchX] of [['left', 76], ['right', 124]]) {
@@ -1584,13 +1632,76 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
     };
   }
 
-  // Merge both benches' static platforms, wooden seats & steel rails into 3 total draw calls
-  mergeStaticLeafMeshes(benchRoot, new Set(['CoachFigureMount']), new Set(['CoachBanner']));
+  // Dual Center-Ice Penalty Boxes ("Sin Bin") at x = 94 (Away) & x = 106 (Home), z = -4.2
+  const penaltyBoxGroup = new THREE.Group();
+  penaltyBoxGroup.name = 'CenterPenaltyBoxes';
+  penaltyBoxGroup.position.set(100, 0, -4.3);
+  benchRoot.add(penaltyBoxGroup);
+
+  addBox(penaltyBoxGroup, 22.4, 1.55, 6.0, 0, 0.775, 0, platformMat);
+  addBox(penaltyBoxGroup, 22.4, 0.24, 0.36, 0, 1.65, 2.82, sinBinTrimMat);
+  // Away & Home wooden sin-bin seats
+  addBox(penaltyBoxGroup, 8.2, 1.05, 1.6, -6.0, 2.05, -1.35, woodBenchMat);
+  addBox(penaltyBoxGroup, 8.2, 1.05, 1.6, 6.0, 2.05, -1.35, woodBenchMat);
+  // Back rail + side rails + center divider between Away & Home sin bins
+  addBox(penaltyBoxGroup, 22.4, 3.2, 0.32, 0, 3.15, -2.85, railMat);
+  for (const px of [-11.0, 0.0, 11.0]) {
+    addBox(penaltyBoxGroup, 0.30, 3.2, 5.8, px, 3.15, 0, railMat);
+  }
+
+  // Transparent glass enclosure on back & divider (kept separate from opaque merge)
+  const glassWrap = new THREE.Group();
+  glassWrap.name = 'PenaltyBoxGlass';
+  addBox(glassWrap, 22.0, 3.8, 0.14, 0, 6.4, -2.85, sinBinGlassMat, 0, 0, 0, false);
+  addBox(glassWrap, 0.14, 3.8, 5.6, 0, 6.4, 0, sinBinGlassMat, 0, 0, 0, false);
+  penaltyBoxGroup.add(glassWrap);
+
+  const penSign = createSmallStatusSign(maxAnisotropy, 16.5, 3.1);
+  penSign.mesh.name = 'PenaltyBoxBanner';
+  penSign.mesh.position.set(0, 11.2, -3.0);
+  updateSmallStatusSign(penSign, 'CENTER ICE OFFICIAL BOOTH', 'PENALTY BOXES', '#64748b');
+  penaltyBoxGroup.add(penSign.mesh);
+
+  // Merge static platforms, wooden seats & steel rails into minimal draw calls
+  mergeStaticLeafMeshes(
+    benchRoot,
+    new Set(['CoachFigureMount', 'PenaltyBoxGlass']),
+    new Set(['CoachBanner', 'PenaltyBoxBanner'])
+  );
 
   const coachBodyStop = new Set(['CoachHead', 'CoachArmL', 'CoachArmR']);
 
   function update(state, dt) {
     if (!state || !state.matchup) return;
+
+    // Update Penalty Box overhead sign dynamically when anyone is in the box or delayed penalty is active
+    const boxPlayers = Array.isArray(state.players)
+      ? state.players.filter(p => p.penaltyState === 'box' && p.penaltyClock > 0)
+      : [];
+    if (boxPlayers.length > 0) {
+      const bp = boxPlayers[0];
+      const rem = Math.max(0, Math.ceil(bp.penaltyClock));
+      const mm = Math.floor(rem / 60);
+      const ss = String(rem % 60).padStart(2, '0');
+      updateSmallStatusSign(
+        penSign,
+        `SIN BIN • ${(bp.penaltyCall || 'MINOR').toUpperCase()}`,
+        `${bp.name.toUpperCase()} (${mm}:${ss})`,
+        '#f59e0b',
+        'rgba(69, 26, 3, 0.92)'
+      );
+    } else if (state.delayedPenalty) {
+      const dpObj = state.players && state.players.find(p => p.id === state.delayedPenalty.playerId);
+      updateSmallStatusSign(
+        penSign,
+        '✋ DELAYED PENALTY SIGNALED',
+        `${dpObj ? dpObj.name.toUpperCase() : 'INFRACTION'} — ${state.delayedPenalty.callName.toUpperCase()}`,
+        '#fbbf24',
+        'rgba(69, 26, 3, 0.90)'
+      );
+    } else {
+      updateSmallStatusSign(penSign, 'CENTER ICE OFFICIAL BOOTH', 'PENALTY BOXES', '#475569');
+    }
 
     for (const side of ['left', 'right']) {
       const slot = slots[side];
@@ -1643,4 +1754,209 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
   }
 
   return { update, benchRoot };
+}
+
+function buildRefereeFigure(refSpec) {
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  body.name = 'RefBody';
+  root.add(body);
+
+  const headPiv = new THREE.Group();
+  headPiv.name = 'RefHead';
+  body.add(headPiv);
+
+  const armL = new THREE.Group();
+  armL.name = 'RefArmL';
+  body.add(armL);
+  const armR = new THREE.Group();
+  armR.name = 'RefArmR';
+  body.add(armR);
+
+  const stripeWhite = getMat(0xf8fafc, 0.55, 0.02);
+  const stripeBlack = getMat(0x0f172a, 0.60, 0.04);
+  const orangeBand  = getMat(0xf97316, 0.38, 0.08, { emissive: 0xea580c, emissiveIntensity: 0.22 });
+  const pantsBlack  = getMat(0x111827, 0.72, 0.04);
+  const silverBlade = getMat(0xe2e8f0, 0.20, 0.80);
+  const skinMat     = getMat(new THREE.Color(refSpec.skin || '#efd2bd').getHex(), 0.52, 0);
+  const hairMat     = getMat(new THREE.Color(refSpec.hairColor || '#4e342e').getHex(), 0.55, 0);
+
+  if (refSpec.type === 'wizard') {
+    // ISTARI WIZARD REFEREE: Flowing wizard robes + striped referee tabard + orange armbands + wizard hat + glowing staff!
+    root.scale.set(1.06, 1.06, 1.06);
+    const robeHex = new THREE.Color(refSpec.robeColor || '#475569').getHex();
+    const hatHex  = new THREE.Color(refSpec.hatColor || '#334155').getHex();
+    const glowHex = new THREE.Color(refSpec.staffGlow || '#7ef9ff').getHex();
+    const robeMat = getMat(robeHex, 0.68, 0.04);
+    const hatMat  = getMat(hatHex, 0.72, 0.02);
+    const woodMat = getMat(0x4a2e16, 0.72, 0.02);
+
+    addCone(body, 1.34, 0.98, 2.85, 0, 1.42, 0, robeMat, 0, 0, 0, 16);
+    addBox(body, 1.46, 2.35, 2.36, 0.08, 3.65, 0, robeMat);
+    // Striped Referee Tabard worn over wizard chest & back!
+    const zStripes = [-0.90, -0.54, -0.18, 0.18, 0.54, 0.90];
+    zStripes.forEach((zs, idx) => {
+      const sMat = idx % 2 === 0 ? stripeWhite : stripeBlack;
+      addBox(body, 1.54, 2.28, 0.35, 0.09, 3.66, zs, sMat);
+    });
+
+    headPiv.position.set(0.16, 4.92, 0);
+    addSphere(headPiv, 0.80, 0, 0.58, 0, skinMat, 1.02, 1.06, 0.96);
+    addFace(headPiv, skinMat, 0x1e293b, hairMat);
+    addLongFlowingHair(headPiv, hairMat, 1.75, true);
+    addDwarfLongBeard(headPiv, hairMat, null, false, false);
+    addCone(headPiv, 1.78, 0.92, 0.18, -0.02, 1.16, 0, hatMat, 0, 0, -0.06, 20);
+    addCone(headPiv, 0.88, 0.06, 2.15, -0.14, 2.24, 0, hatMat, 0, 0, 0.18, 16);
+
+    armL.position.set(0.12, 4.45, -1.36);
+    armR.position.set(0.12, 4.45, 1.36);
+    addCone(armL, 0.38, 0.34, 1.65, 0.28, -0.62, -0.15, stripeBlack, 0, 0, -0.35, 12);
+    addCone(armR, 0.38, 0.34, 1.65, 0.28, -0.62, 0.15, stripeBlack, 0, 0, -0.35, 12);
+    // Official Referee Orange Armbands!
+    addCone(armL, 0.41, 0.40, 0.42, 0.16, -0.32, -0.10, orangeBand, 0, 0, -0.35, 12);
+    addCone(armR, 0.41, 0.40, 0.42, 0.16, -0.32, 0.10, orangeBand, 0, 0, -0.35, 12);
+    // Glowing Lightning Wizard Staff!
+    addCone(armR, 0.11, 0.13, 5.5, 0.58, -0.35, 0.25, woodMat, 0, 0, -0.08, 10);
+    addSphere(armR, 0.34, 0.80, 2.45, 0.25, getMat(glowHex, 0.12, 0.1, { emissiveOnly: true }), 1, 1.35, 1, false);
+
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // STANDARD HOCKEY REFEREE (Man / Elf / Dwarf / Hobbit in striped Zebra jersey & orange armbands)
+  const race = String(refSpec.race || 'man').toLowerCase();
+  if (race === 'hobbit') {
+    root.scale.set(0.74, 0.72, 0.86);
+  } else if (race === 'dwarf') {
+    root.scale.set(0.92, 0.84, 1.26);
+  } else if (race === 'elf') {
+    root.scale.set(0.98, 1.04, 0.90);
+  } else {
+    root.scale.set(1.0, 1.0, 1.0);
+  }
+
+  // Skates & black referee trousers
+  for (const s of [-1, 1]) {
+    addBox(body, 0.95, 0.16, 0.14, 0.12, 0.10, s * 0.62, silverBlade);
+    addBox(body, 0.86, 0.42, 0.46, 0.10, 0.38, s * 0.62, stripeBlack);
+    addCone(body, 0.44, 0.50, 2.05, 0.04, 1.55, s * 0.62, pantsBlack, 0, 0, 0, 12);
+  }
+  addBox(body, 1.38, 0.75, 2.08, 0.04, 2.55, 0, pantsBlack);
+
+  // Vertical black-and-white striped Referee sweater!
+  const zStripes = [-0.95, -0.63, -0.31, 0.0, 0.31, 0.63, 0.95];
+  zStripes.forEach((zs, idx) => {
+    const sMat = idx % 2 === 0 ? stripeWhite : stripeBlack;
+    addBox(body, 1.46, 2.15, 0.33, 0.08, 3.82, zs, sMat);
+  });
+
+  headPiv.position.set(0.14, 4.95, 0);
+  addSphere(headPiv, 0.78, 0, 0.56, 0, skinMat, 1.02, 1.05, 0.96);
+  addFace(headPiv, skinMat, 0x1e293b, hairMat);
+  if (race === 'elf') {
+    addPointedEars(headPiv, skinMat);
+    addLongFlowingHair(headPiv, hairMat, 1.5, true);
+  } else if (race === 'dwarf') {
+    const beardMat = getMat(new THREE.Color(refSpec.beardColor || '#4e342e').getHex(), 0.58, 0);
+    addDwarfLongBeard(headPiv, beardMat, null, true, false);
+  } else if (race === 'hobbit') {
+    addHobbitCurls(headPiv, hairMat, skinMat);
+  } else if (refSpec.beardColor) {
+    addTrimmedBeard(headPiv, getMat(new THREE.Color(refSpec.beardColor).getHex(), 0.55, 0));
+  }
+  // Black Referee Helmet + clear visor!
+  addSphere(headPiv, 0.86, -0.02, 0.78, 0, stripeBlack, 1.08, 0.96, 1.04);
+  addBox(headPiv, 0.36, 0.30, 1.42, 0.68, 0.68, 0, getMat(0xcbd5e1, 0.12, 0.2, { transparent: true, opacity: 0.45 }), 0, 0, 0, false);
+
+  armL.position.set(0.10, 4.52, -1.28);
+  armR.position.set(0.10, 4.52, 1.28);
+  addCone(armL, 0.34, 0.30, 1.58, 0.24, -0.58, -0.12, stripeWhite, 0, 0, -0.32, 12);
+  addCone(armR, 0.34, 0.30, 1.58, 0.24, -0.58, 0.12, stripeWhite, 0, 0, -0.32, 12);
+  // Bright Orange Referee Armbands!
+  addCone(armL, 0.38, 0.36, 0.42, 0.14, -0.28, -0.08, orangeBand, 0, 0, -0.32, 12);
+  addCone(armR, 0.38, 0.36, 0.42, 0.14, -0.28, 0.08, orangeBand, 0, 0, -0.32, 12);
+
+  return { root, body, headPiv, armL, armR };
+}
+
+export function createRefereeController(scene, maxAnisotropy = 4) {
+  const refGroup = new THREE.Group();
+  refGroup.name = 'MatchRefereeActor';
+  scene.add(refGroup);
+
+  const figureMount = new THREE.Group();
+  refGroup.add(figureMount);
+
+  const badge = createSmallStatusSign(maxAnisotropy, 15.0, 2.8);
+  badge.mesh.position.set(0, 10.6, 0);
+  refGroup.add(badge.mesh);
+
+  let currentSig = '';
+  let rig = null;
+  let animT = 0;
+  const refBodyStop = new Set(['RefHead', 'RefArmL', 'RefArmR']);
+
+  function update(state, dt) {
+    const ref = state && state.referee;
+    if (!ref || state.isPreGame) {
+      refGroup.visible = false;
+      return;
+    }
+    refGroup.visible = true;
+
+    const sig = `${ref.type}|${ref.name}|${ref.race}`;
+    if (currentSig !== sig) {
+      currentSig = sig;
+      figureMount.clear();
+      rig = buildRefereeFigure(ref);
+      mergeStaticLeafMeshes(rig.body, refBodyStop);
+      mergeStaticLeafMeshes(rig.headPiv);
+      mergeStaticLeafMeshes(rig.armL);
+      mergeStaticLeafMeshes(rig.armR);
+      figureMount.add(rig.root);
+    }
+
+    // Skate along the far-side perimeter inside the boards (z ~ 2.6..5.2) facing the puck
+    const worldZ = clamp(ref.y || 3.8, 2.4, 8.5);
+    refGroup.position.set(ref.x || 100, 0, worldZ);
+    figureMount.rotation.y = -(ref.facing ?? Math.PI * 0.5);
+
+    if (ref.castTimer > 0) {
+      updateSmallStatusSign(
+        badge,
+        `⚡ WIZARD REF • ${ref.name.toUpperCase()}`,
+        'LIGHTNING PENALTY!!',
+        '#38bdf8',
+        'rgba(8, 47, 73, 0.94)'
+      );
+    } else if (ref.armRaised || state.delayedPenalty) {
+      updateSmallStatusSign(
+        badge,
+        `REF • ${ref.name.toUpperCase()}`,
+        '✋ DELAYED PENALTY!',
+        '#fbbf24',
+        'rgba(69, 26, 3, 0.92)'
+      );
+    } else {
+      const roleStr = ref.type === 'wizard' ? '⚡ WIZARD REFEREE' : `REFEREE (${String(ref.race || 'man').toUpperCase()})`;
+      updateSmallStatusSign(badge, roleStr, ref.name.toUpperCase(), ref.type === 'wizard' ? '#38bdf8' : '#94a3b8');
+    }
+
+    if (rig) {
+      animT += dt;
+      const spd = Math.hypot(ref.vx || 0, ref.vy || 0);
+      rig.body.position.y = Math.abs(Math.sin(animT * 5.2)) * clamp(spd / 22, 0.03, 0.18);
+      rig.armL.rotation.z = Math.sin(animT * 4.5) * 0.16;
+      if (ref.castTimer > 0) {
+        // Wizard Ref thrusts glowing staff skyward!
+        rig.armR.rotation.z = 2.35 + Math.sin(animT * 18) * 0.12;
+      } else if (ref.armRaised || state.delayedPenalty) {
+        // Standard Ref holds right arm straight up for delayed penalty!
+        rig.armR.rotation.z = 2.58;
+      } else {
+        rig.armR.rotation.z = -Math.sin(animT * 4.5) * 0.14;
+      }
+    }
+  }
+
+  return { update, refGroup };
 }

@@ -20,6 +20,7 @@ import { getTeamLogoImage, getTeamLogoSrc, onLogoLoaded } from './logos.js';
 import {
   applyProceduralPlayerCustomization,
   createCoachesBenchController,
+  createRefereeController,
   mergeStaticLeafMeshes
 } from './character_customizer.js';
 
@@ -953,8 +954,99 @@ export class HockeyRenderer3D {
     this.scene.add(leftAnchor, rightAnchor);
     this.goalNetAnchors = [leftAnchor, rightAnchor];
 
-    // Far-side Coaches' Benches right behind the glass (Away @ x=76, Home @ x=124, z=-5)
+    // Far-side Coaches' Benches + Dual Center-Ice Penalty Boxes, plus 3D Striped / Wizard Referee!
     this.coachesBench = createCoachesBenchController(this.scene, maxAniso);
+    this.refereeActor = createRefereeController(this.scene, maxAniso);
+    this._buildLightningEffects();
+  }
+
+  _buildLightningEffects() {
+    this.lightningGroup = new THREE.Group();
+    this.lightningGroup.visible = false;
+    this.scene.add(this.lightningGroup);
+
+    const makeBoltLine = (numVerts, hex, opacity = 0.96) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(numVerts * 3), 3));
+      const mat = new THREE.LineBasicMaterial({
+        color: hex,
+        transparent: true,
+        opacity,
+        toneMapped: false
+      });
+      const line = new THREE.Line(geo, mat);
+      this.lightningGroup.add(line);
+      return { line, geo, mat, numVerts };
+    };
+
+    this.skyBoltCore = makeBoltLine(15, 0xf8fafc, 1.0);
+    this.skyBoltHalo = makeBoltLine(15, 0x38bdf8, 0.90);
+    this.staffBoltArc = makeBoltLine(10, 0x7dd3fc, 0.92);
+
+    const flashGeo = new THREE.CircleGeometry(8.5, 28);
+    flashGeo.rotateX(-Math.PI / 2);
+    this.boltFlashMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+      toneMapped: false
+    });
+    this.boltFlashDisc = new THREE.Mesh(flashGeo, this.boltFlashMat);
+    this.boltFlashDisc.position.y = 0.065;
+    this.lightningGroup.add(this.boltFlashDisc);
+  }
+
+  _updateLightningEffects(state) {
+    if (!this.lightningGroup) return;
+    const lb = state && state.lightningBolt;
+    if (!lb || !(lb.timer > 0)) {
+      this.lightningGroup.visible = false;
+      return;
+    }
+    this.lightningGroup.visible = true;
+    const alpha = clamp(lb.timer / (lb.maxTimer || 1.0), 0, 1);
+
+    // 1. Sky-to-Ice Jagged Main Bolt + Outer Halo
+    const corePos = this.skyBoltCore.geo.attributes.position;
+    const haloPos = this.skyBoltHalo.geo.attributes.position;
+    const topY = 56.0;
+    const nV = this.skyBoltCore.numVerts;
+    for (let i = 0; i < nV; i++) {
+      const f = i / (nV - 1);
+      const y = lerp(topY, 1.2, f);
+      const jagScale = (i === 0 || i === nV - 1) ? 0 : (1 - Math.abs(f - 0.5) * 1.35) * 4.2;
+      const jx = (Math.random() - 0.5) * 2 * jagScale;
+      const jz = (Math.random() - 0.5) * 2 * jagScale;
+      corePos.setXYZ(i, lb.x + jx, y, lb.y + jz);
+      haloPos.setXYZ(i, lb.x + jx + (Math.random() - 0.5) * 0.9, y, lb.y + jz + (Math.random() - 0.5) * 0.9);
+    }
+    corePos.needsUpdate = true;
+    haloPos.needsUpdate = true;
+    this.skyBoltCore.mat.opacity = clamp(alpha * 1.35, 0, 1);
+    this.skyBoltHalo.mat.opacity = clamp(alpha * 1.05, 0, 0.92);
+
+    // 2. Wizard Staff-to-Target Electric Arc
+    const staffPos = this.staffBoltArc.geo.attributes.position;
+    const nS = this.staffBoltArc.numVerts;
+    const sx = (state.referee && state.referee.x) || lb.fromX || 100;
+    const sz = clamp((state.referee && state.referee.y) || lb.fromY || 3.8, 2.4, 8.5);
+    for (let i = 0; i < nS; i++) {
+      const f = i / (nS - 1);
+      const bx = lerp(sx, lb.x, f);
+      const bz = lerp(sz, lb.y, f);
+      const by = lerp(7.6, 3.2, f) + Math.sin(f * Math.PI) * 3.8;
+      const jag = (i === 0 || i === nS - 1) ? 0 : 1.6;
+      staffPos.setXYZ(i, bx + (Math.random() - 0.5) * jag, by + (Math.random() - 0.5) * jag, bz + (Math.random() - 0.5) * jag);
+    }
+    staffPos.needsUpdate = true;
+    this.staffBoltArc.mat.opacity = clamp(alpha * 1.2, 0, 0.95);
+
+    // 3. Pulsing Ground Shockwave Flash Disc
+    this.boltFlashDisc.position.set(lb.x, 0.065, lb.y);
+    const pulse = 0.75 + 0.45 * Math.sin(performance.now() * 0.06);
+    this.boltFlashDisc.scale.setScalar(lerp(1.45, 0.55, alpha) * pulse);
+    this.boltFlashMat.opacity = clamp(alpha * 0.78, 0, 0.78);
   }
 
   _buildPuckAndTrails() {
@@ -1422,6 +1514,26 @@ export class HockeyRenderer3D {
     slapRing.visible = false;
     root.add(slapRing);
 
+    // Crackling electric ring & 3D arcs when immobilized by Wizard Referee Lightning Penalty!
+    const elecRingGeo = new THREE.RingGeometry(player.r + 0.25, player.r + 1.25, 28);
+    elecRingGeo.rotateX(-Math.PI / 2);
+    const electricRing = new THREE.Mesh(
+      elecRingGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, side: THREE.DoubleSide, toneMapped: false })
+    );
+    electricRing.position.y = 0.068;
+    electricRing.visible = false;
+    root.add(electricRing);
+
+    const elecArcGeo = new THREE.BufferGeometry();
+    elecArcGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 2 * 3), 3));
+    const electricArcs = new THREE.LineSegments(
+      elecArcGeo,
+      new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.94, toneMapped: false })
+    );
+    electricArcs.visible = false;
+    root.add(electricArcs);
+
     // Flat-on-ice black text nameplate underneath player (depth-tested so 3D models always occlude it)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const iceLabel = createIceTextDecal(maxAniso, 22.0, 6.875, 512, 160);
@@ -1436,6 +1548,8 @@ export class HockeyRenderer3D {
       selRing,
       possRing,
       slapRing,
+      electricRing,
+      electricArcs,
       iceLabel,
       nodes: {},
       mixer: null,
@@ -1532,9 +1646,21 @@ export class HockeyRenderer3D {
     const p = actor.player;
     const hasPuck = state.puck.owner === p;
     const speed = Math.hypot(p.vx, p.vy);
+    const inSinBin = p.penaltyState === 'box' && p.penaltyClock > 0;
+    const isZapped = p.penaltyState === 'lightning' && p.penaltyClock > 0;
 
-    actor.root.position.set(p.x, 0, p.y);
-    actor.root.rotation.y = -p.facing;
+    if (inSinBin) {
+      actor.root.position.set(p.x, 1.55, p.y);
+      actor.root.rotation.y = -p.facing;
+    } else if (isZapped) {
+      const jx = (Math.random() - 0.5) * 0.16;
+      const jz = (Math.random() - 0.5) * 0.16;
+      actor.root.position.set(p.x + jx, 0, p.y + jz);
+      actor.root.rotation.y = -p.facing;
+    } else {
+      actor.root.position.set(p.x, 0, p.y);
+      actor.root.rotation.y = -p.facing;
+    }
 
     // Banking into high-speed turns
     let angDiff = p.facing - actor.prevFacing;
@@ -1542,10 +1668,10 @@ export class HockeyRenderer3D {
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
     actor.prevFacing = p.facing;
     const angVel = simDt > 1e-4 ? angDiff / simDt : 0;
-    const targetBank = (p.isGoalie || p.knockdownTimer > 0) ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
+    const targetBank = (p.isGoalie || p.knockdownTimer > 0 || inSinBin || isZapped) ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
     actor.smoothBank = lerp(actor.smoothBank, targetBank, clamp(dt * 10, 0, 1));
 
-    if (actor.mixer && simDt > 0) {
+    if (actor.mixer && simDt > 0 && !isZapped && !inSinBin) {
       actor.mixer.update(simDt * clamp(speed / 28, 0.35, 1.6));
     }
 
@@ -1554,13 +1680,34 @@ export class HockeyRenderer3D {
       n.captainBadge.visible = Boolean(p.isCaptain);
     }
 
-    // Head tracking toward puck
-    if (n.head && !(p.knockdownTimer > 0)) {
+    // Head tracking toward puck (unless immobilized by lightning!)
+    if (n.head && !(p.knockdownTimer > 0) && !isZapped) {
       const toPuckAng = Math.atan2(state.puck.y - p.y, state.puck.x - p.x);
       let headYaw = -(toPuckAng - p.facing);
       while (headYaw > Math.PI) headYaw -= Math.PI * 2;
       while (headYaw < -Math.PI) headYaw += Math.PI * 2;
       n.head.rotation.y = lerp(n.head.rotation.y, clamp(headYaw, -0.62, 0.62), clamp(dt * 8, 0, 1));
+    }
+
+    // Update crackling electric arcs around zapped player!
+    if (actor.electricRing && actor.electricArcs) {
+      actor.electricRing.visible = isZapped;
+      actor.electricArcs.visible = isZapped;
+      if (isZapped) {
+        actor.electricRing.scale.setScalar(0.92 + 0.16 * Math.sin(performance.now() * 0.04));
+        const pos = actor.electricArcs.geometry.attributes.position;
+        const hMax = ((p.build && p.build.heightFt) || 6.0) * 0.92;
+        for (let i = 0; i < 12; i++) {
+          const a1 = Math.random() * Math.PI * 2;
+          const a2 = a1 + (Math.random() - 0.5) * 1.4;
+          const rad = (p.r || 3.3) * (0.62 + Math.random() * 0.42);
+          const y1 = 0.5 + Math.random() * hMax;
+          const y2 = clamp(y1 + (Math.random() - 0.5) * 2.2, 0.4, hMax + 0.6);
+          pos.setXYZ(i * 2, Math.cos(a1) * rad, y1, Math.sin(a1) * rad);
+          pos.setXYZ(i * 2 + 1, Math.cos(a2) * rad, y2, Math.sin(a2) * rad);
+        }
+        pos.needsUpdate = true;
+      }
     }
 
     if (p.isGoalie) {
@@ -1823,6 +1970,11 @@ export class HockeyRenderer3D {
         n.stick.rotation.y = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.12 : 0;
       }
 
+      if (isZapped) {
+        if (n.armL) n.armL.rotation.z = 0.88 + Math.sin(performance.now() * 0.05) * 0.14;
+        if (n.armR) n.armR.rotation.z = -0.58 - Math.cos(performance.now() * 0.05) * 0.14;
+      }
+
       actor.slapRing.visible = isWindingSlap;
       if (isWindingSlap) {
         actor.slapRing.scale.setScalar(0.85 + slapCharge * 0.35);
@@ -1830,31 +1982,44 @@ export class HockeyRenderer3D {
       }
     }
 
-    // Soft directional stadium ice shadow beneath skates (scales with player height/width & butterfly/knockdown)
+    // Soft directional stadium ice shadow beneath skates (hidden when sitting off-ice in Penalty Box!)
     if (actor.iceShadow) {
-      const b = p.build || {};
-      const hs = (b.heightFt || 6.0) / 6.0;
-      const ws = Math.sqrt(b.widthScale || 1.0);
-      if (p.isGoalie) {
-        actor.iceShadow.position.set(p.x + 0.45 * hs, 0.022, p.y - 0.85 * hs);
-        actor.iceShadow.scale.set(7.4 * ws, (7.6 + actor.saveDrop * 2.4) * ws, 1);
-      } else {
-        const kdWide = actor.knockdownTilt * 1.4;
-        actor.iceShadow.position.set(p.x + 0.52 * hs, 0.022, p.y - 0.95 * hs);
-        actor.iceShadow.scale.set((6.8 + kdWide) * ws * (0.85 + 0.15 * hs), (5.5 + kdWide) * ws * (0.85 + 0.15 * hs), 1);
+      actor.iceShadow.visible = !inSinBin;
+      if (!inSinBin) {
+        const b = p.build || {};
+        const hs = (b.heightFt || 6.0) / 6.0;
+        const ws = Math.sqrt(b.widthScale || 1.0);
+        if (p.isGoalie) {
+          actor.iceShadow.position.set(p.x + 0.45 * hs, 0.022, p.y - 0.85 * hs);
+          actor.iceShadow.scale.set(7.4 * ws, (7.6 + actor.saveDrop * 2.4) * ws, 1);
+        } else {
+          const kdWide = actor.knockdownTilt * 1.4;
+          actor.iceShadow.position.set(p.x + 0.52 * hs, 0.022, p.y - 0.95 * hs);
+          actor.iceShadow.scale.set((6.8 + kdWide) * ws * (0.85 + 0.15 * hs), (5.5 + kdWide) * ws * (0.85 + 0.15 * hs), 1);
+        }
       }
     }
 
     // Rings & Ice-level Nameplate underneath skates
-    actor.selRing.visible = p.id === state.selectedId;
-    actor.possRing.visible = hasPuck && !(p.slapWindupTimer > 0);
-
-    const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
-    const showTag = state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0);
-    const tagStr = showTag ? p.aiTag : '';
-    const cacheKey = `${dispName}|${tagStr}`;
+    actor.selRing.visible = !inSinBin && p.id === state.selectedId;
+    actor.possRing.visible = !inSinBin && hasPuck && !(p.slapWindupTimer > 0);
 
     const lbl = actor.iceLabel;
+    lbl.mesh.visible = !inSinBin;
+    if (inSinBin) return;
+
+    const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
+    let tagStr = '';
+    if (isZapped) {
+      const rem = Math.max(0, Math.ceil(p.penaltyClock || 0));
+      const mm = Math.floor(rem / 60);
+      const ss = String(rem % 60).padStart(2, '0');
+      tagStr = `⚡ ZAPPED! (${mm}:${ss})`;
+    } else if (state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0)) {
+      tagStr = p.aiTag;
+    }
+    const cacheKey = `${dispName}|${tagStr}|${isZapped ? 1 : 0}`;
+
     const labelX = p.isGoalie
       ? (isLeftSide(p.team) ? p.x + 2.5 : p.x - 2.5)
       : clamp(p.x, 12, RINK.W - 12);
@@ -1876,10 +2041,10 @@ export class HockeyRenderer3D {
       ctx.font = '800 44px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       ctx.fillText(dispName, canvas.width / 2, 50);
 
-      // Optional AI state tag underneath name on ice (also black/dark with no background)
+      // Optional AI state tag or electric zapped timer underneath name on ice
       if (tagStr) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
-        ctx.font = '700 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.fillStyle = isZapped ? '#0369a1' : 'rgba(0, 0, 0, 0.68)';
+        ctx.font = '800 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
         ctx.fillText(tagStr, canvas.width / 2, 102);
       }
       texture.needsUpdate = true;
@@ -2017,7 +2182,8 @@ export class HockeyRenderer3D {
     for (let i = 0; i < this.moveLines.length; i++) {
       const line = this.moveLines[i];
       const p = state.players[i];
-      if (!p || p.isGoalie || p === owner || Math.hypot(p.targetX - p.x, p.targetY - p.y) < 4) {
+      const isPen = p && p.penaltyState && p.penaltyClock > 0;
+      if (!p || p.isGoalie || isPen || p === owner || Math.hypot(p.targetX - p.x, p.targetY - p.y) < 4) {
         line.visible = false;
         continue;
       }
@@ -2219,6 +2385,10 @@ export class HockeyRenderer3D {
     if (this.coachesBench) {
       this.coachesBench.update(state, simDt);
     }
+    if (this.refereeActor) {
+      this.refereeActor.update(state, simDt);
+    }
+    this._updateLightningEffects(state);
     this._updatePuckAndBeacons(state, dt);
     this._updateAIOverlay3D(state);
     this._updateCamera(state, dt);

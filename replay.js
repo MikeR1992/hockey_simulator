@@ -128,7 +128,9 @@ export class InstantReplayController {
         knockdownTimer: p.knockdownTimer || 0,
         saveType: p.saveType || null,
         saveTimer: p.saveTimer || 0,
-        saveSide: p.saveSide || 1
+        saveSide: p.saveSide || 1,
+        penaltyState: p.penaltyState || null,
+        penaltyClock: p.penaltyClock || 0
       }))
     };
 
@@ -327,7 +329,9 @@ export class InstantReplayController {
         knockdownTimer: lerp(sa.knockdownTimer, sb.knockdownTimer, alpha),
         saveType: pickSnap.saveType,
         saveTimer: lerp(sa.saveTimer, sb.saveTimer, alpha),
-        saveSide: pickSnap.saveSide
+        saveSide: pickSnap.saveSide,
+        penaltyState: pickSnap.penaltyState || null,
+        penaltyClock: pickSnap.penaltyClock || 0
       };
     });
 
@@ -354,6 +358,7 @@ export class InstantReplayController {
       ...liveState,
       showOverlay: false,
       selectedId: null,
+      lightningBolt: null,
       players: interpPlayers,
       puck: interpPuck,
       replayCam: {

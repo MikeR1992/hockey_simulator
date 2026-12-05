@@ -18,11 +18,19 @@ import {
   TEAM_PALETTES,
   PLAYER_STYLE_LABELS,
   resolvePlayerTraits,
+  resolvePlayerSkills,
+  syncRatingsFromSkills,
   registerTeamPalette,
   clamp,
   isLeftSide
 } from './ai.js';
-import { stepSimulation, ensurePlayerGameStats } from './physics.js';
+import {
+  stepSimulation,
+  ensurePlayerGameStats,
+  ensureMatchReferee,
+  applyPenaltyFaceoffOverrides,
+  releasePowerPlayPenaltyOnGoal
+} from './physics.js';
 
 // Built-in custom Blender .glb character models mapped by canonical player_id / name
 const CHARACTER_MODEL_MAP = {
@@ -403,20 +411,28 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
       coach: '',
       logoUrl: pal.logoUrl || null,
       palette: pal,
-      players: base.players.map(p => ({
-        player_id: (p.player_id || p.name).toLowerCase().replace(/[^a-z0-9]+/g, ''),
-        name: p.name,
-        role: p.role,
-        position: p.role === 'C' ? 'captain' : (p.role === 'F' ? 'forward' : (p.role === 'D' ? 'defender' : 'goalie')),
-        isCaptain: Boolean(p.isCaptain),
-        num: p.num || 10,
-        race: p.race || 'man',
-        overall: p.overall || 85,
-        model: p.model || CHARACTER_MODEL_MAP[p.name.toLowerCase()] || null,
-        title: p.title || `${p.role} (${p.overall || 85} OVR)`,
-        build: { ...p.build },
-        ratings: { ...p.ratings }
-      }))
+      players: base.players.map(p => {
+        const pid = (p.player_id || p.name).toLowerCase().replace(/[^a-z0-9]+/g, '');
+        const isGoalie = p.role === 'G';
+        const plObj = {
+          player_id: pid,
+          name: p.name,
+          role: p.role,
+          isGoalie,
+          position: p.role === 'C' ? 'captain' : (p.role === 'F' ? 'forward' : (p.role === 'D' ? 'defender' : 'goalie')),
+          isCaptain: Boolean(p.isCaptain),
+          num: p.num || 10,
+          race: p.race || 'man',
+          overall: p.overall || 85,
+          model: p.model || CHARACTER_MODEL_MAP[p.name.toLowerCase()] || null,
+          title: p.title || `${p.role} (${p.overall || 85} OVR)`,
+          build: { ...p.build },
+          ratings: { ...p.ratings }
+        };
+        plObj.skills = resolvePlayerSkills(plObj);
+        syncRatingsFromSkills(plObj);
+        return plObj;
+      })
     };
   }
 
@@ -502,10 +518,11 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     const knownBuild = rp.build || KNOWN_PLAYER_BUILDS[pid] || KNOWN_PLAYER_BUILDS[pName.toLowerCase()] || null;
     const build = buildForRaceAndRole(race, isGoalie, knownBuild);
     const traits = resolvePlayerTraits({ player_id: pid, name: pName, race, hand: rp.hand || rp.shoots, style: rp.style });
-    return {
+    const plObj = {
       player_id: pid,
       name: pName,
       role: norm.role,
+      isGoalie,
       position: String(rp.position || norm.posLabel.toLowerCase()),
       isCaptain: rp.isCaptain !== undefined ? Boolean(rp.isCaptain) : norm.isCaptain,
       num: rp.num || (isGoalie ? 30 : (i + 1) * 9),
@@ -518,6 +535,9 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
       build,
       ratings: buildRatingsFromSpec(ovr, isGoalie, rp.ratings)
     };
+    plObj.skills = rp.skills ? { ...rp.skills } : resolvePlayerSkills(plObj);
+    syncRatingsFromSkills(plObj);
+    return plObj;
   });
 
   // Ensure unique C, F, D, G roles so AI spacing & crease logic always have all 4 roles
@@ -537,6 +557,8 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
         open.role = r;
         open.isGoalie = r === 'G';
         if (r === 'C') open.isCaptain = true;
+        open.skills = resolvePlayerSkills(open);
+        syncRatingsFromSkills(open);
         used.add(r);
       }
     }
@@ -611,7 +633,7 @@ export function getShortPeriodCode(periodNum, regPeriods = 3) {
   return otNum === 1 ? 'OT' : `${otNum}OT`;
 }
 
-export function recordGoalWithAssists(state, scoringSide) {
+export function recordGoalWithAssists(state, scoringSide, isPowerPlayGoal = false) {
   const puck = state.puck;
   const teamPlayers = state.players.filter(p => p.team === scoringSide);
 
@@ -674,6 +696,7 @@ export function recordGoalWithAssists(state, scoringSide) {
 
   const assistNames = assists.map(a => a.name);
   const assistText = assistNames.length > 0 ? assistNames.join(', ') : 'unassisted';
+  const ppTag = isPowerPlayGoal ? ' [PPG]' : '';
 
   const event = {
     goalNumber: (state.goalEvents ? state.goalEvents.length : 0) + 1,
@@ -685,6 +708,7 @@ export function recordGoalWithAssists(state, scoringSide) {
     teamSide: scoringSide,
     teamId,
     teamName,
+    isPowerPlayGoal: Boolean(isPowerPlayGoal),
     scorer: {
       id: scorer.id,
       player_id: scorer.player_id || scorer.name.toLowerCase(),
@@ -702,7 +726,7 @@ export function recordGoalWithAssists(state, scoringSide) {
       away: state.score.left,
       home: state.score.right
     },
-    summaryText: `${periodCode} ${clockStr} — ${teamName}: ${scorer.name} (${assistText})`
+    summaryText: `${periodCode} ${clockStr} — ${teamName}: ${scorer.name} (${assistText})${ppTag}`
   };
 
   if (!Array.isArray(state.goalEvents)) state.goalEvents = [];
@@ -734,6 +758,10 @@ export function buildMEHLGameLogText(state, result) {
   lines.push(`Matchup: ${away.name} (Away) at ${home.name} (Home Ice)`);
   if (awayCoach || homeCoach) {
     lines.push(`Coaches: ${away.name} — ${awayCoach || 'N/A'} | ${home.name} — ${homeCoach || 'N/A'}`);
+  }
+  if (state.referee && state.referee.name) {
+    const refRole = state.referee.type === 'wizard' ? 'Istari Wizard Official (Lightning Enforcement)' : 'League Striped Official (Penalty Box)';
+    lines.push(`Referee: ${state.referee.name} — ${refRole}`);
   }
   lines.push('========================================================================');
   lines.push('');
@@ -778,7 +806,8 @@ export function buildMEHLGameLogText(state, result) {
   lines.push(
     `Team Totals: SOG (${away.name} ${away.shotsOnGoal}, ${home.name} ${home.shotsOnGoal}) | ` +
     `Hits (${away.name} ${away.hits}, ${home.name} ${home.hits}) | ` +
-    `Takeaways (${away.name} ${away.takeaways}, ${home.name} ${home.takeaways})`
+    `Takeaways (${away.name} ${away.takeaways}, ${home.name} ${home.takeaways}) | ` +
+    `PIM (${away.name} ${away.pim || 0}, ${home.name} ${home.pim || 0})`
   );
   lines.push('');
 
@@ -788,8 +817,9 @@ export function buildMEHLGameLogText(state, result) {
   } else {
     for (const g of result.scoringSummary) {
       const aStr = g.assists.length > 0 ? `Assists: ${g.assists.map(a => a.name).join(', ')}` : 'Unassisted';
+      const ppBadge = g.isPowerPlayGoal ? ' [PPG]' : '';
       const tag = g.isOTWinner ? ' [OT WINNER]' : (g.isGWG ? ' [GWG]' : '');
-      lines.push(`  ${g.periodCode} ${g.clock} — ${g.teamName}: ${g.scorer.name} (${aStr}) -> ${g.scoreAfter.away}-${g.scoreAfter.home}${tag}`);
+      lines.push(`  ${g.periodCode} ${g.clock} — ${g.teamName}: ${g.scorer.name} (${aStr}) -> ${g.scoreAfter.away}-${g.scoreAfter.home}${ppBadge}${tag}`);
     }
   }
   lines.push('');
@@ -802,8 +832,9 @@ export function buildMEHLGameLogText(state, result) {
           `  [G] ${ps.name}: ${ps.saves} SV / ${ps.shots_against} SA, ${ps.goals_against} GA, SV% ${(ps.save_pct ?? 1).toFixed(3)}${ps.shutout ? ' (SHUTOUT)' : ''}`
         );
       } else {
+        const pimSuffix = ps.pim ? `, ${ps.pim} PIM` : '';
         lines.push(
-          `  [${ps.role}] ${ps.name}: ${ps.goals} G, ${ps.assists} A, ${ps.points} PTS, ${ps.shots_taken} SOG, ${ps.hits} HIT, ${ps.takeaways} TK`
+          `  [${ps.role}] ${ps.name}: ${ps.goals} G, ${ps.assists} A, ${ps.points} PTS, ${ps.shots_taken} SOG, ${ps.hits} HIT, ${ps.takeaways} TK${pimSuffix}`
         );
       }
     }
@@ -880,6 +911,7 @@ export function buildMEHLGameResult(state) {
       role: p.role,
       race: p.race || 'man',
       rating: p.overall || p.ratings.overall || 85,
+      skills: p.skills ? { ...p.skills } : null,
       goals: gs.goals,
       assists: gs.assists,
       primary_assists: gs.primaryAssists,
@@ -889,6 +921,8 @@ export function buildMEHLGameResult(state) {
       hits: gs.hits,
       takeaways: gs.takeaways,
       turnovers,
+      pim: gs.pim || 0,
+      penalties: gs.penalties || 0,
       num_scoring_opportunities: p.isGoalie ? 0 : (gs.shots + turnovers),
       num_failed_scoring_opportunities: p.isGoalie ? 0 : turnovers,
       saves: p.isGoalie ? gs.saves : 0,
@@ -927,13 +961,15 @@ export function buildMEHLGameResult(state) {
   const periodHistory = Array.isArray(state.periodHistory) ? state.periodHistory : [];
   const awayGoalie = playerStats.find(ps => ps.side === 'away' && ps.role === 'G');
   const homeGoalie = playerStats.find(ps => ps.side === 'home' && ps.role === 'G');
+  const awayPim = playerStats.filter(ps => ps.side === 'away').reduce((s, p) => s + (p.pim || 0), 0);
+  const homePim = playerStats.filter(ps => ps.side === 'home').reduce((s, p) => s + (p.pim || 0), 0);
 
   const finalStatus = wentToOT
     ? (otPeriods === 1 ? 'FINAL/OT' : `FINAL/${otPeriods}OT`)
     : 'FINAL';
 
   const result = {
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     gameId: state.gameId || `mehl-${Date.now()}`,
     meta: state.gameMeta || {},
     completedAt: new Date().toISOString(),
@@ -950,6 +986,9 @@ export function buildMEHLGameResult(state) {
     loserTeamId,
     otLossTeamId: wentToOT ? loserTeamId : null,
     isShutout,
+    referee: state.referee
+      ? { name: state.referee.name, type: state.referee.type, race: state.referee.race }
+      : null,
     gameWinningGoal: gwgEvent
       ? {
           player_id: gwgEvent.scorer.player_id,
@@ -970,6 +1009,7 @@ export function buildMEHLGameResult(state) {
         passes: state.stats.passes.left,
         takeaways: state.stats.steals.left,
         hits: state.stats.hits.left,
+        pim: awayPim,
         periodBreakdown: periodHistory.map(ph => ({
           period: ph.periodCode,
           goals: ph.goals.left,
@@ -986,6 +1026,7 @@ export function buildMEHLGameResult(state) {
         passes: state.stats.passes.right,
         takeaways: state.stats.steals.right,
         hits: state.stats.hits.right,
+        pim: homePim,
         periodBreakdown: periodHistory.map(ph => ({
           period: ph.periodCode,
           goals: ph.goals.right,
@@ -1033,6 +1074,7 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
       x: 100, y: 50, vx: 0, vy: 0, facing: side === 'left' ? 0 : Math.PI,
       targetX: 100, targetY: 50,
       ratings: { ...tpl.ratings },
+      skills: tpl.skills ? { ...tpl.skills } : null,
       thinkTimer: 0.2, pickupCooldown: 0, checkCooldown: 0, hitCooldown: 0, hitAnimTimer: 0,
       knockdownTimer: 0, holdTimer: 0, slapWindupTimer: 0, slapWindupTotal: 0.45, slapFollowTimer: 0,
       saveType: null, saveTimer: 0, saveSide: 1,
@@ -1040,6 +1082,8 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
       justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
       aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
     };
+    if (!p.skills) p.skills = resolvePlayerSkills(p);
+    syncRatingsFromSkills(p);
     ensurePlayerGameStats(p);
     return p;
   };
@@ -1049,6 +1093,7 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
     gameId: config.gameId,
     gameMeta: config.meta || {},
     gameRules: config.rules,
+    refereeForceType: options.refereeType || null,
     period: 1,
     isOvertime: false,
     clockRate: config.rules.clockRate,
@@ -1065,7 +1110,8 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
       sog: { left: 0, right: 0 },
       passes: { left: 0, right: 0 },
       steals: { left: 0, right: 0 },
-      hits: { left: 0, right: 0 }
+      hits: { left: 0, right: 0 },
+      pim: { left: 0, right: 0 }
     },
     currentPeriodGoals: { left: 0, right: 0 },
     currentPeriodShots: { left: 0, right: 0 },
@@ -1078,11 +1124,12 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
     ],
     puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] }
   };
+  ensureMatchReferee(state);
 
   const pushHeadlessLog = (text) => {
     const pCode = getShortPeriodCode(state.period, config.rules.regulationPeriods);
     state.chronologicalLogs.push(`[${pCode} ${formatClockMMSS(state.clock)}] ${text}`);
-    if (state.chronologicalLogs.length > 260) {
+    if (state.chronologicalLogs.length > 420) {
       state.chronologicalLogs.shift();
     }
   };
@@ -1117,9 +1164,10 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
       p.pickupCooldown = 0; p.checkCooldown = 0; p.hitCooldown = 0; p.hitAnimTimer = 0;
       p.knockdownTimer = 0; p.holdTimer = 0; p.slapWindupTimer = 0; p.slapFollowTimer = 0;
     }
+    applyPenaltyFaceoffOverrides(state);
     Object.assign(state.puck, {
       x: fx, y: fy, vx: 0, vy: 0, owner: null,
-      isShot: false, isSlapshot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null, trail: []
+      isShot: false, isSlapshot: false, sogCountedForShot: false, missedWideLogged: false, beatGoalieId: null, passTargetId: null, trail: []
     });
     state.phase = 'faceoff';
     state.phaseTimer = 0.45;
@@ -1138,15 +1186,17 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
 
   const onGoal = (scoringSide) => {
     state.score[scoringSide]++;
-    const ev = recordGoalWithAssists(state, scoringSide);
+    const wasPPG = releasePowerPlayPenaltyOnGoal(state, scoringSide, pushHeadlessLog);
+    const ev = recordGoalWithAssists(state, scoringSide, wasPPG);
     const aText = ev.assists.length > 0 ? `Assists: ${ev.assists.map(a => a.name).join(', ')}` : 'Unassisted';
+    const ppLabel = wasPPG ? ' [POWER-PLAY GOAL]' : '';
     if (state.isOvertime) {
-      pushHeadlessLog(`OVERTIME WINNER! ${ev.scorer.name} (${aText}) wins it for ${state.teamNames[scoringSide]}! (${state.score.left}-${state.score.right})`);
+      pushHeadlessLog(`OVERTIME WINNER! ${ev.scorer.name} (${aText}) wins it for ${state.teamNames[scoringSide]}!${ppLabel} (${state.score.left}-${state.score.right})`);
       archiveCurrentPeriod();
       state.phase = 'final';
       return;
     }
-    pushHeadlessLog(`GOAL! ${ev.scorer.name} scores for ${state.teamNames[scoringSide]} (${aText})! (${state.score.left}-${state.score.right})`);
+    pushHeadlessLog(`GOAL! ${ev.scorer.name} scores for ${state.teamNames[scoringSide]} (${aText})!${ppLabel} (${state.score.left}-${state.score.right})`);
     state.phase = 'goal';
     state.phaseTimer = 0.25;
   };
@@ -1171,14 +1221,14 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
   };
 
   setupFaceoff(FACEOFF_DOTS.center);
-  pushHeadlessLog(`Puck drops at Center Ice: ${config.away.name} at ${config.home.name}!`);
+  pushHeadlessLog(`Puck drops at Center Ice: ${config.away.name} at ${config.home.name}! (Ref: ${state.referee.name})`);
 
   let safetySteps = 0;
   const maxSteps = 60 * 60 * 45; // Safety ceiling
   while (state.phase !== 'final' && safetySteps < maxSteps) {
     stepSimulation(state, dt, {
       onLog: (txt, _side, isHi) => {
-        if (isHi || state.chronologicalLogs.length < 180) pushHeadlessLog(txt);
+        if (isHi || state.chronologicalLogs.length < 380) pushHeadlessLog(txt);
       },
       onGoal,
       setupFaceoff,

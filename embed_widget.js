@@ -6,8 +6,28 @@
 // Eliminates all sandboxed-preview `frame-src` / nested-iframe restrictions while
 // keeping 100% of game physics, AI, 3D models, sound, and UI inside this repo.
 
-import { RINK, FACEOFF_DOTS, TEAM_ORDER, TEAM_PALETTES, DEFAULT_TEAMS, PLAYER_STYLE_LABELS, resolvePlayerTraits, isLeftSide } from './ai.js';
-import { stepSimulation, ensurePlayerGameStats, LIVE_BROADCAST_PACE } from './physics.js';
+import {
+  RINK,
+  FACEOFF_DOTS,
+  TEAM_ORDER,
+  TEAM_PALETTES,
+  DEFAULT_TEAMS,
+  PLAYER_STYLE_LABELS,
+  resolvePlayerTraits,
+  resolvePlayerSkills,
+  syncRatingsFromSkills,
+  isPlayerPenalized,
+  isLeftSide
+} from './ai.js';
+import {
+  stepSimulation,
+  ensurePlayerGameStats,
+  ensureMatchReferee,
+  applyPenaltyFaceoffOverrides,
+  releasePowerPlayPenaltyOnGoal,
+  callMinorPenalty,
+  LIVE_BROADCAST_PACE
+} from './physics.js';
 import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
 import { HockeyAudioEngine } from './audio.js';
 import { CommentaryDirector } from './commentary.js';
@@ -107,6 +127,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
               <div id="periodBadge" class="period-badge">1ST PERIOD</div>
               <div id="clockDisplay" class="clock-time">20:00</div>
               <div id="phaseDisplay" class="status-pill">CENTER FACEOFF</div>
+              <div id="penaltyBanner" class="penalty-banner hidden"></div>
+              <div id="refereeBadge" class="referee-pill"></div>
               <div id="periodSplits" class="period-splits-line"></div>
             </div>
 
@@ -286,6 +308,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
                 </div>
               </div>
             </div>
+
+            <div id="selSkillsGrid" class="skills-chip-grid"></div>
           </div>
 
           <div class="card card-pad">
@@ -469,12 +493,16 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     activeDefenseScheme: { left: 'man', right: 'man' },
     defSchemeTimers: { left: 0, right: 0 },
     score: { left: 0, right: 0 },
-    stats: { sog: { left: 0, right: 0 }, passes: { left: 0, right: 0 }, steals: { left: 0, right: 0 }, hits: { left: 0, right: 0 } },
+    stats: { sog: { left: 0, right: 0 }, passes: { left: 0, right: 0 }, steals: { left: 0, right: 0 }, hits: { left: 0, right: 0 }, pim: { left: 0, right: 0 } },
     currentPeriodGoals: { left: 0, right: 0 },
     currentPeriodShots: { left: 0, right: 0 },
     periodHistory: [],
     goalEvents: [],
     chronologicalLogs: [],
+    referee: null,
+    delayedPenalty: null,
+    lightningBolt: null,
+    penaltyCooldown: 0,
     selectedId: 'L1',
     players: [],
     puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] },
@@ -520,6 +548,10 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       x: 100, y: 50, vx: 0, vy: 0, facing: side === 'left' ? 0 : Math.PI,
       targetX: 100, targetY: 50,
       ratings: { ...tpl.ratings },
+      skills: null,
+      penaltyState: null,
+      penaltyClock: 0,
+      penaltyCall: null,
       thinkTimer: 0.2, pickupCooldown: 0, checkCooldown: 0, hitCooldown: 0, hitAnimTimer: 0,
       knockdownTimer: 0, holdTimer: 0, slapWindupTimer: 0, slapWindupTotal: 0.45, slapFollowTimer: 0,
       saveType: null, saveTimer: 0, saveSide: 1,
@@ -528,6 +560,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       justReceivedTimer: 0, lastFromId: null, lastFromTimer: 0,
       aiTag: 'FACEOFF', aiDetail: '', debugScores: { shoot: 0, pass: 0, carry: 0, passOptions: [] }
     };
+    p.skills = tpl.skills ? { ...tpl.skills } : resolvePlayerSkills(p);
+    syncRatingsFromSkills(p);
     ensurePlayerGameStats(p);
     return p;
   }
@@ -592,9 +626,10 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       p.aiTag = 'FACEOFF';
       p.aiDetail = `Lined up at ${dot.name}`;
     }
+    applyPenaltyFaceoffOverrides(state);
     Object.assign(state.puck, {
       x: fx, y: fy, vx: 0, vy: 0, owner: null,
-      isShot: false, isSlapshot: false, sogCountedForShot: false, beatGoalieId: null, passTargetId: null,
+      isShot: false, isSlapshot: false, sogCountedForShot: false, missedWideLogged: false, beatGoalieId: null, passTargetId: null,
       assistChain: [], assistTeam: null, trail: []
     });
     state.phase = 'faceoff';
@@ -611,7 +646,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       const tKey = isLeftSide(side) ? state.matchup.left : state.matchup.right;
       dotColor = (TEAM_PALETTES[tKey] && TEAM_PALETTES[tKey].dotHex) || '#94a3b8';
     }
-    if (isHighlight || state.chronologicalLogs.length < 240) {
+    if (isHighlight || state.chronologicalLogs.length < 360) {
       state.chronologicalLogs.push(`[${timePrefix}] ${text}`);
     }
     state.logs.unshift({ timeStr: timePrefix, text, dotColor, isHighlight });
@@ -651,8 +686,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     $('boxCrestHome').src = getTeamLogoSrc(result.teams.home.team_id, homePal, homeObj.logoUrl);
     $('boxNameAway').textContent = result.teams.away.name;
     $('boxNameHome').textContent = result.teams.home.name;
-    $('boxSogAway').textContent = `SOG: ${result.teams.away.shotsOnGoal} • Hits: ${result.teams.away.hits}`;
-    $('boxSogHome').textContent = `SOG: ${result.teams.home.shotsOnGoal} • Hits: ${result.teams.home.hits}`;
+    $('boxSogAway').textContent = `SOG: ${result.teams.away.shotsOnGoal} • Hits: ${result.teams.away.hits} • PIM: ${result.teams.away.pim || 0}`;
+    $('boxSogHome').textContent = `SOG: ${result.teams.home.shotsOnGoal} • Hits: ${result.teams.home.hits} • PIM: ${result.teams.home.pim || 0}`;
     $('boxFinalBadge').textContent = result.finalStatus;
     $('boxFinalScore').textContent = `${result.teams.away.goals} - ${result.teams.home.goals}`;
     $('boxGwgNote').textContent = result.gameWinningGoal
@@ -699,12 +734,13 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     } else {
       scEl.innerHTML = result.scoringSummary.map(g => {
         const aText = g.assists.length > 0 ? g.assists.map(a => a.name).join(', ') : 'unassisted';
+        const ppTag = g.isPowerPlayGoal ? `<span class="venue-tag" style="background:rgba(56,189,248,0.22); color:#bae6fd">PPG</span> ` : '';
         const badge = g.isOTWinner
           ? `<span class="venue-tag" style="background:rgba(239,68,68,0.22); color:#fca5a5">OTW</span>`
           : (g.isGWG ? `<span class="venue-tag" style="background:rgba(251,191,36,0.2); color:#fde68a">GWG</span>` : '');
         return `
           <div style="padding:4px 0; border-bottom:1px solid rgba(51,65,85,0.45); display:flex; justify-content:space-between; gap:8px">
-            <span><strong style="font-family:monospace; color:#94a3b8">${g.periodCode} ${g.clock}</strong> — <strong>${g.teamName}</strong>: <strong>${g.scorer.name}</strong> <span style="color:#94a3b8">(${aText})</span> ${badge}</span>
+            <span><strong style="font-family:monospace; color:#94a3b8">${g.periodCode} ${g.clock}</strong> — <strong>${g.teamName}</strong>: <strong>${g.scorer.name}</strong> <span style="color:#94a3b8">(${aText})</span> ${ppTag}${badge}</span>
             <span style="font-family:monospace; color:#cbd5e1">${g.scoreAfter.away}-${g.scoreAfter.home}</span>
           </div>
         `;
@@ -718,7 +754,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       const goalies = pList.filter(ps => ps.role === 'G');
       $(tableId).innerHTML = `
         <thead>
-          <tr><th>Skater</th><th>Pos</th><th>G</th><th>A</th><th>PTS</th><th>SOG</th><th>HIT</th></tr>
+          <tr><th>Skater</th><th>Pos</th><th>G</th><th>A</th><th>PTS</th><th>SOG</th><th>HIT</th><th>PIM</th></tr>
         </thead>
         <tbody>
           ${skaters.map(s => `
@@ -730,12 +766,13 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
               <td><strong>${s.points}</strong></td>
               <td>${s.shots_taken}</td>
               <td>${s.hits}</td>
+              <td>${s.pim || 0}</td>
             </tr>
           `).join('')}
           ${goalies.map(g => `
             <tr style="background:rgba(15,23,42,0.45)">
               <td><strong>${g.name}</strong> <span style="color:#94a3b8">(G)</span></td>
-              <td colspan="6" style="text-align:right; color:#cbd5e1">
+              <td colspan="7" style="text-align:right; color:#cbd5e1">
                 <strong>${g.saves} SV</strong> / ${g.shots_seen} SA &bull; ${g.goals_against} GA &bull; SV% ${(g.save_pct ?? 1).toFixed(3)}${g.shutout ? ' &bull; SO' : ''}
               </td>
             </tr>
@@ -777,22 +814,24 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     state.phaseTimer = 2.4;
     if (state.sfx) state.sfx.goalHorn();
 
-    const event = recordGoalWithAssists(state, scoringSide);
+    const wasPPG = releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog);
+    const event = recordGoalWithAssists(state, scoringSide, wasPPG);
     const tName = state.teamNames[scoringSide];
     const assistStr = event.assists.length > 0
       ? `Assists: ${event.assists.map(a => a.name).join(', ')}`
       : 'Unassisted';
+    const ppSuffix = wasPPG ? ' [POWER-PLAY GOAL]' : '';
 
     if (state.isOvertime) {
       state.pendingFinalAfterGoal = true;
       state.statusText = `OT WINNER! ${event.scorer.name.toUpperCase()}`;
       state.statusTeam = scoringSide;
       archiveCurrentPeriod();
-      onLog(`OVERTIME WINNER! ${event.scorer.name} (${assistStr}) wins it for ${tName}! (${state.score.left}-${state.score.right})`, scoringSide, true);
+      onLog(`OVERTIME WINNER! ${event.scorer.name} (${assistStr}) wins it for ${tName}!${ppSuffix} (${state.score.left}-${state.score.right})`, scoringSide, true);
     } else {
-      state.statusText = `GOAL! ${event.scorer.name.toUpperCase()}`;
+      state.statusText = `${wasPPG ? 'PPG! ' : 'GOAL! '}${event.scorer.name.toUpperCase()}`;
       state.statusTeam = scoringSide;
-      onLog(`GOAL! ${event.scorer.name} scores for ${tName} (${assistStr})! (${state.score.left}-${state.score.right})`, scoringSide, true);
+      onLog(`GOAL! ${event.scorer.name} scores for ${tName} (${assistStr})!${ppSuffix} (${state.score.left}-${state.score.right})`, scoringSide, true);
     }
     if (!isFastSimming) {
       commentary.onGoal(state, event, scoringSide);
@@ -895,9 +934,28 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     });
   }
 
+  const SKATER_CHIP_DEFS = [
+    { key: 'speed',        label: 'Speed' },
+    { key: 'strength',     label: 'Strength' },
+    { key: 'shotPower',    label: 'Shot Power' },
+    { key: 'shotAccuracy', label: 'Shot Acc.' },
+    { key: 'puckControl',  label: 'Puck Ctrl' },
+    { key: 'checking',     label: 'Checking' }
+  ];
+  const GOALIE_CHIP_DEFS = [
+    { key: 'reflexes',    label: 'Reflexes' },
+    { key: 'positioning', label: 'Positioning' },
+    { key: 'reboundCtrl', label: 'Rebound Ctrl' },
+    { key: 'athleticism', label: 'Athleticism' }
+  ];
+
   function updateInspectorHeader() {
     const p = state.players.find(pl => pl.id === state.selectedId) || state.players[0];
     if (!p) return;
+    if (!p.skills) {
+      p.skills = resolvePlayerSkills(p);
+      syncRatingsFromSkills(p);
+    }
     const pal = TEAM_PALETTES[p.teamId] || TEAM_PALETTES.blue;
     const badge = $('selBadge');
     badge.style.background = pal.hex;
@@ -919,6 +977,30 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
     if (defSel) {
       defSel.value = (state.teamDefenseMode && state.teamDefenseMode[p.team]) || 'auto';
+    }
+
+    const skillsGrid = $('selSkillsGrid');
+    if (skillsGrid) {
+      const defs = p.isGoalie ? GOALIE_CHIP_DEFS : SKATER_CHIP_DEFS;
+      const ovr = p.overall || 85;
+      skillsGrid.innerHTML = defs.map(d => {
+        const val = p.skills[d.key] ?? ovr;
+        const diff = val - ovr;
+        const cls = diff >= 2 ? 'plus' : (diff <= -2 ? 'minus' : '');
+        const barCol = diff >= 2 ? '#10b981' : (diff <= -2 ? '#f59e0b' : '#38bdf8');
+        const diffStr = diff > 0 ? ` (+${diff})` : (diff < 0 ? ` (${diff})` : '');
+        return `
+          <div class="skill-chip">
+            <div class="skill-chip-top">
+              <span class="skill-chip-lbl">${d.label}</span>
+              <span class="skill-chip-val ${cls}">${val}${diffStr}</span>
+            </div>
+            <div class="bar-track" style="height:4px; margin-top:2px">
+              <div class="bar-fill" style="width:${Math.max(0, Math.min(100, val))}%; background:${barCol}"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
     }
   }
 
@@ -955,17 +1037,51 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
     setText('periodSplits', splits.join('  •  '));
 
+    const leftActiveCnt = state.players.filter(pl => isLeftSide(pl.team) && !pl.isGoalie && !isPlayerPenalized(pl)).length;
+    const rightActiveCnt = state.players.filter(pl => !isLeftSide(pl.team) && !pl.isGoalie && !isPlayerPenalized(pl)).length;
+    const liveStrength = leftActiveCnt !== rightActiveCnt ? `${Math.max(leftActiveCnt, rightActiveCnt)}v${Math.min(leftActiveCnt, rightActiveCnt)} POWER PLAY` : `${leftActiveCnt}v${rightActiveCnt} LIVE`;
     const phaseStr = pregame.isActive
       ? 'WARMUPS'
-      : (state.phase === 'play' ? '3v3 LIVE' : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
+      : (state.phase === 'play' ? liveStrength : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
     setText('phaseDisplay', phaseStr);
+
+    const refEl = $('refereeBadge');
+    if (refEl && state.referee) {
+      const isWiz = state.referee.type === 'wizard';
+      refEl.classList.toggle('wizard', isWiz);
+      setText(
+        'refereeBadge',
+        isWiz ? `⚡ Wizard Ref: ${state.referee.name}` : `Ref: ${state.referee.name} (${state.referee.race})`
+      );
+    }
+
+    const penEl = $('penaltyBanner');
+    if (penEl) {
+      const activePen = state.players.filter(pl => isPlayerPenalized(pl));
+      if (state.delayedPenalty) {
+        const dpPl = state.players.find(pl => pl.id === state.delayedPenalty.playerId);
+        penEl.classList.remove('hidden', 'wizard-zap');
+        setText('penaltyBanner', `✋ DELAYED PENALTY: ${dpPl ? dpPl.name : ''} (${state.delayedPenalty.callName})`);
+      } else if (activePen.length > 0) {
+        const ap = activePen[0];
+        const isZap = ap.penaltyState === 'lightning';
+        penEl.classList.remove('hidden');
+        penEl.classList.toggle('wizard-zap', isZap);
+        setText(
+          'penaltyBanner',
+          `${isZap ? '⚡ ZAPPED' : '🟨 SIN BIN'}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})`
+        );
+      } else {
+        penEl.classList.add('hidden');
+      }
+    }
 
     const p = state.players.find(pl => pl.id === state.selectedId);
     if (p) {
       const gs = ensurePlayerGameStats(p);
       const statSuffix = p.isGoalie
         ? ` • [${gs.saves} SV / ${gs.shotsAgainst} SA]`
-        : ` • [${gs.goals}G ${gs.assists}A ${gs.shots}SOG]`;
+        : ` • [${gs.goals}G ${gs.assists}A ${gs.shots}SOG${gs.pim ? ` ${gs.pim}PIM` : ''}]`;
       setText('selActionText', `[${p.aiTag}] ${p.aiDetail}${statSuffix}`);
       const defPref = (state.teamDefenseMode && state.teamDefenseMode[p.team]) || 'auto';
       const activeDef = defPref === 'auto'
@@ -976,7 +1092,12 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
         : `Shoots: ${p.hand || 'R'} • ${PLAYER_STYLE_LABELS[p.style] || p.style || 'Balanced'} • Team Def: ${activeDef}`;
       setText('selTraitSummary', traitStr);
       const hasPuck = state.puck.owner === p;
-      setText('selPossessionTag', hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role'));
+      setText(
+        'selPossessionTag',
+        isPlayerPenalized(p)
+          ? (p.penaltyState === 'lightning' ? '⚡ IMMOBILIZED' : '🟨 IN PENALTY BOX')
+          : (hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role'))
+      );
       const sc = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
       setText('valUtilShoot', sc.shoot);
       setText('valUtilPass', sc.pass);
@@ -1195,7 +1316,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     state.selectedId = 'L1';
 
     state.score = { left: 0, right: 0 };
-    state.stats = { sog: { left: 0, right: 0 }, passes: { left: 0, right: 0 }, steals: { left: 0, right: 0 }, hits: { left: 0, right: 0 } };
+    state.stats = { sog: { left: 0, right: 0 }, passes: { left: 0, right: 0 }, steals: { left: 0, right: 0 }, hits: { left: 0, right: 0 }, pim: { left: 0, right: 0 } };
     state.period = 1;
     state.isOvertime = false;
     state.pendingFinalAfterGoal = false;
@@ -1207,6 +1328,10 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     state.goalEvents = [];
     state.chronologicalLogs = [];
     state.logs = [];
+    state.referee = null;
+    state.delayedPenalty = null;
+    state.lightningBolt = null;
+    state.penaltyCooldown = 0;
     lastGameResult = null;
 
     $('boxScoreModal').classList.add('hidden');
@@ -1215,6 +1340,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     $('btnPlayPause').textContent = 'Pause';
     state.paused = false;
 
+    ensureMatchReferee(state);
     setupFaceoff(FACEOFF_DOTS.center);
     updateHeaderVisuals();
     renderInspectorPills();
@@ -1242,6 +1368,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       ...getTeamObj('buckland').players.map((tpl, idx) => createPlayerInstance('left', getTeamObj('buckland'), tpl, idx)),
       ...getTeamObj('rivendell').players.map((tpl, idx) => createPlayerInstance('right', getTeamObj('rivendell'), tpl, idx))
     ];
+    ensureMatchReferee(state);
     setupFaceoff(FACEOFF_DOTS.center);
     updateHeaderVisuals();
     renderInspectorPills();
@@ -1328,6 +1455,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     pregame,
     startMatchup,
     simToFinal,
+    callMinorPenalty: (offender, callName = 'Slashing') => callMinorPenalty(offender, callName, state, onLog),
     registerLogos: registerTeamLogoOverrides,
     getLastResult: () => lastGameResult,
     setVisible: v => {

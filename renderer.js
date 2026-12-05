@@ -167,12 +167,49 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     }
   }
 
+  // 4b. Referee along top perimeter
+  if (state.referee && !state.isPreGame) {
+    const ref = state.referee;
+    const rx = ref.x || 100;
+    const ry = Math.max(2.6, Math.min(9.0, ref.y || 4.0));
+    ctx.save();
+    ctx.fillStyle = ref.type === 'wizard' ? '#0ea5e9' : '#1e293b';
+    ctx.strokeStyle = ref.armRaised ? '#f59e0b' : '#f8fafc';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.arc(rx, ry, 2.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `bold ${Math.max(2.2, 10 / scale).toFixed(2)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ref.type === 'wizard' ? '⚡' : 'R', rx, ry + 0.1);
+    ctx.restore();
+  }
+
   // 5. Players
   for (const p of state.players) {
+    if (p.penaltyState === 'box' && p.penaltyClock > 0) continue;
+    const isZapped = p.penaltyState === 'lightning' && p.penaltyClock > 0;
     const isSelected = p.id === state.selectedId;
     const hasPuck = puck.owner === p;
     const pal = TEAM_PALETTES[p.teamId || p.team] || TEAM_PALETTES.blue;
     const drawR = (p.isGoalie && p.build && p.build.heightFt < 4.5) ? 2.90 : p.r;
+
+    if (isZapped) {
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 0.9;
+      for (let k = 0; k < 5; k++) {
+        const a1 = (k / 5) * Math.PI * 2 + (performance.now() * 0.015);
+        ctx.beginPath();
+        ctx.moveTo(p.x + Math.cos(a1) * (drawR + 0.4), p.y + Math.sin(a1) * (drawR + 0.4));
+        ctx.lineTo(p.x + Math.cos(a1 + 0.35) * (drawR + 2.1), p.y + Math.sin(a1 + 0.35) * (drawR + 2.1));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     if (isSelected) {
       ctx.strokeStyle = '#f59e0b';
@@ -209,8 +246,8 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.save();
     if (p.knockdownTimer > 0) ctx.globalAlpha = 0.58;
     ctx.fillStyle = p.isGoalie ? pal.goalieHex : pal.hex;
-    ctx.strokeStyle = p.isCaptain ? ((p.teamId === 'yellow') ? '#0f172a' : '#fbbf24') : pal.strokeHex;
-    ctx.lineWidth = p.isCaptain ? 0.95 : 0.75;
+    ctx.strokeStyle = isZapped ? '#38bdf8' : (p.isCaptain ? ((p.teamId === 'yellow') ? '#0f172a' : '#fbbf24') : pal.strokeHex);
+    ctx.lineWidth = (p.isCaptain || isZapped) ? 0.95 : 0.75;
     ctx.beginPath();
     ctx.arc(p.x, p.y, drawR, 0, Math.PI * 2);
     ctx.fill();
@@ -233,12 +270,26 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.fillText(dispName, p.x, ny);
 
     // Optional AI State Tag underneath name on ice
-    if (state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0)) {
+    if (isZapped || (state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0))) {
       const tagFont = Math.max(2.15, 9.5 / scale);
       ctx.font = `700 ${tagFont.toFixed(2)}px sans-serif`;
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
-      ctx.fillText(p.aiTag, p.x, ny + tagFont + 0.4);
+      ctx.fillStyle = isZapped ? '#0284c7' : 'rgba(0, 0, 0, 0.68)';
+      ctx.fillText(isZapped ? '⚡ ZAPPED!' : p.aiTag, p.x, ny + tagFont + 0.4);
     }
+  }
+
+  // 5b. Wizard Lightning Bolt Strike in 2D
+  if (state.lightningBolt && state.lightningBolt.timer > 0) {
+    const lb = state.lightningBolt;
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(lb.fromX || 100, Math.max(2, lb.fromY || 4));
+    ctx.lineTo((lb.fromX + lb.x) * 0.5 + (Math.random() - 0.5) * 6, (lb.fromY + lb.y) * 0.5 + (Math.random() - 0.5) * 6);
+    ctx.lineTo(lb.x, lb.y);
+    ctx.stroke();
+    ctx.restore();
   }
 
   // 6. Solid Black Puck (+ secondary half-ice warmup puck during Pre-Game Show)
@@ -254,6 +305,22 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
 
   ctx.restore();
 
+  // Draw off-ice Center Penalty Boxes above top boards in 2D Tactical View
+  const boxPlayers = state.players.filter(p => p.penaltyState === 'box' && p.penaltyClock > 0);
+  if (boxPlayers.length > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 0.7;
+    ctx.fillRect(88, 0.5, 24, 5.2);
+    ctx.strokeRect(88, 0.5, 24, 5.2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = `bold ${Math.max(2.1, 9.5 / scale).toFixed(2)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText(`SIN BIN: ${boxPlayers.map(b => b.name).join(', ')}`, 100, 3.8);
+    ctx.restore();
+  }
+
   rinkPath(ctx);
   ctx.strokeStyle = '#475569';
   ctx.lineWidth = 1.4;
@@ -264,7 +331,7 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
 function drawAIOverlay(ctx, state, scale) {
   const owner = state.puck.owner;
   for (const p of state.players) {
-    if (p.isGoalie || p === owner) continue;
+    if (p.isGoalie || p === owner || (p.penaltyState && p.penaltyClock > 0)) continue;
     if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 4) continue;
     const pal = TEAM_PALETTES[p.teamId || p.team] || TEAM_PALETTES.blue;
     ctx.save();

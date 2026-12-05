@@ -1114,3 +1114,91 @@ input[type="range"] {
   }
 }
 
+/* Referee & Penalty / Power-Play Broadcast Badges */
+.referee-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  letter-spacing: 0.04em;
+  margin-top: 3px;
+}
+
+.referee-pill.wizard {
+  color: #7dd3fc;
+}
+
+.penalty-banner {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.69rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
+.penalty-banner.wizard-zap {
+  background: rgba(14, 165, 233, 0.22);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+
+.penalty-banner.hidden {
+  display: none;
+}
+
+/* Individual Player Skill Attributes Grid (Averaging to Overall) */
+.skills-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(51, 65, 85, 0.65);
+}
+
+.skill-chip {
+  background: rgba(11, 18, 32, 0.72);
+  border: 1px solid rgba(51, 65, 85, 0.72);
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+
+.skill-chip-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  margin-bottom: 3px;
+}
+
+.skill-chip-lbl {
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.skill-chip-val {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.skill-chip-val.plus {
+  color: #34d399;
+}
+
+.skill-chip-val.minus {
+  color: #fbbf24;
+}
+
+@media (max-width: 640px) {
+  .skills-chip-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+

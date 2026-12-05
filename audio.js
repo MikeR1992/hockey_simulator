@@ -445,4 +445,90 @@ export class HockeyAudioEngine {
       pink: true
     });
   }
+
+  // --------------------------------------------------------------------------
+  // 7. Referee Pea Whistle (Penalty Calls & Stoppages)
+  // --------------------------------------------------------------------------
+  whistle() {
+    const ctx = this.ctx;
+    if (!ctx || !this.enabled || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const dur = 0.42;
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.linearRampToValueAtTime(0.13, now + 0.02);
+    master.gain.setValueAtTime(0.12, now + dur - 0.08);
+    master.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    master.connect(this.masterGain);
+
+    // Classic Fox-40 / pea whistle dual-cavity frequencies + 28 Hz pea trill
+    const lfo = ctx.createOscillator();
+    lfo.frequency.setValueAtTime(28, now);
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.value = 55;
+    lfo.connect(lfoGain);
+
+    for (const baseFreq of [3720, 4040]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq, now);
+      lfoGain.connect(osc.frequency);
+      osc.connect(master);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+    lfo.start(now);
+    lfo.stop(now + dur + 0.02);
+  }
+
+  // --------------------------------------------------------------------------
+  // 8. Wizard Referee Lightning Bolt Strike (Crackling Arc + Thunderclap!)
+  // --------------------------------------------------------------------------
+  lightningStrike() {
+    const ctx = this.ctx;
+    if (!ctx || !this.enabled || ctx.state !== 'running') return;
+
+    // 1. Sharp high-voltage electric snap & crackle
+    this._playNoiseBurst({
+      duration: 0.22,
+      filterType: 'highpass',
+      freq: 2400,
+      freqEnd: 900,
+      q: 1.8,
+      gain: 0.28,
+      attack: 0.001,
+      pink: false
+    });
+    this._playToneDrop({
+      type: 'sawtooth',
+      fStart: 1450,
+      fEnd: 95,
+      duration: 0.24,
+      gain: 0.18,
+      attack: 0.001
+    });
+
+    // 2. Deep booming thunder rumble echoing through the rafters
+    this._playNoiseBurst({
+      duration: 1.25,
+      filterType: 'lowpass',
+      freq: 360,
+      freqEnd: 75,
+      q: 0.9,
+      gain: 0.30,
+      attack: 0.03,
+      pink: true,
+      delay: 0.04
+    });
+    this._playToneDrop({
+      type: 'triangle',
+      fStart: 92,
+      fEnd: 32,
+      duration: 0.75,
+      gain: 0.24,
+      attack: 0.015,
+      delay: 0.03
+    });
+  }
 }
