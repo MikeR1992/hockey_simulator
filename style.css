@@ -285,6 +285,83 @@ button:hover {
   z-index: 4;
 }
 
+.replay-hud {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  z-index: 7;
+  pointer-events: none;
+}
+
+.replay-hud.hidden {
+  display: none;
+}
+
+.replay-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.90);
+  border: 1px solid rgba(239, 68, 68, 0.65);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  color: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.replay-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 8px #ef4444;
+  animation: replayPulse 0.95s ease-in-out infinite;
+}
+
+@keyframes replayPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.82); }
+}
+
+.replay-angle-tag {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+  font-size: 0.69rem;
+  font-weight: 700;
+}
+
+.replay-actions {
+  display: inline-flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.replay-actions button {
+  background: rgba(15, 23, 42, 0.90);
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  color: #f8fafc;
+  font-weight: 700;
+  font-size: 0.74rem;
+  padding: 5px 10px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+}
+
+.replay-actions button:hover {
+  background: #1e293b;
+  border-color: #fbbf24;
+}
+
 .hidden-view {
   display: none !important;
 }

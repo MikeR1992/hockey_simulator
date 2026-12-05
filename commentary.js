@@ -649,6 +649,22 @@ export class CommentaryDirector {
     );
   }
 
+  onReplayAngle2(meta) {
+    if (this.mode === 'off' || this.currentSpeech || this.queue.length > 0 || !meta) return;
+    const line = meta.kind === 'save'
+      ? pick([
+          `Look at the full extension from the crease angle!`,
+          `Track that glove and pad work in slow motion.`,
+          `What a desperation stop from the reverse angle!`
+        ])
+      : pick([
+          `Look at that release from the crease angle.`,
+          `Watch how fast that puck finds daylight on the replay.`,
+          `Great look from the goal line — beat him clean.`
+        ]);
+    this.enqueueExchange([{ speaker: 'color', text: line }], 1, true);
+  }
+
   /**
    * Filters raw emergent Play-by-Play text lines from `physics.js` / `ai.js` into short,
    * real-time 2–5 word calls so the announcer finishes while the play is still happening!

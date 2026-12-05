@@ -11,7 +11,7 @@ Long-term league logistics (34-day regular-season schedules, conference standing
 
 `MEHL` embeds this simulator directly into its DOM (inside a Shadow Root — **no `<iframe>`**) using the pre-bundled IIFE file **`dist/hockey_sim_widget.iife.js`**.
 
-Whenever you modify **`ai.js`**, **`physics.js`**, **`renderer3d.js`**, **`character_customizer.js`**, **`renderer.js`**, **`logos.js`**, **`audio.js`**, **`mehl_bridge.js`**, **`embed_widget.js`**, or **`style.css`**, **always rebuild `dist/hockey_sim_widget.iife.js`** before committing and pushing:
+Whenever you modify **`ai.js`**, **`physics.js`**, **`renderer3d.js`**, **`character_customizer.js`**, **`renderer.js`**, **`logos.js`**, **`audio.js`**, **`commentary.js`**, **`replay.js`**, **`mehl_bridge.js`**, **`embed_widget.js`**, or **`style.css`**, **always rebuild `dist/hockey_sim_widget.iife.js`** before committing and pushing:
 
 ```bash
 # Install build-only dependencies in /tmp (keeps this repo free of node_modules)
@@ -68,9 +68,11 @@ All three paths share the exact same matchup input & `buildMEHLGameResult` outpu
 
 ---
 
-## 4. Gameplay Traits, TV Broadcast Pace & Two-Announcer Commentary
+## 4. Gameplay Traits, TV Broadcast Pace, Commentary & Instant Replay
 
 - **Handedness & Tunable Styles (`PLAYER_TRAITS` in `ai.js`, `mirrorSubtreeAcrossZ` in `renderer3d.js`):** Elves + Faramir & Eowyn shoot Left (`'L'`); Men/Dwarves/Hobbits/Orcs default Right (`'R'`). Styles (`sniper`, `playmaker`, `grinder`, `aggressive`, `elusive`, `balanced`) and Team Defense (`auto`, `man`, `zone`) are live-tunable in the Inspector UI.
 - **TV Broadcast Pace (`LIVE_BROADCAST_PACE = 0.75` in `physics.js`):** Scales `1x` visual playback to ~18–20.4 mph skating speed on the 200-ft rink while keeping game clock & stats 100% identical to headless simulations.
 - **Two-Announcer Broadcast Booth (`commentary.js`):** Pairs **Halbarad** (Play-by-Play) and **Bilbo** (Color & Lore Analyst) via `/api/tts` (Piper Local Neural TTS with Turn-2 background prefetching, falling back to browser `speechSynthesis` on static hosts) + live `Booth: Voice / Captions / Off` toggle.
+- **Dual-Angle `0.5x` Instant Replay (`replay.js` + `renderer3d.js`):** Maintains a rolling 2.8 sim-second ring buffer and plays two `0.5x` slow-motion camera angles (`ANGLE 1/2 • SLOT CAM` and `ANGLE 2/2 • CREASE CAM`) by default after Goals and high-danger Significant Saves (`onSignificantSave`), with `Next Angle ▸`, `Skip Replay ⏭` (`Esc`), and `Replays: On / Off` controls.
+
 

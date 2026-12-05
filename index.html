@@ -226,6 +226,7 @@
           </select>
           <button id="btnSound" title="Toggle Arena &amp; Ice Sound Effects">Sound: On</button>
           <button id="btnBooth" title="Cycle Two-Announcer Broadcast Booth (Voice / Captions / Off)">Booth: Voice</button>
+          <button id="btnReplays" title="Toggle Automatic 0.5x Instant Replays on Goals &amp; Huge Saves">Replays: On</button>
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
             <input id="chkOverlay" type="checkbox" checked />
             <span>AI Brain Overlay</span>
@@ -278,6 +279,19 @@
       <div id="canvasWrap" class="rink-wrap">
         <div id="threeMount" class="three-mount"></div>
         <canvas id="rinkCanvas" class="hidden-view"></canvas>
+        <div id="replayHud" class="replay-hud hidden">
+          <div class="replay-badge">
+            <span class="replay-dot"></span>
+            <span>INSTANT REPLAY (0.5x)</span>
+            <span style="color:#94a3b8">•</span>
+            <span id="replayEventTitle">GOAL</span>
+            <span id="replayAngleTag" class="replay-angle-tag">ANGLE 1/2 • SLOT CAM</span>
+          </div>
+          <div class="replay-actions">
+            <button id="btnReplayNextAngle" type="button" title="Switch to Second Replay Angle">Next Angle ▸</button>
+            <button id="btnReplaySkip" type="button" title="Skip Instant Replay (Esc)">Skip Replay ⏭</button>
+          </div>
+        </div>
         <div id="camHintBadge" class="cam-hint-badge hidden-view">Drag to rotate 360° • Scroll to zoom • Right-drag to pan</div>
       </div>
       <div id="boothTicker" class="booth-ticker hidden">
@@ -454,6 +468,7 @@
     import { HockeyRenderer3D } from './renderer3d.js';
     import { HockeyAudioEngine } from './audio.js';
     import { CommentaryDirector } from './commentary.js';
+    import { InstantReplayController } from './replay.js';
     import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded } from './logos.js';
     import {
       MEHL_FRANCHISE_ORDER,
@@ -490,6 +505,21 @@
         document.getElementById('boothSpeakerName').textContent = `${line.name} • ${line.badge}`;
         document.getElementById('boothText').textContent = line.text;
       }
+    });
+    const replay = new InstantReplayController({
+      onHudChange: hud => {
+        const wrap = document.getElementById('replayHud');
+        if (!wrap) return;
+        if (!hud) {
+          wrap.classList.add('hidden');
+          return;
+        }
+        wrap.classList.remove('hidden');
+        document.getElementById('replayEventTitle').textContent = hud.title;
+        document.getElementById('replayAngleTag').textContent = hud.angleLabel;
+        document.getElementById('btnReplayNextAngle').classList.toggle('hidden', !hud.hasNextAngle);
+      },
+      onAngle2Start: meta => commentary.onReplayAngle2(meta)
     });
     const urlParams = new URLSearchParams(window.location.search);
     const isMehlEmbed = urlParams.get('embed') === 'mehl';
@@ -915,6 +945,7 @@
       }
       if (!isFastSimming) {
         commentary.onGoal(state, event, scoringSide);
+        replay.triggerGoalReplay(state, event, scoringSide);
       }
     }
 
@@ -962,6 +993,7 @@
 
     function simRemainingGameInstant() {
       if (appMode !== 'game' || state.phase === 'final') return;
+      replay.cancelAll();
       commentary.stopAll(false);
       isFastSimming = true;
       const prevSfx = state.sfx;
@@ -1380,6 +1412,7 @@
       if (isMehlEmbed) return;
       appMode = 'menu';
       state.paused = true;
+      replay.reset();
       commentary.stopAll(true);
       document.getElementById('boxScoreModal').classList.add('hidden');
       applyModeVisibility();
@@ -1390,6 +1423,7 @@
       appMode = 'test';
       activeGameConfig = null;
       state.gameMeta = {};
+      replay.reset();
       document.getElementById('boxScoreModal').classList.add('hidden');
       applyModeVisibility();
       resize();
@@ -1423,6 +1457,7 @@
       state.gameMeta = config.meta || {};
       state.gameRules = config.rules;
       state.teamCoaches = { left: config.away.coach || '', right: config.home.coach || '' };
+      replay.reset();
       document.getElementById('boxScoreModal').classList.add('hidden');
       applyModeVisibility();
       resize();
@@ -1448,6 +1483,7 @@
     }
 
     function applyNewTeamMatchupInTest(newLeftKey, newRightKey) {
+      replay.reset();
       buildMatchupPlayers(newLeftKey, newRightKey);
       resetAllStatsAndClock(300, 1);
       renderRosterEditorInputs();
@@ -1647,6 +1683,23 @@
       commentary.cycleMode();
       e.target.textContent = commentary.getModeLabel();
     };
+    document.getElementById('btnReplays').onclick = e => {
+      replay.toggleEnabled();
+      e.target.textContent = replay.getButtonLabel();
+    };
+    document.getElementById('btnReplayNextAngle').onclick = e => {
+      e.stopPropagation();
+      replay.nextAngle();
+    };
+    document.getElementById('btnReplaySkip').onclick = e => {
+      e.stopPropagation();
+      replay.skip();
+    };
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && replay.isPlaying) {
+        replay.skip();
+      }
+    });
 
     document.querySelectorAll('.view-btn').forEach(btn => {
       btn.onclick = () => {
@@ -1737,15 +1790,20 @@
     document.getElementById('btnShowBoxScore').onclick = () => {
       if (lastGameResult) renderAndOpenBoxScoreModal(lastGameResult);
     };
-    document.getElementById('btnFaceoff').onclick = () => setupFaceoff(FACEOFF_DOTS.center);
+    document.getElementById('btnFaceoff').onclick = () => {
+      replay.reset();
+      setupFaceoff(FACEOFF_DOTS.center);
+    };
     document.getElementById('chkOverlay').onchange = e => { state.showOverlay = e.target.checked; };
     document.getElementById('presetSelect').onchange = () => {
+      replay.reset();
       applySelectedRatingPreset(true);
       setupFaceoff(FACEOFF_DOTS.center);
       renderRosterPills();
       renderInspectorSliders();
     };
     document.getElementById('btnResetMatch').onclick = () => {
+      replay.reset();
       if (appMode === 'game' && activeGameConfig) {
         launchGameModeFromConfig(activeGameConfig);
       } else {
@@ -1798,6 +1856,8 @@
       state,
       renderer3d,
       sfx,
+      commentary,
+      replay,
       getMode: () => appMode,
       getLastResult: () => lastGameResult,
       launchTestMode,
@@ -1850,28 +1910,43 @@
       }
 
       let simDt = 0;
-      if (!state.paused && state.phase !== 'final') {
-        const effSpeed = LIVE_BROADCAST_PACE * state.simSpeed;
-        simDt = rawDt * effSpeed;
-        const steps = Math.max(1, Math.ceil(effSpeed));
-        for (let i = 0; i < steps; i++) {
-          stepSimulation(state, simDt / steps, {
-            onLog,
-            onGoal,
-            setupFaceoff,
-            onPeriodEnd,
-            onIntermissionEnd,
-            onGoalCelebrationEnd: finalizeGameMode
-          });
+      const replayStep = replay.isPlaying ? replay.update(rawDt, state) : null;
+
+      if (!replayStep) {
+        if (!state.paused && state.phase !== 'final') {
+          const effSpeed = LIVE_BROADCAST_PACE * state.simSpeed;
+          simDt = rawDt * effSpeed;
+          const steps = Math.max(1, Math.ceil(effSpeed));
+          const subDt = simDt / steps;
+          for (let i = 0; i < steps; i++) {
+            stepSimulation(state, subDt, {
+              onLog,
+              onGoal,
+              onSignificantSave: info => {
+                if (!isFastSimming) replay.triggerSaveReplay(state, info);
+              },
+              setupFaceoff,
+              onPeriodEnd,
+              onIntermissionEnd,
+              onGoalCelebrationEnd: finalizeGameMode
+            });
+            replay.recordFrame(state, subDt);
+            if (replay.isPlaying) break;
+          }
+        } else {
+          replay.update(rawDt, state);
         }
       }
 
-      sfx.updateSkating(state, rawDt);
-      commentary.tick(state, rawDt);
+      const activeRenderState = replayStep ? replayStep.renderState : state;
+      const activeSimDt = replayStep ? replayStep.replaySimDt : simDt;
+
+      sfx.updateSkating(replayStep ? { ...state, paused: true } : state, rawDt);
+      if (!replayStep) commentary.tick(state, rawDt);
       if (viewMode === '2d' || !renderer3d) {
-        drawRinkAndPlayers(canvas, ctx, state);
+        drawRinkAndPlayers(canvas, ctx, activeRenderState);
       } else {
-        renderer3d.render(state, rawDt, simDt);
+        renderer3d.render(activeRenderState, rawDt, activeSimDt);
       }
 
       uiTick += rawDt;

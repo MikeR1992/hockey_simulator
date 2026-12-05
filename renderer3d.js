@@ -2065,12 +2065,72 @@ export class HockeyRenderer3D {
   }
 
   _updateCamera(state, dt) {
+    const puck = state.puck;
+
+    // 2-Angle Instant Replay Cameras (Angle 1: High-Slot Attack Cam, Angle 2: Goal-Line Crease Cam)
+    if (state.replayCam) {
+      const rc = state.replayCam;
+      const isNewCut = this._lastReplayCutKey !== rc.cutKey;
+      this._lastReplayCutKey = rc.cutKey;
+      if (isNewCut) {
+        this.prevPuckShot = false;
+        this.puckElevation = 0;
+      }
+
+      const goalX = rc.goalX;
+      const inwardDir = rc.goalSide === 'left' ? 1 : -1;
+      let desiredPos;
+      let desiredLook;
+
+      if (rc.angleIndex === 0) {
+        // Angle 1/2: High-Zone / Slot Attack Cam — behind the rush & shooter looking straight into the net!
+        const puckDist = Math.abs(puck.x - goalX);
+        const backDist = clamp(Math.max(74, puckDist + 24), 74, 108);
+        const camX = clamp(goalX + inwardDir * backDist, 18, 182);
+        const camZ = clamp(50 + ((rc.originY ?? puck.y ?? 50) - 50) * 0.62, 20, 80);
+        desiredPos = new THREE.Vector3(camX, 24.0, camZ);
+        desiredLook = new THREE.Vector3(
+          lerp(puck.x, goalX, 0.58),
+          2.6,
+          lerp(puck.y, 50, 0.58)
+        );
+      } else {
+        // Angle 2/2: Goal-Line Crease Cam — tight front-corner close-up on the goalie & iron!
+        const camX = clamp(goalX + inwardDir * 24, 24, 176);
+        const camZ = (rc.originY || 50) < 50 ? 77 : 23;
+        desiredPos = new THREE.Vector3(camX, 12.6, camZ);
+        desiredLook = new THREE.Vector3(
+          lerp(goalX, puck.x, 0.30),
+          2.25,
+          lerp(50, puck.y, 0.35)
+        );
+      }
+
+      if (isNewCut) {
+        this.camera.position.copy(desiredPos);
+        this.camTarget.copy(desiredLook);
+      } else {
+        this.camera.position.lerp(desiredPos, clamp(dt * 3.8, 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * 6.0, 0, 1));
+      }
+      this.camera.lookAt(this.camTarget);
+      this.controls.target.copy(this.camTarget);
+      return;
+    }
+
+    const justExitedReplay = Boolean(this._lastReplayCutKey);
+    this._lastReplayCutKey = null;
+
     if (this.cameraMode === 'orbit') {
+      if (justExitedReplay) {
+        this.camera.position.set(100, 76, 152);
+        this.camTarget.set(100, 1.4, 48);
+        this.controls.target.copy(this.camTarget);
+      }
       this.controls.update();
       return;
     }
 
-    const puck = state.puck;
     if (this.cameraMode === 'broadcast') {
       // Smooth NHL TV broadcast camera tracking horizontal flow
       const focusX = clamp(100 + (puck.x - 100) * 0.38, 66, 134);
@@ -2078,8 +2138,13 @@ export class HockeyRenderer3D {
       const desiredPos = new THREE.Vector3(focusX, 76, 152);
       const desiredLook = new THREE.Vector3(focusX, 1.4, focusZ - 2);
 
-      this.camera.position.lerp(desiredPos, clamp(dt * 3.6, 0, 1));
-      this.camTarget.lerp(desiredLook, clamp(dt * 4.5, 0, 1));
+      if (justExitedReplay) {
+        this.camera.position.copy(desiredPos);
+        this.camTarget.copy(desiredLook);
+      } else {
+        this.camera.position.lerp(desiredPos, clamp(dt * 3.6, 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * 4.5, 0, 1));
+      }
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);
     } else if (this.cameraMode === 'action') {
@@ -2088,8 +2153,13 @@ export class HockeyRenderer3D {
       const desiredPos = new THREE.Vector3(sideX, 34, 114);
       const desiredLook = new THREE.Vector3(clamp(puck.x, 22, 178), 2.2, clamp(puck.y, 18, 82));
 
-      this.camera.position.lerp(desiredPos, clamp(dt * 2.4, 0, 1));
-      this.camTarget.lerp(desiredLook, clamp(dt * 4.2, 0, 1));
+      if (justExitedReplay) {
+        this.camera.position.copy(desiredPos);
+        this.camTarget.copy(desiredLook);
+      } else {
+        this.camera.position.lerp(desiredPos, clamp(dt * 2.4, 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * 4.2, 0, 1));
+      }
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);
     }

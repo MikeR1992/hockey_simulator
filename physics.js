@@ -153,7 +153,7 @@ function collidePuckWithGoals(puck, prevX, prevY, onLog, sfx = null) {
 }
 
 export function stepSimulation(state, dt, callbacks) {
-  const { onLog, onGoal, setupFaceoff, onPeriodEnd, onIntermissionEnd, onGoalCelebrationEnd } = callbacks;
+  const { onLog, onGoal, onSignificantSave, setupFaceoff, onPeriodEnd, onIntermissionEnd, onGoalCelebrationEnd } = callbacks;
   const leftTeamKey = (state.players.find(pl => isLeftSide(pl.team)) || { team: 'left' }).team;
   const rightTeamKey = (state.players.find(pl => !isLeftSide(pl.team)) || { team: 'right' }).team;
 
@@ -281,8 +281,26 @@ export function stepSimulation(state, dt, callbacks) {
 
   if (state.phase === 'goal') {
     state.phaseTimer -= dt;
-    state.puck.vx *= 0.9;
-    state.puck.vy *= 0.9;
+    const netDrag = Math.pow(0.012, dt);
+    state.puck.x += state.puck.vx * dt;
+    state.puck.y += state.puck.vy * dt;
+    state.puck.vx *= netDrag;
+    state.puck.vy *= netDrag;
+    if (state.puck.x < 100) {
+      state.puck.x = clamp(state.puck.x, 10.1, RINK.GOAL_LEFT_X - 0.15);
+    } else {
+      state.puck.x = clamp(state.puck.x, RINK.GOAL_RIGHT_X + 0.15, 189.9);
+    }
+    state.puck.y = clamp(state.puck.y, RINK.GOAL_Y_MIN + 0.7, RINK.GOAL_Y_MAX - 0.7);
+    const skaterGlide = Math.pow(0.22, dt);
+    for (const pl of state.players) {
+      pl.vx *= skaterGlide;
+      pl.vy *= skaterGlide;
+      pl.x += pl.vx * dt;
+      pl.y += pl.vy * dt;
+      constrainCircleToRink(pl, 0.2);
+      collideSkaterWithGoalExterior(pl);
+    }
     if (state.phaseTimer <= 0) {
       if (state.pendingFinalAfterGoal) {
         state.pendingFinalAfterGoal = false;
@@ -723,6 +741,9 @@ export function stepSimulation(state, dt, callbacks) {
                 p.aiTag = 'DIVING SAVE!';
                 onLog(`DESPERATION SAVE! ${p.name} dives full-stretch across the crease to smother it!`, p.team, true);
               }
+              if (onSignificantSave) {
+                onSignificantSave({ goalie: p, saveType: p.saveType, held: true });
+              }
             } else if (roll < 0.78) {
               p.saveType = 'butterfly';
               p.saveTimer = 0.95;
@@ -763,6 +784,9 @@ export function stepSimulation(state, dt, callbacks) {
                 p.saveTimer = 0.96;
                 p.aiTag = 'FULL SPLITS!';
                 onLog(`UNBELIEVABLE! ${p.name} kicks out into the full splits for a desperation pad stop!`, p.team, true);
+              }
+              if (onSignificantSave && (wasSlap || puckSpeed >= 96)) {
+                onSignificantSave({ goalie: p, saveType: p.saveType, held: false });
               }
             } else if (roll < 0.66) {
               p.saveType = 'butterfly';

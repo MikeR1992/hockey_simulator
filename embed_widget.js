@@ -11,6 +11,7 @@ import { stepSimulation, ensurePlayerGameStats, LIVE_BROADCAST_PACE } from './ph
 import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
 import { HockeyAudioEngine } from './audio.js';
 import { CommentaryDirector } from './commentary.js';
+import { InstantReplayController } from './replay.js';
 import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded, registerTeamLogoOverrides } from './logos.js';
 import { HockeyRenderer3D } from './renderer3d.js';
 import {
@@ -152,6 +153,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
               </select>
               <button id="btnSound" title="Toggle Arena &amp; Ice Sound Effects">Sound: On</button>
               <button id="btnBooth" title="Cycle Two-Announcer Broadcast Booth (Voice / Captions / Off)">Booth: Voice</button>
+              <button id="btnReplays" title="Toggle Automatic 0.5x Instant Replays on Goals &amp; Huge Saves">Replays: On</button>
               <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
                 <input id="chkOverlay" type="checkbox" checked />
                 <span>AI Brain Overlay</span>
@@ -174,6 +176,19 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
           <div id="canvasWrap" class="rink-wrap">
             <div id="threeMount" class="three-mount"></div>
             <canvas id="rinkCanvas" class="hidden-view"></canvas>
+            <div id="replayHud" class="replay-hud hidden">
+              <div class="replay-badge">
+                <span class="replay-dot"></span>
+                <span>INSTANT REPLAY (0.5x)</span>
+                <span style="color:#94a3b8">&bull;</span>
+                <span id="replayEventTitle">GOAL</span>
+                <span id="replayAngleTag" class="replay-angle-tag">ANGLE 1/2 &bull; SLOT CAM</span>
+              </div>
+              <div class="replay-actions">
+                <button id="btnReplayNextAngle" type="button" title="Switch to Second Replay Angle">Next Angle &#9656;</button>
+                <button id="btnReplaySkip" type="button" title="Skip Instant Replay (Esc)">Skip Replay &#9197;</button>
+              </div>
+            </div>
             <div id="camHintBadge" class="cam-hint-badge hidden-view">Drag to rotate 360° &bull; Scroll to zoom &bull; Right-drag to pan</div>
           </div>
           <div id="boothTicker" class="booth-ticker hidden">
@@ -353,6 +368,21 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       $('boothSpeakerName').textContent = `${line.name} • ${line.badge}`;
       $('boothText').textContent = line.text;
     }
+  });
+  const replay = new InstantReplayController({
+    onHudChange: hud => {
+      const wrap = $('replayHud');
+      if (!wrap) return;
+      if (!hud) {
+        wrap.classList.add('hidden');
+        return;
+      }
+      wrap.classList.remove('hidden');
+      $('replayEventTitle').textContent = hud.title;
+      $('replayAngleTag').textContent = hud.angleLabel;
+      $('btnReplayNextAngle').classList.toggle('hidden', !hud.hasNextAngle);
+    },
+    onAngle2Start: meta => commentary.onReplayAngle2(meta)
   });
   const teamRegistry = new Map();
   for (const key of MEHL_FRANCHISE_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, 'blue'));
@@ -714,6 +744,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
     if (!isFastSimming) {
       commentary.onGoal(state, event, scoringSide);
+      replay.triggerGoalReplay(state, event, scoringSide);
     }
   }
 
@@ -752,6 +783,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
   function simToFinal() {
     if (state.phase === 'final') return;
+    replay.cancelAll();
     commentary.stopAll(false);
     isFastSimming = true;
     const prevSfx = state.sfx;
@@ -992,6 +1024,24 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     commentary.cycleMode();
     $('btnBooth').textContent = commentary.getModeLabel();
   };
+  $('btnReplays').onclick = () => {
+    replay.toggleEnabled();
+    $('btnReplays').textContent = replay.getButtonLabel();
+  };
+  $('btnReplayNextAngle').onclick = e => {
+    e.stopPropagation();
+    replay.nextAngle();
+  };
+  $('btnReplaySkip').onclick = e => {
+    e.stopPropagation();
+    replay.skip();
+  };
+  const onKeyDown = e => {
+    if (!destroyed && visible && e.key === 'Escape' && replay.isPlaying) {
+      replay.skip();
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
   $('chkOverlay').onchange = e => {
     state.showOverlay = e.target.checked;
   };
@@ -1051,6 +1101,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     const config = normalizeMatchupInput(rawMatchupInput);
     teamRegistry.set(config.away.teamId, config.away);
     teamRegistry.set(config.home.teamId, config.home);
+    replay.reset();
 
     state.gameId = config.gameId;
     state.gameMeta = config.meta || {};
@@ -1130,28 +1181,43 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
 
     let simDt = 0;
-    if (!state.paused && state.phase !== 'final') {
-      const effSpeed = LIVE_BROADCAST_PACE * state.simSpeed;
-      simDt = rawDt * effSpeed;
-      const steps = Math.max(1, Math.ceil(effSpeed));
-      for (let i = 0; i < steps; i++) {
-        stepSimulation(state, simDt / steps, {
-          onLog,
-          onGoal,
-          setupFaceoff,
-          onPeriodEnd,
-          onIntermissionEnd,
-          onGoalCelebrationEnd: finalizeGame
-        });
+    const replayStep = replay.isPlaying ? replay.update(rawDt, state) : null;
+
+    if (!replayStep) {
+      if (!state.paused && state.phase !== 'final') {
+        const effSpeed = LIVE_BROADCAST_PACE * state.simSpeed;
+        simDt = rawDt * effSpeed;
+        const steps = Math.max(1, Math.ceil(effSpeed));
+        const subDt = simDt / steps;
+        for (let i = 0; i < steps; i++) {
+          stepSimulation(state, subDt, {
+            onLog,
+            onGoal,
+            onSignificantSave: info => {
+              if (!isFastSimming) replay.triggerSaveReplay(state, info);
+            },
+            setupFaceoff,
+            onPeriodEnd,
+            onIntermissionEnd,
+            onGoalCelebrationEnd: finalizeGame
+          });
+          replay.recordFrame(state, subDt);
+          if (replay.isPlaying) break;
+        }
+      } else {
+        replay.update(rawDt, state);
       }
     }
 
-    sfx.updateSkating(state, rawDt);
-    commentary.tick(state, rawDt);
+    const activeRenderState = replayStep ? replayStep.renderState : state;
+    const activeSimDt = replayStep ? replayStep.replaySimDt : simDt;
+
+    sfx.updateSkating(replayStep ? { ...state, paused: true } : state, rawDt);
+    if (!replayStep) commentary.tick(state, rawDt);
     if (viewMode === '2d' || !renderer3d) {
-      drawRinkAndPlayers(canvas, ctx, state);
+      drawRinkAndPlayers(canvas, ctx, activeRenderState);
     } else {
-      renderer3d.render(state, rawDt, simDt);
+      renderer3d.render(activeRenderState, rawDt, activeSimDt);
     }
 
     uiTick += rawDt;
@@ -1167,6 +1233,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     state,
     renderer3d,
     commentary,
+    replay,
     startMatchup,
     simToFinal,
     registerLogos: registerTeamLogoOverrides,
@@ -1176,11 +1243,14 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       if (visible) resize();
       else {
         state.paused = true;
+        replay.cancelAll();
         commentary.stopAll(true);
       }
     },
     destroy: () => {
       destroyed = true;
+      window.removeEventListener('keydown', onKeyDown);
+      replay.cancelAll();
       commentary.stopAll(true);
       resizeObserver.disconnect();
       if (renderer3d && typeof renderer3d.dispose === 'function') renderer3d.dispose();
