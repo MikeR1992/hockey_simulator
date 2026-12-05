@@ -184,6 +184,7 @@ export class PreGameShowController {
     this.chapters = [];
     this.chapterIdx = 0;
     this.chapterTimer = 0;
+    this.postSpeechQuietTimer = 0;
     this.halfDrills = null;
     this.cutSeq = 0;
   }
@@ -215,6 +216,7 @@ export class PreGameShowController {
     this.chapters = [];
     this.chapterIdx = 0;
     this.chapterTimer = 0;
+    this.postSpeechQuietTimer = 0;
     this.halfDrills = null;
     if (this.onHudChange) this.onHudChange(null);
     if (wasActive && !silent && this.onComplete) {
@@ -241,7 +243,7 @@ export class PreGameShowController {
   }
 
   /**
-   * Starts the 5-chapter pre-game warmup broadcast if `this.enabled` is true.
+   * Starts the 6-chapter pre-game warmup broadcast (~60-75s) if `this.enabled` is true.
    * Returns `true` if pre-game started, or `false` if disabled (caller should go straight to faceoff).
    */
   start(state) {
@@ -268,6 +270,7 @@ export class PreGameShowController {
   _enterChapter(idx) {
     this.chapterIdx = idx;
     this.chapterTimer = 0;
+    this.postSpeechQuietTimer = 0;
     this.cutSeq++;
     const ch = this.chapters[idx];
     if (!ch) {
@@ -275,18 +278,26 @@ export class PreGameShowController {
       return;
     }
 
-    // Cue the featured skater/goalie drill action so they shoot or make a save right on camera!
-    if (ch.focusSide && this.halfDrills && this.halfDrills[ch.focusSide]) {
+    // Cue the featured skater/goalie or shooting-gallery drill so practice shots fire right on camera!
+    if (ch.kind === 'shooting_drills' && this.halfDrills) {
+      for (const s of ['left', 'right']) {
+        const d = this.halfDrills[s];
+        if (d) {
+          d.puckFlight = null;
+          d.shotCooldown = s === 'left' ? 0.45 : 0.95;
+        }
+      }
+    } else if (ch.focusSide && this.halfDrills && this.halfDrills[ch.focusSide]) {
       const drill = this.halfDrills[ch.focusSide];
       if (ch.spotlightPlayer) {
         if (ch.spotlightPlayer.isGoalie) {
-          drill.shotCooldown = 0.85; // Teammate rips a warmup shot right at the featured goalie!
+          drill.shotCooldown = 0.65; // Teammate rips a warmup shot right at the featured goalie!
         } else {
           const sIdx = drill.skaterIds.indexOf(ch.spotlightPlayer.id);
           if (sIdx >= 0) {
             drill.carrierIdx = sIdx;
             drill.puckFlight = null;
-            drill.shotCooldown = 1.65; // Featured skater carries through slot then rips a shot!
+            drill.shotCooldown = 1.15; // Featured skater carries through slot then rips a shot!
           }
         }
       }
@@ -331,15 +342,15 @@ export class PreGameShowController {
       goalieId: goalie ? goalie.id : null,
       t: side === 'left' ? 0.4 : 2.3,
       carrierIdx: 0,
-      passTimer: 1.35,
-      shotCooldown: side === 'left' ? 2.1 : 1.4,
-      puckFlight: null, // { x, y, vx, vy, targetType: 'pass'|'shot', targetIdx, isSlap }
+      passTimer: 0.95,
+      shotCooldown: side === 'left' ? 1.35 : 0.95,
+      puckFlight: null, // { x, y, z, vx, vy, vz, targetType: 'pass'|'shot', targetIdx, isSlap }
       puckTrail: [],
       goalieSaveType: null,
       goalieSaveTimer: 0,
       skaterStates: skaters.map((s, idx) => ({
         id: s.id,
-        x: goalX + dir * (38 + idx * 14),
+        x: goalX + dir * (36 + idx * 14),
         y: 26 + idx * 24,
         vx: 0,
         vy: 0,
@@ -359,11 +370,11 @@ export class PreGameShowController {
   }
 
   _evalWarmupLoopPos(drill, idx, phaseT) {
-    // Smooth horseshoe / figure-8 loop in each team's half-ice zone (`distFromGoal` in [26..74])
-    const u = phaseT * 0.72 + idx * ((Math.PI * 2) / Math.max(1, drill.skaterStates.length));
-    const distFromGoal = 51 + 21 * Math.cos(u) - 4 * Math.cos(2 * u);
+    // Smooth horseshoe / high-slot shooting loop in each team's half-ice zone (`distFromGoal` in [24..68])
+    const u = phaseT * 0.78 + idx * ((Math.PI * 2) / Math.max(1, drill.skaterStates.length));
+    const distFromGoal = 46 + 19 * Math.cos(u) - 4 * Math.cos(2 * u);
     const x = drill.goalX + drill.dir * distFromGoal;
-    const y = 50 + 29 * Math.sin(u) + 5.5 * Math.sin(2 * u);
+    const y = 50 + 27 * Math.sin(u) + 5.0 * Math.sin(2 * u);
     return { x, y };
   }
 
@@ -371,6 +382,10 @@ export class PreGameShowController {
     drill.t += dt;
     const count = drill.skaterStates.length;
     if (count === 0) return;
+
+    const isShootingGallery = Boolean(
+      this.chapters[this.chapterIdx] && this.chapters[this.chapterIdx].kind === 'shooting_drills'
+    );
 
     // 1. Move skaters smoothly along half-ice warmup figure-8 / slot-curl loops
     for (let i = 0; i < count; i++) {
@@ -388,16 +403,17 @@ export class PreGameShowController {
       const travelAngle = Math.atan2(rawVy, rawVx);
       const aimGoalAngle = Math.atan2(50 - st.y, drill.goalX - st.x);
       const isCarrier = !drill.puckFlight && drill.carrierIdx === i;
-      const desiredFacing = isCarrier && drill.shotCooldown < 0.75 ? aimGoalAngle : travelAngle;
-      st.facing = lerpAngle(st.facing, desiredFacing, clamp(dt * 8.0, 0, 1));
+      const desiredFacing = isCarrier && drill.shotCooldown < 0.95 ? aimGoalAngle : travelAngle;
+      st.facing = lerpAngle(st.facing, desiredFacing, clamp(dt * 8.5, 0, 1));
 
       if (st.slapWindupTimer > 0) st.slapWindupTimer = Math.max(0, st.slapWindupTimer - dt);
       if (st.slapFollowTimer > 0) st.slapFollowTimer = Math.max(0, st.slapFollowTimer - dt);
     }
 
-    // 2. Step Warmup Puck (carried -> crisp pass -> slot warmup shot on own goalie!)
+    // 2. Step Warmup Puck (carried -> crisp pass -> frequent 3D practice shots on own goalie!)
     let px = drill.goalX + drill.dir * 42;
     let py = 50;
+    let pz = 0;
     let pvx = 0;
     let pvy = 0;
     let isShot = false;
@@ -408,8 +424,15 @@ export class PreGameShowController {
       const pf = drill.puckFlight;
       pf.x += pf.vx * dt;
       pf.y += pf.vy * dt;
+      if (pf.targetType === 'shot') {
+        pf.z = Math.max(0, (pf.z || 0.16) + (pf.vz || 0) * dt);
+        pf.vz = (pf.vz || 0) - 20.0 * dt;
+      } else {
+        pf.z = 0;
+      }
       px = pf.x;
       py = pf.y;
+      pz = pf.z || 0;
       pvx = pf.vx;
       pvy = pf.vy;
       isShot = pf.targetType === 'shot';
@@ -417,22 +440,24 @@ export class PreGameShowController {
 
       if (pf.targetType === 'pass') {
         const rx = drill.skaterStates[pf.targetIdx];
-        if (!rx || Math.hypot(rx.x - pf.x, rx.y - pf.y) < 4.2 || (pf.age = (pf.age || 0) + dt) > 1.2) {
+        if (!rx || Math.hypot(rx.x - pf.x, rx.y - pf.y) < 4.4 || (pf.age = (pf.age || 0) + dt) > 1.1) {
           drill.carrierIdx = pf.targetIdx % count;
           drill.puckFlight = null;
-          drill.passTimer = 1.15 + ((drill.carrierIdx * 0.37) % 0.65);
+          drill.passTimer = 0.95 + ((drill.carrierIdx * 0.31) % 0.55);
         }
       } else {
-        // Shot heading toward goalie in crease!
+        // Practice shot heading toward goalie in crease!
         const gs = drill.goalieState;
         const distG = Math.hypot(gs.x - pf.x, gs.y - pf.y);
-        const pastLine = drill.side === 'left' ? pf.x <= drill.goalX + 4.3 : pf.x >= drill.goalX - 4.3;
-        if (distG < 4.8 || pastLine || (pf.age = (pf.age || 0) + dt) > 1.1) {
-          // Goalie flashes a warmup save and kicks puck out to next wing skater!
-          drill.goalieSaveType = SAVE_TYPES[Math.floor((drill.t * 3.7) % SAVE_TYPES.length)];
-          drill.goalieSaveTimer = 0.58;
+        const pastLine = drill.side === 'left' ? pf.x <= drill.goalX + 4.4 : pf.x >= drill.goalX - 4.4;
+        if (distG < 5.0 || pastLine || (pf.age = (pf.age || 0) + dt) > 1.05) {
+          // Goalie flashes a warmup glove/pad/windmill save and outlets puck to next wing skater!
+          drill.goalieSaveType = (pf.z || 0) > 1.65
+            ? 'glove'
+            : SAVE_TYPES[Math.floor((drill.t * 3.7) % SAVE_TYPES.length)];
+          drill.goalieSaveTimer = 0.65;
           if (allowAudio && liveState.sfx && !liveState.paused) {
-            liveState.sfx.save(pf.isSlap ? 95 : 72);
+            liveState.sfx.save(drill.goalieSaveType, pf.isSlap ? 102 : 84, Boolean(pf.isSlap));
           }
           const nextIdx = (drill.carrierIdx + 1) % count;
           const nextSkater = drill.skaterStates[nextIdx];
@@ -440,52 +465,64 @@ export class PreGameShowController {
           const dy = nextSkater.y - gs.y;
           const d = Math.max(1, Math.hypot(dx, dy));
           drill.puckFlight = {
-            x: gs.x + drill.dir * 1.6,
+            x: gs.x + drill.dir * 1.8,
             y: gs.y,
-            vx: (dx / d) * 68,
-            vy: (dy / d) * 68,
+            z: 0,
+            vx: (dx / d) * 74,
+            vy: (dy / d) * 74,
+            vz: 0,
             targetType: 'pass',
             targetIdx: nextIdx,
             isSlap: false,
             age: 0
           };
-          drill.shotCooldown = 2.6 + ((nextIdx * 0.5) % 0.9);
+          drill.shotCooldown = isShootingGallery
+            ? (1.05 + ((nextIdx * 0.33) % 0.45))
+            : (1.75 + ((nextIdx * 0.42) % 0.65));
         }
       }
     } else {
       const carrier = drill.skaterStates[drill.carrierIdx] || drill.skaterStates[0];
       ownerId = carrier.id;
-      px = carrier.x + Math.cos(carrier.facing) * 2.4;
-      py = carrier.y + Math.sin(carrier.facing) * 2.4;
+      px = carrier.x + Math.cos(carrier.facing) * 2.5;
+      py = carrier.y + Math.sin(carrier.facing) * 2.5;
+      pz = 0;
       pvx = carrier.vx;
       pvy = carrier.vy;
 
       drill.shotCooldown -= dt;
       drill.passTimer -= dt;
 
-      if (drill.shotCooldown < 0.32 && drill.shotCooldown > 0.24 && carrier.slapWindupTimer <= 0) {
-        carrier.slapWindupTimer = 0.26;
+      if (drill.shotCooldown < 0.34 && drill.shotCooldown > 0.22 && carrier.slapWindupTimer <= 0) {
+        carrier.slapWindupTimer = 0.28;
       }
 
       if (drill.shotCooldown <= 0) {
-        // Rip a warmup shot at the goalie!
-        const targetY = 50 + Math.sin(drill.t * 4.3) * 2.9;
+        // Rip a crisp practice shot (slapshot or high-corner wrister) at the goalie!
+        const targetY = 50 + Math.sin(drill.t * 4.3) * 3.1;
         const targetX = drill.goalX + drill.dir * 3.6;
         const dx = targetX - px;
         const dy = targetY - py;
-        const d = Math.max(1, Math.hypot(dx, dy));
-        const slap = (drill.carrierIdx % 2) === 0;
-        const spd = slap ? 104 : 88;
+        const d = Math.max(8, Math.hypot(dx, dy));
+        const slap = ((drill.carrierIdx + Math.floor(drill.t)) % 2) === 0;
+        const spd = slap ? 112 : 94;
+        const flightT = d / spd;
+        const targetZ = 0.65 + (Math.abs(Math.sin(drill.t * 2.9)) * 2.45);
+        const vz = (targetZ - 0.16) / flightT + 0.5 * 20.0 * flightT;
+
+        carrier.facing = Math.atan2(dy, dx);
         carrier.slapWindupTimer = 0;
-        carrier.slapFollowTimer = 0.32;
+        carrier.slapFollowTimer = 0.36;
         if (allowAudio && liveState.sfx && !liveState.paused) {
-          liveState.sfx.shot(slap);
+          liveState.sfx.shot(spd, slap);
         }
         drill.puckFlight = {
           x: px,
           y: py,
+          z: 0.16,
           vx: (dx / d) * spd,
           vy: (dy / d) * spd,
+          vz,
           targetType: 'shot',
           targetIdx: drill.carrierIdx,
           isSlap: slap,
@@ -506,8 +543,10 @@ export class PreGameShowController {
         drill.puckFlight = {
           x: px,
           y: py,
-          vx: (dx / d) * 76,
-          vy: (dy / d) * 76,
+          z: 0,
+          vx: (dx / d) * 78,
+          vy: (dy / d) * 78,
+          vz: 0,
           targetType: 'pass',
           targetIdx: nextIdx,
           isSlap: false,
@@ -518,9 +557,9 @@ export class PreGameShowController {
 
     // 3. Goalie crease tracking & warmup save recovery
     const gs = drill.goalieState;
-    const trackY = clamp(50 + (py - 50) * 0.20, 45.2, 54.8);
+    const trackY = clamp(50 + (py - 50) * 0.22, 45.0, 55.0);
     const prevGy = gs.y;
-    gs.y = lerp(gs.y, trackY, clamp(dt * 7.5, 0, 1));
+    gs.y = lerp(gs.y, trackY, clamp(dt * 8.0, 0, 1));
     gs.vy = (gs.y - prevGy) / Math.max(0.001, dt);
     gs.x = drill.goalX + drill.dir * 3.9;
     gs.facing = Math.atan2(py - gs.y, px - gs.x);
@@ -530,12 +569,13 @@ export class PreGameShowController {
     }
 
     // 4. Maintain short comet trail for warmup shots/passes
-    drill.puckTrail.push({ x: px, y: py });
-    if (drill.puckTrail.length > 14) drill.puckTrail.shift();
+    drill.puckTrail.push({ x: px, y: py, z: pz, speed: Math.hypot(pvx, pvy), isShot, isSlapshot });
+    if (drill.puckTrail.length > 15) drill.puckTrail.shift();
 
     drill.puckSnapshot = {
       x: px,
       y: py,
+      z: pz,
       vx: pvx,
       vy: pvy,
       ownerId,
@@ -558,11 +598,18 @@ export class PreGameShowController {
 
       const ch = this.chapters[this.chapterIdx];
       const speechBusy = Boolean(this.commentary && typeof this.commentary.isBusy === 'function' && this.commentary.isBusy());
-      const minDur = ch.minDuration || 8.5;
-      const maxDur = ch.maxDuration || (minDur + 4.2);
+      if (speechBusy) {
+        this.postSpeechQuietTimer = 0;
+      } else {
+        this.postSpeechQuietTimer += rawDt;
+      }
 
-      // Advance cleanly once minimum duration has elapsed AND announcers finish their sentence (up to maxDur)
-      if (this.chapterTimer >= maxDur || (this.chapterTimer >= minDur && !speechBusy)) {
+      const minDur = ch.minDuration || 10.5;
+      const safetyCap = ch.safetyMaxDuration || 29.0;
+
+      // NEVER cut off warmup announcers mid-sentence! Wait until BOTH minDuration has elapsed
+      // AND speechBusy has been false for 0.72s (with a 29s safety cap only if audio hung).
+      if (this.chapterTimer >= safetyCap || (this.chapterTimer >= minDur && !speechBusy && this.postSpeechQuietTimer >= 0.72)) {
         if (this.chapterIdx + 1 < this.chapters.length) {
           this._enterChapter(this.chapterIdx + 1);
         } else {
@@ -573,8 +620,13 @@ export class PreGameShowController {
 
       const isLineupSkateIn = this.chapters[this.chapterIdx] && this.chapters[this.chapterIdx].kind === 'lineups';
       if (!isLineupSkateIn) {
-        this._stepHalfDrill(this.halfDrills.left, state, rawDt, true);
-        this._stepHalfDrill(this.halfDrills.right, state, rawDt, false);
+        const focusRight = Boolean(
+          this.chapters[this.chapterIdx] &&
+          (this.chapters[this.chapterIdx].focusSide === 'right' ||
+            (this.chapters[this.chapterIdx].kind === 'shooting_drills' && this.chapterTimer > minDur * 0.5))
+        );
+        this._stepHalfDrill(this.halfDrills.left, state, rawDt, !focusRight);
+        this._stepHalfDrill(this.halfDrills.right, state, rawDt, focusRight);
       }
     }
 
@@ -660,7 +712,8 @@ export class PreGameShowController {
     const playerById = new Map(clonedPlayers.map(p => [p.id, p]));
 
     // Primary puck follows whichever end is featured (so 3D shot arc & ribbon work on close-ups!)
-    const primarySide = ch.focusSide === 'right' ? 'right' : 'left';
+    const isShootingSecondHalf = ch.kind === 'shooting_drills' && this.chapterTimer > (ch.minDuration || 11.4) * 0.50;
+    const primarySide = isShootingSecondHalf ? 'right' : (ch.focusSide === 'right' ? 'right' : 'left');
     const secondarySide = primarySide === 'left' ? 'right' : 'left';
     const pSnap = this.halfDrills[primarySide].puckSnapshot;
     const sSnap = this.halfDrills[secondarySide].puckSnapshot;
@@ -673,8 +726,10 @@ export class PreGameShowController {
         ...state.puck,
         x: 100,
         y: 50,
+        z: 0,
         vx: 0,
         vy: 0,
+        vz: 0,
         owner: null,
         isShot: false,
         isSlapshot: false,
@@ -685,6 +740,7 @@ export class PreGameShowController {
         ...state.puck,
         x: pSnap.x,
         y: pSnap.y,
+        z: pSnap.z || 0,
         vx: pSnap.vx,
         vy: pSnap.vy,
         owner: pSnap.ownerId ? (playerById.get(pSnap.ownerId) || null) : null,
@@ -694,7 +750,10 @@ export class PreGameShowController {
       };
       extraWarmupPuck = {
         x: sSnap.x,
-        y: sSnap.y
+        y: sSnap.y,
+        z: sSnap.z || 0,
+        isShot: sSnap.isShot,
+        isSlapshot: sSnap.isSlapshot
       };
     }
 
@@ -717,25 +776,25 @@ export class PreGameShowController {
   }
 
   _computeChapterCamera(ch, players) {
-    const prog = clamp(this.chapterTimer / Math.max(1, ch.minDuration || 9), 0, 1);
-    const cutKey = `pregame_${this.cutSeq}_${ch.kind}`;
+    const prog = clamp(this.chapterTimer / Math.max(1, ch.minDuration || 10.5), 0, 1);
+    const secondHalfShots = ch.kind === 'shooting_drills' && prog >= 0.50;
+    const cutKey = `pregame_${this.cutSeq}_${ch.kind}${secondHalfShots ? '_home' : ''}`;
 
     if (ch.kind === 'wide') {
       // Chapter 1: Sweeping arena crane shot gliding over center ice watching both teams warm up
-      const camX = lerp(80, 120, prog);
-      const camY = lerp(35, 26, prog);
-      const camZ = lerp(114, 92, prog);
+      const camX = lerp(78, 122, prog);
+      const camY = lerp(35, 25, prog);
+      const camZ = lerp(114, 90, prog);
       return {
         cutKey,
         pos: { x: camX, y: camY, z: camZ },
-        look: { x: lerp(92, 108, prog), y: 2.4, z: 44 },
+        look: { x: lerp(90, 110, prog), y: 2.4, z: 44 },
         lerpSpeed: 3.5
       };
     }
 
     if (ch.kind === 'coaches') {
       // Chapter 2: Low rinkside pan from Away Coach (x=76, z=-5) across to Home Coach (x=124, z=-5)
-      // Smooth S-curve hold on Away Coach first half, pan to Home Coach second half!
       const pan = prog < 0.38 ? 0 : (prog > 0.72 ? 1 : (prog - 0.38) / 0.34);
       const ease = pan * pan * (3 - 2 * pan);
       const focusBenchX = lerp(76, 124, ease);
@@ -744,6 +803,22 @@ export class PreGameShowController {
         pos: { x: lerp(82, 118, ease), y: 8.6, z: 24.5 },
         look: { x: focusBenchX, y: 6.0, z: -3.6 },
         lerpSpeed: 4.5
+      };
+    }
+
+    if (ch.kind === 'shooting_drills') {
+      // Chapter 5: Over-the-slot Shooting Gallery Cam watching skaters rip practice shots on both goalies!
+      const side = secondHalfShots ? 'right' : 'left';
+      const goalX = side === 'left' ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
+      const dir = side === 'left' ? 1 : -1;
+      const subProg = secondHalfShots ? (prog - 0.5) * 2 : prog * 2;
+      const camX = goalX + dir * lerp(60, 48, subProg);
+      const camZ = lerp(69, 34, subProg);
+      return {
+        cutKey,
+        pos: { x: clamp(camX, 24, 176), y: 10.6, z: camZ },
+        look: { x: goalX + dir * 8.5, y: 2.6, z: 50 },
+        lerpSpeed: 4.8
       };
     }
 
@@ -789,7 +864,7 @@ export class PreGameShowController {
       }
     }
 
-    // Chapter 5: Skate-in to Center Ice rising smoothly toward Broadcast framing
+    // Chapter 6: Skate-in to Center Ice rising smoothly toward Broadcast framing
     const rise = prog * prog * (3 - 2 * prog);
     return {
       cutKey,
@@ -807,8 +882,14 @@ export class PreGameShowController {
     };
   }
 
+  _formatSpokenRecord(recStr) {
+    return String(recStr || '')
+      .replace(/\b(\d+)-(\d+)-(\d+)\b/g, '$1, $2, and $3')
+      .replace(/\b(\d+)-(\d+)\b/g, '$1 and $2');
+  }
+
   // ==========================================================================
-  // Storyline & Statistics Builder (5 Chapters, Good & Bad Evaluations!)
+  // Storyline & Statistics Builder (6 Chapters, ~62-78s, Good & Bad Evaluations!)
   // ==========================================================================
 
   _buildBroadcastChapters(state) {
@@ -840,11 +921,16 @@ export class PreGameShowController {
     const homePick = this._pickTeamSpotlight(state, 'right', awayPick);
 
     // ------------------------------------------------------------------------
-    // Chapter 5: Starting Lineups & Skate-In to Center Ice
+    // Chapter 5: Shooting Gallery & Crease Practice Drills (Both Ends!)
     // ------------------------------------------------------------------------
-    const ch5 = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
+    const ch5 = this._buildShootingDrillsChapter(state, awayId, homeId, awayName, homeName);
 
-    return [ch1, ch2, awayPick, homePick, ch5];
+    // ------------------------------------------------------------------------
+    // Chapter 6: Starting Lineups, Two-Official Crew & Skate-In to Center Ice
+    // ------------------------------------------------------------------------
+    const ch6 = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
+
+    return [ch1, ch2, awayPick, homePick, ch5, ch6];
   }
 
   _teamSummaryMetrics(state, side, teamId, rec) {
@@ -912,7 +998,9 @@ export class PreGameShowController {
       pbpText = `Welcome inside the arena as warmups get underway — ${awayName} visiting ${homeName}, ${state.gameMeta.seriesBanner}!`;
       colorText = `Playoff intensity is already buzzing through the glass, Halbarad. Every loose puck in warmups has extra snap tonight.`;
     } else if (aSum.hasRecord && hSum.hasRecord) {
-      pbpText = `Welcome to pre-game warmups! ${awayName} comes in at ${aRec.record}, taking on ${homeName} at ${hRec.record}.`;
+      const aSpoken = this._formatSpokenRecord(aRec.record);
+      const hSpoken = this._formatSpokenRecord(hRec.record);
+      pbpText = `Welcome to pre-game warmups! ${awayName} comes in at ${aSpoken}, taking on ${homeName} at ${hSpoken}.`;
       if (aSum.tone === 'bad' && hSum.tone === 'good') {
         colorText = `Contrast in fortunes right now, Halbarad. ${homeName} is rolling, while ${awayName} has been bleeding ${aSum.gaPg} goals a game and badly needs to tighten up.`;
       } else if (hSum.tone === 'bad' && aSum.tone === 'good') {
@@ -936,9 +1024,8 @@ export class PreGameShowController {
     return {
       kind: 'wide',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 1/5 • ARENA WARMUPS',
-      minDuration: 8.8,
-      maxDuration: 13.0,
+      chapterLabel: 'CHAPTER 1/6 • ARENA WARMUPS',
+      minDuration: 10.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
         { speaker: 'color', text: colorText, delayAfter: 260 }
@@ -1006,9 +1093,8 @@ export class PreGameShowController {
     return {
       kind: 'coaches',
       focusSide: 'right',
-      chapterLabel: 'CHAPTER 2/5 • BEHIND THE BENCHES',
-      minDuration: 9.2,
-      maxDuration: 13.5,
+      chapterLabel: 'CHAPTER 2/6 • BEHIND THE BENCHES',
+      minDuration: 10.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
         { speaker: 'color', text: colorText, delayAfter: 260 }
@@ -1108,7 +1194,7 @@ export class PreGameShowController {
             { label: 'RATING', value: `${ovr} OVR` },
             { label: 'GLOVE/PAD', value: `${Math.round((p.reflex || 0.8) * 99)}` },
             { label: 'POSITION', value: 'GOALIE' },
-            { label: 'STATUS', value: 'STARTER' }
+            { label: 'SWEATER', value: `#${p.num || 1}` }
           ];
           if (ovr >= 88) {
             score = 9.5;
@@ -1129,8 +1215,8 @@ export class PreGameShowController {
           }
         }
 
-        if (!otherWasGoalie) score += 1.8; // Encourage featuring 1 skater + 1 goalie across the two teams when compelling!
-        if (otherTone && tone !== 'neutral' && tone !== otherTone) score += 1.4; // Contrast good & bad stories!
+        if (!otherWasGoalie) score += 1.8;
+        if (otherTone && tone !== 'neutral' && tone !== otherTone) score += 1.4;
 
         candidates.push({
           player: p,
@@ -1201,13 +1287,13 @@ export class PreGameShowController {
             { label: 'RATING', value: `${ovr} OVR` },
             { label: 'STYLE', value: styleLbl.toUpperCase() },
             { label: 'SHOOTS', value: p.hand === 'L' ? 'LEFT' : 'RIGHT' },
-            { label: 'ROLE', value: p.role }
+            { label: 'SWEATER', value: `#${p.num || 9}` }
           ];
           if (ovr >= 92) {
             score = 11.5;
             tone = 'good';
             badge = `SUPERSTAR • ${ovr} OVR`;
-            pbpText = `Player to watch in ${teamName} warmups: ${p.name}, checking in at an elite ${ovr} overall rating.`;
+            pbpText = `Player to watch in ${teamName} warmups: number ${p.num || 9}, ${p.name}, checking in at an elite ${ovr} overall rating.`;
             colorText = `Dynamic ${styleLbl.toLowerCase()} instincts with a ${p.hand === 'L' ? 'left' : 'right'}-handed release — leave ${p.name} alone in the slot and the red light goes on.`;
           } else if (ovr <= 78) {
             score = 11.2;
@@ -1243,16 +1329,15 @@ export class PreGameShowController {
     const chNum = side === 'left' ? 3 : 4;
     const sideTitle = side === 'left' ? 'AWAY WARMUP SPOTLIGHT' : 'HOME WARMUP SPOTLIGHT';
     const roleLabel = chosen.player.isGoalie
-      ? 'Goalie'
-      : `${chosen.player.role} • Shoots ${chosen.player.hand === 'L' ? 'L' : 'R'} • ${PLAYER_STYLE_LABELS[chosen.player.style] || 'Balanced'}`;
+      ? `#${chosen.player.num || 1} Goalie`
+      : `#${chosen.player.num || 9} ${chosen.player.role} • Shoots ${chosen.player.hand === 'L' ? 'L' : 'R'} • ${PLAYER_STYLE_LABELS[chosen.player.style] || 'Balanced'}`;
 
     return {
       kind: 'spotlight',
       focusSide: side,
       spotlightPlayer: chosen.player,
-      chapterLabel: `CHAPTER ${chNum}/5 • ${sideTitle}`,
-      minDuration: 9.8,
-      maxDuration: 14.0,
+      chapterLabel: `CHAPTER ${chNum}/6 • ${sideTitle}`,
+      minDuration: 11.2,
       turns: [
         { speaker: 'pbp', text: chosen.pbpText, delayAfter: 220 },
         { speaker: 'color', text: chosen.colorText, delayAfter: 260 }
@@ -1261,7 +1346,7 @@ export class PreGameShowController {
         type: 'spotlight',
         tone: chosen.tone,
         kicker: `${teamName.toUpperCase()} • ${chosen.statScope}`,
-        playerName: chosen.player.name,
+        playerName: `#${chosen.player.num || ''} ${chosen.player.name}`.trim(),
         roleLine: roleLabel,
         teamId,
         teamName,
@@ -1271,22 +1356,89 @@ export class PreGameShowController {
     };
   }
 
+  _buildShootingDrillsChapter(state, awayId, homeId, awayName, homeName) {
+    const awaySkaters = state.players.filter(p => p.team === 'left' && !p.isGoalie);
+    const homeSkaters = state.players.filter(p => p.team === 'right' && !p.isGoalie);
+    const awayGoalie = state.players.find(p => p.team === 'left' && p.isGoalie);
+    const homeGoalie = state.players.find(p => p.team === 'right' && p.isGoalie);
+
+    const bestShooter = arr =>
+      arr
+        .slice()
+        .sort(
+          (a, b) =>
+            (((b.skills && (b.skills.shotPower + b.skills.shotAccuracy)) || (b.overall || 84) * 2) -
+              ((a.skills && (a.skills.shotPower + a.skills.shotAccuracy)) || (a.overall || 84) * 2))
+        )[0];
+
+    const aGun = bestShooter(awaySkaters) || awaySkaters[0];
+    const hGun = bestShooter(homeSkaters) || homeSkaters[0];
+    const aPwr = (aGun && aGun.skills && aGun.skills.shotPower) || (aGun && aGun.overall) || 85;
+    const hPwr = (hGun && hGun.skills && hGun.skills.shotPower) || (hGun && hGun.overall) || 85;
+    const aAcc = (aGun && aGun.skills && aGun.skills.shotAccuracy) || (aGun && aGun.overall) || 85;
+    const hAcc = (hGun && hGun.skills && hGun.skills.shotAccuracy) || (hGun && hGun.overall) || 85;
+
+    const pbpText = `Look at the shooting gallery in final warmups — ${aGun ? aGun.name : awayName} and ${hGun ? hGun.name : homeName} hammering practice shots on ${awayGoalie ? awayGoalie.name : 'the away goalie'} and ${homeGoalie ? homeGoalie.name : 'the home goalie'}!`;
+    const colorText = `Watch the elevation on those warmup releases, Halbarad — shooters testing high glove and bar-down corners while both goalies dial in their lateral push.`;
+
+    return {
+      kind: 'shooting_drills',
+      focusSide: 'left',
+      chapterLabel: 'CHAPTER 5/6 • SHOOTING GALLERY DRILLS',
+      minDuration: 11.6,
+      turns: [
+        { speaker: 'pbp', text: pbpText, delayAfter: 220 },
+        { speaker: 'color', text: colorText, delayAfter: 260 }
+      ],
+      card: {
+        type: 'matchup',
+        kicker: 'FINAL WARMUP SHOOTING DRILLS',
+        title: 'TOP SHOOTERS & CREASE WARMUP',
+        away: {
+          teamId: awayId,
+          name: aGun ? `#${aGun.num} ${aGun.name}` : awayName,
+          primaryStat: `PWR ${aPwr} • ACC ${aAcc}`,
+          secondaryStat: `Testing ${awayGoalie ? `#${awayGoalie.num} ${awayGoalie.name}` : 'Goalie'}`,
+          badge: 'PRACTICE SHOTS',
+          tone: 'good'
+        },
+        home: {
+          teamId: homeId,
+          name: hGun ? `#${hGun.num} ${hGun.name}` : homeName,
+          primaryStat: `PWR ${hPwr} • ACC ${hAcc}`,
+          secondaryStat: `Testing ${homeGoalie ? `#${homeGoalie.num} ${homeGoalie.name}` : 'Goalie'}`,
+          badge: 'PRACTICE SHOTS',
+          tone: 'good'
+        }
+      }
+    };
+  }
+
   _buildLineupsChapter(state, awayId, homeId, awayName, homeName) {
     const fmtLine = side =>
       state.players
         .filter(p => p.team === side)
-        .map(p => `${p.name} (${p.role})`)
+        .map(p => `#${p.num} ${p.name} (${p.role})`)
         .join(' • ');
+
+    const refs = Array.isArray(state.referees) && state.referees.length >= 2 ? state.referees : null;
+    let colorLine = `Sticks down at the center dot, Halbarad — let us drop the puck!`;
+    if (refs) {
+      if (refs[0].type === 'wizard') {
+        colorLine = `Watch your discipline tonight — Wizard Referees ${refs[0].name} and ${refs[1].name} have their staffs ready to call penalties with lightning!`;
+      } else {
+        colorLine = `Referees ${refs[0].name} and ${refs[1].name} are in stripes for tonight's tilt — sticks down at center ice!`;
+      }
+    }
 
     return {
       kind: 'lineups',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 5/5 • STARTING LINEUPS',
-      minDuration: 6.4,
-      maxDuration: 9.2,
+      chapterLabel: 'CHAPTER 6/6 • STARTING LINEUPS',
+      minDuration: 8.8,
       turns: [
         { speaker: 'pbp', text: `Warmups are complete — ${awayName} and ${homeName} gliding to center ice for the opening faceoff!`, delayAfter: 200 },
-        { speaker: 'color', text: `Sticks down at the center dot, Halbarad — let us drop the puck!`, delayAfter: 180 }
+        { speaker: 'color', text: colorLine, delayAfter: 200 }
       ],
       card: {
         type: 'lineups',

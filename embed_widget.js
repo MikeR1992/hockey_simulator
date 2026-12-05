@@ -14,6 +14,7 @@ import {
   DEFAULT_TEAMS,
   PLAYER_STYLE_LABELS,
   resolvePlayerTraits,
+  resolvePlayerNumber,
   resolvePlayerSkills,
   syncRatingsFromSkills,
   isPlayerPenalized,
@@ -32,6 +33,7 @@ import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
 import { HockeyAudioEngine } from './audio.js';
 import { CommentaryDirector } from './commentary.js';
 import { InstantReplayController } from './replay.js';
+import { CutsceneController } from './cutscenes.js';
 import { PreGameShowController, renderPreGameCardHtml } from './pregame.js';
 import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded, registerTeamLogoOverrides } from './logos.js';
 import { HockeyRenderer3D } from './renderer3d.js';
@@ -178,6 +180,11 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
               <button id="btnBooth" title="Cycle Two-Announcer Broadcast Booth (Voice / Captions / Off)">Booth: Voice</button>
               <button id="btnPreGame" title="Toggle Pre-Game Warmups, Coaches &amp; Player Spotlight Broadcast">Pre-Game: On</button>
               <button id="btnReplays" title="Toggle Automatic 0.5x Instant Replays on Goals &amp; Huge Saves">Replays: On</button>
+              <button id="btnCutscenes" title="Toggle On-Ice Drama Cutscenes (Penalty Anger, Scrums &amp; Frustration)">Cutscenes: On</button>
+              <select id="shotModelSelect" title="Shooting &amp; Goaltending Engine (3D Physics Silhouette vs Classic)">
+                <option value="physics" selected>Shots: Physics 3D</option>
+                <option value="classic">Shots: Classic</option>
+              </select>
               <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer">
                 <input id="chkOverlay" type="checkbox" checked />
                 <span>AI Brain Overlay</span>
@@ -205,7 +212,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
                 <div class="pregame-live-pill">
                   <span class="pregame-dot"></span>
                   <span>PRE-GAME SHOW</span>
-                  <span id="pregameChapterTag" class="pregame-chapter-tag">CHAPTER 1/5 &bull; ARENA WARMUPS</span>
+                  <span id="pregameChapterTag" class="pregame-chapter-tag">CHAPTER 1/6 &bull; ARENA WARMUPS</span>
                   <span id="pregameStepDots" class="pregame-step-dots"></span>
                 </div>
                 <div class="pregame-actions">
@@ -227,6 +234,13 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
                 <button id="btnReplayNextAngle" type="button" title="Switch to Second Replay Angle">Next Angle &#9656;</button>
                 <button id="btnReplaySkip" type="button" title="Skip Instant Replay (Esc)">Skip Replay &#9197;</button>
               </div>
+            </div>
+            <div id="cutsceneHud" class="cutscene-hud hidden">
+              <div>
+                <div id="cutsceneKicker" class="cutscene-kicker">ON-ICE REACTION</div>
+                <div id="cutsceneTitle" class="cutscene-title"></div>
+              </div>
+              <button id="btnCutsceneSkip" type="button" class="cutscene-skip-btn" title="Skip Cutscene (Esc)">Skip Cutscene &#9197;</button>
             </div>
             <div id="camHintBadge" class="cam-hint-badge hidden-view">Drag to rotate 360° &bull; Scroll to zoom &bull; Right-drag to pan</div>
           </div>
@@ -425,6 +439,20 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     },
     onAngle2Start: meta => commentary.onReplayAngle2(meta)
   });
+  const cutscenes = new CutsceneController({
+    commentary,
+    onHudChange: hud => {
+      const wrap = $('cutsceneHud');
+      if (!wrap) return;
+      if (!hud) {
+        wrap.classList.add('hidden');
+        return;
+      }
+      wrap.classList.remove('hidden');
+      $('cutsceneKicker').textContent = hud.kicker;
+      $('cutsceneTitle').textContent = hud.title;
+    }
+  });
   const pregame = new PreGameShowController({
     commentary,
     onHudChange: hud => {
@@ -470,6 +498,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
   const state = {
     sfx,
+    shotModel: 'physics',
     paused: true,
     simSpeed: 1,
     showOverlay: true,
@@ -500,12 +529,13 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     goalEvents: [],
     chronologicalLogs: [],
     referee: null,
+    referees: null,
     delayedPenalty: null,
     lightningBolt: null,
     penaltyCooldown: 0,
     selectedId: 'L1',
     players: [],
-    puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] },
+    puck: { x: 100, y: 50, z: 0, vx: 0, vy: 0, vz: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] },
     logs: []
   };
 
@@ -541,7 +571,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       overall: tpl.overall || 85,
       title: tpl.title || `${tpl.role} (${tpl.overall || 85} OVR)`,
       isCaptain: Boolean(tpl.isCaptain),
-      num: tpl.num || 10,
+      num: resolvePlayerNumber({ player_id: pid, name: tpl.name, num: tpl.num }),
       isGoalie: tpl.role === 'G',
       build,
       r: tpl.role === 'G' ? RINK.GOALIE_R : (build.radius || RINK.SKATER_R),
@@ -581,8 +611,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
     $('labelTeamLeft').textContent = state.teamNames.left;
     $('labelTeamRight').textContent = state.teamNames.right;
-    $('rosterSubLeft').textContent = state.players.filter(p => p.team === 'left').map(p => p.name).join(' • ');
-    $('rosterSubRight').textContent = state.players.filter(p => p.team === 'right').map(p => p.name).join(' • ');
+    $('rosterSubLeft').textContent = state.players.filter(p => p.team === 'left').map(p => `#${p.num} ${p.name}`).join(' • ');
+    $('rosterSubRight').textContent = state.players.filter(p => p.team === 'right').map(p => `#${p.num} ${p.name}`).join(' • ');
 
     const bannerTxt = state.gameMeta && state.gameMeta.seriesBanner ? String(state.gameMeta.seriesBanner) : '';
     $('mehlSeriesBanner').textContent = bannerTxt;
@@ -628,7 +658,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
     applyPenaltyFaceoffOverrides(state);
     Object.assign(state.puck, {
-      x: fx, y: fy, vx: 0, vy: 0, owner: null,
+      x: fx, y: fy, z: 0, vx: 0, vy: 0, vz: 0, owner: null,
       isShot: false, isSlapshot: false, sogCountedForShot: false, missedWideLogged: false, beatGoalieId: null, passTargetId: null,
       assistChain: [], assistTeam: null, trail: []
     });
@@ -759,7 +789,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
         <tbody>
           ${skaters.map(s => `
             <tr>
-              <td><strong>${s.name}</strong></td>
+              <td><strong>${s.num ? `#${s.num} ` : ''}${s.name}</strong></td>
               <td>${s.role}</td>
               <td>${s.goals}</td>
               <td>${s.assists}</td>
@@ -771,7 +801,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
           `).join('')}
           ${goalies.map(g => `
             <tr style="background:rgba(15,23,42,0.45)">
-              <td><strong>${g.name}</strong> <span style="color:#94a3b8">(G)</span></td>
+              <td><strong>${g.num ? `#${g.num} ` : ''}${g.name}</strong> <span style="color:#94a3b8">(G)</span></td>
               <td colspan="7" style="text-align:right; color:#cbd5e1">
                 <strong>${g.saves} SV</strong> / ${g.shots_seen} SA &bull; ${g.goals_against} GA &bull; SV% ${(g.save_pct ?? 1).toFixed(3)}${g.shutout ? ' &bull; SO' : ''}
               </td>
@@ -878,6 +908,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       pregame.cancel(true);
       setupFaceoff(FACEOFF_DOTS.center);
     }
+    cutscenes.cancel();
     replay.cancelAll();
     commentary.stopAll(false);
     isFastSimming = true;
@@ -922,7 +953,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     wrap.innerHTML = state.players.map(p => {
       const pal = TEAM_PALETTES[p.teamId] || TEAM_PALETTES.blue;
       const borderCss = pal.pillBorder && pal.pillBorder !== 'transparent' ? `1px solid ${pal.pillBorder}` : 'none';
-      return `<button data-pid="${p.id}" class="pill-btn ${p.id === state.selectedId ? 'active' : ''}" style="background:${pal.hex}; color:${pal.textHex}; border:${borderCss}">${p.name} (${p.role}•${p.overall})</button>`;
+      return `<button data-pid="${p.id}" class="pill-btn ${p.id === state.selectedId ? 'active' : ''}" style="background:${pal.hex}; color:${pal.textHex}; border:${borderCss}">#${p.num} ${p.name} (${p.role}•${p.overall})</button>`;
     }).join('');
     wrap.querySelectorAll('button').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -960,7 +991,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     const badge = $('selBadge');
     badge.style.background = pal.hex;
     badge.style.color = pal.textHex;
-    badge.textContent = p.role;
+    badge.textContent = `#${p.num}`;
     $('selNameLabel').textContent = p.name;
     $('selRoleSubtitle').textContent = `— ${p.title}`;
 
@@ -1046,12 +1077,14 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     setText('phaseDisplay', phaseStr);
 
     const refEl = $('refereeBadge');
-    if (refEl && state.referee) {
-      const isWiz = state.referee.type === 'wizard';
-      refEl.classList.toggle('wizard', isWiz);
+    if (refEl && (state.referees || state.referee)) {
+      const refs = Array.isArray(state.referees) && state.referees.length >= 2 ? state.referees : [state.referee];
+      const isWiz = refs[0] && refs[0].type === 'wizard';
+      refEl.classList.toggle('wizard', Boolean(isWiz));
+      const namesStr = refs.length >= 2 ? `${refs[0].name} & ${refs[1].name}` : refs[0].name;
       setText(
         'refereeBadge',
-        isWiz ? `⚡ Wizard Ref: ${state.referee.name}` : `Ref: ${state.referee.name} (${state.referee.race})`
+        isWiz ? `⚡ Wizard Refs: ${namesStr}` : `Refs: ${namesStr} (${refs[0].race})`
       );
     }
 
@@ -1231,9 +1264,29 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     e.stopPropagation();
     replay.skip();
   };
+  $('btnCutscenes').textContent = cutscenes.getButtonLabel();
+  $('btnCutscenes').onclick = () => {
+    cutscenes.toggleEnabled();
+    $('btnCutscenes').textContent = cutscenes.getButtonLabel();
+  };
+  $('btnCutsceneSkip').onclick = e => {
+    e.stopPropagation();
+    cutscenes.skip();
+  };
+  $('shotModelSelect').onchange = e => {
+    state.shotModel = e.target.value === 'classic' ? 'classic' : 'physics';
+    onLog(
+      state.shotModel === 'classic'
+        ? 'Switched to Classic Shooting & Save Mode.'
+        : 'Switched to 3D Physics-Based Shooting & Silhouette Save Engine.',
+      null,
+      true
+    );
+  };
   const onKeyDown = e => {
     if (!destroyed && visible && e.key === 'Escape') {
-      if (replay.isPlaying) replay.skip();
+      if (cutscenes.isActive) cutscenes.skip();
+      else if (replay.isPlaying) replay.skip();
       else if (pregame.isActive) pregame.skip();
     }
   };
@@ -1298,6 +1351,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     teamRegistry.set(config.away.teamId, config.away);
     teamRegistry.set(config.home.teamId, config.home);
     pregame.cancel(true);
+    cutscenes.cancel();
     replay.reset();
 
     state.gameId = config.gameId;
@@ -1329,6 +1383,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     state.chronologicalLogs = [];
     state.logs = [];
     state.referee = null;
+    state.referees = null;
     state.delayedPenalty = null;
     state.lightningBolt = null;
     state.penaltyCooldown = 0;
@@ -1393,8 +1448,9 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     let simDt = 0;
     const pregameStep = pregame.isActive ? pregame.update(rawDt, state) : null;
     const replayStep = (!pregameStep && replay.isPlaying) ? replay.update(rawDt, state) : null;
+    const cutsceneStep = (!pregameStep && !replayStep) ? cutscenes.update(rawDt, state) : null;
 
-    if (!pregameStep && !replayStep) {
+    if (!pregameStep && !replayStep && !cutsceneStep) {
       if (!state.paused && state.phase !== 'final') {
         const effSpeed = LIVE_BROADCAST_PACE * state.simSpeed;
         simDt = rawDt * effSpeed;
@@ -1404,6 +1460,12 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
           stepSimulation(state, subDt, {
             onLog,
             onGoal,
+            onPenalty: info => {
+              if (!isFastSimming && visible) commentary.onPenalty(state, info);
+            },
+            onCutsceneEvent: ev => {
+              if (!isFastSimming && visible) cutscenes.trigger(state, ev);
+            },
             onSignificantSave: info => {
               if (!isFastSimming) replay.triggerSaveReplay(state, info);
             },
@@ -1413,7 +1475,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
             onGoalCelebrationEnd: finalizeGame
           });
           replay.recordFrame(state, subDt);
-          if (replay.isPlaying) break;
+          if (replay.isPlaying || cutscenes.isActive) break;
         }
       } else {
         replay.update(rawDt, state);
@@ -1422,16 +1484,16 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
     const activeRenderState = pregameStep
       ? pregameStep.renderState
-      : (replayStep ? replayStep.renderState : state);
+      : (replayStep ? replayStep.renderState : (cutsceneStep ? cutsceneStep.renderState : state));
     const activeSimDt = pregameStep
       ? pregameStep.simDt
-      : (replayStep ? replayStep.replaySimDt : simDt);
+      : (replayStep ? replayStep.replaySimDt : (cutsceneStep ? rawDt : simDt));
 
     sfx.updateSkating(
-      replayStep ? { ...state, paused: true } : (pregameStep ? pregameStep.renderState : state),
+      (replayStep || cutsceneStep) ? { ...state, paused: true } : (pregameStep ? pregameStep.renderState : state),
       rawDt
     );
-    if (!pregameStep && !replayStep) commentary.tick(state, rawDt);
+    if (!pregameStep && !replayStep && !cutsceneStep) commentary.tick(state, rawDt);
     if (viewMode === '2d' || !renderer3d) {
       drawRinkAndPlayers(canvas, ctx, activeRenderState);
     } else {
@@ -1452,6 +1514,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     renderer3d,
     commentary,
     replay,
+    cutscenes,
     pregame,
     startMatchup,
     simToFinal,
@@ -1467,6 +1530,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
           pregame.cancel(true);
           setupFaceoff(FACEOFF_DOTS.center);
         }
+        cutscenes.cancel();
         replay.cancelAll();
         commentary.stopAll(true);
       }
@@ -1475,6 +1539,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       destroyed = true;
       window.removeEventListener('keydown', onKeyDown);
       pregame.cancel(true);
+      cutscenes.cancel();
       replay.cancelAll();
       commentary.stopAll(true);
       resizeObserver.disconnect();

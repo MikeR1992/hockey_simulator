@@ -167,25 +167,30 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     }
   }
 
-  // 4b. Referee along top perimeter
-  if (state.referee && !state.isPreGame) {
-    const ref = state.referee;
-    const rx = ref.x || 100;
-    const ry = Math.max(2.6, Math.min(9.0, ref.y || 4.0));
-    ctx.save();
-    ctx.fillStyle = ref.type === 'wizard' ? '#0ea5e9' : '#1e293b';
-    ctx.strokeStyle = ref.armRaised ? '#f59e0b' : '#f8fafc';
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    ctx.arc(rx, ry, 2.55, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `bold ${Math.max(2.2, 10 / scale).toFixed(2)}px sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(ref.type === 'wizard' ? '⚡' : 'R', rx, ry + 0.1);
-    ctx.restore();
+  // 4b. Two Referees along top perimeter (or on ice during cutscenes)
+  const refsToDraw = Array.isArray(state.referees) && state.referees.length > 0
+    ? state.referees
+    : (state.referee ? [state.referee] : []);
+  if (refsToDraw.length > 0 && !state.isPreGame) {
+    for (const ref of refsToDraw) {
+      if (!ref) continue;
+      const rx = ref.x || 100;
+      const ry = ref.onIceCutscene ? (ref.y || 50) : Math.max(2.6, Math.min(10.0, ref.y || 4.0));
+      ctx.save();
+      ctx.fillStyle = ref.type === 'wizard' ? '#0ea5e9' : '#1e293b';
+      ctx.strokeStyle = ref.armRaised ? '#f59e0b' : '#f8fafc';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 2.55, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${Math.max(2.2, 10 / scale).toFixed(2)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(ref.type === 'wizard' ? '⚡' : 'R', rx, ry + 0.1);
+      ctx.restore();
+    }
   }
 
   // 5. Players
@@ -242,29 +247,32 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.lineTo(p.x + Math.cos(p.facing + 0.14 * handSign) * (drawR + 1.85), p.y + Math.sin(p.facing + 0.14 * handSign) * (drawR + 1.85));
     ctx.stroke();
 
-    // Circle (gold trim for Captain, dimmed if knocked down)
+    // Circle (secondary color trim + gold trim for Captain, dimmed if knocked down)
     ctx.save();
     if (p.knockdownTimer > 0) ctx.globalAlpha = 0.58;
     ctx.fillStyle = p.isGoalie ? pal.goalieHex : pal.hex;
-    ctx.strokeStyle = isZapped ? '#38bdf8' : (p.isCaptain ? ((p.teamId === 'yellow') ? '#0f172a' : '#fbbf24') : pal.strokeHex);
-    ctx.lineWidth = (p.isCaptain || isZapped) ? 0.95 : 0.75;
+    ctx.strokeStyle = isZapped
+      ? '#38bdf8'
+      : (p.isCaptain ? ((p.teamId === 'yellow') ? '#0f172a' : '#fbbf24') : (pal.secondaryHex || pal.strokeHex));
+    ctx.lineWidth = (p.isCaptain || isZapped) ? 1.0 : 0.85;
     ctx.beginPath();
     ctx.arc(p.x, p.y, drawR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    const roleFont = Math.min(drawR * 1.15, Math.max(2.5, 12 / scale));
+    const roleFont = Math.min(drawR * 1.05, Math.max(2.3, 11 / scale));
     ctx.fillStyle = pal.textHex;
     ctx.font = `bold ${roleFont.toFixed(2)}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(p.role, p.x, p.y + 0.15);
+    ctx.fillText(p.num !== undefined ? String(p.num) : p.role, p.x, p.y + 0.15);
 
     // Pure black player nameplate underneath circle on ice (no background)
     const nameFont = Math.max(2.6, 11.5 / scale);
     ctx.font = `800 ${nameFont.toFixed(2)}px sans-serif`;
-    const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
+    const numPref = p.num !== undefined ? `#${p.num} ` : '';
+    const dispName = `${numPref}${p.name}${p.isCaptain ? ' (C)' : ''}`;
     const ny = p.y + drawR + nameFont * 0.75 + 0.45;
     ctx.fillStyle = '#000000';
     ctx.fillText(dispName, p.x, ny);

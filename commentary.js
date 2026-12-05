@@ -94,6 +94,10 @@ const CHARACTER_SPOTLIGHTS = {
   dainii: [
     'Dain Ironfoot brings pure Iron Hills grit to center ice.',
     'Low, wide, impossible to knock off the puck, and he lives for net-front chaos.'
+  ],
+  torchorc: [
+    'You cannot miss Torch Orc charging down the ice under that tall iron White Hand helm, Bilbo.',
+    'Skating full-tilt with a blazing torch and zero regard for his own safety — pure Isengard chaos!'
   ]
 };
 
@@ -260,7 +264,8 @@ export class CommentaryDirector {
   }
 
   async _fetchNeuralAudioBuffer(speaker, text) {
-    const key = `${speaker}|${text}`;
+    const spokenText = this._prepareSpeechText(text);
+    const key = `${speaker}|${spokenText}`;
     if (this.bufferCache.has(key)) return this.bufferCache.get(key);
     if (this.inflightFetches.has(key)) return this.inflightFetches.get(key);
 
@@ -272,7 +277,7 @@ export class CommentaryDirector {
         const resp = await fetch(this.ttsEndpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ speaker, text })
+          body: JSON.stringify({ speaker, text: spokenText })
         });
         if (!resp.ok) {
           if (resp.status === 404 || resp.status === 405) this.neuralAvailable = false;
@@ -296,6 +301,20 @@ export class CommentaryDirector {
 
     this.inflightFetches.set(key, promise);
     return promise;
+  }
+
+  formatRecordForSpeech(recStr) {
+    return String(recStr || '')
+      .replace(/\b(\d+)-(\d+)-(\d+)\b/g, '$1, $2, and $3')
+      .replace(/\b(\d+)-(\d+)\b/g, '$1 and $2');
+  }
+
+  _prepareSpeechText(rawText) {
+    return String(rawText || '')
+      // Convert W-L-OTL records like "2-1-1" -> "2, 1, and 1" (never "dash"!)
+      .replace(/\b(\d+)-(\d+)-(\d+)\b/g, '$1, $2, and $3')
+      // Convert 2-number scores/series like "4-2" -> "4 to 2" (while preserving hyphenated words like "three-on-two")
+      .replace(/\b(\d+)-(\d+)\b/g, '$1 to $2');
   }
 
   _prefetchNextInQueue() {
@@ -396,7 +415,7 @@ export class CommentaryDirector {
 
       // Fallback: Browser Web Speech API with two distinct voice profiles
       if (typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
-        const utter = new SpeechSynthesisUtterance(turn.text);
+        const utter = new SpeechSynthesisUtterance(this._prepareSpeechText(turn.text));
         const voices = window.speechSynthesis.getVoices() || [];
         const enVoices = voices.filter(v => /^en/i.test(v.lang));
         if (turn.speaker === 'color') {
@@ -449,19 +468,42 @@ export class CommentaryDirector {
 
   /**
    * Enqueues one or more turns `[ { speaker, text, priority, isBanter, delayAfter } ]`
-   * with live hockey broadcast interrupt rules!
+   * while NEVER cutting off Level-2 context / lore / stats commentary (`isBanter: true`) for in-play events!
    */
-  enqueueExchange(turns, priority = 1, isBanter = false) {
+  enqueueExchange(turns, priority = 1, isBanter = false, opts = {}) {
     if (this.mode === 'off' || !Array.isArray(turns) || turns.length === 0) return;
 
     const busy = Boolean(this.currentSpeech);
     const curPrio = this.currentSpeech ? this.currentSpeech.priority : 0;
-    const curBanter = this.currentSpeech ? this.currentSpeech.isBanter : false;
+    const curBanter = Boolean(this.currentSpeech && this.currentSpeech.isBanter);
+    const queuedBanter = this.queue.some(q => q.isBanter);
+    const banterActive = curBanter || queuedBanter;
 
-    // Hard interrupt if:
-    //  - Priority >= 3 (Goal / Overtime Winner / Final Horn), OR
-    //  - Priority >= 2 (Big Save / Breakaway / Huge Hit) interrupting casual Level-2 banter!
-    if (busy && (priority >= 3 || (priority >= 2 && curBanter && curPrio < 2))) {
+    // Protect rich Level-2 context commentary (`banterActive`) from being cut off by in-play events!
+    if (banterActive) {
+      if (priority >= 3) {
+        // Goal / Final Horn while context banter is active: let the current speaker finish their sentence cleanly,
+        // drop unstarted low-priority turns, and speak the Goal/Final call immediately next!
+        this.queue = this.queue.filter(q => q.priority >= 3);
+        for (const t of turns) {
+          this.queue.push({ ...t, priority, isBanter: false });
+        }
+        if (!busy) this._advanceQueue(0);
+        else this._prefetchNextInQueue();
+        return;
+      }
+      if (opts && opts.queueAfterBanter && this.queue.length < 4) {
+        // Penalty occurred during context banter: let the context story finish, then call the penalty!
+        for (const t of turns) {
+          this.queue.push({ ...t, priority, isBanter: false });
+        }
+        this._prefetchNextInQueue();
+      }
+      return;
+    }
+
+    // Hard interrupt ONLY for Priority >= 3 (Goal / Overtime Winner / Final Horn) over routine PBP calls
+    if (busy && priority >= 3) {
       this._stopCurrentAudioOnly();
       this.queue = this.queue.filter(q => q.priority >= priority);
       for (const t of turns) {
@@ -471,8 +513,13 @@ export class CommentaryDirector {
       return;
     }
 
-    // If booth is already talking at equal/higher priority:
+    // If booth is already talking at equal/higher non-banter priority:
     if (busy) {
+      if (opts && opts.queueAfterBanter && this.queue.length < 3) {
+        for (const t of turns) this.queue.push({ ...t, priority, isBanter });
+        this._prefetchNextInQueue();
+        return;
+      }
       if (priority <= 1 || isBanter) return; // Drop low-priority filler rather than talking behind the play!
       if (this.queue.length < 2 && priority > curPrio) {
         for (const t of turns) this.queue.push({ ...t, priority, isBanter });
@@ -499,7 +546,10 @@ export class CommentaryDirector {
     if (this.mode === 'off' || !Array.isArray(turns) || turns.length === 0) return;
     for (const tid of this.pendingTimers) clearTimeout(tid);
     this.pendingTimers.clear();
-    this._stopCurrentAudioOnly();
+    // Only hard-stop if user clicked Next/Skip manually while speech was active
+    if (this.currentSpeech) {
+      this._stopCurrentAudioOnly();
+    }
     this.queue.length = 0;
 
     for (const t of turns) {
@@ -512,10 +562,6 @@ export class CommentaryDirector {
 
   onPreGamePuckDrop(state) {
     if (this.mode === 'off') return;
-    for (const tid of this.pendingTimers) clearTimeout(tid);
-    this.pendingTimers.clear();
-    this._stopCurrentAudioOnly();
-    this.queue.length = 0;
     this.pbpFlowCooldown = 2.2;
     this.pbpExciteCooldown = 1.0;
     this.banterCooldown = 10.0;
@@ -523,11 +569,16 @@ export class CommentaryDirector {
 
     const away = state.teamNames.left;
     const home = state.teamNames.right;
-    this.enqueueExchange(
-      [{ speaker: 'pbp', text: pick([`Puck is down — ${away} and ${home} are underway!`, `Opening faceoff — game on!`]) }],
-      2,
-      false
-    );
+    const dropTurn = { speaker: 'pbp', text: pick([`Puck is down — ${away} and ${home} are underway!`, `Opening faceoff — game on!`]) };
+
+    // If warmup chapter was manually skipped mid-sentence, clear cleanly; if finishing naturally, never clip!
+    if (this.currentSpeech || this.queue.length > 0) {
+      for (const tid of this.pendingTimers) clearTimeout(tid);
+      this.pendingTimers.clear();
+      this._stopCurrentAudioOnly();
+      this.queue.length = 0;
+    }
+    this.enqueueExchange([dropTurn], 2, false);
   }
 
   resetForNewMatch(state, opts = {}) {
@@ -554,7 +605,9 @@ export class CommentaryDirector {
 
     let introColor = `Great to be with you, Halbarad — fast ice ahead.`;
     if (aRec && hRec && (aRec.gp > 0 || hRec.gp > 0)) {
-      introColor = `${away} enters at ${aRec.record}, facing ${home} at ${hRec.record}.`;
+      const aSpoken = this.formatRecordForSpeech(aRec.record);
+      const hSpoken = this.formatRecordForSpeech(hRec.record);
+      introColor = `${away} comes in at ${aSpoken}, facing ${home} at ${hSpoken}.`;
     } else if (state.teamCoaches && state.teamCoaches.left && state.teamCoaches.right) {
       introColor = `Coach ${state.teamCoaches.left} against Coach ${state.teamCoaches.right} behind the benches tonight.`;
     }
@@ -571,8 +624,14 @@ export class CommentaryDirector {
 
   onGoal(state, ev, scoringSide) {
     if (this.mode === 'off' || !ev || !ev.scorer) return;
-    this._stopCurrentAudioOnly();
-    this.queue.length = 0;
+    // Do NOT chop off active context commentary (`isBanter`); only clear routine PBP calls!
+    const speakingBanter = Boolean(this.currentSpeech && this.currentSpeech.isBanter);
+    if (!speakingBanter) {
+      this._stopCurrentAudioOnly();
+      this.queue.length = 0;
+    } else {
+      this.queue = [];
+    }
 
     const teamName = state.teamNames[scoringSide];
     const scorerName = ev.scorer.name;
@@ -640,7 +699,90 @@ export class CommentaryDirector {
         false
       );
       this.banterCooldown = Math.max(this.banterCooldown, 11.0);
-    }, 240);
+    }, speakingBanter ? 20 : 240);
+  }
+
+  /**
+   * Dedicated 2-announcer commentary for penalties (Wizard Lightning, Delayed Call & Sin Bin)!
+   */
+  onPenalty(state, info) {
+    if (this.mode === 'off' || !info || !info.offender) return;
+    const offenderName = info.offender.name;
+    const refName = (info.referee && info.referee.name) || 'the referee';
+    const callLower = String(info.callName || 'roughing').toLowerCase();
+    const oppSide = isLeftSide(info.offender.team) ? 'right' : 'left';
+    const ppTeam = (state.teamNames && state.teamNames[oppSide]) || 'the opposing club';
+
+    if (info.stage === 'lightning') {
+      this.pbpExciteCooldown = 4.2;
+      this.banterCooldown = Math.max(this.banterCooldown, 11.0);
+      this.enqueueExchange(
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `Penalty! Wizard Referee ${refName} strikes ${offenderName} with lightning for ${callLower}!`,
+              `Lightning from ${refName}! ${offenderName} is zapped in place — five minutes for ${callLower}!`
+            ]),
+            delayAfter: 200
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `${offenderName} cannot move a muscle out there, Halbarad — ${ppTeam} goes to a three-on-two power play!`,
+              `Frozen solid right on the ice! Huge five-minute power play chance for ${ppTeam}.`
+            ])
+          }
+        ],
+        2,
+        false,
+        { queueAfterBanter: true }
+      );
+      return;
+    }
+
+    if (info.stage === 'delayed') {
+      this.pbpExciteCooldown = 3.0;
+      this.enqueueExchange(
+        [
+          {
+            speaker: 'pbp',
+            text: `Arm is up from ${refName} — delayed ${callLower} penalty coming on ${offenderName}!`
+          }
+        ],
+        2,
+        false,
+        { queueAfterBanter: true }
+      );
+      return;
+    }
+
+    if (info.stage === 'box') {
+      this.pbpExciteCooldown = 4.2;
+      this.banterCooldown = Math.max(this.banterCooldown, 11.0);
+      this.enqueueExchange(
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `Whistle blows! ${refName} sends ${offenderName} to the penalty box — five minutes for ${callLower}!`,
+              `Penalty call by ${refName}! ${offenderName} gets five minutes in the box for ${callLower}!`
+            ]),
+            delayAfter: 200
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `${offenderName} is furious with that call, slamming the stick — ${ppTeam} gets a huge three-on-two power play!`,
+              `${offenderName} is barking at the officials all the way to the box, Halbarad. Big power play ahead for ${ppTeam}!`
+            ])
+          }
+        ],
+        2,
+        false,
+        { queueAfterBanter: true }
+      );
+    }
   }
 
   onPeriodEnd(state, endedPeriodNum, regPeriods = 3) {
@@ -668,7 +810,7 @@ export class CommentaryDirector {
         { speaker: 'pbp', text: pbpLine, delayAfter: 180 },
         { speaker: 'color', text: colorLine, delayAfter: 220 }
       ],
-      2,
+      3,
       false
     );
     this.banterCooldown = 10.0;
@@ -722,60 +864,41 @@ export class CommentaryDirector {
   onLogEvent(state, text, side, isHighlight) {
     if (this.mode === 'off' || !text || state.phase === 'final') return;
 
-    // Goals & Period Ends are handled by dedicated structured hooks
-    if (/^GOAL!|^OVERTIME WINNER!|^Horn sounds|^Tied \d|^End of /i.test(text)) return;
+    // Goals, Period Ends & Direct Penalty Hooks are handled by dedicated structured methods
+    if (/^GOAL!|^OVERTIME WINNER!|^Horn sounds|^Tied \d|^End of |^⚡ ZAP!!|^✋ DELAYED PENALTY!|^🟨 Whistle!/i.test(text)) return;
 
-    // 0. Penalties: Wizard Lightning Strike, Delayed Penalty & Standard Penalty Box!
-    const zapMatch = text.match(/^⚡ ZAP!!\s+(.+?)\s+calls\s+(.+?)\s+on\s+(.+?)\s+and strikes/i);
-    if (zapMatch) {
-      this.pbpExciteCooldown = 3.8;
-      const [, refName, callName, offender] = zapMatch;
-      this.enqueueExchange(
-        [
-          { speaker: 'pbp', text: `${refName} calls ${callName.toLowerCase()} and strikes ${offender} with lightning!`, delayAfter: 180 },
-          { speaker: 'color', text: `${offender} is frozen right on the ice for five minutes — power play on!` }
-        ],
-        2,
-        false
-      );
-      return;
-    }
-
-    const delPenMatch = text.match(/^✋ DELAYED PENALTY!\s+(.+?)\s+raises the arm —\s+(.+?)\s+coming up on\s+(.+?)!/i);
-    if (delPenMatch) {
-      this.pbpExciteCooldown = 3.0;
-      const [, , callName, offender] = delPenMatch;
-      this.enqueueExchange(
-        [{ speaker: 'pbp', text: `Delayed penalty coming up on ${offender} for ${callName.toLowerCase()}!` }],
-        2,
-        false
-      );
-      return;
-    }
-
-    const boxPenMatch = text.match(/^🟨 PENALTY!\s+(.+?)\s+goes to the penalty box for 5:00 \((.+?)\)!/i);
-    if (boxPenMatch) {
-      this.pbpExciteCooldown = 3.6;
-      const [, offender, callName] = boxPenMatch;
-      this.enqueueExchange(
-        [
-          { speaker: 'pbp', text: `${offender} heads to the penalty box — five minutes for ${callName.toLowerCase()}!`, delayAfter: 180 },
-          { speaker: 'color', text: `Big three-on-two power play chance here, Halbarad.` }
-        ],
-        2,
-        false
-      );
-      return;
-    }
-
-    const penEndMatch = text.match(/^(.+?)\s+(?:steps out of the penalty box|shakes off the wizard's lightning)/i);
-    if (penEndMatch && this.pbpFlowCooldown <= 0) {
+    // 0. Penalty Expiration -> Back to Full Strength!
+    const penBoxOut = text.match(/^(.+?)\s+bursts out of the penalty box/i);
+    const penSpellOut = text.match(/^The lightning spell fades —\s+(.+?)\s+can move again/i);
+    const returnedSkater = (penBoxOut && penBoxOut[1]) || (penSpellOut && penSpellOut[1]);
+    if (returnedSkater && this.pbpFlowCooldown <= 0) {
       this.pbpFlowCooldown = 3.5;
-      this.enqueueExchange([{ speaker: 'pbp', text: `${penEndMatch[1].trim()} is back — teams are at full strength!` }], 2, false);
+      this.enqueueExchange([{ speaker: 'pbp', text: `${returnedSkater.trim()} is back — teams are at full strength!` }], 2, false);
+      return;
+    }
+
+    // 0b. Penalty Kill Shorthanded Icing / Clear!
+    const pkClearMatch = text.match(/^🧊 PK CLEAR!\s+(.+?)\s+ices the puck/i);
+    if (pkClearMatch && this.pbpFlowCooldown <= 0) {
+      this.pbpFlowCooldown = 3.6;
+      const clearer = pkClearMatch[1].trim();
+      this.enqueueExchange(
+        [{ speaker: 'pbp', text: pick([`${clearer} ices it down the rink!`, `Shorthanded clear by ${clearer}!`]) }],
+        2,
+        false
+      );
       return;
     }
 
     // 1. Metallic Post / Crossbar Ping!
+    if (/^CLANG!|rings the crossbar/i.test(text) && this.pbpExciteCooldown <= 0) {
+      this.pbpExciteCooldown = 3.0;
+      const lastId = state.puck && state.puck.lastShooterId;
+      const shooter = lastId && state.players.find(p => p.id === lastId);
+      const line = shooter ? `${shooter.name} rings the crossbar!` : `Off the crossbar!`;
+      this.enqueueExchange([{ speaker: 'pbp', text: line }], 2, false);
+      return;
+    }
     if (/^PING!|off the iron/i.test(text) && this.pbpExciteCooldown <= 0) {
       this.pbpExciteCooldown = 3.0;
       const lastId = state.puck && state.puck.lastShooterId;
@@ -800,7 +923,7 @@ export class CommentaryDirector {
 
     // 3. Body Checks — concise "Who hits Who"
     const hitBoards = text.match(/^CRUNCH!\s+(.+?)\s+rattles the boards with a huge check on\s+(.+?)!/i);
-    const hitOpen = text.match(/^BOOM!\s+(.+?)\s+levels\s+(.+?)\s+with a clean/i);
+    const hitOpen = text.match(/^BOOM!\s+(.+?)\s+levels\s+(.+?)\s+with a heavy/i) || text.match(/^BOOM!\s+(.+?)\s+levels\s+(.+?)\s+with a clean/i);
     const hitPair = hitBoards || hitOpen;
     if (hitPair && this.pbpExciteCooldown <= 0) {
       this.pbpExciteCooldown = 3.4;
@@ -844,6 +967,10 @@ export class CommentaryDirector {
         const m = text.match(/^WIDE!\s+(.+?)'s shot sails wide/i);
         this.pbpFlowCooldown = 4.8;
         if (m) this.enqueueExchange([{ speaker: 'pbp', text: `${m[1]} misses wide!` }], 1, false);
+      } else if (/sails high over the crossbar/i.test(text) && Math.random() < 0.5) {
+        const m = text.match(/^HIGH!\s+(.+?)'s shot sails high/i);
+        this.pbpFlowCooldown = 4.8;
+        if (m) this.enqueueExchange([{ speaker: 'pbp', text: `${m[1]} fires it high!` }], 1, false);
       } else if (/threads a centering pass from behind the net to (.+?)!/i.test(text) && this.behindNetCallCooldown <= 0) {
         const m = text.match(/^(.+?) threads a centering pass from behind the net to (.+?)!/i);
         this.pbpFlowCooldown = 5.0;

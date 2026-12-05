@@ -1125,13 +1125,67 @@ export function applyProceduralPlayerCustomization(modelRoot, player) {
       break;
     }
     case 'torchorc': {
-      // Uruk-hai Berserker of Helm's Deep: white-ash skin + conical iron pot-helm + BLAZING FLAMING TORCH!
-      const ashUruk = getMat(0xa8a29e, 0.65, 0);
-      setSkaterBareHead(ashUruk);
-      addFace(cg, ashUruk, 0xfef08a, null, { noBrows: true });
-      addOrcTusksAndEars(cg, ashUruk);
-      addCone(cg, 0.94, 0.52, 1.05, 0.02, 1.12, 0, darkSteel, 0, 0, 0, 14);
-      addBox(cg, 0.20, 0.46, 0.22, 0.88, 0.68, 0, darkSteel, 0, 0, 0, false);
+      // Uruk-hai Berserker of Helm's Deep:
+      // Smooth round dark-metal pot-helm (taller than wide), small pierced eye-holes,
+      // arched mouth opening at the bottom front, White Hand of Saruman on the front dome, + BLAZING TORCH!
+      const ashUruk = getMat(0x78716c, 0.68, 0);
+      const helmSteel = getMat(0x5f6b78, 0.34, 0.42);
+      const rimSteel = getMat(0x768391, 0.28, 0.46);
+      const holeDark = getMat(0x040507, 0.92, 0.0);
+      const glintEye = getMat(0xfef08a, 0.25, 0.0);
+      const whitePaint = getMat(0xf8fafc, 0.78, 0.02);
+      const tuskMat = getMat(0xe7e5e4, 0.40, 0.05);
+
+      // Hide default round head top; keep only lower jaw tucked inside the helmet
+      setSkaterBareHead(helmSteel);
+
+      // Smooth rounded metal dome — distinctly taller than wide!
+      const domeGeo = new THREE.SphereGeometry(1, 22, 18);
+      const dome = new THREE.Mesh(domeGeo, helmSteel);
+      dome.scale.set(0.95, 1.34, 0.89);
+      dome.position.set(0.01, 0.86, 0);
+      dome.castShadow = true;
+      cg.add(dome);
+
+      // Smooth cylindrical cheek/nape guard around lower skull
+      addCone(cg, 0.89, 0.91, 0.54, -0.02, 0.38, 0, helmSteel, 0, 0, 0, 20);
+
+      // Arched opening for the mouth at bottom front (+X): dark interior + ash-grey jaw & small fangs + arched steel rim!
+      addSphere(cg, 0.31, 0.77, 0.28, 0, holeDark, 0.55, 0.95, 0.96, false);
+      addBox(cg, 0.26, 0.22, 0.44, 0.78, 0.17, 0, ashUruk, 0, 0, 0, false); // Exposed lower jaw/chin inside arch
+      addBox(cg, 0.10, 0.07, 0.28, 0.89, 0.25, 0, holeDark, 0, 0, 0, false); // Grimacing mouth slit
+      for (const s of [-1, 1]) {
+        addCone(cg, 0.036, 0.01, 0.13, 0.88, 0.23, s * 0.11, tuskMat, 0, 0, -0.12, 6);
+      }
+      // Arched metal cutout rim framing the mouth opening
+      const archRim = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.048, 8, 18, Math.PI), rimSteel);
+      archRim.rotation.y = Math.PI / 2;
+      archRim.position.set(0.89, 0.24, 0);
+      cg.add(archRim);
+
+      // Small pierced eye-holes in the smooth front metal plate
+      for (const s of [-1, 1]) {
+        addSphere(cg, 0.092, 0.92, 0.72, s * 0.23, holeDark, 0.42, 0.76, 0.95, false);
+        addSphere(cg, 0.028, 0.945, 0.72, s * 0.23, glintEye, 0.5, 0.8, 0.8, false);
+      }
+
+      // Iconic White Hand of Saruman painted on the curved front dome of the helmet!
+      const handGrp = new THREE.Group();
+      handGrp.position.set(0.91, 1.15, 0);
+      handGrp.rotation.z = 0.21; // Follow upper dome curvature
+      // Palm + paint-drip wrist
+      addBox(handGrp, 0.045, 0.24, 0.26, 0, -0.04, 0, whitePaint, 0, 0, 0, false);
+      addBox(handGrp, 0.040, 0.12, 0.05, -0.01, -0.20, -0.05, whitePaint, 0, 0, 0, false);
+      addBox(handGrp, 0.040, 0.09, 0.04, -0.01, -0.19, 0.06, whitePaint, 0, 0, 0, false);
+      // Four splayed fingers reaching up the front of the helm
+      addBox(handGrp, 0.045, 0.26, 0.046, -0.01, 0.20, -0.105, whitePaint, -0.10, 0, 0.05, false);
+      addBox(handGrp, 0.045, 0.30, 0.048, -0.015, 0.23, -0.034, whitePaint, -0.03, 0, 0.06, false);
+      addBox(handGrp, 0.045, 0.28, 0.046, -0.012, 0.22, 0.038, whitePaint, 0.04, 0, 0.06, false);
+      addBox(handGrp, 0.045, 0.22, 0.044, -0.008, 0.18, 0.106, whitePaint, 0.12, 0, 0.05, false);
+      // Splayed thumb
+      addBox(handGrp, 0.045, 0.20, 0.048, 0.005, 0.02, 0.195, whitePaint, 0.56, 0, 0.02, false);
+      cg.add(handGrp);
+
       // Iconic Blazing Olympic-style Berserker Torch mounted over shoulder so flames dance above him!
       if (tg) {
         const torchGrp = new THREE.Group();
@@ -1880,80 +1934,127 @@ function buildRefereeFigure(refSpec) {
 
 export function createRefereeController(scene, maxAnisotropy = 4) {
   const refGroup = new THREE.Group();
-  refGroup.name = 'MatchRefereeActor';
+  refGroup.name = 'MatchRefereeCrew';
   scene.add(refGroup);
 
-  const figureMount = new THREE.Group();
-  refGroup.add(figureMount);
-
-  const badge = createSmallStatusSign(maxAnisotropy, 15.0, 2.8);
-  badge.mesh.position.set(0, 10.6, 0);
-  refGroup.add(badge.mesh);
-
-  let currentSig = '';
-  let rig = null;
-  let animT = 0;
   const refBodyStop = new Set(['RefHead', 'RefArmL', 'RefArmR']);
 
+  function makeRefSlot(idx) {
+    const slotGroup = new THREE.Group();
+    slotGroup.name = `MatchRefereeSlot_${idx}`;
+    refGroup.add(slotGroup);
+
+    const figureMount = new THREE.Group();
+    slotGroup.add(figureMount);
+
+    const badge = createSmallStatusSign(maxAnisotropy, 15.0, 2.8);
+    badge.mesh.position.set(0, 10.6, 0);
+    slotGroup.add(badge.mesh);
+
+    return {
+      idx,
+      slotGroup,
+      figureMount,
+      badge,
+      currentSig: '',
+      rig: null,
+      animT: idx * 1.3
+    };
+  }
+
+  const slots = [makeRefSlot(0), makeRefSlot(1)];
+
   function update(state, dt) {
-    const ref = state && state.referee;
-    if (!ref || state.isPreGame) {
+    const refs =
+      state && Array.isArray(state.referees) && state.referees.length > 0
+        ? state.referees
+        : (state && state.referee ? [state.referee] : []);
+
+    if (refs.length === 0 || (state && state.isPreGame && !state.showRefsInPreGame)) {
       refGroup.visible = false;
       return;
     }
     refGroup.visible = true;
 
-    const sig = `${ref.type}|${ref.name}|${ref.race}`;
-    if (currentSig !== sig) {
-      currentSig = sig;
-      figureMount.clear();
-      rig = buildRefereeFigure(ref);
-      mergeStaticLeafMeshes(rig.body, refBodyStop);
-      mergeStaticLeafMeshes(rig.headPiv);
-      mergeStaticLeafMeshes(rig.armL);
-      mergeStaticLeafMeshes(rig.armR);
-      figureMount.add(rig.root);
-    }
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      const ref = refs[i];
+      if (!ref) {
+        slot.slotGroup.visible = false;
+        continue;
+      }
+      slot.slotGroup.visible = true;
 
-    // Skate along the far-side perimeter inside the boards (z ~ 2.6..5.2) facing the puck
-    const worldZ = clamp(ref.y || 3.8, 2.4, 8.5);
-    refGroup.position.set(ref.x || 100, 0, worldZ);
-    figureMount.rotation.y = -(ref.facing ?? Math.PI * 0.5);
+      const sig = `${ref.type}|${ref.name}|${ref.race}`;
+      if (slot.currentSig !== sig) {
+        slot.currentSig = sig;
+        slot.figureMount.clear();
+        slot.rig = buildRefereeFigure(ref);
+        mergeStaticLeafMeshes(slot.rig.body, refBodyStop);
+        mergeStaticLeafMeshes(slot.rig.headPiv);
+        mergeStaticLeafMeshes(slot.rig.armL);
+        mergeStaticLeafMeshes(slot.rig.armR);
+        slot.figureMount.add(slot.rig.root);
+      }
 
-    if (ref.castTimer > 0) {
-      updateSmallStatusSign(
-        badge,
-        `⚡ WIZARD REF • ${ref.name.toUpperCase()}`,
-        'LIGHTNING PENALTY!!',
-        '#38bdf8',
-        'rgba(8, 47, 73, 0.94)'
-      );
-    } else if (ref.armRaised || state.delayedPenalty) {
-      updateSmallStatusSign(
-        badge,
-        `REF • ${ref.name.toUpperCase()}`,
-        '✋ DELAYED PENALTY!',
-        '#fbbf24',
-        'rgba(69, 26, 3, 0.92)'
-      );
-    } else {
-      const roleStr = ref.type === 'wizard' ? '⚡ WIZARD REFEREE' : `REFEREE (${String(ref.race || 'man').toUpperCase()})`;
-      updateSmallStatusSign(badge, roleStr, ref.name.toUpperCase(), ref.type === 'wizard' ? '#38bdf8' : '#94a3b8');
-    }
+      // Allow cutscene override to bring the official right onto the ice (e.g. pointing to Sin Bin or breaking up scrum!)
+      const worldZ = ref.onIceCutscene ? clamp(ref.y || 50, 4.0, 96.0) : clamp(ref.y || 3.8, 2.4, 9.8);
+      slot.slotGroup.position.set(ref.x || (i === 0 ? 74 : 126), 0, worldZ);
+      slot.figureMount.rotation.y = -(ref.facing ?? Math.PI * 0.5);
 
-    if (rig) {
-      animT += dt;
-      const spd = Math.hypot(ref.vx || 0, ref.vy || 0);
-      rig.body.position.y = Math.abs(Math.sin(animT * 5.2)) * clamp(spd / 22, 0.03, 0.18);
-      rig.armL.rotation.z = Math.sin(animT * 4.5) * 0.16;
+      const isDelayedArm = Boolean(ref.armRaised || (state.delayedPenalty && (!state.delayedPenalty.refId || state.delayedPenalty.refId === ref.id) && ref.type === 'standard'));
+
       if (ref.castTimer > 0) {
-        // Wizard Ref thrusts glowing staff skyward!
-        rig.armR.rotation.z = 2.35 + Math.sin(animT * 18) * 0.12;
-      } else if (ref.armRaised || state.delayedPenalty) {
-        // Standard Ref holds right arm straight up for delayed penalty!
-        rig.armR.rotation.z = 2.58;
+        updateSmallStatusSign(
+          slot.badge,
+          `⚡ WIZARD REF • ${ref.name.toUpperCase()}`,
+          'LIGHTNING PENALTY!!',
+          '#38bdf8',
+          'rgba(8, 47, 73, 0.94)'
+        );
+      } else if (ref.cutsceneBanner) {
+        updateSmallStatusSign(
+          slot.badge,
+          `REF • ${ref.name.toUpperCase()}`,
+          ref.cutsceneBanner,
+          '#fbbf24',
+          'rgba(69, 26, 3, 0.92)'
+        );
+      } else if (isDelayedArm) {
+        updateSmallStatusSign(
+          slot.badge,
+          `REF • ${ref.name.toUpperCase()}`,
+          '✋ DELAYED PENALTY!',
+          '#fbbf24',
+          'rgba(69, 26, 3, 0.92)'
+        );
       } else {
-        rig.armR.rotation.z = -Math.sin(animT * 4.5) * 0.14;
+        const roleStr = ref.type === 'wizard' ? '⚡ WIZARD REFEREE' : `REFEREE (${String(ref.race || 'man').toUpperCase()})`;
+        updateSmallStatusSign(slot.badge, roleStr, ref.name.toUpperCase(), ref.type === 'wizard' ? '#38bdf8' : '#94a3b8');
+      }
+
+      if (slot.rig) {
+        slot.animT += dt;
+        const animT = slot.animT;
+        const spd = Math.hypot(ref.vx || 0, ref.vy || 0);
+        slot.rig.body.position.y = Math.abs(Math.sin(animT * 5.2)) * clamp(spd / 22, 0.03, 0.18);
+        slot.rig.armL.rotation.z = ref.pointSinBin
+          ? (0.45 + Math.sin(animT * 7) * 0.15)
+          : (ref.breakScrum ? (1.35 + Math.sin(animT * 10) * 0.25) : Math.sin(animT * 4.5) * 0.16);
+        if (ref.castTimer > 0) {
+          // Wizard Ref thrusts glowing staff skyward!
+          slot.rig.armR.rotation.z = 2.35 + Math.sin(animT * 18) * 0.12;
+        } else if (ref.pointSinBin) {
+          // Emphatically pointing arm straight toward the Penalty Box!
+          slot.rig.armR.rotation.z = 1.62 + Math.sin(animT * 6.5) * 0.12;
+        } else if (ref.breakScrum) {
+          slot.rig.armR.rotation.z = 1.40 - Math.sin(animT * 10) * 0.25;
+        } else if (isDelayedArm) {
+          // Standard Ref holds right arm straight up for delayed penalty!
+          slot.rig.armR.rotation.z = 2.58;
+        } else {
+          slot.rig.armR.rotation.z = -Math.sin(animT * 4.5) * 0.14;
+        }
       }
     }
   }

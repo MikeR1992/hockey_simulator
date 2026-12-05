@@ -105,13 +105,14 @@ export class InstantReplayController {
       puck: {
         x: puck.x,
         y: puck.y,
+        z: puck.z || 0,
         vx: puck.vx,
         vy: puck.vy,
         isShot: Boolean(puck.isShot),
         isSlapshot: Boolean(puck.isSlapshot),
         shotTeam: puck.shotTeam || null,
         ownerId: puck.owner ? puck.owner.id : null,
-        trail: Array.isArray(puck.trail) ? puck.trail.map(pt => ({ x: pt.x, y: pt.y, speed: pt.speed, isShot: pt.isShot, isSlapshot: pt.isSlapshot })) : []
+        trail: Array.isArray(puck.trail) ? puck.trail.map(pt => ({ x: pt.x, y: pt.y, z: pt.z, speed: pt.speed, isShot: pt.isShot, isSlapshot: pt.isSlapshot })) : []
       },
       players: state.players.map(p => ({
         id: p.id,
@@ -343,6 +344,7 @@ export class InstantReplayController {
     const interpPuck = {
       x: lerp(fA.puck.x, fB.puck.x, alpha),
       y: lerp(fA.puck.y, fB.puck.y, alpha),
+      z: lerp(fA.puck.z || 0, fB.puck.z || 0, alpha),
       vx: lerp(fA.puck.vx, fB.puck.vx, alpha),
       vy: lerp(fA.puck.vy, fB.puck.vy, alpha),
       isShot: ownerSnap.isShot,

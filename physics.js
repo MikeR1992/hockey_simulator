@@ -24,12 +24,32 @@ export const LIVE_BROADCAST_PACE = 0.75;
 // 5:00 minor penalty on the accelerated game clock (300 game-clock seconds = 15s sim / 20s live at clockRate 20)
 export const PENALTY_GAME_CLOCK_SECONDS = 300;
 
-const STANDARD_REFEREE_POOL = [
-  { name: 'Barliman Butterbur', race: 'man', skin: '#efd2bd', hairColor: '#5d4037', beardColor: '#6d4c41' },
-  { name: 'Lindir of Rivendell', race: 'elf', skin: '#f5e1cf', hairColor: '#3e2723', beardColor: null },
-  { name: 'Nori Stonehelm', race: 'dwarf', skin: '#eac2a6', hairColor: '#3e2723', beardColor: '#4e342e' },
-  { name: 'Fredegar Bolger', race: 'hobbit', skin: '#f2d3bc', hairColor: '#795548', beardColor: null }
-];
+const STANDARD_REFEREE_BY_RACE = {
+  man: [
+    { name: 'Barliman Butterbur', race: 'man', skin: '#efd2bd', hairColor: '#5d4037', beardColor: '#6d4c41' },
+    { name: 'Erkenbrand of Westfold', race: 'man', skin: '#f0d4be', hairColor: '#d4af37', beardColor: '#c5a028' },
+    { name: 'Ingold of Gondor', race: 'man', skin: '#ebd0ba', hairColor: '#263238', beardColor: '#37474f' },
+    { name: 'Hirgon of Minas Tirith', race: 'man', skin: '#edd1bc', hairColor: '#3e2723', beardColor: null }
+  ],
+  elf: [
+    { name: 'Glorfindel of Rivendell', race: 'elf', skin: '#f7e4d4', hairColor: '#fde047', beardColor: null },
+    { name: 'Erestor of Imladris', race: 'elf', skin: '#f5e1cf', hairColor: '#1e293b', beardColor: null },
+    { name: 'Galdor of the Havens', race: 'elf', skin: '#f4dfd0', hairColor: '#4e342e', beardColor: null },
+    { name: 'Orophin of Lorien', race: 'elf', skin: '#f6e3d2', hairColor: '#e2e8f0', beardColor: null }
+  ],
+  dwarf: [
+    { name: 'Narvi of Khazad-dum', race: 'dwarf', skin: '#eac2a6', hairColor: '#3e2723', beardColor: '#4e342e' },
+    { name: 'Frerin of Erebor', race: 'dwarf', skin: '#ecc6aa', hairColor: '#b45309', beardColor: '#92400e' },
+    { name: 'Gror of Iron Hills', race: 'dwarf', skin: '#e6be9f', hairColor: '#78350f', beardColor: '#78350f' },
+    { name: 'Fundin Stonebeard', race: 'dwarf', skin: '#ebd0ba', hairColor: '#cbd5e1', beardColor: '#cbd5e1' }
+  ],
+  hobbit: [
+    { name: 'Fredegar Bolger', race: 'hobbit', skin: '#f2d3bc', hairColor: '#795548', beardColor: null },
+    { name: 'Farmer Maggot', race: 'hobbit', skin: '#e8c3a8', hairColor: '#6d4c41', beardColor: null },
+    { name: 'Odo Proudfoot', race: 'hobbit', skin: '#f0d0b8', hairColor: '#8d6e63', beardColor: null },
+    { name: 'Hamfast Tolman', race: 'hobbit', skin: '#efd2bd', hairColor: '#5d4037', beardColor: null }
+  ]
+};
 
 const WIZARD_REFEREE_POOL = [
   { name: 'Radagast the Brown', race: 'wizard', skin: '#ebd0ba', hairColor: '#bcaaa4', beardColor: '#bcaaa4', robeColor: '#5d4037', hatColor: '#4e342e', staffGlow: '#7ef9ff' },
@@ -67,51 +87,21 @@ export function ensurePlayerGameStats(player) {
   return player.gameStats;
 }
 
-export function ensureMatchReferee(state) {
-  if (state.referee && (!state.refereeForceType || state.referee.type === state.refereeForceType)) {
-    return state.referee;
-  }
-  const forced = state.refereeForceType;
-  const isWizard = forced ? forced === 'wizard' : Math.random() < 0.5;
-
-  const busyCoaches = new Set();
-  if (state.coaches) {
-    for (const k of Object.keys(state.coaches)) {
-      if (state.coaches[k] && state.coaches[k].name) busyCoaches.add(state.coaches[k].name.toLowerCase());
-    }
-  }
-  if (state.teamCoaches) {
-    for (const k of Object.keys(state.teamCoaches)) {
-      const cname = String(state.teamCoaches[k] || '').trim().toLowerCase();
-      if (cname) {
-        busyCoaches.add(cname);
-        for (const w of WIZARD_REFEREE_POOL) {
-          if (w.name.toLowerCase().includes(cname)) busyCoaches.add(w.name.toLowerCase());
-        }
-      }
-    }
-  }
-
-  let chosen;
-  if (isWizard) {
-    const avail = WIZARD_REFEREE_POOL.filter(w => !busyCoaches.has(w.name.toLowerCase()));
-    const pool = avail.length > 0 ? avail : WIZARD_REFEREE_POOL;
-    chosen = pool[Math.floor(Math.random() * pool.length)];
-  } else {
-    chosen = STANDARD_REFEREE_POOL[Math.floor(Math.random() * STANDARD_REFEREE_POOL.length)];
-  }
-
-  state.referee = {
+function makeRefereeInstance(spec, isWizard, slotIdx) {
+  const startX = slotIdx === 0 ? 74 : 126;
+  return {
+    id: `REF${slotIdx + 1}`,
+    slotIdx,
     type: isWizard ? 'wizard' : 'standard',
-    name: chosen.name,
-    race: chosen.race,
-    skin: chosen.skin,
-    hairColor: chosen.hairColor,
-    beardColor: chosen.beardColor,
-    robeColor: chosen.robeColor || '#1e293b',
-    hatColor: chosen.hatColor || '#111827',
-    staffGlow: chosen.staffGlow || '#7ef9ff',
-    x: 100,
+    name: spec.name,
+    race: spec.race,
+    skin: spec.skin,
+    hairColor: spec.hairColor,
+    beardColor: spec.beardColor,
+    robeColor: spec.robeColor || '#1e293b',
+    hatColor: spec.hatColor || '#111827',
+    staffGlow: spec.staffGlow || '#7ef9ff',
+    x: startX,
     y: 5.6,
     vx: 0,
     vy: 0,
@@ -119,6 +109,85 @@ export function ensureMatchReferee(state) {
     armRaised: false,
     castTimer: 0
   };
+}
+
+export function ensureMatchReferee(state) {
+  if (
+    Array.isArray(state.referees) &&
+    state.referees.length >= 2 &&
+    state.referee &&
+    (!state.refereeForceType || state.referee.type === state.refereeForceType)
+  ) {
+    return state.referee;
+  }
+  // Support custom test harness overriding `state.referee` directly: mirror into a 2-referee crew of same type/race!
+  if (state.referee && (!Array.isArray(state.referees) || state.referees.length === 0)) {
+    const r0 = state.referee;
+    const isWiz = r0.type === 'wizard';
+    let partnerSpec;
+    if (isWiz) {
+      partnerSpec = WIZARD_REFEREE_POOL.find(w => w.name !== r0.name) || WIZARD_REFEREE_POOL[0];
+    } else {
+      const raceKey = STANDARD_REFEREE_BY_RACE[r0.race] ? r0.race : 'man';
+      const list = STANDARD_REFEREE_BY_RACE[raceKey];
+      partnerSpec = list.find(s => s.name !== r0.name) || list[0];
+    }
+    const r1 = makeRefereeInstance(partnerSpec, isWiz, 1);
+    r0.slotIdx = 0;
+    state.referees = [r0, r1];
+    return state.referee;
+  }
+
+  const forced = state.refereeForceType;
+  const isWizard = forced ? forced === 'wizard' : Math.random() < 0.5;
+
+  const busyNames = new Set();
+  if (state.coaches) {
+    for (const k of Object.keys(state.coaches)) {
+      if (state.coaches[k] && state.coaches[k].name) busyNames.add(state.coaches[k].name.toLowerCase());
+    }
+  }
+  if (state.teamCoaches) {
+    for (const k of Object.keys(state.teamCoaches)) {
+      const cname = String(state.teamCoaches[k] || '').trim().toLowerCase();
+      if (cname) {
+        busyNames.add(cname);
+        for (const w of WIZARD_REFEREE_POOL) {
+          if (w.name.toLowerCase().includes(cname)) busyNames.add(w.name.toLowerCase());
+        }
+      }
+    }
+  }
+  if (Array.isArray(state.players)) {
+    for (const pl of state.players) {
+      if (pl && pl.name) busyNames.add(pl.name.toLowerCase());
+    }
+  }
+
+  let pair;
+  if (isWizard) {
+    const avail = WIZARD_REFEREE_POOL.filter(w => !busyNames.has(w.name.toLowerCase()));
+    const pool = avail.length >= 2 ? [...avail] : [...WIZARD_REFEREE_POOL];
+    const i1 = Math.floor(Math.random() * pool.length);
+    const first = pool.splice(i1, 1)[0];
+    const second = pool[Math.floor(Math.random() * pool.length)];
+    pair = [first, second];
+  } else {
+    const races = ['man', 'elf', 'dwarf', 'hobbit'];
+    const chosenRace = races[Math.floor(Math.random() * races.length)];
+    const avail = STANDARD_REFEREE_BY_RACE[chosenRace].filter(r => !busyNames.has(r.name.toLowerCase()));
+    const pool = avail.length >= 2 ? [...avail] : [...STANDARD_REFEREE_BY_RACE[chosenRace]];
+    const i1 = Math.floor(Math.random() * pool.length);
+    const first = pool.splice(i1, 1)[0];
+    const second = pool[Math.floor(Math.random() * pool.length)];
+    pair = [first, second];
+  }
+
+  state.referees = [
+    makeRefereeInstance(pair[0], isWizard, 0),
+    makeRefereeInstance(pair[1], isWizard, 1)
+  ];
+  state.referee = state.referees[0];
   return state.referee;
 }
 
@@ -172,6 +241,9 @@ export function releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog) {
   if (state.delayedPenalty && state.delayedPenalty.team !== scoringSide) {
     const cancelled = state.players.find(p => p.id === state.delayedPenalty.playerId);
     state.delayedPenalty = null;
+    if (Array.isArray(state.referees)) {
+      for (const r of state.referees) r.armRaised = false;
+    }
     if (state.referee) state.referee.armRaised = false;
     if (cancelled && onLog) {
       onLog(`Delayed penalty on ${cancelled.name} wiped out by the goal!`, scoringSide);
@@ -211,10 +283,16 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
   const dp = state.delayedPenalty;
   if (!dp) return false;
   state.delayedPenalty = null;
+  if (Array.isArray(state.referees)) {
+    for (const r of state.referees) r.armRaised = false;
+  }
   if (state.referee) state.referee.armRaised = false;
 
   const offender = state.players.find(p => p.id === dp.playerId);
   if (!offender) return false;
+
+  const preBoxX = offender.x;
+  const preBoxY = offender.y;
 
   const boxX = isLeftSide(offender.team) ? 94.0 : 106.0;
   offender.penaltyState = 'box';
@@ -259,13 +337,35 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
   state.phaseTimer = 0.95;
 
   if (state.sfx && state.sfx.whistle) state.sfx.whistle();
-  const refName = (state.referee && state.referee.name) || 'Referee';
+  const refObj = dp.refId && Array.isArray(state.referees)
+    ? (state.referees.find(r => r.id === dp.refId) || state.referee)
+    : state.referee;
+  const refName = (refObj && refObj.name) || 'Referee';
   if (onLog) {
     onLog(
       `🟨 PENALTY! Whistle! Ref ${refName} sends ${offender.name} to the penalty box — 5:00 for ${dp.callName}!`,
       offender.team,
       true
     );
+  }
+  if (typeof state._onPenaltyHook === 'function') {
+    state._onPenaltyHook({
+      stage: 'box',
+      refType: 'standard',
+      referee: refObj,
+      offender,
+      callName: dp.callName
+    });
+  }
+  if (typeof state._onCutsceneHook === 'function') {
+    state._onCutsceneHook({
+      kind: 'penalty_anger',
+      offender,
+      referee: refObj,
+      callName: dp.callName,
+      iceX: clamp(preBoxX, 26, 174),
+      iceY: clamp(preBoxY, 16, 84)
+    });
   }
   return true;
 }
@@ -279,7 +379,14 @@ export function callMinorPenalty(offender, callName, state, onLog) {
   const teamAlreadyPenalized = state.players.some(p => p.team === offender.team && isPlayerPenalized(p));
   if (teamAlreadyPenalized) return false;
 
-  const ref = ensureMatchReferee(state);
+  ensureMatchReferee(state);
+  let ref = state.referee;
+  if (Array.isArray(state.referees) && state.referees.length >= 2) {
+    const d0 = Math.hypot((state.referees[0].x || 74) - offender.x, (state.referees[0].y || 5.6) - offender.y);
+    const d1 = Math.hypot((state.referees[1].x || 126) - offender.x, (state.referees[1].y || 5.6) - offender.y);
+    ref = d1 < d0 ? state.referees[1] : state.referees[0];
+    state.referee = ref;
+  }
   state.penaltyCooldown = 17.5;
 
   if (ref.type === 'wizard') {
@@ -345,6 +452,15 @@ export function callMinorPenalty(offender, callName, state, onLog) {
         true
       );
     }
+    if (typeof state._onPenaltyHook === 'function') {
+      state._onPenaltyHook({
+        stage: 'lightning',
+        refType: 'wizard',
+        referee: ref,
+        offender,
+        callName
+      });
+    }
     return true;
   } else {
     // STANDARD REFEREE (Man / Elf / Dwarf / Hobbit in stripes):
@@ -352,7 +468,8 @@ export function callMinorPenalty(offender, callName, state, onLog) {
     state.delayedPenalty = {
       playerId: offender.id,
       team: offender.team,
-      callName
+      callName,
+      refId: ref.id
     };
     ref.armRaised = true;
 
@@ -367,6 +484,15 @@ export function callMinorPenalty(offender, callName, state, onLog) {
           true
         );
       }
+      if (typeof state._onPenaltyHook === 'function') {
+        state._onPenaltyHook({
+          stage: 'delayed',
+          refType: 'standard',
+          referee: ref,
+          offender,
+          callName
+        });
+      }
       return true;
     }
   }
@@ -379,8 +505,10 @@ export function assignPuckTo(player, state, onLog = null) {
   const incomingSpeed = Math.hypot(puck.vx, puck.vy);
 
   puck.owner = player;
+  puck.z = 0;
   puck.vx = player.vx;
   puck.vy = player.vy;
+  puck.vz = 0;
   puck.isShot = false;
   puck.isSlapshot = false;
   puck.shotVariant = null;
@@ -526,29 +654,65 @@ function collidePuckWithGoals(puck, prevX, prevY, onLog, sfx = null) {
 }
 
 function updateRefereePosition(state, dt) {
-  const ref = ensureMatchReferee(state);
-  if (ref.castTimer > 0) {
-    ref.castTimer = Math.max(0, ref.castTimer - dt);
-  }
-  ref.armRaised = Boolean(state.delayedPenalty && ref.type === 'standard');
+  ensureMatchReferee(state);
+  const refs = Array.isArray(state.referees) && state.referees.length > 0
+    ? state.referees
+    : (state.referee ? [state.referee] : []);
 
   const puckX = state.puck ? state.puck.x : 100;
   const puckY = state.puck ? state.puck.y : 50;
-  const targetX = clamp(lerp(100, puckX, 0.58), 42, 158);
-  const targetY = puckY < 22 ? 9.5 : 5.4;
-  ref.vx = (targetX - ref.x) * 3.2;
-  ref.vy = (targetY - ref.y) * 3.2;
-  ref.x += ref.vx * dt;
-  ref.y += ref.vy * dt;
-  ref.facing = Math.atan2(puckY - ref.y, puckX - ref.x);
+
+  for (let i = 0; i < refs.length; i++) {
+    const r = refs[i];
+    if (r.castTimer > 0) {
+      r.castTimer = Math.max(0, r.castTimer - dt);
+    }
+    r.armRaised = Boolean(
+      state.delayedPenalty &&
+      r.type === 'standard' &&
+      (!state.delayedPenalty.refId || state.delayedPenalty.refId === r.id)
+    );
+
+    // Ref #1 covers Left Zone / Center-Left [34..90]; Ref #2 covers Right Zone / Center-Right [110..166]
+    const homeBaseX = i === 0 ? 68 : 132;
+    const minX = i === 0 ? 32 : 110;
+    const maxX = i === 0 ? 90 : 168;
+    const targetX = clamp(lerp(homeBaseX, puckX, 0.56), minX, maxX);
+    const targetY = (puckY < 22 && Math.abs(puckX - targetX) < 34) ? 9.6 : 5.4;
+
+    r.vx = (targetX - r.x) * 3.2;
+    r.vy = (targetY - r.y) * 3.2;
+    r.x += r.vx * dt;
+    r.y += r.vy * dt;
+    r.facing = Math.atan2(puckY - r.y, puckX - r.x);
+  }
 }
 
 export function stepSimulation(state, dt, callbacks) {
-  const { onLog, onGoal, onSignificantSave, setupFaceoff, onPeriodEnd, onIntermissionEnd, onGoalCelebrationEnd } = callbacks;
+  const {
+    onLog,
+    onGoal,
+    onSignificantSave,
+    onPenalty,
+    onCutsceneEvent,
+    setupFaceoff,
+    onPeriodEnd,
+    onIntermissionEnd,
+    onGoalCelebrationEnd
+  } = callbacks;
+  state._onPenaltyHook = onPenalty || null;
+  state._onCutsceneHook = onCutsceneEvent || null;
+
   const leftTeamKey = (state.players.find(pl => isLeftSide(pl.team)) || { team: 'left' }).team;
   const rightTeamKey = (state.players.find(pl => !isLeftSide(pl.team)) || { team: 'right' }).team;
 
   ensureMatchReferee(state);
+  if (state.lastFrustration && (state.lastFrustration.ttl -= dt) <= 0) {
+    state.lastFrustration = null;
+  }
+  if (state.lastHeavyHit && (state.lastHeavyHit.ttl -= dt) <= 0) {
+    state.lastHeavyHit = null;
+  }
 
   // Ensure every player has resolved 6-skill / 4-goalie-skill attributes averaging to overall
   for (const pl of state.players) {
@@ -604,6 +768,38 @@ export function stepSimulation(state, dt, callbacks) {
     state.phaseTimer = 0.85;
     if (state.sfx && state.sfx.whistle) state.sfx.whistle();
     onLog(`Whistle! ${goalie.name} holds onto the puck — faceoff at ${dot.name}.`, goalie.team);
+
+    // Trigger post-whistle on-ice argument/scrum OR bad-play frustration cutscene!
+    if (typeof state._onCutsceneHook === 'function') {
+      const attNearCrease = state.players.find(
+        pl => pl.team !== goalie.team && !pl.isGoalie && !isPlayerPenalized(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 18
+      );
+      const defNearCrease = state.players.find(
+        pl => pl.team === goalie.team && !pl.isGoalie && !isPlayerPenalized(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 22
+      );
+      if (attNearCrease && defNearCrease && (state.lastHeavyHit || Math.random() < 0.36)) {
+        state.lastHeavyHit = null;
+        state._onCutsceneHook({
+          kind: 'ice_argument',
+          playerA: attNearCrease,
+          playerB: defNearCrease,
+          goalie,
+          iceX: clamp((attNearCrease.x + defNearCrease.x) * 0.5, 22, 178),
+          iceY: clamp((attNearCrease.y + defNearCrease.y) * 0.5, 22, 78)
+        });
+      } else if (state.lastFrustration && state.lastFrustration.player) {
+        const fp = state.lastFrustration.player;
+        const reason = state.lastFrustration.reason;
+        state.lastFrustration = null;
+        state._onCutsceneHook({
+          kind: 'frustrated_play',
+          player: fp,
+          reason,
+          iceX: clamp(fp.x, 22, 178),
+          iceY: clamp(fp.y, 20, 80)
+        });
+      }
+    }
   };
 
   if (state.phase === 'whistle') {
@@ -918,20 +1114,67 @@ export function stepSimulation(state, dt, callbacks) {
 
     if (p.isGoalie) {
       const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
-      const shotIncoming = state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 28;
-      const inButterfly = (p.saveTimer > 0 && p.saveType === 'butterfly') || shotIncoming;
+      const shotIncoming = state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 42;
       const inDesperation = p.saveTimer > 0.22 && (p.saveType === 'sprawl' || p.saveType === 'stack' || p.saveType === 'windmill');
-      const stanceSpeedMult = inDesperation ? 0.24 : (inButterfly ? 0.52 : 1.0);
-      const stanceAccelMult = inDesperation ? 0.35 : (inButterfly ? 0.62 : 1.0);
+      const usePhysicsShots = state.shotModel !== 'classic';
 
-      const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 80;
-      const athAbility = clamp(athSkill / 100, 0.25, 1.0);
-      const maxGSpeed = 34.0 * athAbility * stanceSpeedMult;
-      const wantSpeed = Math.min(maxGSpeed, dist * 9);
-      const dvx = dist > 0.05 ? (dx / dist) * wantSpeed : 0;
-      const dvy = dist > 0.05 ? (dy / dist) * wantSpeed : 0;
-      p.vx = lerp(p.vx, dvx, clamp(dt * 12 * stanceAccelMult, 0, 1));
-      p.vy = lerp(p.vy, dvy, clamp(dt * 12 * stanceAccelMult, 0, 1));
+      if (usePhysicsShots && shotIncoming && Math.abs(state.puck.vx) > 12) {
+        const refSkill = (p.skills && p.skills.reflexes) || p.ratings.reflexes || 84;
+        const posSkill = (p.skills && p.skills.positioning) || p.ratings.positioning || 84;
+        const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 84;
+        const refNorm = clamp((refSkill - 55) / 44, 0, 1);
+        const posNorm = clamp((posSkill - 55) / 44, 0, 1);
+        const athNorm = clamp((athSkill - 55) / 44, 0, 1);
+
+        // Size compensation: smaller goalies react & push faster laterally; larger goalies cover more net frame
+        const bodyW = clamp((p.build && p.build.widthScale) || 1.0, 0.72, 1.42);
+        const bodyH = clamp(((p.build && p.build.heightFt) || 6.0) / 6.0, 0.65, 1.15);
+        const sizeMetric = bodyW * 0.55 + bodyH * 0.45;
+        const sizeInertia = Math.pow(sizeMetric, 0.42);
+        const reactionDelay =
+          (lerp(0.212, 0.100, refNorm) + (state.puck.shotScreen || 0) * 0.078 + (state.puck.dekeQuality || 0) * 0.165) *
+          sizeInertia;
+
+        const flightAge = state.puck.shotFlightAge || 0;
+        if (flightAge < reactionDelay) {
+          // Pre-reaction: goalie holds their pre-shot angle (governed by positioning skill)
+          const preMax = (19.0 + 7.5 * posNorm) / sizeInertia;
+          const wantSpd = Math.min(preMax, dist * 7.0);
+          p.vx = lerp(p.vx, dist > 0.05 ? (dx / dist) * wantSpd : 0, clamp(dt * 8.5, 0, 1));
+          p.vy = lerp(p.vy, dist > 0.05 ? (dy / dist) * wantSpd : 0, clamp(dt * 8.5, 0, 1));
+        } else {
+          // Post-reaction: goalie reads trajectory & explodes laterally toward predicted intercept Y!
+          const dtPlane = Math.max(0, (p.x - state.puck.x) / state.puck.vx);
+          if (state.puck.goalieReadOffset === null || state.puck.goalieReadOffset === undefined) {
+            const readErrMax = lerp(2.15, 0.45, (posNorm * 0.55 + refNorm * 0.45)) * (1 + (state.puck.shotScreen || 0) * 0.95);
+            state.puck.goalieReadOffset = (Math.random() - 0.5) * 2 * readErrMax;
+          }
+          const predY = clamp(
+            state.puck.y + state.puck.vy * Math.min(dtPlane, 0.45) + (state.puck.goalieReadOffset || 0),
+            RINK.GOAL_Y_MIN + 1.2,
+            RINK.GOAL_Y_MAX - 1.2
+          );
+          const trackDy = predY - p.y;
+          const pushSpeed = (lerp(19.5, 34.0, athNorm * 0.58 + refNorm * 0.42) / sizeInertia) * (inDesperation ? 0.35 : 1.0);
+          const wantVy = clamp(trackDy * 13.5, -pushSpeed, pushSpeed);
+          const wantVx = clamp(dx * 7.0, -14, 14);
+          p.vx = lerp(p.vx, wantVx, clamp(dt * 13, 0, 1));
+          p.vy = lerp(p.vy, wantVy, clamp(dt * 15 / sizeInertia, 0, 1));
+        }
+      } else {
+        const inButterfly = (p.saveTimer > 0 && p.saveType === 'butterfly') || shotIncoming;
+        const stanceSpeedMult = inDesperation ? 0.24 : (inButterfly ? 0.52 : 1.0);
+        const stanceAccelMult = inDesperation ? 0.35 : (inButterfly ? 0.62 : 1.0);
+
+        const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 80;
+        const athAbility = clamp(athSkill / 100, 0.25, 1.0);
+        const maxGSpeed = 34.0 * athAbility * stanceSpeedMult;
+        const wantSpeed = Math.min(maxGSpeed, dist * 9);
+        const dvx = dist > 0.05 ? (dx / dist) * wantSpeed : 0;
+        const dvy = dist > 0.05 ? (dy / dist) * wantSpeed : 0;
+        p.vx = lerp(p.vx, dvx, clamp(dt * 12 * stanceAccelMult, 0, 1));
+        p.vy = lerp(p.vy, dvy, clamp(dt * 12 * stanceAccelMult, 0, 1));
+      }
     } else {
       const windupGlide = p.slapWindupTimer > 0 ? 0.78 : (state.puck.owner === p ? 0.96 : 1.0);
       const spdSkill = (p.skills && p.skills.speed) || p.ratings.skating || 84;
@@ -1058,6 +1301,7 @@ export function stepSimulation(state, dt, callbacks) {
               ? `CRUNCH! ${def.name} rattles the boards with a huge check on ${victim.name}!`
               : `BOOM! ${def.name} levels ${victim.name} with a heavy open-ice body check!`;
             onLog(hitCall, def.team, true);
+            state.lastHeavyHit = { hitter: def, victim, ttl: 5.5 };
 
             // Reckless hit penalty risk (Boarding / Charging / Roughing / Cross-Checking)
             const undisciplinedBonus = (isAggro ? 0.05 : (isGrinder ? 0.04 : 0)) + (nearBoards ? 0.05 : 0);
@@ -1306,6 +1550,7 @@ export function stepSimulation(state, dt, callbacks) {
     }
   };
 
+  const usePhysicsShots = state.shotModel !== 'classic';
   const subSteps = 4;
   const subDt = dt / subSteps;
 
@@ -1315,20 +1560,68 @@ export function stepSimulation(state, dt, callbacks) {
 
     puck.x += puck.vx * subDt;
     puck.y += puck.vy * subDt;
+    if (puck.isShot) {
+      puck.shotFlightAge = (puck.shotFlightAge || 0) + subDt;
+    }
+
+    // 3D Vertical Puck Physics (z, vz, gravity & ice settle)
+    if ((puck.z || 0) > 0 || (puck.vz || 0) !== 0) {
+      puck.z = (puck.z || 0) + (puck.vz || 0) * subDt;
+      puck.vz = (puck.vz || 0) - 24.0 * subDt;
+      if (puck.z <= 0) {
+        puck.z = 0;
+        puck.vz = Math.abs(puck.vz) > 3.5 ? -puck.vz * 0.24 : 0;
+      }
+    }
 
     const drag = Math.pow(0.58, subDt);
     puck.vx *= drag;
     puck.vy *= drag;
 
+    const checkGoalCrossing = (crossedLeft) => {
+      const scoringSide = crossedLeft ? rightTeamKey : leftTeamKey;
+      const goalX = crossedLeft ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
+      const pz = puck.z || 0;
+
+      if (usePhysicsShots && puck.isShot) {
+        // 4.0 ft NHL/MEHL Crossbar & High-Over-Net physical height check!
+        if (pz > 4.26) {
+          if (!puck.missedWideLogged) {
+            puck.missedWideLogged = true;
+            puck.isShot = false;
+            const shooter = findAttackerForShot(scoringSide);
+            if (shooter) state.lastFrustration = { player: shooter, reason: 'Shot sailed over the crossbar!', ttl: 5.5 };
+            onLog(`HIGH! ${shooter ? shooter.name + "'s" : 'The'} shot sails high over the crossbar! (No SOG)`, scoringSide);
+          }
+          // Pass above the 4-ft cage toward the end glass!
+          puck.x = crossedLeft ? 8.6 : 191.4;
+          return false;
+        }
+        if (pz >= 3.88 && pz <= 4.26) {
+          const hitSpd = Math.hypot(puck.vx, puck.vy);
+          if (state.sfx) state.sfx.postHit(hitSpd);
+          const shooter = findAttackerForShot(scoringSide);
+          if (shooter) state.lastFrustration = { player: shooter, reason: 'Rang the crossbar!', ttl: 6.5 };
+          onLog(`CLANG! ${shooter ? shooter.name + ' rings' : 'Shot rings'} the crossbar! (No SOG)`, scoringSide, true);
+          puck.isShot = false;
+          puck.missedWideLogged = true;
+          puck.x = crossedLeft ? goalX + 0.6 : goalX - 0.6;
+          puck.vx = -puck.vx * 0.54;
+          puck.vz = Math.abs(puck.vz || 0) * 0.35 + 4.5;
+          return false;
+        }
+      }
+
+      creditGoalieAndShooterForGoal(scoringSide);
+      onGoal(scoringSide);
+      return true;
+    };
+
     if (prevX >= RINK.GOAL_LEFT_X - 0.4 && puck.x < RINK.GOAL_LEFT_X && puck.y > RINK.GOAL_Y_MIN + 0.45 && puck.y < RINK.GOAL_Y_MAX - 0.45) {
-      creditGoalieAndShooterForGoal(rightTeamKey);
-      onGoal(rightTeamKey);
-      return;
+      if (checkGoalCrossing(true)) return;
     }
     if (prevX <= RINK.GOAL_RIGHT_X + 0.4 && puck.x > RINK.GOAL_RIGHT_X && puck.y > RINK.GOAL_Y_MIN + 0.45 && puck.y < RINK.GOAL_Y_MAX - 0.45) {
-      creditGoalieAndShooterForGoal(leftTeamKey);
-      onGoal(leftTeamKey);
-      return;
+      if (checkGoalCrossing(false)) return;
     }
 
     // Detect missed shots sailing wide of the net across the goal line (No SOG)
@@ -1342,6 +1635,7 @@ export function stepSimulation(state, dt, callbacks) {
         puck.missedWideLogged = true;
         puck.isShot = false;
         const shooter = findAttackerForShot(rightTeamKey);
+        if (shooter) state.lastFrustration = { player: shooter, reason: 'Missed an open look wide!', ttl: 4.8 };
         onLog(`WIDE! ${shooter ? shooter.name + "'s" : 'The'} shot sails wide of the net! (No SOG)`, rightTeamKey);
       } else if (
         puck.shotTeam === leftTeamKey &&
@@ -1352,6 +1646,7 @@ export function stepSimulation(state, dt, callbacks) {
         puck.missedWideLogged = true;
         puck.isShot = false;
         const shooter = findAttackerForShot(leftTeamKey);
+        if (shooter) state.lastFrustration = { player: shooter, reason: 'Missed an open look wide!', ttl: 4.8 };
         onLog(`WIDE! ${shooter ? shooter.name + "'s" : 'The'} shot sails wide of the net! (No SOG)`, leftTeamKey);
       }
     }
@@ -1376,36 +1671,136 @@ export function stepSimulation(state, dt, callbacks) {
             }
           }
         }
+
         const refSkill = (p.skills && p.skills.reflexes) || p.ratings.reflexes || 80;
         const reflexAbility = clamp(refSkill / 100, 0.25, 1.0);
-        const reflexBonus = 1.95 * reflexAbility;
-        const butterflyPadBonus = puck.isShot ? 0.32 : 0.15;
-        const saveRadius = p.r + RINK.PUCK_R + 0.85 + reflexBonus + butterflyPadBonus;
-        const d = Math.hypot(puck.x - p.x, puck.y - p.y);
-        if (d < saveRadius) {
-          const coreHit = d < p.r * 0.92;
-          const slapPenalty = puck.isSlapshot ? 0.07 : 0.0;
-          const dekePenalty = puck.dekeQuality || 0;
-          const saveProb = (coreHit
-            ? clamp(0.84 + 0.14 * reflexAbility - dekePenalty * 0.45, 0.58, 0.98)
-            : clamp(0.54 + 0.38 * reflexAbility - Math.max(0, puckSpeed - 85) * 0.0045 - dekePenalty, 0.18, 0.93)) - slapPenalty;
+        let saveTriggered = false;
+        let isDesperateStretch = false;
+        let physicalZone = null;
 
-          if (Math.random() >= saveProb) {
-            puck.beatGoalieId = p.id;
+        if (usePhysicsShots && puck.isShot && puck.shotTeam !== p.team && puckSpeed > 32) {
+          // ==================================================================
+          // PHYSICS-BASED 3D SILHOUETTE & REACTION SAVE ENGINE (Zero RNG Coin-Flip!)
+          // ==================================================================
+          // Evaluates only when the puck crosses the goalie's actual crease X-plane!
+          const movingTowardMyNet = isLeftSide(p.team) ? puck.vx < -8 : puck.vx > 8;
+          const planeDistX = Math.abs(puck.x - p.x);
+          const crossedPlane =
+            (prevX >= p.x && puck.x <= p.x) ||
+            (prevX <= p.x && puck.x >= p.x) ||
+            planeDistX <= RINK.PUCK_R + 0.95;
+
+          if (!movingTowardMyNet || !crossedPlane) {
             continue;
           }
 
+          // Interpolate exact Y & Z at the goalie's X-plane for sub-millimeter precision
+          const segDx = puck.x - prevX;
+          const frac = Math.abs(segDx) > 1e-4 ? clamp((p.x - prevX) / segDx, 0, 1) : 1;
+          const hitY = lerp(prevY, puck.y, frac);
+          const dy = Math.abs(hitY - p.y);
+          const pz = clamp(puck.z || 0.18, 0, 5.5);
+
+          // If puck is already higher than 4.26 ft, let it fly high over the net (not a save)
+          if (pz > 4.26) {
+            continue;
+          }
+
+          const posSkill = (p.skills && p.skills.positioning) || p.ratings.positioning || 82;
+          const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 82;
+          const refNorm = clamp((refSkill - 55) / 44, 0, 1);
+          const posNorm = clamp((posSkill - 55) / 44, 0, 1);
+          const athNorm = clamp((athSkill - 55) / 44, 0, 1);
+
+          // Size compensation: pairs 1-to-1 with sizeInertia in goalie reaction/push tracking!
+          const bodyW = clamp((p.build && p.build.widthScale) || 1.0, 0.72, 1.42);
+          const bodyH = clamp(((p.build && p.build.heightFt) || 6.0) / 6.0, 0.65, 1.15);
+          const sizeMetric = bodyW * 0.55 + bodyH * 0.45;
+          const sizeInertia = Math.pow(sizeMetric, 0.42);
+          const frameScale = Math.pow(sizeMetric, 0.40);
+
+          const reactionDelay =
+            (lerp(0.212, 0.100, refNorm) + (puck.shotScreen || 0) * 0.078 + (puck.dekeQuality || 0) * 0.165) *
+            sizeInertia;
+          const lungeSpan = 0.155 * sizeInertia;
+          const lungeFrac = clamp(((puck.shotFlightAge || 0) - reactionDelay) / Math.max(0.05, lungeSpan), 0, 1);
+
+          // 1. Core Torso & Chest Protector (with realistic Five-Hole opening during fast lateral slide!)
+          const coreW = (1.72 + 0.35 * posNorm) * frameScale;
+          const shoulderH = clamp(2.92 + 0.24 * bodyH + 0.28 * posNorm, 2.95, 3.56);
+          const slidingFast = Math.abs(p.vy) > 9.5;
+          const fiveHoleOpen = slidingFast && pz < 0.60 && dy < 0.76 * (1.25 - posNorm * 0.50);
+
+          // 2. Butterfly Leg Pads Along the Ice
+          const padH = 1.18 + 0.18 * athNorm;
+          const padW = (2.48 + (1.45 + 1.06 * athNorm) * lungeFrac) * frameScale;
+
+          // 3. Active Glove / Blocker / Stick Extension (capped at 3.85 ft so bar-down & crossbar pings ring iron!)
+          const reachH = Math.min(3.85, 2.98 + (0.64 + 0.28 * refNorm) * lungeFrac);
+          const highCornerTaper = clamp(1.0 - Math.max(0, pz - 2.35) * 0.19, 0.70, 1.0);
+          const reachW = (1.88 + (1.88 + 1.20 * refNorm) * lungeFrac) * highCornerTaper * frameScale;
+
+          if (!fiveHoleOpen && dy <= coreW && pz <= shoulderH) {
+            saveTriggered = true;
+            physicalZone = 'core';
+          } else if (!fiveHoleOpen && pz <= padH && dy <= padW) {
+            saveTriggered = true;
+            physicalZone = 'pad';
+            isDesperateStretch = dy > padW - 0.75 || (Math.abs(p.vy) > 8.5 && dy > coreW + 0.8);
+          } else if (pz > padH && pz <= reachH && dy <= reachW) {
+            saveTriggered = true;
+            physicalZone = 'glove';
+            isDesperateStretch = dy > reachW - 0.72 || pz > 3.25;
+          } else {
+            // Puck physically beat the goalie's body, pads, and outstretched glove!
+            puck.beatGoalieId = p.id;
+            continue;
+          }
+        } else {
+          // Classic Save Mode (or loose non-shot puck near crease)
+          const reflexBonus = 1.95 * reflexAbility;
+          const butterflyPadBonus = puck.isShot ? 0.32 : 0.15;
+          const saveRadius = p.r + RINK.PUCK_R + 0.85 + reflexBonus + butterflyPadBonus;
+          const d = Math.hypot(puck.x - p.x, puck.y - p.y);
+          if (d < saveRadius) {
+            const coreHit = d < p.r * 0.92;
+            const slapPenalty = puck.isSlapshot ? 0.07 : 0.0;
+            const dekePenalty = puck.dekeQuality || 0;
+            const saveProb = (coreHit
+              ? clamp(0.84 + 0.14 * reflexAbility - dekePenalty * 0.45, 0.58, 0.98)
+              : clamp(0.54 + 0.38 * reflexAbility - Math.max(0, puckSpeed - 85) * 0.0045 - dekePenalty, 0.18, 0.93)) - slapPenalty;
+
+            if (puck.isShot && puck.shotTeam !== p.team && Math.random() >= saveProb) {
+              puck.beatGoalieId = p.id;
+              continue;
+            }
+            saveTriggered = true;
+            const pDirX = puck.vx / Math.max(puckSpeed, 1);
+            const pDirY = puck.vy / Math.max(puckSpeed, 1);
+            const crossOff = Math.abs((p.x - puck.x) * pDirY - (p.y - puck.y) * pDirX);
+            const goalieSlideSpeed = Math.hypot(p.vx, p.vy);
+            isDesperateStretch =
+              puckSpeed > 82 &&
+              ((goalieSlideSpeed > 6.5 && crossOff > 1.85) || d > saveRadius - 0.42);
+          }
+        }
+
+        if (saveTriggered) {
           const oppTeam = isLeftSide(p.team) ? rightTeamKey : leftTeamKey;
+          let shooterObj = null;
           if ((puck.isShot && puck.shotTeam === oppTeam && !puck.sogCountedForShot) ||
               (puck.lastTouchTeam === oppTeam && puckSpeed > 36 && !puck.sogCountedForShot)) {
             state.stats.sog[oppTeam]++;
             if (state.currentPeriodShots) state.currentPeriodShots[oppTeam]++;
-            const shooter = findAttackerForShot(oppTeam);
-            if (shooter) ensurePlayerGameStats(shooter).shots++;
+            shooterObj = findAttackerForShot(oppTeam);
+            if (shooterObj) ensurePlayerGameStats(shooterObj).shots++;
             const gs = ensurePlayerGameStats(p);
             gs.shotsAgainst++;
             gs.saves++;
             puck.sogCountedForShot = true;
+          }
+          if (isDesperateStretch && shooterObj) {
+            state.lastFrustration = { player: shooterObj, reason: `Robbed by ${p.name}!`, ttl: 6.0 };
           }
 
           const rebSkill = (p.skills && p.skills.reboundCtrl) || p.ratings.reboundCtrl || 80;
@@ -1413,17 +1808,9 @@ export function stepSimulation(state, dt, callbacks) {
           const rawHold = puckSpeed < 68
             ? clamp(0.94 * rebAbility + 0.04, 0.40, 0.90)
             : clamp(0.82 * rebAbility, 0.20, 0.80);
-          const holdProb = puck.isSlapshot ? rawHold * 0.72 : rawHold;
+          const holdProb = (puck.isSlapshot ? rawHold * 0.72 : rawHold) * (physicalZone === 'pad' ? 0.65 : 1.0);
           const wasSlap = Boolean(puck.isSlapshot);
           p.saveSide = puck.y >= p.y ? 1 : -1;
-
-          const pDirX = puck.vx / Math.max(puckSpeed, 1);
-          const pDirY = puck.vy / Math.max(puckSpeed, 1);
-          const crossOff = Math.abs((p.x - puck.x) * pDirY - (p.y - puck.y) * pDirX);
-          const goalieSlideSpeed = Math.hypot(p.vx, p.vy);
-          const isDesperateStretch =
-            puckSpeed > 82 &&
-            ((goalieSlideSpeed > 6.5 && crossOff > 1.85) || d > saveRadius - 0.42);
 
           if (Math.random() < holdProb) {
             assignPuckTo(p, state, onLog);

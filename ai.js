@@ -33,50 +33,58 @@ export const TEAM_ORDER = ['blue', 'red', 'green', 'yellow', 'cyan', 'purple', '
 export const TEAM_PALETTES = {
   blue: {
     label: 'Team Blue', short: 'BLUE',
-    skater: 0x2563eb, goalie: 0x1d4ed8, helmet: 0x1e40af, pants: 0x0f172a,
-    hex: '#2563eb', goalieHex: '#1d4ed8', textHex: '#ffffff', strokeHex: '#ffffff',
+    skater: 0x2563eb, goalie: 0x1d4ed8, helmet: 0x1e40af, pants: 0x0f172a, secondary: 0xfbbf24, trim: 0xf8fafc,
+    hex: '#2563eb', goalieHex: '#1d4ed8', secondaryHex: '#fbbf24', trimHex: '#f8fafc', jerseyPattern: 'royal_yoke',
+    textHex: '#ffffff', strokeHex: '#ffffff',
     pillBorder: 'transparent', lineRgba: 'rgba(37, 99, 235, 0.34)', dotHex: '#2563eb'
   },
   red: {
     label: 'Team Red', short: 'RED',
-    skater: 0xdc2626, goalie: 0xb91c1c, helmet: 0x991b1b, pants: 0x18181b,
-    hex: '#dc2626', goalieHex: '#b91c1c', textHex: '#ffffff', strokeHex: '#ffffff',
+    skater: 0xdc2626, goalie: 0xb91c1c, helmet: 0x991b1b, pants: 0x18181b, secondary: 0xfef08a, trim: 0x111827,
+    hex: '#dc2626', goalieHex: '#b91c1c', secondaryHex: '#fef08a', trimHex: '#111827', jerseyPattern: 'heritage_triple',
+    textHex: '#ffffff', strokeHex: '#ffffff',
     pillBorder: 'transparent', lineRgba: 'rgba(220, 38, 38, 0.34)', dotHex: '#dc2626'
   },
   green: {
     label: 'Team Green', short: 'GREEN',
-    skater: 0x16a34a, goalie: 0x15803d, helmet: 0x166534, pants: 0x0f1f14,
-    hex: '#16a34a', goalieHex: '#15803d', textHex: '#ffffff', strokeHex: '#ffffff',
+    skater: 0x16a34a, goalie: 0x15803d, helmet: 0x166534, pants: 0x0f1f14, secondary: 0xfde047, trim: 0xf8fafc,
+    hex: '#16a34a', goalieHex: '#15803d', secondaryHex: '#fde047', trimHex: '#f8fafc', jerseyPattern: 'chevron_band',
+    textHex: '#ffffff', strokeHex: '#ffffff',
     pillBorder: 'transparent', lineRgba: 'rgba(22, 163, 74, 0.34)', dotHex: '#16a34a'
   },
   yellow: {
     label: 'Team Yellow', short: 'YELLOW',
-    skater: 0xeab308, goalie: 0xca8a04, helmet: 0xa16207, pants: 0x1c1917,
-    hex: '#eab308', goalieHex: '#ca8a04', textHex: '#0f172a', strokeHex: '#1e293b',
+    skater: 0xeab308, goalie: 0xca8a04, helmet: 0xa16207, pants: 0x1c1917, secondary: 0x14532d, trim: 0xf8fafc,
+    hex: '#eab308', goalieHex: '#ca8a04', secondaryHex: '#14532d', trimHex: '#f8fafc', jerseyPattern: 'royal_yoke',
+    textHex: '#0f172a', strokeHex: '#1e293b',
     pillBorder: 'transparent', lineRgba: 'rgba(202, 138, 4, 0.42)', dotHex: '#eab308'
   },
   cyan: {
     label: 'Team Cyan', short: 'CYAN',
-    skater: 0x06b6d4, goalie: 0x0891b2, helmet: 0x0e7490, pants: 0x0f172a,
-    hex: '#06b6d4', goalieHex: '#0891b2', textHex: '#0f172a', strokeHex: '#ffffff',
+    skater: 0x06b6d4, goalie: 0x0891b2, helmet: 0x0e7490, pants: 0x0f172a, secondary: 0xe2e8f0, trim: 0x1e3a8a,
+    hex: '#06b6d4', goalieHex: '#0891b2', secondaryHex: '#e2e8f0', trimHex: '#1e3a8a', jerseyPattern: 'chevron_band',
+    textHex: '#0f172a', strokeHex: '#ffffff',
     pillBorder: 'transparent', lineRgba: 'rgba(8, 145, 178, 0.38)', dotHex: '#06b6d4'
   },
   purple: {
     label: 'Team Purple', short: 'PURPLE',
-    skater: 0x9333ea, goalie: 0x7e22ce, helmet: 0x6b21a8, pants: 0x181124,
-    hex: '#9333ea', goalieHex: '#7e22ce', textHex: '#ffffff', strokeHex: '#ffffff',
+    skater: 0x9333ea, goalie: 0x7e22ce, helmet: 0x6b21a8, pants: 0x181124, secondary: 0xfbbf24, trim: 0xf8fafc,
+    hex: '#9333ea', goalieHex: '#7e22ce', secondaryHex: '#fbbf24', trimHex: '#f8fafc', jerseyPattern: 'chest_sash',
+    textHex: '#ffffff', strokeHex: '#ffffff',
     pillBorder: 'transparent', lineRgba: 'rgba(147, 51, 234, 0.34)', dotHex: '#9333ea'
   },
   black: {
     label: 'Team Black', short: 'BLACK',
-    skater: 0x1f242d, goalie: 0x151921, helmet: 0x11141b, pants: 0x090b0f,
-    hex: '#1f242d', goalieHex: '#151921', textHex: '#f8fafc', strokeHex: '#cbd5e1',
+    skater: 0x1f242d, goalie: 0x151921, helmet: 0x11141b, pants: 0x090b0f, secondary: 0xd97706, trim: 0xe2e8f0,
+    hex: '#1f242d', goalieHex: '#151921', secondaryHex: '#d97706', trimHex: '#e2e8f0', jerseyPattern: 'armor_trim',
+    textHex: '#f8fafc', strokeHex: '#cbd5e1',
     pillBorder: '#475569', lineRgba: 'rgba(30, 41, 59, 0.42)', dotHex: '#475569'
   },
   white: {
     label: 'Team White', short: 'WHITE',
-    skater: 0xf8fafc, goalie: 0xf1f5f9, helmet: 0xe2e8f0, pants: 0x1e293b,
-    hex: '#f1f5f9', goalieHex: '#e2e8f0', secondaryHex: '#334155', textHex: '#0f172a', strokeHex: '#334155',
+    skater: 0xf8fafc, goalie: 0xf1f5f9, helmet: 0xe2e8f0, pants: 0x1e293b, secondary: 0x1e293b, trim: 0xd97706,
+    hex: '#f1f5f9', goalieHex: '#e2e8f0', secondaryHex: '#1e293b', trimHex: '#d97706', jerseyPattern: 'classic_twin',
+    textHex: '#0f172a', strokeHex: '#334155',
     pillBorder: '#94a3b8', lineRgba: 'rgba(71, 85, 105, 0.38)', dotHex: '#f8fafc'
   }
 };
@@ -117,6 +125,8 @@ function hexLuminance(hexInt) {
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
+const JERSEY_PATTERNS = ['royal_yoke', 'heritage_triple', 'chevron_band', 'chest_sash', 'armor_trim', 'classic_twin'];
+
 export function registerTeamPalette(teamId, spec = {}) {
   if (!teamId) return TEAM_PALETTES.blue;
   const primaryInt = parseHexToInt(spec.primary || spec.hex || '#2563eb', 0x2563eb);
@@ -126,9 +136,18 @@ export function registerTeamPalette(teamId, spec = {}) {
   const lum = hexLuminance(primaryInt);
   const isLight = lum > 0.64;
   const isVeryDark = lum < 0.14;
+  const defaultSecHex = isLight ? '#1e293b' : (isVeryDark ? '#d97706' : '#fbbf24');
+  const defaultTrimHex = isLight ? '#d97706' : '#f8fafc';
+  const secInt = parseHexToInt(spec.secondary || spec.secondaryHex || defaultSecHex, 0xfbbf24);
+  const trimInt = parseHexToInt(spec.trim || spec.trimHex || defaultTrimHex, 0xf8fafc);
   const r = (primaryInt >> 16) & 255;
   const g = (primaryInt >> 8) & 255;
   const b = primaryInt & 255;
+
+  let hash = 0;
+  const idStr = String(teamId);
+  for (let i = 0; i < idStr.length; i++) hash = (hash * 31 + idStr.charCodeAt(i)) >>> 0;
+  const pattern = spec.jerseyPattern || JERSEY_PATTERNS[hash % JERSEY_PATTERNS.length];
 
   const entry = {
     label: spec.label || spec.name || String(teamId),
@@ -137,9 +156,13 @@ export function registerTeamPalette(teamId, spec = {}) {
     goalie: goalieInt,
     helmet: helmetInt,
     pants: pantsInt,
+    secondary: secInt,
+    trim: trimInt,
     hex: intToHexStr(primaryInt),
     goalieHex: intToHexStr(goalieInt),
-    secondaryHex: spec.secondary || spec.secondaryHex || (isLight ? '#1e293b' : '#fbbf24'),
+    secondaryHex: intToHexStr(secInt),
+    trimHex: intToHexStr(trimInt),
+    jerseyPattern: pattern,
     textHex: spec.textHex || (isLight ? '#0f172a' : '#ffffff'),
     strokeHex: spec.strokeHex || (isLight ? '#334155' : '#ffffff'),
     pillBorder: isLight ? '#94a3b8' : (isVeryDark ? '#475569' : 'transparent'),
@@ -742,6 +765,112 @@ export function syncRatingsFromSkills(p) {
   }
 }
 
+// Permanent, lore-authentic sweater numbers for all 68 Middle-earth players (never change across seasons or slots!)
+export const PLAYER_JERSEY_NUMBERS = {
+  // Fellowship & Rangers
+  aragorn: 87,        // "Eighty-seven!" — Aragorn's age on the march to Helm's Deep
+  legolas: 17,        // Iconic sharp-shooting wing number (42 final count / 17 Woodland Prince)
+  gimli: 43,          // "Forty-three!" — Gimli's winning tally at Helm's Deep
+  boromir: 2,         // Eldest heir of Steward Denethor, classic physical leader #2
+  frodo: 9,           // Nine Walkers of the Fellowship & September 22 birthday
+  frodobaggins: 9,
+  sam: 38,            // Faithful anchor in the crease
+  samwise: 38,
+  samgamgee: 38,
+  merry: 36,          // Esquire of Rohan #36
+  merrybrandybuck: 36,
+  pippin: 29,         // Guard of the Citadel #29
+  pippintook: 29,
+  bilbo: 11,          // Eleventy-first (111th) birthday!
+
+  // Elves of Rivendell, Lothlorien, Mirkwood & Lindon
+  elrond: 7,          // Wise defenseman #7
+  arwen: 21,          // Evenstar speedster #21
+  haldir: 14,         // Marchwarden of Lorien #14
+  tauriel: 16,        // Captain of the Woodland Guard #16
+  thranduil: 88,      // Elvenking sniper #88
+  celeborn: 35,       // Lord of Lorien classic butterfly #35
+  celebrimbor: 3,     // Forger of the Three Elven Rings!
+  lindir: 18,         // Minstrel playmaker #18
+  rumil: 26,          // Silvan border guard #26
+
+  // Men of Gondor, Numenor, Rohan, Dale & Bree
+  elendil: 77,        // Seven Stars & Seven Stones of Numenor (#77)
+  isildur: 10,        // High King #10
+  anarion: 8,         // Co-ruler of Gondor #8
+  faramir: 22,        // Captain of Ithilien #22
+  imrahil: 12,        // Swan-Knight Prince of Dol Amroth #12
+  denethor: 27,       // 26th/27th Ruling Steward #27
+  beregrond: 31,      // White Company sentinel #31
+  madril: 25,         // Ithilien lieutenant #25
+  mablung: 23,        // Ranger scout #23
+  irolas: 4,          // Minas Tirith stay-at-home defender #4
+  eomer: 19,          // Third Marshal of the Riddermark — classic captain #19
+  eowyn: 24,          // Shieldmaiden of Rohan #24
+  theoden: 15,        // 17th King of Rohan / veteran captain #15
+  theodred: 33,       // Prince of the Westfold #33
+  hama: 32,           // Doorwarden of Meduseld #32
+  gamling: 34,        // Defender of the Hornburg #34
+  grimbold: 52,       // Heavy Westfold power forward #52
+  bard: 97,           // Black Arrow sniper #97
+  wormtongue: 13,     // Whispering #13
+  alfrid: 61,         // Slippery counselor #61
+  billferney: 44,     // Rough Bree bruiser #44
+  billferny: 44,
+  mouthofsauron: 39,  // Lieutenant of Barad-dur #39
+
+  // Dwarves of Erebor, Iron Hills & Khazad-dum
+  thorin: 1,          // King Under the Mountain #1 / #28 -> skater #28
+  thorinoakenshield: 28,
+  dainii: 55,         // Ironfoot heavy hitter #55
+  dainironfoot: 55,
+  dwalin: 5,          // Immovable #5 blueliner
+  balin: 6,           // Venerable Lord of Moria #6
+  kili: 91,           // Fleet young archer-captain #91
+  fili: 30,           // Heir of Durin franchise netminder #30
+  duriniv: 1,         // Immortal Durin #1 in the crease!
+  gloin: 37,          // Veteran Erebor netminder #37
+  bombur: 90,         // Massive frame #90 filling the net!
+  bifur: 40,          // Wild boar-spear goalie #40
+  bofur: 42,          // Steady miner defenseman #42
+  dori: 30,           // Strongest brother in net #30
+  nori: 41,           // Quick-handed burglar goalie #41
+  ori: 15,            // Scribe winger #15
+  oin: 20,            // Healer defenseman #20
+
+  // Shire & River-folk
+  rosie: 8,           // Green Dragon #8
+  rosiecotton: 8,
+  smeagol: 5,         // 500 years under the Misty Mountains (#5)
+  deagol: 47,         // River finder #47
+
+  // Orcs & Uruk-hai
+  azog: 99,           // The Defiler #99
+  bolg: 95,           // Spawn of Azog #95
+  lurtz: 74,          // Firstborn Isengard enforcer #74
+  ugluk: 66,          // Scout commander #66
+  torchorc: 84,       // Blazing Helm's Deep Berserker #84
+  gorbag: 71,         // Morgul captain #71
+  shagrat: 70,        // Tower of Cirith Ungol keeper #70
+  gothmog: 80,        // Pelennor commander #80
+  grishnakh: 68,      // Mordor raider #68
+  snaga: 58           // Tracker #58
+};
+PLAYER_JERSEY_NUMBERS.thorin = 28;
+
+export function resolvePlayerNumber(spec = {}) {
+  const rawId = String(spec.player_id || spec.id || spec.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const rawName = String(spec.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (PLAYER_JERSEY_NUMBERS[rawId] !== undefined) return PLAYER_JERSEY_NUMBERS[rawId];
+  if (PLAYER_JERSEY_NUMBERS[rawName] !== undefined) return PLAYER_JERSEY_NUMBERS[rawName];
+  if (typeof spec.num === 'number' && spec.num > 0) return spec.num;
+  // Deterministic fallback hash in [11..98] so even custom characters keep a permanent number
+  let h = 0;
+  const s = rawId || rawName || 'player';
+  for (let i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) >>> 0;
+  return (spec.isGoalie || spec.role === 'G') ? (30 + (h % 10)) : (11 + (h % 86));
+}
+
 export function isPlayerPenalized(p) {
   return Boolean(p && p.penaltyState && (p.penaltyClock || 0) > 0);
 }
@@ -751,6 +880,7 @@ for (const teamKey of Object.keys(DEFAULT_TEAMS)) {
     const t = resolvePlayerTraits(p);
     p.hand = t.hand;
     p.style = t.style;
+    p.num = resolvePlayerNumber(p);
     syncRatingsFromSkills(p);
   }
 }
@@ -1098,12 +1228,58 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const variantSpd = shotVariant === 'deke' ? 0.84 : (shotVariant === 'across' ? 0.93 : 1.0);
   const shotSpeed = (isSlapshot ? 148.0 : 114.0) * pwrAbility * powerBoost * variantSpd;
 
+  // 3D Vertical Shot Elevation (0 ft = ice/five-hole, 4.0 ft = crossbar!)
+  let baseAimZ;
+  if (shotVariant === 'deke') {
+    baseAimZ = Math.random() < 0.35 ? 0.24 : (1.10 + Math.random() * 1.55);
+  } else if (shotVariant === 'across') {
+    baseAimZ = 1.30 + Math.random() * 1.85;
+  } else if (style === 'sniper') {
+    baseAimZ = Math.random() < 0.18 ? 0.26 : (2.35 + Math.random() * 1.52);
+  } else if (isSlapshot) {
+    baseAimZ = 0.95 + Math.random() * 2.85;
+  } else {
+    baseAimZ = Math.random() < 0.24 ? 0.26 : (1.55 + Math.random() * 2.20);
+  }
+  const baseSpreadZ = lerp(1.55, 0.52, accAbility);
+  const maxErrorZ = baseSpreadZ * clamp(distFactor * 0.92, 0.82, 1.35) * pressureMult * (isSlapshot ? 1.22 : 1.0);
+  const aimZ = Math.max(0.08, baseAimZ + (Math.random() - 0.44) * 2 * maxErrorZ);
+
+  const distToLine = Math.max(6, Math.hypot(dx, dy));
+  const estFlightT = clamp((distToLine / Math.max(shotSpeed, 40)) * 1.19, 0.07, 1.25);
+  const launchZ = 0.18;
+  const launchVz = (aimZ - launchZ) / estFlightT + 0.5 * 24.0 * estFlightT;
+
+  // Detect visual screen in front of opposing goalie (delays goalie reaction in Physics Mode!)
+  let screenSeverity = 0;
+  if (oppGoalie) {
+    for (const other of state.players) {
+      if (other === shooter || other === oppGoalie || other.isGoalie || isPlayerPenalized(other)) continue;
+      const distToGoalie = Math.hypot(other.x - oppGoalie.x, other.y - oppGoalie.y);
+      if (distToGoalie < 16.5) {
+        const rayOff = pointToSegmentDist(other.x, other.y, shooter.x, shooter.y, oppGoalie.x, oppGoalie.y);
+        if (rayOff < 4.2) {
+          screenSeverity = Math.max(screenSeverity, clamp((4.2 - rayOff) / 4.2, 0.25, 1.0));
+        }
+      }
+    }
+  }
+
   const puck = state.puck;
   puck.owner = null;
   puck.x = shooter.x + Math.cos(angle) * (shooter.r + RINK.PUCK_R + 0.85);
   puck.y = shooter.y + Math.sin(angle) * (shooter.r + RINK.PUCK_R + 0.85);
+  puck.z = launchZ;
   puck.vx = Math.cos(angle) * shotSpeed;
   puck.vy = Math.sin(angle) * shotSpeed;
+  puck.vz = launchVz;
+  puck.aimY = aimY;
+  puck.aimZ = aimZ;
+  puck.shotOriginX = puck.x;
+  puck.shotOriginY = puck.y;
+  puck.shotFlightAge = 0;
+  puck.shotScreen = screenSeverity;
+  puck.goalieReadOffset = null;
   puck.isShot = true;
   puck.isSlapshot = Boolean(isSlapshot);
   puck.shotVariant = shotVariant || null;
@@ -1152,6 +1328,58 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
       ? 'one-timer'
       : (style === 'sniper' && distFt >= 24 ? 'corner-picking wrist shot' : 'wrist shot');
     onLog(`${shooter.name} fires a ${shotType} (${mph} mph) from ${distFt} ft!`, shooter.team);
+  }
+}
+
+export function executePenaltyKillClear(clearer, state, onLog) {
+  const oppGoalX = getOpponentGoalX(clearer.team);
+  const attackDir = getAttackDir(clearer.team);
+  // Aim down the boards / far corner away from opposing goalie so the PK kills maximum clock!
+  const opponents = state.players.filter(p => p.team !== clearer.team && !p.isGoalie && !isPlayerPenalized(p));
+  const testCorners = [14.5, 85.5];
+  let bestCornerY = clearer.y < 50 ? 14.5 : 85.5;
+  let bestClearance = -1;
+  for (const cy of testCorners) {
+    let minLane = 999;
+    for (const d of opponents) {
+      minLane = Math.min(minLane, pointToSegmentDist(d.x, d.y, clearer.x, clearer.y, oppGoalX, cy));
+    }
+    if (minLane > bestClearance) {
+      bestClearance = minLane;
+      bestCornerY = cy;
+    }
+  }
+  const dx = (oppGoalX + attackDir * 6.0) - clearer.x;
+  const dy = bestCornerY - clearer.y;
+  const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.08;
+  const pwrSkill = (clearer.skills && clearer.skills.shotPower) || clearer.ratings.shooting || 84;
+  const clearSpeed = lerp(96.0, 118.0, clamp((pwrSkill - 55) / 44, 0, 1));
+
+  const puck = state.puck;
+  puck.owner = null;
+  puck.x = clearer.x + Math.cos(angle) * (clearer.r + RINK.PUCK_R + 0.9);
+  puck.y = clearer.y + Math.sin(angle) * (clearer.r + RINK.PUCK_R + 0.9);
+  puck.z = 0.25;
+  puck.vx = Math.cos(angle) * clearSpeed;
+  puck.vy = Math.sin(angle) * clearSpeed;
+  puck.vz = 6.2; // High glass/lob clear over defenders' sticks!
+  puck.isShot = false;
+  puck.isSlapshot = false;
+  puck.shotTeam = null;
+  puck.passTargetId = null;
+  puck.lastTouchTeam = clearer.team;
+  puck.lastPasserId = clearer.id;
+
+  clearer.facing = angle;
+  clearer.slapWindupTimer = 0;
+  clearer.slapFollowTimer = 0.30;
+  clearer.pickupCooldown = 0.55;
+  clearer.aiTag = 'PK ICE!';
+  clearer.aiDetail = 'Shorthanded — icing puck 200 ft to kill penalty clock!';
+
+  if (state.sfx) state.sfx.shot(clearSpeed * 0.88, false);
+  if (onLog) {
+    onLog(`PK CLEAR! ${clearer.name} fires the puck 200 ft down the ice to kill penalty time!`, clearer.team);
   }
 }
 
@@ -1856,6 +2084,31 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       if (owner.thinkTimer <= 0 && owner.holdTimer > 0.16) {
         const iqAbility = clamp(owner.ratings.iq / 100, 0.25, 1.0);
         owner.thinkTimer = lerp(0.50, 0.15, iqAbility) * (0.85 + Math.random() * 0.30);
+
+        // SHORTHANDED PENALTY-KILL ICING: If on PK in own zone without a clear lane out, ice the puck 200 ft!
+        const isShorthanded = skaters.length < opponents.length;
+        const inOwnDefZone = isLeftSide(team) ? owner.x < 74 : owner.x > 126;
+        if (isShorthanded && inOwnDefZone) {
+          let clearBreakoutSkate = nearestDef > 21.5 && !defenderBlockingDrive;
+          if (clearBreakoutSkate) {
+            for (const d of activeOpponents) {
+              const ahead = (d.x - owner.x) * attackDir;
+              if (ahead > -2 && ahead < 34 && Math.abs(d.y - owner.y) < 16) {
+                clearBreakoutSkate = false;
+                break;
+              }
+            }
+          }
+          const hasCleanBreakoutPass =
+            bestPass.target &&
+            !bestPass.blocked &&
+            bestPass.score >= 60 &&
+            (bestPass.leadX - owner.x) * attackDir > 18;
+          if (!clearBreakoutSkate && !hasCleanBreakoutPass) {
+            executePenaltyKillClear(owner, state, onLog);
+            continue;
+          }
+        }
 
         // Specialized Breakaway Execution Trigger (Deke / Cut-Across / Stride Snipe)
         if (onBreakaway && owner.breakawayPlan) {

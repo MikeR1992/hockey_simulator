@@ -1201,4 +1201,60 @@ input[type="range"] {
   }
 }
 
+/* Broadcast On-Ice Reaction Cutscene HUD */
+.cutscene-hud {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.90));
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.50);
+  pointer-events: auto;
+  z-index: 6;
+}
+
+.cutscene-hud.hidden {
+  display: none !important;
+}
+
+.cutscene-kicker {
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fbbf24;
+  text-transform: uppercase;
+}
+
+.cutscene-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-top: 2px;
+}
+
+.cutscene-skip-btn {
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  color: #f8fafc;
+  font-weight: 700;
+  font-size: 0.74rem;
+  padding: 5px 11px;
+  border-radius: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cutscene-skip-btn:hover {
+  border-color: #fbbf24;
+  background: #1e293b;
+}
+
+
 

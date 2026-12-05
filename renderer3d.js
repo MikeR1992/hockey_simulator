@@ -538,13 +538,211 @@ function buildFallbackNetMesh() {
 
 const TINY_DETAIL_RE = /eye|brow|nose|cagebar|badge|visor|dangler|blade|ring/i;
 
+const _sweaterPatternTexCache = new Map();
+const _jerseyNumberTexCache = new Map();
+
+function getSweaterPatternTexture(palette) {
+  const prim = palette.hex || '#2563eb';
+  const sec = palette.secondaryHex || '#facc15';
+  const trim = palette.trimHex || '#ffffff';
+  const pat = palette.jerseyPattern || 'classic_twin';
+  const key = `${prim}|${sec}|${trim}|${pat}`;
+  if (_sweaterPatternTexCache.has(key)) return _sweaterPatternTexCache.get(key);
+
+  if (typeof document === 'undefined') return null;
+  const cw = 512;
+  const ch = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+
+  // Base jersey fabric (u = 0.5 is Front +X, u = 0/1 is Back -X; y = 0 is Collar/Shoulders, y = ch is Hem/Waist)
+  ctx.fillStyle = prim;
+  ctx.fillRect(0, 0, cw, ch);
+
+  if (pat === 'royal_yoke') {
+    // Rich shoulder yoke + piped border + bold hem stripe
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 0, cw, 58);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 58, cw, 9);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, ch - 52, cw, 8);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, ch - 44, cw, 28);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, ch - 16, cw, 7);
+  } else if (pat === 'heritage_triple') {
+    // Heritage collar trim + triple classic waist stripes
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 0, cw, 34);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 34, cw, 7);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, ch - 68, cw, 11);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, ch - 53, cw, 22);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, ch - 27, cw, 11);
+  } else if (pat === 'chevron_band') {
+    // Sharp V-chevron dipping at front (x=256) and back (x=0/512) + angled hem band
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 0, cw, 36);
+    const drawChevron = (color, yBase, thick) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, yBase + 26);
+      ctx.lineTo(128, yBase - 14);
+      ctx.lineTo(256, yBase + 28);
+      ctx.lineTo(384, yBase - 14);
+      ctx.lineTo(512, yBase + 26);
+      ctx.lineTo(512, yBase + 26 + thick);
+      ctx.lineTo(384, yBase - 14 + thick);
+      ctx.lineTo(256, yBase + 28 + thick);
+      ctx.lineTo(128, yBase - 14 + thick);
+      ctx.lineTo(0, yBase + 26 + thick);
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawChevron(trim, ch - 68, 9);
+    drawChevron(sec, ch - 59, 26);
+    drawChevron(trim, ch - 33, 8);
+  } else if (pat === 'chest_sash') {
+    // Bold wraparound secondary band framing chest & back + shoulder trim
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 0, cw, 32);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 92, cw, 8);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 100, cw, 48);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 148, cw, 8);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, ch - 26, cw, 18);
+  } else if (pat === 'armor_trim') {
+    // Vertical flank side-panels (around u=0.25 -> x=128 and u=0.75 -> x=384) + armored shoulder plates
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 0, cw, 48);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 48, cw, 7);
+    for (const cx of [128, 384]) {
+      ctx.fillStyle = sec;
+      ctx.fillRect(cx - 28, 48, 56, ch - 48);
+      ctx.fillStyle = trim;
+      ctx.fillRect(cx - 32, 48, 5, ch - 48);
+      ctx.fillRect(cx + 27, 48, 5, ch - 48);
+    }
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, ch - 34, cw, 22);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, ch - 39, cw, 6);
+  } else {
+    // 'classic_twin': Crisp twin hem stripes + shoulder piping
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 0, cw, 42);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 42, cw, 8);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, ch - 54, cw, 20);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, ch - 30, cw, 14);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  _sweaterPatternTexCache.set(key, tex);
+  return tex;
+}
+
+function hexLuminance(hexStr) {
+  const clean = String(hexStr || '#000000').replace('#', '');
+  if (clean.length !== 6) return 0.5;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function getJerseyNumberTexture(numVal, palette) {
+  const numStr = String(numVal ?? '').trim();
+  if (!numStr || typeof document === 'undefined') return null;
+  const prim = palette.hex || '#2563eb';
+  const sec = palette.secondaryHex || '#facc15';
+  const trim = palette.trimHex || '#ffffff';
+  const key = `${numStr}|${prim}|${sec}|${trim}`;
+  if (_jerseyNumberTexCache.has(key)) return _jerseyNumberTexCache.get(key);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 256, 256);
+
+  const primLum = hexLuminance(prim);
+  const fillCol = primLum > 0.62 ? '#0f172a' : (hexLuminance(trim) > 0.65 ? trim : '#ffffff');
+  const strokeCol = Math.abs(hexLuminance(sec) - hexLuminance(fillCol)) > 0.22
+    ? sec
+    : (primLum > 0.62 ? sec : '#0f172a');
+
+  const fontSize = numStr.length >= 2 ? 156 : 172;
+  ctx.font = `900 ${fontSize}px Impact, "Arial Black", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+
+  // Outer dark contrast halo + team secondary outline + crisp block fill
+  ctx.strokeStyle = primLum > 0.62 ? 'rgba(255,255,255,0.88)' : 'rgba(15,23,42,0.92)';
+  ctx.lineWidth = 28;
+  ctx.strokeText(numStr, 128, 134);
+
+  ctx.strokeStyle = strokeCol;
+  ctx.lineWidth = 15;
+  ctx.strokeText(numStr, 128, 134);
+
+  ctx.fillStyle = fillCol;
+  ctx.fillText(numStr, 128, 134);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _jerseyNumberTexCache.set(key, tex);
+  return tex;
+}
+
+function applyCylindricalTorsoUVs(geom) {
+  if (!geom || !geom.attributes || !geom.attributes.position) return geom;
+  const cloned = geom.clone();
+  cloned.computeBoundingBox();
+  const bb = cloned.boundingBox;
+  const minY = bb ? bb.min.y : -1.2;
+  const spanY = Math.max(0.05, (bb ? bb.max.y : 1.2) - minY);
+  const pos = cloned.attributes.position;
+  const uvArr = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const u = (Math.atan2(z, x) / (Math.PI * 2)) + 0.5;
+    const v = clamp((y - minY) / spanY, 0, 1);
+    uvArr[i * 2] = u;
+    uvArr[i * 2 + 1] = v;
+  }
+  cloned.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  return cloned;
+}
+
 function getModelSignature(player, hasCustomLoaded = false) {
   const b = player.build || {};
   const colorKey = player.teamId || player.team || 'blue';
   const pal = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
   const charId = player.player_id || player.name || '';
   const hand = player.hand || 'R';
-  return `${charId}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+  const num = player.num || '';
+  return `${charId}|${num}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.secondaryHex || ''}|${pal.jerseyPattern || ''}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
 }
 
 /**
@@ -596,6 +794,7 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
   const colorKey = player.teamId || player.team || 'blue';
   const palette = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
   const primaryHex = palette.skater;
+  const secondaryHex = palette.secondary !== undefined ? palette.secondary : primaryHex;
 
   // 1. Normalize arbitrary custom .glb height (e.g. 1.8m Mixamo) to 6ft base reference
   const bbox = new THREE.Box3().setFromObject(modelRoot);
@@ -623,8 +822,7 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
     modelRoot.position.y -= scaledBox.min.y;
   }
 
-  // Share cloned materials per source material within this player actor (reduces WebGL
-  // material state switches by ~6x on Windows ANGLE/D3D11 with 100% identical visuals!)
+  // Share cloned materials per source material within this player actor
   const matCache = new Map();
   let torsoMesh = null;
 
@@ -637,8 +835,6 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       torsoMesh = obj;
     }
 
-    // Cast shadows onto the ice from primary body/gear parts; skip 9-tap soft-shadow
-    // self-sampling on character sub-meshes so integrated GPUs stay fast and crisp.
     obj.castShadow = !TINY_DETAIL_RE.test(obj.name || '');
     obj.receiveShadow = false;
 
@@ -650,7 +846,9 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
         cloned.side = THREE.FrontSide;
       }
       const mName = (cloned.name || '').toLowerCase();
-      if (mName.includes('jerseyprimary') || mName.includes('jerseytrim') || mName === 'jersey') {
+      if (mName.includes('jerseytrim')) {
+        cloned.color.setHex(secondaryHex);
+      } else if (mName.includes('jerseyprimary') || mName === 'jersey') {
         cloned.color.setHex(primaryHex);
       } else if (mName.includes('goaliemaskteam')) {
         cloned.color.setHex(palette.skater);
@@ -672,34 +870,95 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
     }
   });
 
-  // 3. Attach Team Logo Crest flush onto the front of the Skater or Goalie Jersey!
-  if (torsoMesh && crestTexture) {
-    const oldCrest = torsoMesh.getObjectByName('JerseyCrest');
-    if (oldCrest) torsoMesh.remove(oldCrest);
+  if (torsoMesh) {
+    // Apply team secondary-color & striping pattern directly onto the 3D sweater torso!
+    const sweaterTex = getSweaterPatternTexture(palette);
+    if (sweaterTex && torsoMesh.material && !Array.isArray(torsoMesh.material)) {
+      torsoMesh.geometry = applyCylindricalTorsoUVs(torsoMesh.geometry);
+      const patMat = torsoMesh.material.clone();
+      patMat.color.setHex(0xffffff);
+      patMat.map = sweaterTex;
+      patMat.needsUpdate = true;
+      torsoMesh.material = patMat;
+    }
+
+    for (const childName of ['JerseyCrest', 'JerseyBackNumber', 'JerseyShoulderNumL', 'JerseyShoulderNumR']) {
+      const prev = torsoMesh.getObjectByName(childName);
+      if (prev) torsoMesh.remove(prev);
+    }
 
     if (!torsoMesh.geometry.boundingBox) {
       torsoMesh.geometry.computeBoundingBox();
     }
-    const frontX = torsoMesh.geometry.boundingBox ? torsoMesh.geometry.boundingBox.max.x : (player.isGoalie ? 0.91 : 0.76);
-    const crestSize = player.isGoalie ? 1.46 : 1.24;
-    const crestGeo = new THREE.PlaneGeometry(crestSize, crestSize);
-    const crestMat = new THREE.MeshStandardMaterial({
-      map: crestTexture,
-      transparent: true,
-      alphaTest: 0.04,
-      roughness: 0.50,
-      metalness: 0.04,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2
-    });
-    const crestMesh = new THREE.Mesh(crestGeo, crestMat);
-    crestMesh.name = 'JerseyCrest';
-    crestMesh.position.set(frontX + 0.014, player.isGoalie ? 0.08 : 0.04, 0);
-    crestMesh.rotation.y = Math.PI / 2;
-    crestMesh.castShadow = false;
-    crestMesh.receiveShadow = false;
-    torsoMesh.add(crestMesh);
+    const bb = torsoMesh.geometry.boundingBox;
+    const frontX = bb ? bb.max.x : (player.isGoalie ? 0.91 : 0.76);
+    const backX = bb ? bb.min.x : (player.isGoalie ? -0.91 : -0.76);
+    const topY = bb ? bb.max.y : 1.15;
+    const maxZ = bb ? bb.max.z : (player.isGoalie ? 1.45 : 1.18);
+
+    // 3. Large Team Logo Crest flush onto the front of the Skater or Goalie Jersey!
+    if (crestTexture) {
+      const crestSize = player.isGoalie ? 2.04 : 1.72;
+      const crestGeo = new THREE.PlaneGeometry(crestSize, crestSize);
+      const crestMat = new THREE.MeshStandardMaterial({
+        map: crestTexture,
+        transparent: true,
+        alphaTest: 0.04,
+        roughness: 0.48,
+        metalness: 0.04,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3
+      });
+      const crestMesh = new THREE.Mesh(crestGeo, crestMat);
+      crestMesh.name = 'JerseyCrest';
+      crestMesh.position.set(frontX + 0.024, player.isGoalie ? 0.14 : 0.10, 0);
+      crestMesh.rotation.y = Math.PI / 2;
+      crestMesh.castShadow = false;
+      crestMesh.receiveShadow = false;
+      torsoMesh.add(crestMesh);
+    }
+
+    // 4. Permanent Back & TV-Shoulder Jersey Numbers!
+    const numTex = player.num !== undefined && player.num !== null ? getJerseyNumberTexture(player.num, palette) : null;
+    if (numTex) {
+      const numMat = new THREE.MeshStandardMaterial({
+        map: numTex,
+        transparent: true,
+        alphaTest: 0.04,
+        roughness: 0.50,
+        metalness: 0.03,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3
+      });
+      const backSize = player.isGoalie ? 1.58 : 1.44;
+      const backMesh = new THREE.Mesh(new THREE.PlaneGeometry(backSize, backSize), numMat);
+      backMesh.name = 'JerseyBackNumber';
+      backMesh.position.set(backX - 0.024, player.isGoalie ? 0.16 : 0.14, 0);
+      backMesh.rotation.y = -Math.PI / 2;
+      backMesh.castShadow = false;
+      backMesh.receiveShadow = false;
+      torsoMesh.add(backMesh);
+
+      const shSize = player.isGoalie ? 0.64 : 0.58;
+      const shGeo = new THREE.PlaneGeometry(shSize, shSize);
+      const shZ = maxZ * 0.62;
+      for (const [nm, zPos, zRot] of [
+        ['JerseyShoulderNumL', -shZ, Math.PI / 2],
+        ['JerseyShoulderNumR', shZ, -Math.PI / 2]
+      ]) {
+        const shMesh = new THREE.Mesh(shGeo, numMat);
+        shMesh.name = nm;
+        shMesh.position.set(0.02, topY + 0.016, zPos);
+        shMesh.rotation.order = 'YXZ';
+        shMesh.rotation.x = -Math.PI / 2;
+        shMesh.rotation.z = zRot;
+        shMesh.castShadow = false;
+        shMesh.receiveShadow = false;
+        torsoMesh.add(shMesh);
+      }
+    }
   }
 }
 
@@ -1426,7 +1685,15 @@ export class HockeyRenderer3D {
     }
 
     // Batch static leaf sub-meshes per articulated joint (~5x fewer draw calls, 100% identical joint animation!)
-    const excludeBadges = new Set(['CaptainBadge', 'JerseyCrest']);
+    const excludeBadges = new Set([
+      'CaptainBadge',
+      'JerseyCrest',
+      'JerseyBackNumber',
+      'JerseyShoulderNumL',
+      'JerseyShoulderNumR',
+      'TorsoJersey',
+      'GoalieTorso'
+    ]);
     if (n.hip) {
       mergeStaticLeafMeshes(
         n.hip,
@@ -1969,6 +2236,62 @@ export class HockeyRenderer3D {
       if (n.stick) {
         n.stick.rotation.y = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.12 : 0;
       }
+      if (n.head) {
+        n.head.rotation.y = 0;
+        n.head.rotation.z = 0;
+      }
+
+      // Broadcast Reaction Cutscene Emotes (Penalty Anger, Post-Whistle Argument, Bad-Play Frustration!)
+      if (p.cutsceneEmote) {
+        const ct = p.cutsceneTimer || 0;
+        const ph = p.cutscenePhase || 0;
+        if (p.cutsceneEmote === 'angry_slam') {
+          if (n.hip) {
+            n.hip.rotation.z = -0.18 + Math.sin(ct * 9.0) * 0.08;
+            n.hip.rotation.y = Math.sin(ct * 6.5) * 0.22;
+          }
+          if (n.head) {
+            n.head.rotation.y = Math.sin(ct * 14.0) * 0.34;
+            n.head.rotation.z = -0.10;
+          }
+          if (n.armL) {
+            n.armL.rotation.z = 1.25 + Math.sin(ct * 12.0) * 0.38;
+          }
+          if (n.armR) {
+            // Raise stick high then slam hard onto the ice at t ~ 1.15s!
+            const slamWave = ct < 0.95
+              ? -1.25 * clamp(ct / 0.95, 0, 1)
+              : (ct < 1.25 ? lerp(-1.25, 0.92, (ct - 0.95) / 0.30) : 0.42 + Math.sin(ct * 11.0) * 0.32);
+            n.armR.rotation.z = slamWave;
+          }
+        } else if (p.cutsceneEmote === 'argue') {
+          const shove = Math.sin(ct * 10.5 + ph);
+          if (n.hip) {
+            n.hip.rotation.z = -0.22 + shove * 0.10;
+            n.hip.rotation.y = shove * 0.18;
+          }
+          if (n.head) {
+            n.head.rotation.y = Math.sin(ct * 12.0 + ph) * 0.22;
+            n.head.rotation.z = -0.08;
+          }
+          if (n.armL) n.armL.rotation.z = 0.98 + shove * 0.38;
+          if (n.armR) n.armR.rotation.z = 0.72 - shove * 0.30;
+        } else if (p.cutsceneEmote === 'frustrated') {
+          if (n.hip) {
+            n.hip.rotation.z = ct < 0.95 ? 0.18 : -0.26;
+          }
+          if (n.head) {
+            n.head.rotation.z = ct < 1.0 ? 0.46 : -0.24;
+            n.head.rotation.y = Math.sin(ct * 10.5) * 0.28;
+          }
+          if (n.armL) n.armL.rotation.z = ct < 0.95 ? 1.05 : 0.35;
+          if (n.armR) {
+            n.armR.rotation.z = ct < 0.95
+              ? -1.18 * clamp(ct / 0.95, 0, 1)
+              : (ct < 1.22 ? lerp(-1.18, 0.95, (ct - 0.95) / 0.27) : 0.35 + Math.sin(ct * 8.0) * 0.18);
+          }
+        }
+      }
 
       if (isZapped) {
         if (n.armL) n.armL.rotation.z = 0.88 + Math.sin(performance.now() * 0.05) * 0.14;
@@ -2008,7 +2331,8 @@ export class HockeyRenderer3D {
     lbl.mesh.visible = !inSinBin;
     if (inSinBin) return;
 
-    const dispName = p.isCaptain ? `${p.name} (C)` : p.name;
+    const numPrefix = p.num !== undefined && p.num !== null ? `#${p.num} ` : '';
+    const dispName = `${numPrefix}${p.name}${p.isCaptain ? ' (C)' : ''}`;
     let tagStr = '';
     if (isZapped) {
       const rem = Math.max(0, Math.ceil(p.penaltyClock || 0));
@@ -2036,9 +2360,9 @@ export class HockeyRenderer3D {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      // Pure black player name with no background
+      // Pure black player number + name with no background
       ctx.fillStyle = '#000000';
-      ctx.font = '800 44px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      ctx.font = '800 42px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       ctx.fillText(dispName, canvas.width / 2, 50);
 
       // Optional AI state tag or electric zapped timer underneath name on ice
@@ -2054,22 +2378,29 @@ export class HockeyRenderer3D {
   _updatePuckAndBeacons(state, dt) {
     const puck = state.puck;
 
-    // Cosmetic vertical shot arc (slapshots & wrist shots rise off the ice!)
+    // Use real 3D physical `puck.z` elevation when active (Physics Shot Mode & Pre-Game Shooting Drills),
+    // falling back to smooth arc in Classic mode if z === 0!
     if (puck.isShot && !this.prevPuckShot) {
       const targetGoalX = isLeftSide(puck.shotTeam) ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
       this.shotOriginDist = Math.max(14, Math.hypot(targetGoalX - puck.x, 50 - puck.y));
     }
     this.prevPuckShot = Boolean(puck.isShot);
 
-    let targetY = 0;
-    if (puck.isShot && !puck.owner) {
-      const targetGoalX = isLeftSide(puck.shotTeam) ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
-      const remDist = Math.hypot(targetGoalX - puck.x, 50 - puck.y);
-      const progress = clamp(1 - remDist / this.shotOriginDist, 0, 1);
-      const peakH = puck.isSlapshot ? 3.35 : 2.65;
-      targetY = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.82) * peakH;
+    if (puck.owner) {
+      this.puckElevation = 0;
+    } else if (typeof puck.z === 'number' && (state.shotModel !== 'classic' || state.isPreGame || puck.z > 0.01)) {
+      this.puckElevation = clamp(puck.z, 0, 5.8);
+    } else {
+      let targetY = 0;
+      if (puck.isShot) {
+        const targetGoalX = isLeftSide(puck.shotTeam) ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
+        const remDist = Math.hypot(targetGoalX - puck.x, 50 - puck.y);
+        const progress = clamp(1 - remDist / this.shotOriginDist, 0, 1);
+        const peakH = puck.isSlapshot ? 3.35 : 2.65;
+        targetY = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.82) * peakH;
+      }
+      this.puckElevation = lerp(this.puckElevation, targetY, clamp(dt * 16, 0, 1));
     }
-    this.puckElevation = puck.owner ? 0 : lerp(this.puckElevation, targetY, clamp(dt * 16, 0, 1));
 
     this.puckAnchor.position.set(puck.x, this.puckElevation, puck.y);
     const puckSpeed = Math.hypot(puck.vx, puck.vy);
@@ -2078,7 +2409,7 @@ export class HockeyRenderer3D {
     }
 
     this.puckShadowDisc.position.set(puck.x, 0.03, puck.y);
-    const shadowScale = clamp(1 - this.puckElevation * 0.1, 0.6, 1.0);
+    const shadowScale = clamp(1 - this.puckElevation * 0.1, 0.55, 1.0);
     this.puckShadowDisc.scale.setScalar(shadowScale);
 
     // Update 3D tapered grey comet ribbon trail so the solid black puck is easy to see at any speed!
@@ -2087,7 +2418,7 @@ export class HockeyRenderer3D {
     for (let i = 0; i < rawTrail.length; i++) {
       pts.push(rawTrail[i]);
     }
-    pts.push({ x: puck.x, y: puck.y });
+    pts.push({ x: puck.x, y: puck.y, z: this.puckElevation });
 
     if (pts.length >= 2 && puckSpeed > 7) {
       const posAttr = this.trailRibbonGeo.attributes.position;
@@ -2095,7 +2426,6 @@ export class HockeyRenderer3D {
       const count = Math.min(pts.length, 19);
       const startIdx = pts.length - count;
 
-      // Clean neutral grey puck trail (stronger & slightly wider on slapshots/wrist shots)
       const cr = 0.45, cg = 0.48, cb = 0.53;
       let maxAlpha = puck.owner ? 0.30 : 0.52;
       let halfWidth = RINK.PUCK_R * 1.05;
@@ -2112,7 +2442,9 @@ export class HockeyRenderer3D {
         const prev = pts[startIdx + Math.max(0, i - 1)];
         const next = pts[startIdx + Math.min(count - 1, i + 1)];
         const frac = i / Math.max(1, count - 1);
-        const yH = 0.14 + this.puckElevation * Math.pow(frac, 1.35);
+        const yH = typeof cur.z === 'number'
+          ? 0.14 + cur.z
+          : 0.14 + this.puckElevation * Math.pow(frac, 1.35);
 
         let tx = next.x - prev.x;
         let tz = next.y - prev.y;
@@ -2120,7 +2452,6 @@ export class HockeyRenderer3D {
         tx /= tLen;
         tz /= tLen;
 
-        // Perpendicular in XZ plane (plus slight billboard tilt for elevated shots)
         const px = -tz;
         const pz = tx;
         const w = halfWidth * (0.12 + 0.88 * frac);
@@ -2144,7 +2475,11 @@ export class HockeyRenderer3D {
     if (this.extraWarmupPuck) {
       if (state.extraWarmupPuck) {
         this.extraWarmupPuck.visible = true;
-        this.extraWarmupPuck.position.set(state.extraWarmupPuck.x, 0.15, state.extraWarmupPuck.y);
+        this.extraWarmupPuck.position.set(
+          state.extraWarmupPuck.x,
+          0.15 + (state.extraWarmupPuck.z || 0),
+          state.extraWarmupPuck.y
+        );
       } else {
         this.extraWarmupPuck.visible = false;
       }
@@ -2266,7 +2601,6 @@ export class HockeyRenderer3D {
       let desiredLook;
 
       if (rc.angleIndex === 0) {
-        // Angle 1/2: High-Zone / Slot Attack Cam — behind the rush & shooter looking straight into the net!
         const puckDist = Math.abs(puck.x - goalX);
         const backDist = clamp(Math.max(74, puckDist + 24), 74, 108);
         const camX = clamp(goalX + inwardDir * backDist, 18, 182);
@@ -2278,7 +2612,6 @@ export class HockeyRenderer3D {
           lerp(puck.y, 50, 0.58)
         );
       } else {
-        // Angle 2/2: Goal-Line Crease Cam — tight front-corner close-up on the goalie & iron!
         const camX = clamp(goalX + inwardDir * 24, 24, 176);
         const camZ = (rc.originY || 50) < 50 ? 77 : 23;
         desiredPos = new THREE.Vector3(camX, 12.6, camZ);
@@ -2301,7 +2634,27 @@ export class HockeyRenderer3D {
       return;
     }
 
-    // Pre-Game Show Broadcast Cameras (Wide Warmups, Behind-the-Benches Pan, Skater/Goalie Spotlights)
+    // Broadcast Reaction Cutscene Camera (Penalty Anger, Post-Whistle Argument, Frustration!)
+    if (state.cutsceneCamera) {
+      const cc = state.cutsceneCamera;
+      const isNewCut = this._lastCutsceneKey !== cc.cutKey;
+      this._lastCutsceneKey = cc.cutKey;
+      const desiredPos = new THREE.Vector3(cc.pos.x, cc.pos.y, cc.pos.z);
+      const desiredLook = new THREE.Vector3(cc.look.x, cc.look.y, cc.look.z);
+      if (isNewCut) {
+        this.camera.position.copy(desiredPos);
+        this.camTarget.copy(desiredLook);
+      } else {
+        const sp = cc.lerpSpeed || 6.0;
+        this.camera.position.lerp(desiredPos, clamp(dt * sp, 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * (sp * 1.25), 0, 1));
+      }
+      this.camera.lookAt(this.camTarget);
+      this.controls.target.copy(this.camTarget);
+      return;
+    }
+
+    // Pre-Game Show Broadcast Cameras (Wide Warmups, Behind-the-Benches Pan, Spotlights, Shooting Gallery)
     if (state.pregameCam) {
       const pc = state.pregameCam;
       const isNewCut = this._lastPregameCutKey !== pc.cutKey;
@@ -2325,9 +2678,10 @@ export class HockeyRenderer3D {
       return;
     }
 
-    const justExitedCut = Boolean(this._lastReplayCutKey || this._lastPregameCutKey);
+    const justExitedCut = Boolean(this._lastReplayCutKey || this._lastPregameCutKey || this._lastCutsceneKey);
     this._lastReplayCutKey = null;
     this._lastPregameCutKey = null;
+    this._lastCutsceneKey = null;
 
     if (this.cameraMode === 'orbit') {
       if (justExitedCut) {

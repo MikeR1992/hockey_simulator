@@ -19,6 +19,7 @@ import {
   PLAYER_STYLE_LABELS,
   resolvePlayerTraits,
   resolvePlayerSkills,
+  resolvePlayerNumber,
   syncRatingsFromSkills,
   registerTeamPalette,
   clamp,
@@ -252,14 +253,39 @@ export const MEHL_FRANCHISE_TEAMS = {
   }
 };
 
+// Bespoke lore-authentic secondary colors, trim highlights & sweater striping templates per franchise!
+export const MEHL_FRANCHISE_JERSEY_ACCENTS = {
+  breeland:      { secondary: '#3f2a14', trim: '#fef3c7', pattern: 'heritage_triple' }, // Prancing Pony tavern amber + dark ale brown + cream
+  buckland:      { secondary: '#eab308', trim: '#166534', pattern: 'armor_trim' },      // Dark Brandyhall black + Shire gold + Buckland green
+  dale:          { secondary: '#f59e0b', trim: '#fef3c7', pattern: 'royal_yoke' },      // Royal crimson + Dragon-hoard gold + ivory
+  erebor:        { secondary: '#1e293b', trim: '#fde047', pattern: 'chevron_band' },    // Forge orange + Lonely Mountain slate + dwarf gold
+  hobbiton:      { secondary: '#facc15', trim: '#14532d', pattern: 'classic_twin' },    // Meadow green + harvest wheat gold + deep pine
+  ironhills:     { secondary: '#d97706', trim: '#1c1917', pattern: 'armor_trim' },      // Iron rust + bronze-gold + forged iron black
+  laketown:      { secondary: '#e2e8f0', trim: '#d97706', pattern: 'heritage_triple' }, // Long Lake teal + mist silver + lantern amber
+  lindon:        { secondary: '#1e3a8a', trim: '#f8fafc', pattern: 'royal_yoke' },      // Grey Havens silver + Elven sea-blue + pearl white
+  lothlorien:    { secondary: '#15803d', trim: '#f8fafc', pattern: 'chevron_band' },    // Mallorn gold + Lorien emerald + silver-white
+  micheldelving: { secondary: '#fde047', trim: '#f8fafc', pattern: 'chest_sash' },      // Mathom royal violet + chalk-downs gold + white
+  minastirith:   { secondary: '#0f172a', trim: '#94a3b8', pattern: 'royal_yoke' },      // White City stone + Citadel black + mithril silver
+  mirkwood:      { secondary: '#a3e635', trim: '#d97706', pattern: 'chevron_band' },    // Woodland deep green + sylvan leaf + autumn bronze
+  moria:         { secondary: '#111827', trim: '#fbbf24', pattern: 'armor_trim' },      // Balrog flame red + Khazad-dum obsidian + mithril gold
+  osgiliath:     { secondary: '#e2e8f0', trim: '#fbbf24', pattern: 'classic_twin' },    // Anduin sapphire + Gondor silver + starlight gold
+  rivendell:     { secondary: '#1e3a8a', trim: '#f8fafc', pattern: 'chest_sash' },      // Bruinen cyan + Elven sapphire + star-silver
+  rohan:         { secondary: '#eab308', trim: '#fef9c3', pattern: 'heritage_triple' }, // Riddermark green + Golden Hall sun + white-mane cream
+  thorinshall:   { secondary: '#cbd5e1', trim: '#f59e0b', pattern: 'armor_trim' }       // Ered Luin deep navy + silver-steel + forge amber
+};
+
 // Pre-register all 17 MEHL franchise palettes and build a player->race lookup map
 const KNOWN_PLAYER_RACES = {};
 for (const tid of MEHL_FRANCHISE_ORDER) {
   const ft = MEHL_FRANCHISE_TEAMS[tid];
+  const acc = MEHL_FRANCHISE_JERSEY_ACCENTS[tid] || {};
   registerTeamPalette(tid, {
     label: ft.name,
     short: ft.short,
     primary: ft.color_1,
+    secondary: acc.secondary,
+    trim: acc.trim,
+    jerseyPattern: acc.pattern,
     logoUrl: ft.logoUrl
   });
   for (const p of ft.players) {
@@ -473,11 +499,14 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
   let palette;
   if (primaryColorSpec || logoUrl || !TEAM_PALETTES[teamId]) {
     const existingPal = teamSpec.palette || TEAM_PALETTES[teamId] || {};
+    const acc = MEHL_FRANCHISE_JERSEY_ACCENTS[teamId] || {};
     palette = registerTeamPalette(teamId, {
       label: name,
       short,
       primary: primaryColorSpec || existingPal.hex || '#2563eb',
-      secondary: colors.secondary || colors.trim || existingPal.secondaryHex || null,
+      secondary: colors.secondary || existingPal.secondaryHex || acc.secondary || null,
+      trim: colors.trim || existingPal.trimHex || acc.trim || null,
+      jerseyPattern: teamSpec.jerseyPattern || existingPal.jerseyPattern || acc.pattern || null,
       goalie: colors.goalie || existingPal.goalieHex || null,
       helmet: colors.helmet || existingPal.helmet || null,
       pants: colors.pants || existingPal.pants || null,
@@ -518,6 +547,7 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     const knownBuild = rp.build || KNOWN_PLAYER_BUILDS[pid] || KNOWN_PLAYER_BUILDS[pName.toLowerCase()] || null;
     const build = buildForRaceAndRole(race, isGoalie, knownBuild);
     const traits = resolvePlayerTraits({ player_id: pid, name: pName, race, hand: rp.hand || rp.shoots, style: rp.style });
+    const permNum = resolvePlayerNumber({ player_id: pid, name: pName, isGoalie, num: rp.num });
     const plObj = {
       player_id: pid,
       name: pName,
@@ -525,13 +555,13 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
       isGoalie,
       position: String(rp.position || norm.posLabel.toLowerCase()),
       isCaptain: rp.isCaptain !== undefined ? Boolean(rp.isCaptain) : norm.isCaptain,
-      num: rp.num || (isGoalie ? 30 : (i + 1) * 9),
+      num: permNum,
       race,
       hand: traits.hand,
       style: traits.style,
       overall: ovr,
       model: autoModel,
-      title: rp.title || `${norm.posLabel} (${race[0].toUpperCase() + race.slice(1)} • ${ovr} OVR • ${traits.hand} • ${PLAYER_STYLE_LABELS[traits.style] || traits.style})`,
+      title: rp.title || `#${permNum} ${norm.posLabel} (${race[0].toUpperCase() + race.slice(1)} • ${ovr} OVR • ${traits.hand} • ${PLAYER_STYLE_LABELS[traits.style] || traits.style})`,
       build,
       ratings: buildRatingsFromSpec(ovr, isGoalie, rp.ratings)
     };
@@ -989,6 +1019,9 @@ export function buildMEHLGameResult(state) {
     referee: state.referee
       ? { name: state.referee.name, type: state.referee.type, race: state.referee.race }
       : null,
+    referees: Array.isArray(state.referees)
+      ? state.referees.map(r => ({ name: r.name, type: r.type, race: r.race }))
+      : (state.referee ? [{ name: state.referee.name, type: state.referee.type, race: state.referee.race }] : []),
     gameWinningGoal: gwgEvent
       ? {
           player_id: gwgEvent.scorer.player_id,
@@ -1093,6 +1126,7 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
     gameId: config.gameId,
     gameMeta: config.meta || {},
     gameRules: config.rules,
+    shotModel: options.shotModel || 'physics',
     refereeForceType: options.refereeType || null,
     period: 1,
     isOvertime: false,
@@ -1122,7 +1156,7 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
       ...config.away.players.map((t, i) => makePlayer('left', config.away, t, i)),
       ...config.home.players.map((t, i) => makePlayer('right', config.home, t, i))
     ],
-    puck: { x: 100, y: 50, vx: 0, vy: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] }
+    puck: { x: 100, y: 50, z: 0, vx: 0, vy: 0, vz: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] }
   };
   ensureMatchReferee(state);
 
@@ -1166,7 +1200,7 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
     }
     applyPenaltyFaceoffOverrides(state);
     Object.assign(state.puck, {
-      x: fx, y: fy, vx: 0, vy: 0, owner: null,
+      x: fx, y: fy, z: 0, vx: 0, vy: 0, vz: 0, owner: null,
       isShot: false, isSlapshot: false, sogCountedForShot: false, missedWideLogged: false, beatGoalieId: null, passTargetId: null, trail: []
     });
     state.phase = 'faceoff';
@@ -1221,7 +1255,10 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
   };
 
   setupFaceoff(FACEOFF_DOTS.center);
-  pushHeadlessLog(`Puck drops at Center Ice: ${config.away.name} at ${config.home.name}! (Ref: ${state.referee.name})`);
+  const refsNames = Array.isArray(state.referees) && state.referees.length > 0
+    ? state.referees.map(r => r.name).join(' & ')
+    : (state.referee ? state.referee.name : 'Officials');
+  pushHeadlessLog(`Puck drops at Center Ice: ${config.away.name} at ${config.home.name}! (Refs: ${refsNames})`);
 
   let safetySteps = 0;
   const maxSteps = 60 * 60 * 45; // Safety ceiling
