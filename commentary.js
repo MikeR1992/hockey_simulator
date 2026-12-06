@@ -1483,9 +1483,9 @@ export class CommentaryDirector {
       let pbpBrawl;
       if (moveId === 'glass_yeet') {
         pbpBrawl = pick([
-          `OH MY GOODNESS! ${offenderName} picks up ${victimName} and throws them right over the glass into the crowd!`,
-          `ARE YOU KIDDING ME?! ${offenderName} hoists ${victimName} overhead and launches them straight into the first row!`,
-          `STOP THE PRESSES! ${offenderName} hurls ${victimName} clean over the plexiglass into the seats!`
+          `OH MY GOODNESS! ${offenderName} bends down, hoists ${victimName} overhead, skates right up to the boards, and throws them into the crowd!`,
+          `ARE YOU KIDDING ME?! ${offenderName} scoops ${victimName} high above their helmet, carries them across the ice, and launches them into the first row!`,
+          `STOP THE PRESSES! ${offenderName} deadlifts ${victimName} overhead, skates straight to the plexiglass, and hurls them into the audience!`
         ]);
       } else if (moveId === 'helicopter_slam') {
         pbpBrawl = pick([

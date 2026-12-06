@@ -169,7 +169,8 @@ export class CutsceneController {
         moveId,
         refType: event.refType || (ref && ref.type) || 'standard',
         timer: 0,
-        duration: 5.95,
+        duration: moveId === 'glass_yeet' ? 7.55 : 5.95,
+        grabSfxPlayed: false,
         impactPlayed: false,
         reactionSfxPlayed: false,
         wizardZapPlayed: false,
@@ -726,17 +727,25 @@ export class CutsceneController {
       }
 
       if (sc.kind === 'major_brawl') {
-        if (!sc.impactPlayed && sc.timer >= 1.18) {
+        const isYeet = sc.moveId === 'glass_yeet';
+        const impactAt = isYeet ? 3.22 : 1.18;
+        const whistleAt = isYeet ? 4.45 : 2.85;
+        const zapAt = isYeet ? 6.25 : 4.65;
+        if (isYeet && !sc.grabSfxPlayed && sc.timer >= 0.52) {
+          sc.grabSfxPlayed = true;
+          if (state.sfx && state.sfx.bump) state.sfx.bump();
+        }
+        if (!sc.impactPlayed && sc.timer >= impactAt) {
           sc.impactPlayed = true;
           if (state.sfx && state.sfx.bodyCheck) state.sfx.bodyCheck(55, true);
         }
-        if (!sc.reactionSfxPlayed && sc.timer >= 2.85) {
+        if (!sc.reactionSfxPlayed && sc.timer >= whistleAt) {
           sc.reactionSfxPlayed = true;
           if (state.sfx && state.sfx.whistle) {
             state.sfx.whistle();
           }
         }
-        if (sc.refType === 'wizard' && !sc.wizardZapPlayed && sc.timer >= 4.65) {
+        if (sc.refType === 'wizard' && !sc.wizardZapPlayed && sc.timer >= zapAt) {
           sc.wizardZapPlayed = true;
           if (state.sfx && state.sfx.lightningStrike) {
             state.sfx.lightningStrike();
@@ -760,7 +769,8 @@ export class CutsceneController {
   _buildCutsceneRenderState(state, sc) {
     const t = sc.timer;
     const prog = clamp(t / Math.max(0.1, sc.duration), 0, 1);
-    const subTag = (sc.kind === 'major_brawl' && t >= 2.95)
+    const brawlActionEnd = sc.moveId === 'glass_yeet' ? 4.55 : 2.95;
+    const subTag = (sc.kind === 'major_brawl' && t >= brawlActionEnd)
       ? 'react'
       : ((sc.kind === 'postgame_locker' && t >= sc.duration * 0.5) ? 'lose' : 'act');
     const cutKey = `cutscene_${this.cutSeq}_${sc.kind}_${subTag}`;
@@ -777,46 +787,109 @@ export class CutsceneController {
       const move = sc.moveId;
       const cx = sc.cx;
       const cy = sc.cy;
+      const actionEnd = brawlActionEnd;
+      const wizZapAt = move === 'glass_yeet' ? 6.25 : 4.65;
 
-      // Phase 1 (0..2.95s): The ridiculous cartoon attack!
-      // Phase 2 (2.95..4.65s): Outraged reaction from BOTH teams, coaches & referees (Wizard Ref raises staff)!
-      // Finale  (4.65..5.95s): Wizard Referee blasts the offender with a 10:00 Major Lightning Bolt right at the end!
-      const isReactionPhase = t >= 2.95;
-      const isWizardZapFinale = sc.refType === 'wizard' && t >= 4.65;
+      // Phase 1 (0..actionEnd): The ridiculous cartoon attack!
+      // Phase 2 (actionEnd..wizZapAt): Outraged reaction from BOTH teams, coaches & referees (Wizard Ref raises staff)!
+      // Finale  (wizZapAt..duration): Wizard Referee blasts the offender with a 10:00 Major Lightning Bolt right at the end!
+      const isReactionPhase = t >= actionEnd;
+      const isWizardZapFinale = sc.refType === 'wizard' && t >= wizZapAt;
 
-      let atkX = cx - 2.2, atkY = cy, atkLiftY = 0, atkFacing = 0, atkEmote = 'argue';
-      let vicX = cx + 2.2, vicY = cy, vicLiftY = 0, vicFacing = Math.PI, vicEmote = 'argue';
+      let atkX = cx - 2.2, atkY = cy, atkLiftY = 0, atkFacing = 0, atkEmote = 'argue', atkHideStick = false;
+      let vicX = cx + 2.2, vicY = cy, vicLiftY = 0, vicFacing = Math.PI, vicEmote = 'argue', vicHideStick = false;
       let vicPitch = 0, vicRoll = 0;
 
       if (move === 'glass_yeet') {
-        if (t < 1.05) {
-          // Hoist opponent clean overhead!
-          const liftP = clamp(t / 1.05, 0, 1);
-          atkX = cx;
-          atkY = cy + 1.5;
-          atkFacing = -Math.PI * 0.5; // Facing toward the far plexiglass & crowd!
-          atkEmote = 'overhead_heave';
-          vicX = cx;
-          vicY = cy + 0.8;
-          vicLiftY = lerp(0.5, 6.4, liftP);
-          vicRoll = lerp(0, 1.48, liftP);
-          vicFacing = 0;
-          vicEmote = 'flail_air';
+        const atkObj = state.players.find(p => p.id === sc.attackerId);
+        const atkHScale = (((atkObj && atkObj.build && atkObj.build.heightFt) || 6.0) / 6.0);
+        // Since `vicRoll = 1.52` pivots around y=0, `brawlLiftY` IS the world Y of the horizontal body:
+        // ~8.9 * atkHScale places the opponent cleanly ABOVE the carrier's helmet right in both raised hands!
+        const carryHeight = clamp(atkHScale * 8.95, 7.15, 10.35);
+        const startX = cx > 100 ? clamp(cx - 18.0, 32, 168) : clamp(cx + 18.0, 32, 168);
+        const startY = 41.5;
+        const throwY = 11.5;
+        const carryHeading = Math.atan2(throwY - (startY + 2.6), cx - startX);
+
+        if (t < 1.20) {
+          // Stage 1: Attacker bends knees & back deep down (0..0.52s) reaching forward to grab victim, then hoists OVERHEAD (0.52..1.20s)!
+          atkX = startX;
+          atkY = startY + 2.6;
+          atkEmote = 'squat_hoist';
+          atkHideStick = true;
+          vicHideStick = true;
+
+          if (t < 0.52) {
+            const grabP = clamp(t / 0.52, 0, 1);
+            atkFacing = -Math.PI * 0.5;
+            vicX = startX;
+            vicY = startY - 0.85;
+            vicLiftY = 0.05;
+            vicRoll = lerp(0, 0.22, grabP);
+            vicFacing = Math.PI * 0.5; // Facing the attacker grabbing their waist!
+            vicEmote = 'argue';
+          } else {
+            const u = clamp((t - 0.52) / 0.68, 0, 1);
+            const pressEase = u * u * (3 - 2 * u);
+            atkFacing = lerp(-Math.PI * 0.5, carryHeading, pressEase);
+            vicX = lerp(startX, atkX, pressEase);
+            vicY = lerp(startY - 0.85, atkY, pressEase);
+            vicLiftY = lerp(0.20, carryHeight, pressEase);
+            vicRoll = lerp(0.22, 1.52, pressEase);
+            vicFacing = atkFacing + Math.PI * 0.5;
+            vicEmote = 'flail_air';
+          }
         } else if (t < 2.95) {
-          // Soaring parabolic launch RIGHT OVER THE PLEXIGLASS into the stadium audience (-Z)!
-          const flyP = clamp((t - 1.05) / 1.90, 0, 1);
-          atkX = cx;
-          atkY = cy + 1.5;
-          atkFacing = -Math.PI * 0.5;
-          atkEmote = 'gloat_flex';
-          vicX = cx + flyP * 3.5;
-          vicY = lerp(cy + 0.5, -20.5, flyP); // Sails over z=0 boards right into Row 1/2 at z=-20.5!
-          vicLiftY = lerp(6.4, 4.2, flyP) + Math.sin(flyP * Math.PI) * 12.5;
-          vicPitch = flyP * Math.PI * 2.4;
-          vicRoll = 1.25;
+          // Stage 2: Skates ~35 ft across the ice toward the plexiglass holding the flailing opponent HIGH OVER THEIR HEAD!
+          const su = clamp((t - 1.20) / 1.75, 0, 1);
+          const skateEase = su * su * (3 - 2 * su);
+          const turnToGlass = clamp((su - 0.72) / 0.28, 0, 1);
+          const strideBob = Math.abs(Math.sin((t - 1.20) * 14.5)) * 0.22;
+
+          atkX = lerp(startX, cx, skateEase);
+          atkY = lerp(startY + 2.6, throwY, skateEase);
+          atkFacing = lerp(carryHeading, -Math.PI * 0.5, turnToGlass);
+          atkEmote = 'overhead_carry_skate';
+          atkHideStick = true;
+
+          vicX = atkX;
+          vicY = atkY;
+          vicLiftY = carryHeight + strideBob;
+          vicRoll = 1.52;
+          vicFacing = atkFacing + Math.PI * 0.5;
           vicEmote = 'flail_air';
-          if (flyP > 0.62) {
-            crowdSplash = { x: vicX, y: 5.0, z: -19.5, intensity: 1.35 };
+          vicHideStick = true;
+        } else if (t < 4.55) {
+          // Stage 3: Brakes at the glass, cocks back (2.95..3.22s), and hurls opponent right over the plexiglass into the crowd!
+          atkX = cx;
+          atkY = throwY;
+          atkFacing = -Math.PI * 0.5;
+          vicHideStick = true;
+
+          if (t < 3.22) {
+            const windP = clamp((t - 2.95) / 0.27, 0, 1);
+            atkEmote = 'overhead_hurl';
+            atkHideStick = true;
+            vicX = cx;
+            vicY = throwY + windP * 1.1;
+            vicLiftY = carryHeight + 0.18 * windP;
+            vicRoll = 1.52;
+            vicFacing = 0;
+            vicEmote = 'flail_air';
+          } else {
+            const flyP = clamp((t - 3.22) / 1.33, 0, 1);
+            atkY = throwY + 0.35;
+            atkEmote = t < 3.58 ? 'overhead_hurl' : 'gloat_flex';
+            atkHideStick = t < 3.58;
+            vicX = cx + flyP * 3.5;
+            vicY = lerp(throwY + 0.6, -20.5, flyP); // Sails over z=0 plexiglass right into Row 1/2 at z=-20.5!
+            vicLiftY = lerp(carryHeight, 4.4, flyP) + Math.sin(flyP * Math.PI) * 7.8;
+            vicPitch = flyP * Math.PI * 2.2;
+            vicRoll = 1.25;
+            vicEmote = 'flail_air';
+            if (flyP > 0.56) {
+              crowdSplash = { x: vicX, y: 5.0, z: -19.5, intensity: 1.35 };
+            }
           }
         } else {
           // Dazed victim sprawled near the boards after scrambling back while teams & refs erupt!
@@ -829,7 +902,7 @@ export class CutsceneController {
           vicLiftY = 0;
           vicRoll = 1.35;
           vicEmote = 'dazed_flat';
-          crowdSplash = { x: cx + 3.5, y: 5.0, z: -19.5, intensity: clamp(1 - (t - 2.95) * 0.6, 0, 1) };
+          crowdSplash = { x: cx + 3.5, y: 5.0, z: -19.5, intensity: clamp(1 - (t - actionEnd) * 0.6, 0, 1) };
         }
       } else if (move === 'helicopter_slam') {
         if (t < 2.35) {
@@ -986,7 +1059,7 @@ export class CutsceneController {
       }
 
       // Stage EVERY player on the ice: Attacker, Victim, and Outraged Teammates rushing in during Phase 2!
-      const rushIn = clamp((t - 2.35) / 1.35, 0, 1);
+      const rushIn = clamp((t - (actionEnd - 0.60)) / 1.35, 0, 1);
       let mateSlot = 0;
       clonedPlayers = state.players.map(p => {
         if (p.id === sc.attackerId) {
@@ -1001,6 +1074,7 @@ export class CutsceneController {
             vy: 0,
             facing: atkFacing,
             brawlLiftY: atkLiftY,
+            hideStick: atkHideStick,
             cutsceneEmote: atkEmote,
             cutsceneTimer: t,
             aiTag: zappedNow ? '⚡ 10:00 ZAPPED!' : (isReactionPhase ? '🟥 10:00 MAJOR!' : 'MAYHEM!!')
@@ -1018,6 +1092,7 @@ export class CutsceneController {
             brawlLiftY: vicLiftY,
             brawlPitch: vicPitch,
             brawlRoll: vicRoll,
+            hideStick: vicHideStick,
             cutsceneEmote: vicEmote,
             cutsceneTimer: t,
             aiTag: '💫 RATTLED!'
@@ -1025,21 +1100,29 @@ export class CutsceneController {
         }
         if (p.isGoalie || p.penaltyState === 'box') return p;
 
-        // Active teammates from BOTH clubs sprint in waving sticks & arms in outrage!
+        // Active teammates from BOTH clubs watch from outside the carry lane, then sprint in waving sticks in outrage!
         const slotIdx = mateSlot++;
         const ringAngles = [-2.35, -0.85, 0.85, 2.35];
         const ringAng = ringAngles[slotIdx % ringAngles.length];
         const destX = clamp(cx + Math.cos(ringAng) * 9.2, 20, 180);
         const destY = clamp(Math.max(12, cy) + Math.sin(ringAng) * 7.2, 12, 86);
-        const curX = lerp(p.x, destX, rushIn);
-        const curY = lerp(p.y, destY, rushIn);
+        let baseX = p.x;
+        let baseY = p.y;
+        if (move === 'glass_yeet') {
+          // Keep bystanders clear of the skating-carry & camera corridor during Stage 1-3!
+          const standOffX = slotIdx % 2 === 0 ? -24 : 24;
+          baseX = clamp(cx + standOffX, 18, 182);
+          baseY = 30 + (slotIdx % 3) * 12;
+        }
+        const curX = lerp(baseX, destX, rushIn);
+        const curY = lerp(baseY, destY, rushIn);
         return {
           ...p,
           x: curX,
           y: curY,
           vx: 0,
           vy: 0,
-          facing: Math.atan2(cy - curY, cx - curX),
+          facing: Math.atan2((rushIn > 0.2 ? cy : atkY) - curY, (rushIn > 0.2 ? cx : atkX) - curX),
           cutsceneEmote: rushIn > 0.25 ? 'team_outrage' : null,
           cutscenePhase: slotIdx * 1.3,
           cutsceneTimer: t,
@@ -1048,10 +1131,10 @@ export class CutsceneController {
       });
 
       // Stage BOTH Referees skating urgently in & signaling the 10:00 Major (or Wizard Staff Bolt at the Finale!)
-      const refRush = clamp((t - 1.8) / 1.25, 0, 1);
+      const refRush = clamp((t - (actionEnd - 1.15)) / 1.25, 0, 1);
       clonedRefs = clonedRefs.map((r, idx) => {
         if (r.type === 'wizard') {
-          const raisingStaff = t >= 3.45 && idx === 0;
+          const raisingStaff = t >= (wizZapAt - 1.20) && idx === 0;
           return {
             ...r,
             castTimer: raisingStaff ? 1.8 : 0,
@@ -1086,28 +1169,65 @@ export class CutsceneController {
           x: atkX,
           y: atkY,
           targetId: sc.attackerId,
-          timer: clamp(5.95 - t, 0, 1.3),
+          timer: clamp(sc.duration - t, 0, 1.3),
           maxTimer: 1.3
         };
       }
 
       if (!isReactionPhase) {
-        // Shot 1: Tight dynamic action framing on the cartoon attack (following over-the-glass arc if glass_yeet!)
-        const lookY = clamp(Math.max(3.4, vicLiftY * 0.72 + 3.0), 3.2, 15.5);
-        const lookZ = move === 'glass_yeet' ? lerp(cy, Math.max(-14, vicY), 0.65) : cy;
-        cutsceneCamera = {
-          cutKey,
-          pos: {
-            x: clamp(cx + lerp(-12.5, 9.5, t / 2.95), 18, 182),
-            y: move === 'glass_yeet' ? 14.5 : 8.2,
-            z: clamp((move === 'glass_yeet' ? 28.0 : cy + 21.5), 24, 95)
-          },
-          look: { x: (atkX + vicX) * 0.5, y: lookY, z: lookZ },
-          lerpSpeed: 7.5
-        };
+        if (move === 'glass_yeet') {
+          // Tracking 3/4 side-profile ice camera: frames deep knee-bend & lift, glides alongside the skating carry, then frames the crowd toss!
+          const sideSign = cx > 100 ? 1 : -1;
+          if (t < 2.95) {
+            const trackP = clamp(t / 2.95, 0, 1);
+            cutsceneCamera = {
+              cutKey,
+              pos: {
+                x: clamp(atkX + sideSign * lerp(20.5, 16.5, trackP), 18, 182),
+                y: lerp(7.6, 13.5, trackP),
+                z: clamp(atkY + lerp(10.5, 21.5, trackP), 32.5, 62.0)
+              },
+              look: {
+                x: (atkX + vicX) * 0.5,
+                y: clamp(3.2 + vicLiftY * 0.46, 3.0, 7.8),
+                z: (atkY + vicY) * 0.5 - 1.0
+              },
+              lerpSpeed: 8.5
+            };
+          } else {
+            const throwCamP = clamp((t - 2.95) / 1.60, 0, 1);
+            cutsceneCamera = {
+              cutKey,
+              pos: {
+                x: clamp(cx + sideSign * lerp(16.5, 11.5, throwCamP), 18, 182),
+                y: lerp(13.5, 14.8, throwCamP),
+                z: 34.5
+              },
+              look: {
+                x: lerp(atkX, vicX, 0.55),
+                y: clamp(3.8 + vicLiftY * 0.44, 3.8, 10.8),
+                z: lerp(atkY, Math.max(-14.0, vicY), 0.62)
+              },
+              lerpSpeed: 8.0
+            };
+          }
+        } else {
+          // Shot 1: Tight dynamic action framing on the cartoon attack!
+          const lookY = clamp(Math.max(3.4, vicLiftY * 0.72 + 3.0), 3.2, 15.5);
+          cutsceneCamera = {
+            cutKey,
+            pos: {
+              x: clamp(cx + lerp(-12.5, 9.5, t / 2.95), 18, 182),
+              y: 8.2,
+              z: clamp(cy + 21.5, 24, 95)
+            },
+            look: { x: (atkX + vicX) * 0.5, y: lookY, z: cy },
+            lerpSpeed: 7.5
+          };
+        }
       } else {
         // Shot 2: Wide dramatic bench/scrum angle capturing outraged teammates, coaches & both officials!
-        const reactP = clamp((t - 2.95) / 2.8, 0, 1);
+        const reactP = clamp((t - actionEnd) / 2.8, 0, 1);
         cutsceneCamera = {
           cutKey,
           pos: {

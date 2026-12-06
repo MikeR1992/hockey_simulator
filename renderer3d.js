@@ -3140,6 +3140,7 @@ export class HockeyRenderer3D {
         n.armR.rotation.z = actor.actionSwing + carryWeave + swing * 0.18;
       }
       if (n.stick) {
+        n.stick.visible = !Boolean(p.hideStick);
         n.stick.rotation.y = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.12 : 0;
       }
       if (n.head) {
@@ -3318,6 +3319,89 @@ export class HockeyRenderer3D {
             n.armR.rotation.z = ct < 0.95
               ? -1.18 * clamp(ct / 0.95, 0, 1)
               : (ct < 1.22 ? lerp(-1.18, 0.95, (ct - 0.95) / 0.27) : 0.35 + Math.sin(ct * 8.0) * 0.18);
+          }
+        } else if (p.cutsceneEmote === 'squat_hoist') {
+          // Stage 1a (ct < 0.52): Deep knee & waist bend reaching down low to grab opponent!
+          // Stage 1b (0.52..1.20): Power-clean drive straightening up & pressing opponent high overhead!
+          if (ct < 0.52) {
+            const bendEase = Math.sin(clamp(ct / 0.52, 0, 1) * Math.PI * 0.5);
+            if (n.hip) {
+              n.hip.position.y = actor.baseHipY - 1.08 * bendEase;
+              n.hip.rotation.z = -0.84 * bendEase;
+            }
+            if (n.legL) {
+              n.legL.rotation.z = 0.52 * bendEase;
+              n.legL.rotation.x = -0.14 * bendEase;
+            }
+            if (n.legR) {
+              n.legR.rotation.z = -0.38 * bendEase;
+              n.legR.rotation.x = 0.14 * bendEase;
+            }
+            if (n.head) n.head.rotation.z = 0.36 * bendEase;
+            if (n.armL) n.armL.rotation.z = lerp(0.18, 0.78, bendEase);
+            if (n.armR) n.armR.rotation.z = lerp(0.18, 0.78, bendEase);
+          } else {
+            const u = clamp((ct - 0.52) / 0.68, 0, 1);
+            const pressEase = u * u * (3 - 2 * u);
+            if (n.hip) {
+              n.hip.position.y = actor.baseHipY + lerp(-1.08, 0.10, pressEase);
+              n.hip.rotation.z = lerp(-0.84, 0.14, pressEase);
+            }
+            if (n.legL) {
+              n.legL.rotation.z = lerp(0.52, 0.06, pressEase);
+              n.legL.rotation.x = lerp(-0.14, -0.06, pressEase);
+            }
+            if (n.legR) {
+              n.legR.rotation.z = lerp(-0.38, -0.06, pressEase);
+              n.legR.rotation.x = lerp(0.14, 0.06, pressEase);
+            }
+            if (n.head) n.head.rotation.z = lerp(0.36, 0.14, pressEase);
+            if (n.armL) n.armL.rotation.z = lerp(0.78, 2.78, pressEase);
+            if (n.armR) n.armR.rotation.z = lerp(0.78, 2.78, pressEase);
+          }
+        } else if (p.cutsceneEmote === 'overhead_carry_skate') {
+          // Stage 2: Vigorous hockey skating strides across the ice while locking opponent high overhead!
+          const strideAng = (ct - 1.20) * 14.5;
+          const sw = Math.sin(strideAng) * 0.66;
+          const bob = Math.abs(Math.sin(strideAng)) * 0.22;
+          if (n.hip) {
+            n.hip.position.y = actor.baseHipY + bob;
+            n.hip.rotation.z = -0.06;
+            n.hip.rotation.y = Math.sin(strideAng) * 0.10;
+          }
+          if (n.legL) {
+            n.legL.rotation.z = sw;
+            n.legL.rotation.x = -Math.max(0, Math.cos(strideAng)) * 0.22;
+          }
+          if (n.legR) {
+            n.legR.rotation.z = -sw;
+            n.legR.rotation.x = Math.max(0, -Math.cos(strideAng)) * 0.22;
+          }
+          if (n.head) n.head.rotation.z = 0.12;
+          if (n.armL) n.armL.rotation.z = 2.78 + Math.sin(strideAng) * 0.05;
+          if (n.armR) n.armR.rotation.z = 2.78 - Math.sin(strideAng) * 0.05;
+        } else if (p.cutsceneEmote === 'overhead_hurl') {
+          // Stage 3: Cock back at the glass (2.95..3.22s), then whip torso & both arms forward to hurl into the seats!
+          if (ct < 3.22) {
+            const windP = clamp((ct - 2.95) / 0.27, 0, 1);
+            if (n.hip) {
+              n.hip.position.y = actor.baseHipY - 0.12 * windP;
+              n.hip.rotation.z = lerp(-0.06, 0.36, windP);
+            }
+            if (n.head) n.head.rotation.z = 0.22;
+            if (n.armL) n.armL.rotation.z = lerp(2.78, 3.06, windP);
+            if (n.armR) n.armR.rotation.z = lerp(2.78, 3.06, windP);
+          } else {
+            const snapP = clamp((ct - 3.22) / 0.28, 0, 1);
+            if (n.hip) {
+              n.hip.position.y = actor.baseHipY;
+              n.hip.rotation.z = lerp(0.36, -0.42, snapP);
+            }
+            if (n.legL) n.legL.rotation.z = 0.36 * snapP;
+            if (n.legR) n.legR.rotation.z = -0.32 * snapP;
+            if (n.head) n.head.rotation.z = 0.16;
+            if (n.armL) n.armL.rotation.z = lerp(3.06, 1.28, snapP);
+            if (n.armR) n.armR.rotation.z = lerp(3.06, 1.28, snapP);
           }
         } else if (p.cutsceneEmote === 'overhead_heave') {
           if (n.hip) n.hip.rotation.z = 0.14;
