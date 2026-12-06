@@ -256,21 +256,93 @@ export const MEHL_FRANCHISE_TEAMS = {
 // Bespoke lore-authentic secondary colors, trim highlights & sweater striping templates per franchise!
 export const MEHL_FRANCHISE_JERSEY_ACCENTS = {
   breeland:      { secondary: '#3f2a14', trim: '#fef3c7', pattern: 'heritage_triple' }, // Prancing Pony tavern amber + dark ale brown + cream
-  buckland:      { secondary: '#eab308', trim: '#166534', pattern: 'armor_trim' },      // Dark Brandyhall black + Shire gold + Buckland green
+  buckland: {
+    // Custom-drawn Buckland Bounders sweater: charcoal-black body, Brandywine pine-spruce V-collar,
+    // adjacent pine-spruce + oatmeal-cream waist & elbow bands, clean cuffs
+    primary: '#181915',
+    secondary: '#253f37',
+    trim: '#b5ac94',
+    collar: '#253f37',
+    helmet: '#181915',
+    pants: '#121310',
+    numberFill: '#cfc7b2',
+    numberStroke: '#253f37',
+    pattern: 'buckland_bounders'
+  },
   dale:          { secondary: '#f59e0b', trim: '#fef3c7', pattern: 'royal_yoke' },      // Royal crimson + Dragon-hoard gold + ivory
-  erebor:        { secondary: '#1e293b', trim: '#fde047', pattern: 'chevron_band' },    // Forge orange + Lonely Mountain slate + dwarf gold
+  erebor: {
+    // Custom-drawn Erebor Forge sweater: burnt forge orange clean body (no yoke/hem band),
+    // black + orange two-tone V-collar, bold jet-black + molten-gold mid-sleeve bands
+    primary: '#de5b09',
+    secondary: '#161513',
+    trim: '#d6932a',
+    collar: '#161513',
+    helmet: '#181715',
+    pants: '#141413',
+    numberFill: '#161513',
+    numberStroke: '#d6932a',
+    pattern: 'erebor_forge'
+  },
   hobbiton:      { secondary: '#facc15', trim: '#14532d', pattern: 'classic_twin' },    // Meadow green + harvest wheat gold + deep pine
-  ironhills:     { secondary: '#d97706', trim: '#1c1917', pattern: 'armor_trim' },      // Iron rust + bronze-gold + forged iron black
+  ironhills: {
+    // Custom-drawn Iron Hills Breakers sweater: deep iron-crimson red body (no shoulder yoke),
+    // dark iron-charcoal V-collar, single wide dark charcoal sleeve & waist bands, antique gold crest/numbers
+    primary: '#8a0d08',
+    secondary: '#2b1f1b',
+    trim: '#c8a452',
+    collar: '#2f2420',
+    helmet: '#780a06',
+    pants: '#211815',
+    numberFill: '#cfa954',
+    numberStroke: '#2b1f1b',
+    pattern: 'ironhills_breakers'
+  },
   laketown:      { secondary: '#e2e8f0', trim: '#d97706', pattern: 'heritage_triple' }, // Long Lake teal + mist silver + lantern amber
-  lindon:        { secondary: '#1e3a8a', trim: '#f8fafc', pattern: 'royal_yoke' },      // Grey Havens silver + Elven sea-blue + pearl white
-  lothlorien:    { secondary: '#15803d', trim: '#f8fafc', pattern: 'chevron_band' },    // Mallorn gold + Lorien emerald + silver-white
+  lindon: {
+    // Custom-drawn Lindon Voyagers sweater: warm silver-grey body, deep nautical navy shoulder yoke,
+    // cerulean sea-blue V-collar, single deep navy waist band, solid deep navy wrist cuffs
+    primary: '#b2aea6',
+    secondary: '#0e2947',
+    trim: '#226896',
+    collar: '#226896',
+    helmet: '#0e2947',
+    pants: '#0b1f36',
+    numberFill: '#0e2947',
+    numberStroke: '#f5f3ee',
+    pattern: 'lindon_voyagers'
+  },
+  lothlorien: {
+    // Custom-drawn Lothlórien Mallorns sweater: 100% pure clean monochromatic golden Mallorn yellow
+    // from collar to cuffs & hem (zero stripes), paired with dark Caras Galadhon slate & silver numbers
+    primary: '#e0a810',
+    secondary: '#232d36',
+    trim: '#e5e7eb',
+    collar: '#d69e0b',
+    helmet: '#d89f0c',
+    pants: '#232d36',
+    numberFill: '#f8fafc',
+    numberStroke: '#232d36',
+    pattern: 'lothlorien_gold'
+  },
   micheldelving: { secondary: '#fde047', trim: '#f8fafc', pattern: 'chest_sash' },      // Mathom royal violet + chalk-downs gold + white
   minastirith:   { secondary: '#0f172a', trim: '#94a3b8', pattern: 'royal_yoke' },      // White City stone + Citadel black + mithril silver
   mirkwood:      { secondary: '#a3e635', trim: '#d97706', pattern: 'chevron_band' },    // Woodland deep green + sylvan leaf + autumn bronze
   moria:         { secondary: '#111827', trim: '#fbbf24', pattern: 'armor_trim' },      // Balrog flame red + Khazad-dum obsidian + mithril gold
   osgiliath:     { secondary: '#e2e8f0', trim: '#fbbf24', pattern: 'classic_twin' },    // Anduin sapphire + Gondor silver + starlight gold
   rivendell:     { secondary: '#1e3a8a', trim: '#f8fafc', pattern: 'chest_sash' },      // Bruinen cyan + Elven sapphire + star-silver
-  rohan:         { secondary: '#eab308', trim: '#fef9c3', pattern: 'heritage_triple' }, // Riddermark green + Golden Hall sun + white-mane cream
+  rohan: {
+    // Custom-drawn Rohan Riders sweater: deep Riddermark forest green body & V-collar (no shoulder yoke),
+    // adjacent dark saddle-brown + warm antique khaki-gold bands on sleeves & waist
+    primary: '#114b21',
+    secondary: '#332112',
+    trim: '#8e783e',
+    collar: '#0f421d',
+    helmet: '#114b21',
+    pants: '#1f150c',
+    numberFill: '#d6cbb4',
+    numberStroke: '#332112',
+    pattern: 'rohan_riders'
+  },
   thorinshall:   { secondary: '#cbd5e1', trim: '#f59e0b', pattern: 'armor_trim' }       // Ered Luin deep navy + silver-steel + forge amber
 };
 
@@ -282,9 +354,14 @@ for (const tid of MEHL_FRANCHISE_ORDER) {
   registerTeamPalette(tid, {
     label: ft.name,
     short: ft.short,
-    primary: ft.color_1,
+    primary: acc.primary || ft.color_1,
     secondary: acc.secondary,
     trim: acc.trim,
+    collar: acc.collar || null,
+    helmet: acc.helmet || null,
+    pants: acc.pants || null,
+    numberFill: acc.numberFill || null,
+    numberStroke: acc.numberStroke || null,
     jerseyPattern: acc.pattern,
     logoUrl: ft.logoUrl
   });
@@ -503,13 +580,16 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     palette = registerTeamPalette(teamId, {
       label: name,
       short,
-      primary: primaryColorSpec || existingPal.hex || '#2563eb',
-      secondary: colors.secondary || existingPal.secondaryHex || acc.secondary || null,
-      trim: colors.trim || existingPal.trimHex || acc.trim || null,
-      jerseyPattern: teamSpec.jerseyPattern || existingPal.jerseyPattern || acc.pattern || null,
+      primary: acc.primary || colors.primary || colors.hex || primaryColorSpec || existingPal.hex || '#2563eb',
+      secondary: colors.secondary || acc.secondary || existingPal.secondaryHex || null,
+      trim: colors.trim || acc.trim || existingPal.trimHex || null,
+      collar: colors.collar || acc.collar || existingPal.collarHex || null,
+      jerseyPattern: teamSpec.jerseyPattern || acc.pattern || existingPal.jerseyPattern || null,
       goalie: colors.goalie || existingPal.goalieHex || null,
-      helmet: colors.helmet || existingPal.helmet || null,
-      pants: colors.pants || existingPal.pants || null,
+      helmet: colors.helmet || acc.helmet || existingPal.helmet || null,
+      pants: colors.pants || acc.pants || existingPal.pants || null,
+      numberFill: colors.numberFill || acc.numberFill || existingPal.numberFill || null,
+      numberStroke: colors.numberStroke || acc.numberStroke || existingPal.numberStroke || null,
       textHex: colors.text || colors.textHex || existingPal.textHex || null,
       logoUrl
     });

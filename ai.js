@@ -140,6 +140,9 @@ export function registerTeamPalette(teamId, spec = {}) {
   const defaultTrimHex = isLight ? '#d97706' : '#f8fafc';
   const secInt = parseHexToInt(spec.secondary || spec.secondaryHex || defaultSecHex, 0xfbbf24);
   const trimInt = parseHexToInt(spec.trim || spec.trimHex || defaultTrimHex, 0xf8fafc);
+  const collarInt = spec.collar || spec.collarHex
+    ? parseHexToInt(spec.collar || spec.collarHex, secInt)
+    : secInt;
   const r = (primaryInt >> 16) & 255;
   const g = (primaryInt >> 8) & 255;
   const b = primaryInt & 255;
@@ -158,10 +161,14 @@ export function registerTeamPalette(teamId, spec = {}) {
     pants: pantsInt,
     secondary: secInt,
     trim: trimInt,
+    collar: collarInt,
     hex: intToHexStr(primaryInt),
     goalieHex: intToHexStr(goalieInt),
     secondaryHex: intToHexStr(secInt),
     trimHex: intToHexStr(trimInt),
+    collarHex: intToHexStr(collarInt),
+    numberFill: spec.numberFill || null,
+    numberStroke: spec.numberStroke || null,
     jerseyPattern: pattern,
     textHex: spec.textHex || (isLight ? '#0f172a' : '#ffffff'),
     strokeHex: spec.strokeHex || (isLight ? '#334155' : '#ffffff'),

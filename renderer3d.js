@@ -540,14 +540,64 @@ function buildFallbackNetMesh() {
 const TINY_DETAIL_RE = /eye|brow|nose|cagebar|badge|visor|dangler|blade|ring/i;
 
 const _sweaterPatternTexCache = new Map();
+const _sleevePatternTexCache = new Map();
+const _sockPatternTexCache = new Map();
 const _jerseyNumberTexCache = new Map();
+
+function drawFrontVNeckCollar(ctx, cx, collarColor, innerDarkColor = '#0c121a', tipAccentColor = null) {
+  // Start at y = 4 so row y = 0..3 stays pure shoulder color on flat top-shoulder faces!
+  ctx.save();
+  // Inner throat shadow V
+  ctx.fillStyle = innerDarkColor;
+  ctx.beginPath();
+  ctx.moveTo(cx - 34, 4);
+  ctx.lineTo(cx + 34, 4);
+  ctx.lineTo(cx, 32);
+  ctx.closePath();
+  ctx.fill();
+
+  // Outer V-neck rib band
+  ctx.fillStyle = collarColor;
+  ctx.beginPath();
+  ctx.moveTo(cx - 48, 4);
+  ctx.lineTo(cx - 33, 4);
+  ctx.lineTo(cx, 31);
+  ctx.lineTo(cx + 33, 4);
+  ctx.lineTo(cx + 48, 4);
+  ctx.lineTo(cx, 45);
+  ctx.closePath();
+  ctx.fill();
+
+  if (tipAccentColor) {
+    // Two-tone lower V-point (e.g. Erebor Forge orange lower collar insert + tiny league shield!)
+    ctx.fillStyle = tipAccentColor;
+    ctx.beginPath();
+    ctx.moveTo(cx - 19, 28);
+    ctx.lineTo(cx - 11, 21);
+    ctx.lineTo(cx, 30);
+    ctx.lineTo(cx + 11, 21);
+    ctx.lineTo(cx + 19, 28);
+    ctx.lineTo(cx, 46);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tiny league shield emblem at V-point
+    ctx.fillStyle = '#161513';
+    ctx.fillRect(cx - 5, 33, 10, 9);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(cx - 5, 33, 10, 9);
+  }
+  ctx.restore();
+}
 
 function getSweaterPatternTexture(palette) {
   const prim = palette.hex || '#2563eb';
   const sec = palette.secondaryHex || '#facc15';
   const trim = palette.trimHex || '#ffffff';
+  const collar = palette.collarHex || sec;
   const pat = palette.jerseyPattern || 'classic_twin';
-  const key = `${prim}|${sec}|${trim}|${pat}`;
+  const key = `${prim}|${sec}|${trim}|${collar}|${pat}`;
   if (_sweaterPatternTexCache.has(key)) return _sweaterPatternTexCache.get(key);
 
   if (typeof document === 'undefined') return null;
@@ -558,12 +608,59 @@ function getSweaterPatternTexture(palette) {
   canvas.height = ch;
   const ctx = canvas.getContext('2d');
 
-  // Base jersey fabric (u = 0.5 is Front +X, u = 0/1 is Back -X; y = 0 is Collar/Shoulders, y = ch is Hem/Waist)
+  // Base jersey fabric (u = 0.5 -> x=256 is Front +X, u = 0/1 -> x=0/512 is Back -X; y = 0 is Shoulders, y = ch is Waist Hem)
   ctx.fillStyle = prim;
   ctx.fillRect(0, 0, cw, ch);
 
-  if (pat === 'royal_yoke') {
-    // Rich shoulder yoke + piped border + bold hem stripe
+  if (pat === 'lindon_voyagers') {
+    // Lindon2.png: Warm silver-grey body + deep nautical navy shoulder yoke + cerulean V-collar + single navy waist band!
+    ctx.fillStyle = sec; // #0e2947 deep nautical navy shoulder yoke
+    ctx.fillRect(0, 0, cw, 50);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+    ctx.fillRect(0, 50, cw, 2);
+    // Single crisp horizontal deep navy stripe above silver-grey bottom hem
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, ch - 58, cw, 26);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+    ctx.fillRect(0, ch - 12, cw, 2);
+    // Cerulean sea-blue V-neck collar (#226896)
+    drawFrontVNeckCollar(ctx, 256, collar, '#081b31');
+  } else if (pat === 'erebor_forge') {
+    // Erebor2.png: Clean solid burnt forge orange torso (NO shoulder yoke, NO waist stripe!) + two-tone black/orange V-collar
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.13)';
+    ctx.fillRect(0, 42, cw, 2);
+    ctx.fillRect(0, ch - 18, cw, 2);
+    drawFrontVNeckCollar(ctx, 256, collar, '#141312', prim);
+  } else if (pat === 'lothlorien_gold') {
+    // lothlorien.png: 100% pure clean monochromatic golden Mallorn yellow sweater (zero stripes, subtle tonal seams)
+    ctx.fillStyle = 'rgba(120, 78, 4, 0.16)';
+    ctx.fillRect(0, 40, cw, 2);
+    ctx.fillRect(0, ch - 20, cw, 2);
+    drawFrontVNeckCollar(ctx, 256, collar, '#b07e06');
+  } else if (pat === 'ironhills_breakers') {
+    // IronHills2.png: Deep iron-crimson red body (no shoulder yoke) + dark iron-charcoal V-collar + single wide charcoal waist band
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    ctx.fillRect(0, 40, cw, 2);
+    ctx.fillStyle = sec; // #2b1f1b wide charcoal waist band
+    ctx.fillRect(0, ch - 72, cw, 38);
+    drawFrontVNeckCollar(ctx, 256, collar, '#1a1210');
+  } else if (pat === 'rohan_riders') {
+    // rohan.png: Deep Riddermark forest green body & green V-collar + adjacent dark-brown (#332112) & khaki-gold (#8e783e) waist band
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+    ctx.fillRect(0, 40, cw, 2);
+    ctx.fillStyle = sec; // #332112 dark saddle-brown upper stripe
+    ctx.fillRect(0, ch - 68, cw, 20);
+    ctx.fillStyle = trim; // #8e783e warm antique khaki-gold lower stripe
+    ctx.fillRect(0, ch - 48, cw, 15);
+    drawFrontVNeckCollar(ctx, 256, collar, '#082710');
+  } else if (pat === 'buckland_bounders') {
+    // buckland.png: Deep charcoal-black body + pine-spruce V-collar + wide adjacent pine-spruce (#253f37) & cream (#b5ac94) waist band
+    ctx.fillStyle = sec; // #253f37 muted Brandywine pine-spruce upper stripe
+    ctx.fillRect(0, ch - 78, cw, 24);
+    ctx.fillStyle = trim; // #b5ac94 warm oatmeal-parchment cream lower stripe
+    ctx.fillRect(0, ch - 54, cw, 24);
+    drawFrontVNeckCollar(ctx, 256, collar, '#0c0d0b');
+  } else if (pat === 'royal_yoke') {
     ctx.fillStyle = sec;
     ctx.fillRect(0, 0, cw, 58);
     ctx.fillStyle = trim;
@@ -575,7 +672,6 @@ function getSweaterPatternTexture(palette) {
     ctx.fillStyle = trim;
     ctx.fillRect(0, ch - 16, cw, 7);
   } else if (pat === 'heritage_triple') {
-    // Heritage collar trim + triple classic waist stripes
     ctx.fillStyle = sec;
     ctx.fillRect(0, 0, cw, 34);
     ctx.fillStyle = trim;
@@ -587,7 +683,6 @@ function getSweaterPatternTexture(palette) {
     ctx.fillStyle = trim;
     ctx.fillRect(0, ch - 27, cw, 11);
   } else if (pat === 'chevron_band') {
-    // Sharp V-chevron dipping at front (x=256) and back (x=0/512) + angled hem band
     ctx.fillStyle = sec;
     ctx.fillRect(0, 0, cw, 36);
     const drawChevron = (color, yBase, thick) => {
@@ -610,7 +705,6 @@ function getSweaterPatternTexture(palette) {
     drawChevron(sec, ch - 59, 26);
     drawChevron(trim, ch - 33, 8);
   } else if (pat === 'chest_sash') {
-    // Bold wraparound secondary band framing chest & back + shoulder trim
     ctx.fillStyle = sec;
     ctx.fillRect(0, 0, cw, 32);
     ctx.fillStyle = trim;
@@ -622,7 +716,6 @@ function getSweaterPatternTexture(palette) {
     ctx.fillStyle = sec;
     ctx.fillRect(0, ch - 26, cw, 18);
   } else if (pat === 'armor_trim') {
-    // Vertical flank side-panels (around u=0.25 -> x=128 and u=0.75 -> x=384) + armored shoulder plates
     ctx.fillStyle = sec;
     ctx.fillRect(0, 0, cw, 48);
     ctx.fillStyle = trim;
@@ -639,7 +732,6 @@ function getSweaterPatternTexture(palette) {
     ctx.fillStyle = trim;
     ctx.fillRect(0, ch - 39, cw, 6);
   } else {
-    // 'classic_twin': Crisp twin hem stripes + shoulder piping
     ctx.fillStyle = sec;
     ctx.fillRect(0, 0, cw, 42);
     ctx.fillStyle = trim;
@@ -659,6 +751,144 @@ function getSweaterPatternTexture(palette) {
   return tex;
 }
 
+/**
+ * Generates 3D sleeve striping & wrist-cuff texture (`y = 0` is shoulder top `v = 1`, `y = ch` is wrist cuff `v = 0`).
+ */
+function getSleevePatternTexture(palette) {
+  const prim = palette.hex || '#2563eb';
+  const sec = palette.secondaryHex || '#facc15';
+  const trim = palette.trimHex || '#ffffff';
+  const pat = palette.jerseyPattern || 'classic_twin';
+  const key = `slv|${prim}|${sec}|${trim}|${pat}`;
+  if (_sleevePatternTexCache.has(key)) return _sleevePatternTexCache.get(key);
+  if (typeof document === 'undefined') return null;
+
+  const cw = 128;
+  const ch = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = prim;
+  ctx.fillRect(0, 0, cw, ch);
+
+  if (pat === 'lindon_voyagers') {
+    // Lindon2.png: Deep navy shoulder cap at very top + clean silver-grey mid-sleeve + solid deep navy wrist cuff!
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 0, cw, 34);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, ch - 76, cw, 76);
+  } else if (pat === 'erebor_forge') {
+    // Erebor2.png: Bold jet-black band + thin orange gap + molten forge-gold band at mid-sleeve!
+    ctx.fillStyle = sec; // #161513 jet-black band
+    ctx.fillRect(0, 94, cw, 40);
+    ctx.fillStyle = trim; // #d6932a molten gold band directly below
+    ctx.fillRect(0, 137, cw, 16);
+  } else if (pat === 'lothlorien_gold') {
+    // lothlorien.png: 100% pure clean monochromatic Mallorn gold sleeve!
+    ctx.fillStyle = 'rgba(120, 78, 4, 0.15)';
+    ctx.fillRect(0, ch - 14, cw, 2);
+  } else if (pat === 'ironhills_breakers') {
+    // IronHills2.png: Single solid dark iron-charcoal mid-sleeve elbow band (#2b1f1b), clean crimson cuff!
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 102, cw, 42);
+  } else if (pat === 'rohan_riders') {
+    // rohan.png: Adjacent dark saddle-brown (#332112) + warm antique khaki-gold (#8e783e) elbow band!
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 102, cw, 24);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 126, cw, 18);
+  } else if (pat === 'buckland_bounders') {
+    // buckland.png: Adjacent Brandywine pine-spruce (#253f37) + warm parchment cream (#b5ac94) elbow band!
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 98, cw, 28);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 126, cw, 28);
+  } else if (pat === 'royal_yoke') {
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 0, cw, 42);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 42, cw, 8);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 114, cw, 8);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 122, cw, 24);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 146, cw, 8);
+  } else {
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 104, cw, 10);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 118, cw, 24);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 146, cw, 10);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  _sleevePatternTexCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Generates matching hockey sock texture (`ShinSockLeft` / `ShinSockRight`).
+ */
+function getSockPatternTexture(palette) {
+  const prim = palette.hex || '#2563eb';
+  const sec = palette.secondaryHex || '#facc15';
+  const trim = palette.trimHex || '#ffffff';
+  const pat = palette.jerseyPattern || 'classic_twin';
+  const key = `sck|${prim}|${sec}|${trim}|${pat}`;
+  if (_sockPatternTexCache.has(key)) return _sockPatternTexCache.get(key);
+  if (typeof document === 'undefined') return null;
+
+  const cw = 64;
+  const ch = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = prim;
+  ctx.fillRect(0, 0, cw, ch);
+
+  if (pat === 'lothlorien_gold') {
+    // Pure clean Mallorn gold socks
+  } else if (pat === 'lindon_voyagers' || pat === 'ironhills_breakers') {
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 48, cw, 24);
+  } else if (pat === 'erebor_forge') {
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 44, cw, 22);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 68, cw, 10);
+  } else if (pat === 'rohan_riders' || pat === 'buckland_bounders') {
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 44, cw, 16);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 60, cw, 15);
+  } else {
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 44, cw, 6);
+    ctx.fillStyle = sec;
+    ctx.fillRect(0, 52, cw, 16);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0, 70, cw, 6);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  _sockPatternTexCache.set(key, tex);
+  return tex;
+}
+
 function hexLuminance(hexStr) {
   const clean = String(hexStr || '#000000').replace('#', '');
   if (clean.length !== 6) return 0.5;
@@ -674,7 +904,9 @@ function getJerseyNumberTexture(numVal, palette) {
   const prim = palette.hex || '#2563eb';
   const sec = palette.secondaryHex || '#facc15';
   const trim = palette.trimHex || '#ffffff';
-  const key = `${numStr}|${prim}|${sec}|${trim}`;
+  const customFill = palette.numberFill || '';
+  const customStroke = palette.numberStroke || '';
+  const key = `${numStr}|${prim}|${sec}|${trim}|${customFill}|${customStroke}`;
   if (_jerseyNumberTexCache.has(key)) return _jerseyNumberTexCache.get(key);
 
   const canvas = document.createElement('canvas');
@@ -684,10 +916,12 @@ function getJerseyNumberTexture(numVal, palette) {
   ctx.clearRect(0, 0, 256, 256);
 
   const primLum = hexLuminance(prim);
-  const fillCol = primLum > 0.62 ? '#0f172a' : (hexLuminance(trim) > 0.65 ? trim : '#ffffff');
-  const strokeCol = Math.abs(hexLuminance(sec) - hexLuminance(fillCol)) > 0.22
-    ? sec
-    : (primLum > 0.62 ? sec : '#0f172a');
+  const fillCol = customFill || (primLum > 0.62 ? '#0f172a' : (hexLuminance(trim) > 0.65 ? trim : '#ffffff'));
+  const strokeCol = customStroke || (
+    Math.abs(hexLuminance(sec) - hexLuminance(fillCol)) > 0.22
+      ? sec
+      : (primLum > 0.62 ? sec : '#0f172a')
+  );
 
   const fontSize = numStr.length >= 2 ? 156 : 172;
   ctx.font = `900 ${fontSize}px Impact, "Arial Black", system-ui, sans-serif`;
@@ -695,9 +929,10 @@ function getJerseyNumberTexture(numVal, palette) {
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
 
-  // Outer dark contrast halo + team secondary outline + crisp block fill
-  ctx.strokeStyle = primLum > 0.62 ? 'rgba(255,255,255,0.88)' : 'rgba(15,23,42,0.92)';
-  ctx.lineWidth = 28;
+  // Outer contrast halo + team outline + crisp block fill
+  const fillLum = hexLuminance(fillCol);
+  ctx.strokeStyle = fillLum < 0.25 ? 'rgba(255,255,255,0.72)' : 'rgba(15,23,42,0.88)';
+  ctx.lineWidth = 26;
   ctx.strokeText(numStr, 128, 134);
 
   ctx.strokeStyle = strokeCol;
@@ -743,7 +978,7 @@ function getModelSignature(player, hasCustomLoaded = false) {
   const charId = player.player_id || player.name || '';
   const hand = player.hand || 'R';
   const num = player.num || '';
-  return `${charId}|${num}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.secondaryHex || ''}|${pal.jerseyPattern || ''}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+  return `${charId}|${num}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.secondaryHex || ''}|${pal.trimHex || ''}|${pal.collarHex || ''}|${pal.jerseyPattern || ''}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
 }
 
 /**
@@ -826,14 +1061,27 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
   // Share cloned materials per source material within this player actor
   const matCache = new Map();
   let torsoMesh = null;
+  const sleeveMeshes = [];
+  const sockMeshes = [];
 
   modelRoot.traverse(obj => {
     if (obj.name === 'CaptainBadge') {
       obj.visible = Boolean(player.isCaptain);
+      obj.position.set(0.775, 0.84, 0.88);
+      obj.scale.set(0.60, 0.60, 0.60);
     }
     if (!obj.isMesh) return;
     if (obj.name === 'TorsoJersey' || obj.name === 'GoalieTorso') {
       torsoMesh = obj;
+    } else if (
+      obj.name === 'UpperArmLeft' ||
+      obj.name === 'UpperArmRight' ||
+      obj.name === 'BlockerArm' ||
+      obj.name === 'CatcherArm'
+    ) {
+      sleeveMeshes.push(obj);
+    } else if (obj.name === 'ShinSockLeft' || obj.name === 'ShinSockRight') {
+      sockMeshes.push(obj);
     }
 
     obj.castShadow = !TINY_DETAIL_RE.test(obj.name || '');
@@ -857,8 +1105,8 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
         cloned.color.setHex(player.isGoalie ? palette.skater : palette.helmet);
       } else if (mName.includes('pantsdark') && palette.pants) {
         cloned.color.setHex(palette.pants);
-      } else if (mName.includes('captaingold') && colorKey === 'yellow') {
-        cloned.color.setHex(0x1e293b);
+      } else if (mName.includes('captaingold') && (colorKey === 'yellow' || colorKey === 'lothlorien')) {
+        cloned.color.setHex(0x232d36);
       }
       matCache.set(mat, cloned);
       return cloned;
@@ -870,6 +1118,40 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       obj.material = recolorMat(obj.material);
     }
   });
+
+  // Apply custom sleeve striping & wrist cuffs onto both arms!
+  const sleeveTex = getSleevePatternTexture(palette);
+  if (sleeveTex && sleeveMeshes.length > 0) {
+    let sharedSleeveMat = null;
+    for (const sm of sleeveMeshes) {
+      if (!sm.material || Array.isArray(sm.material)) continue;
+      sm.geometry = applyCylindricalTorsoUVs(sm.geometry);
+      if (!sharedSleeveMat) {
+        sharedSleeveMat = sm.material.clone();
+        sharedSleeveMat.color.setHex(0xffffff);
+        sharedSleeveMat.map = sleeveTex;
+        sharedSleeveMat.needsUpdate = true;
+      }
+      sm.material = sharedSleeveMat;
+    }
+  }
+
+  // Apply coordinating hockey sock striping onto skater shin socks!
+  const sockTex = getSockPatternTexture(palette);
+  if (sockTex && sockMeshes.length > 0) {
+    let sharedSockMat = null;
+    for (const skm of sockMeshes) {
+      if (!skm.material || Array.isArray(skm.material)) continue;
+      skm.geometry = applyCylindricalTorsoUVs(skm.geometry);
+      if (!sharedSockMat) {
+        sharedSockMat = skm.material.clone();
+        sharedSockMat.color.setHex(0xffffff);
+        sharedSockMat.map = sockTex;
+        sharedSockMat.needsUpdate = true;
+      }
+      skm.material = sharedSockMat;
+    }
+  }
 
   if (torsoMesh) {
     // Apply team secondary-color & striping pattern directly onto the 3D sweater torso!
@@ -883,7 +1165,7 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       torsoMesh.material = patMat;
     }
 
-    for (const childName of ['JerseyCrest', 'JerseyBackNumber', 'JerseyShoulderNumL', 'JerseyShoulderNumR']) {
+    for (const childName of ['JerseyCrest', 'JerseyBackNumber', 'JerseyShoulderNumL', 'JerseyShoulderNumR', 'JerseyCollarRing']) {
       const prev = torsoMesh.getObjectByName(childName);
       if (prev) torsoMesh.remove(prev);
     }
@@ -896,6 +1178,21 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
     const backX = bb ? bb.min.x : (player.isGoalie ? -0.91 : -0.76);
     const topY = bb ? bb.max.y : 1.15;
     const maxZ = bb ? bb.max.z : (player.isGoalie ? 1.45 : 1.18);
+
+    // Sleek 3D Sweater Collar Ring around the base of the neck (matches custom V-neck collar color!)
+    const collarColor = palette.collar !== undefined ? palette.collar : secondaryHex;
+    const collarGeo = new THREE.CylinderGeometry(0.50, 0.58, 0.14, 18);
+    const collarMat = new THREE.MeshStandardMaterial({
+      color: collarColor,
+      roughness: 0.56,
+      metalness: 0.04
+    });
+    const collarRing = new THREE.Mesh(collarGeo, collarMat);
+    collarRing.name = 'JerseyCollarRing';
+    collarRing.position.set(0.06, topY + 0.04, 0);
+    collarRing.castShadow = false;
+    collarRing.receiveShadow = false;
+    torsoMesh.add(collarRing);
 
     // 3. Large Team Logo Crest flush onto the front of the Skater or Goalie Jersey!
     if (crestTexture) {
