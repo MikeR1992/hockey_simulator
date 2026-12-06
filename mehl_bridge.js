@@ -346,25 +346,119 @@ export const MEHL_FRANCHISE_JERSEY_ACCENTS = {
   thorinshall:   { secondary: '#cbd5e1', trim: '#f59e0b', pattern: 'armor_trim' }       // Ered Luin deep navy + silver-steel + forge amber
 };
 
-// Pre-register all 17 MEHL franchise palettes and build a player->race lookup map
+// Bespoke Secondary / Alternate Jerseys per franchise — worn ONLY when two opponents' Main sweaters clash!
+export const MEHL_FRANCHISE_ALT_JERSEYS = {
+  breeland: {
+    // Prancing Pony Tavern Espresso & Cream Alternate (contrasts sharply against Gold/Orange teams!)
+    primary: '#3b2412', secondary: '#f5efe2', trim: '#c28714', collar: '#c28714',
+    helmet: '#29180b', pants: '#1f1208', numberFill: '#fef3c7', numberStroke: '#c28714', pattern: 'heritage_triple'
+  },
+  buckland: {
+    // Brandywine Oatmeal-Parchment Cream Alternate (contrasts sharply against Dark/Black/Navy/Green teams!)
+    primary: '#dfd8c5', secondary: '#253f37', trim: '#181915', collar: '#253f37',
+    helmet: '#253f37', pants: '#181915', numberFill: '#181915', numberStroke: '#253f37', pattern: 'buckland_bounders'
+  },
+  dale: {
+    // Bard's Golden-Ivory & River-Navy Heritage Alternate (contrasts sharply against Red/Orange teams!)
+    primary: '#f6eedb', secondary: '#1e3a5f', trim: '#c92d27', collar: '#1e3a5f',
+    helmet: '#1e3a5f', pants: '#172554', numberFill: '#1e3a5f', numberStroke: '#c92d27', pattern: 'royal_yoke'
+  },
+  erebor: {
+    // Lonely Mountain Mithril-Stone & Forge-Black Alternate (contrasts sharply against Orange/Red/Gold teams!)
+    primary: '#ece6d8', secondary: '#161513', trim: '#de5b09', collar: '#161513',
+    helmet: '#161513', pants: '#141413', numberFill: '#161513', numberStroke: '#de5b09', pattern: 'erebor_forge'
+  },
+  hobbiton: {
+    // Party-Tree Sunny Primrose-Cream Alternate (contrasts sharply against Green/Teal teams!)
+    primary: '#fef3c7', secondary: '#15803d', trim: '#b45309', collar: '#15803d',
+    helmet: '#14532d', pants: '#14532d', numberFill: '#14532d', numberStroke: '#d97706', pattern: 'classic_twin'
+  },
+  ironhills: {
+    // Forged Pale Iron-Stone & Bronze Alternate (contrasts sharply against Red/Crimson & Dark teams!)
+    primary: '#e5dec9', secondary: '#2b1f1b', trim: '#8a0d08', collar: '#2b1f1b',
+    helmet: '#2b1f1b', pants: '#211815', numberFill: '#8a0d08', numberStroke: '#2b1f1b', pattern: 'ironhills_breakers'
+  },
+  laketown: {
+    // Esgaroth Lantern-Cream & Harbor-Amber Alternate (contrasts sharply against Teal/Green/Blue teams!)
+    primary: '#f8f2e4', secondary: '#b45309', trim: '#326466', collar: '#326466',
+    helmet: '#1f4244', pants: '#162e30', numberFill: '#1f4244', numberStroke: '#d97706', pattern: 'heritage_triple'
+  },
+  lindon: {
+    // Gulf of Lune Deep Nautical Navy Alternate (contrasts sharply against Stone-White/Silver teams!)
+    primary: '#0e2947', secondary: '#cfc9be', trim: '#38bdf8', collar: '#226896',
+    helmet: '#0e2947', pants: '#091a2e', numberFill: '#f5f3ee', numberStroke: '#226896', pattern: 'lindon_voyagers'
+  },
+  lothlorien: {
+    // Caras Galadhon Starlight Midnight-Slate Alternate (contrasts sharply against Gold/Amber/Yellow teams!)
+    primary: '#1e293b', secondary: '#e0a810', trim: '#f8fafc', collar: '#e0a810',
+    helmet: '#1e293b', pants: '#0f172a', numberFill: '#fde047', numberStroke: '#f8fafc', pattern: 'royal_yoke'
+  },
+  micheldelving: {
+    // White Downs Chalk-Ivory & Violet Alternate
+    primary: '#f8fafc', secondary: '#6b21a8', trim: '#eab308', collar: '#6b21a8',
+    helmet: '#581c87', pants: '#2e1065', numberFill: '#581c87', numberStroke: '#eab308', pattern: 'chest_sash'
+  },
+  minastirith: {
+    // Citadel Tower-Guard Obsidian & Silver-Tree Alternate (contrasts sharply against Silver/Stone/Light teams!)
+    primary: '#111827', secondary: '#e2e8f0', trim: '#94a3b8', collar: '#cbd5e1',
+    helmet: '#0f172a', pants: '#090d16', numberFill: '#f8fafc', numberStroke: '#64748b', pattern: 'royal_yoke'
+  },
+  mirkwood: {
+    // Woodland Realm Autumn-Birch & Copper Alternate (contrasts sharply against Green & Dark teams!)
+    primary: '#f3e5ab', secondary: '#324f32', trim: '#b45309', collar: '#324f32',
+    helmet: '#263d26', pants: '#1b2e1b', numberFill: '#263d26', numberStroke: '#b45309', pattern: 'chevron_band'
+  },
+  moria: {
+    // Mithril-Vein Silver & Obsidian Alternate (contrasts sharply against Red/Orange/Crimson teams!)
+    primary: '#e2e8f0', secondary: '#111827', trim: '#dc2626', collar: '#111827',
+    helmet: '#111827', pants: '#090d16', numberFill: '#111827', numberStroke: '#dc2626', pattern: 'armor_trim'
+  },
+  osgiliath: {
+    // Dome of Stars Marble-White & Gold Alternate (contrasts sharply against Blue/Navy/Cyan teams!)
+    primary: '#f1f5f9', secondary: '#0365d9', trim: '#d97706', collar: '#0365d9',
+    helmet: '#1e3a8a', pants: '#0f172a', numberFill: '#0365d9', numberStroke: '#d97706', pattern: 'classic_twin'
+  },
+  rivendell: {
+    // Last Homely House Deep Elven Indigo Alternate (contrasts sharply against Cyan/Light-Blue teams!)
+    primary: '#1e3a8a', secondary: '#67e8f9', trim: '#fbbf24', collar: '#67e8f9',
+    helmet: '#172554', pants: '#0f172a', numberFill: '#f8fafc', numberStroke: '#38bdf8', pattern: 'chest_sash'
+  },
+  rohan: {
+    // Golden Hall of Meduseld Flax-Parchment & Gold Alternate (contrasts sharply against Green & Dark teams!)
+    primary: '#e8dec3', secondary: '#114b21', trim: '#8e783e', collar: '#114b21',
+    helmet: '#114b21', pants: '#1f150c', numberFill: '#114b21', numberStroke: '#8e783e', pattern: 'rohan_riders'
+  },
+  thorinshall: {
+    // Blue Mountains Silver-Steel & Forge-Amber Alternate (contrasts sharply against Dark/Black/Navy/Blue teams!)
+    primary: '#dce4ec', secondary: '#102a3e', trim: '#d97706', collar: '#102a3e',
+    helmet: '#102a3e', pants: '#0c1e2e', numberFill: '#102a3e', numberStroke: '#d97706', pattern: 'armor_trim'
+  }
+};
+
+// Pre-register all 17 MEHL franchise palettes (+ secondary clash alternates) and build a player->race lookup map
 const KNOWN_PLAYER_RACES = {};
 for (const tid of MEHL_FRANCHISE_ORDER) {
   const ft = MEHL_FRANCHISE_TEAMS[tid];
   const acc = MEHL_FRANCHISE_JERSEY_ACCENTS[tid] || {};
-  registerTeamPalette(tid, {
-    label: ft.name,
-    short: ft.short,
-    primary: acc.primary || ft.color_1,
-    secondary: acc.secondary,
-    trim: acc.trim,
-    collar: acc.collar || null,
-    helmet: acc.helmet || null,
-    pants: acc.pants || null,
-    numberFill: acc.numberFill || null,
-    numberStroke: acc.numberStroke || null,
-    jerseyPattern: acc.pattern,
-    logoUrl: ft.logoUrl
-  });
+  const alt = MEHL_FRANCHISE_ALT_JERSEYS[tid] || null;
+  registerTeamPalette(
+    tid,
+    {
+      label: ft.name,
+      short: ft.short,
+      primary: acc.primary || ft.color_1,
+      secondary: acc.secondary,
+      trim: acc.trim,
+      collar: acc.collar || null,
+      helmet: acc.helmet || null,
+      pants: acc.pants || null,
+      numberFill: acc.numberFill || null,
+      numberStroke: acc.numberStroke || null,
+      jerseyPattern: acc.pattern,
+      logoUrl: ft.logoUrl
+    },
+    alt
+  );
   for (const p of ft.players) {
     KNOWN_PLAYER_RACES[p.player_id.toLowerCase()] = p.race;
     KNOWN_PLAYER_RACES[p.name.toLowerCase()] = p.race;

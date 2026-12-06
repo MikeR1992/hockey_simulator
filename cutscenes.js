@@ -188,11 +188,12 @@ export class CutsceneController {
     if (this.activeScene) return false;
 
     // Never interrupt Wizard minor lightning penalties!
+    const isPostGoalCut = event.kind === 'coach_upset' || (event.kind === 'fan_reaction' && event.postGoal);
     if (event.kind === 'penalty_anger') {
       if (event.referee && event.referee.type === 'wizard') return false;
-    } else if (this.cooldown > 0 && event.kind !== 'coach_upset') {
+    } else if (this.cooldown > 0 && !isPostGoalCut) {
       return false;
-    } else if (event.kind === 'coach_upset' && this.cooldown > 6.0) {
+    } else if (isPostGoalCut && this.cooldown > 6.0) {
       return false;
     }
 
@@ -598,6 +599,77 @@ export class CutsceneController {
           ],
           1,
           true
+        );
+      }
+      this._emitHud();
+      return true;
+    }
+
+    if (event.kind === 'fan_reaction') {
+      this.cooldown = 36.0;
+      this._fanIdx = (this._fanIdx || 0) + 1;
+      const homeName = (state.teamNames && state.teamNames.right) || 'Home';
+      const awayName = (state.teamNames && state.teamNames.left) || 'Visitors';
+      const mood = event.mood || 'home_hype'; // 'home_goal' | 'away_goal' | 'home_hype'
+      const signs = Array.isArray(state.fanSignTexts) && state.fanSignTexts.length >= 3
+        ? state.fanSignTexts
+        : [`LET'S GO ${homeName.toUpperCase()}!`, `YOU SHALL NOT SCORE!`, `ALL THE WAY FROM ${awayName.toUpperCase()}!`];
+      const featuredHomeSign = signs[this._fanIdx % 2].split(' (')[0].split(' — ')[0];
+
+      let kicker;
+      let title;
+      let pbpLine;
+      let colorLine;
+
+      if (mood === 'away_goal') {
+        kicker = `🪧 CROWD REACTION • LONE ${awayName.toUpperCase()} ROAD SUPPORTER`;
+        title = `One traveling ${awayName} fan pumps their "${signs[2]}" sign while ${homeName} superfans slump in disbelief!`;
+        pbpLine = `Look down along the lower-bowl glass — that lone ${awayName} road supporter is jumping out of their boots waving that "${signs[2]}" poster!`;
+        colorLine = `Surrounded by stunned ${homeName} superfans lowering their signs in total silence — you have to respect the courage in enemy territory!`;
+      } else if (mood === 'home_goal') {
+        kicker = `🪧 LOWER BOWL BEDLAM • ${homeName.toUpperCase()} SUPERFAN SECTION`;
+        title = `${homeName} superfans pump their "${featuredHomeSign}" signs & foam finger along the glass!`;
+        pbpLine = `Listen to this building erupt — the ${homeName} front-row superfans are pumping their "${featuredHomeSign}" signs right up against the glass!`;
+        colorLine = `Foam fingers flying while that poor ${awayName} fan at the end of the row wants to hide behind their poster!`;
+      } else {
+        kicker = `🪧 FAN SIGN CAM • ${homeName.toUpperCase()} GLASS-SIDE SUPERFANS`;
+        title = `Front-row fans wave "${featuredHomeSign}" & Middle-earth signs right behind the glass!`;
+        const whistlePairs = [
+          [
+            `Check out the hand-painted signs down in the front row — "${featuredHomeSign}" getting a workout tonight!`,
+            `Plus one brave ${awayName} fan right beside them holding up "${signs[2]}" — great atmosphere in the lower bowl!`
+          ],
+          [
+            `Camera catches the lower-bowl sign crew on their feet waving foam fingers and "${featuredHomeSign}"!`,
+            `Supporters brought their best poster board from every corner of Middle-earth for this matchup.`
+          ]
+        ];
+        const pair = whistlePairs[this._fanIdx % whistlePairs.length];
+        pbpLine = pair[0];
+        colorLine = pair[1];
+      }
+
+      this.activeScene = {
+        kind: 'fan_reaction',
+        timer: 0,
+        duration: 2.85,
+        mood,
+        kicker,
+        title
+      };
+
+      if (
+        this.commentary &&
+        typeof this.commentary.isBusy === 'function' &&
+        (!this.commentary.isBusy() || event.postGoal)
+      ) {
+        this.commentary.enqueueExchange(
+          [
+            { speaker: 'pbp', text: pbpLine, delayAfter: 175 },
+            { speaker: 'color', text: colorLine }
+          ],
+          event.postGoal ? 2 : 1,
+          !event.postGoal
         );
       }
       this._emitHud();
@@ -1233,6 +1305,19 @@ export class CutsceneController {
         look: { x: 100.0, y: 19.5, z: -36.0 },
         lerpSpeed: 5.8
       };
+    } else if (sc.kind === 'fan_reaction') {
+      crowdExcitement = sc.mood === 'away_goal' ? 0.55 : 0.92;
+      clonedRefs = clonedRefs.map(r => (r.x < 68 ? { ...r, x: 72 } : r));
+      cutsceneCamera = {
+        cutKey,
+        pos: {
+          x: lerp(39.0, 51.0, prog),
+          y: lerp(10.3, 9.1, prog),
+          z: lerp(9.8, 3.8, prog)
+        },
+        look: { x: 45.2, y: 8.0, z: -15.4 },
+        lerpSpeed: 6.5
+      };
     } else if (sc.kind === 'postgame_locker') {
       const isDefeatHalf = t >= sc.duration * 0.5;
       const activeSide = isDefeatHalf ? sc.loseSide : sc.winSide;
@@ -1294,6 +1379,7 @@ export class CutsceneController {
 
     const isMascotCut = sc.kind === 'arena_mascot' || sc.kind === 'arena_mascot_food';
     const isCoachCut = sc.kind === 'coach_upset';
+    const isFanCut = sc.kind === 'fan_reaction';
     const isLockerCut = sc.kind === 'postgame_locker';
     const isDefeatHalf = isLockerCut && t >= sc.duration * 0.5;
 
@@ -1302,6 +1388,8 @@ export class CutsceneController {
       isCutscene: true,
       isMascotSpotlight: isMascotCut,
       isVipSuiteSpotlight: sc.kind === 'vip_suite_cam',
+      isFanSignSpotlight: isFanCut,
+      fanReactionMood: isFanCut ? sc.mood : null,
       isLockerRoomShot: isLockerCut,
       lockerRoomTeamSide: isLockerCut ? (isDefeatHalf ? sc.loseSide : sc.winSide) : null,
       lockerRoomMood: isLockerCut ? (isDefeatHalf ? 'defeat' : 'victory') : null,

@@ -2,7 +2,7 @@
 // renderer.js — Top-Down Hockey Rink, Player Nameplates & AI Brain Overlay
 // ============================================================================
 
-import { RINK, TEAM_PALETTES, getOpponentGoalX, isLeftSide } from './ai.js';
+import { RINK, TEAM_PALETTES, ensureMatchJerseys, getPlayerJerseyPalette, getOpponentGoalX, isLeftSide } from './ai.js';
 import { getTeamLogoImage } from './logos.js';
 
 function rinkPath(ctx) {
@@ -30,6 +30,7 @@ export function getRinkTransform(canvas) {
 }
 
 export function drawRinkAndPlayers(canvas, ctx, state) {
+  ensureMatchJerseys(state);
   const { W, H, scale, ox, oy } = getRinkTransform(canvas);
 
   ctx.save();
@@ -199,7 +200,7 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     const isZapped = p.penaltyState === 'lightning' && p.penaltyClock > 0;
     const isSelected = p.id === state.selectedId;
     const hasPuck = puck.owner === p;
-    const pal = TEAM_PALETTES[p.teamId || p.team] || TEAM_PALETTES.blue;
+    const pal = getPlayerJerseyPalette(p, state);
     const drawR = (p.isGoalie && p.build && p.build.heightFt < 4.5) ? 2.90 : p.r;
 
     if (isZapped) {
@@ -341,7 +342,7 @@ function drawAIOverlay(ctx, state, scale) {
   for (const p of state.players) {
     if (p.isGoalie || p === owner || (p.penaltyState && p.penaltyClock > 0)) continue;
     if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 4) continue;
-    const pal = TEAM_PALETTES[p.teamId || p.team] || TEAM_PALETTES.blue;
+    const pal = getPlayerJerseyPalette(p, state);
     ctx.save();
     ctx.setLineDash([1.4, 1.6]);
     ctx.strokeStyle = pal.lineRgba;

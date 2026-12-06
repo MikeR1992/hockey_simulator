@@ -20,7 +20,8 @@ import {
   getPairFeud,
   addPlayerFeudHeat,
   resolveGoalCelebrationStyle,
-  resolveBeatenGoalieReaction
+  resolveBeatenGoalieReaction,
+  ensureMatchJerseys
 } from './ai.js';
 
 // Calibrates 1x live visual playback to authentic TV hockey broadcast pace (~18–20.5 mph skating
@@ -119,6 +120,7 @@ function makeRefereeInstance(spec, isWizard, slotIdx) {
 }
 
 export function ensureMatchReferee(state) {
+  ensureMatchJerseys(state);
   if (
     Array.isArray(state.referees) &&
     state.referees.length >= 2 &&
@@ -1206,6 +1208,9 @@ export function stepSimulation(state, dt, callbacks) {
   if ((state._vipCooldown || 0) > 0 && state.phase !== 'final') {
     state._vipCooldown = Math.max(0, state._vipCooldown - dt);
   }
+  if ((state._fanSignCooldown || 0) > 0 && state.phase !== 'final') {
+    state._fanSignCooldown = Math.max(0, state._fanSignCooldown - dt);
+  }
   if ((state.coachUpsetTimer || 0) > 0) {
     state.coachUpsetTimer = Math.max(0, state.coachUpsetTimer - dt);
     if (state.coachUpsetTimer <= 0) state.coachUpsetSide = null;
@@ -1276,7 +1281,7 @@ export function stepSimulation(state, dt, callbacks) {
       }
     }
 
-    // Trigger post-whistle on-ice argument/scrum, bad-play frustration, VIP luxury suite visit, OR mascot routine!
+    // Trigger post-whistle on-ice argument/scrum, bad-play frustration, VIP luxury suite visit, Superfan Sign Cam, OR mascot routine!
     if (typeof state._onCutsceneHook === 'function') {
       if (attNearCrease && defNearCrease && (state.lastHeavyHit || scrumFeudHeat >= 28 || Math.random() < 0.34)) {
         state.lastHeavyHit = null;
@@ -1305,7 +1310,7 @@ export function stepSimulation(state, dt, callbacks) {
         state.vipSuiteGuests &&
         (state._vipSuiteShownCount || 0) < 1 &&
         (state._vipCooldown || 0) <= 0 &&
-        Math.random() < 0.28
+        Math.random() < 0.25
       ) {
         const didVip = state._onCutsceneHook({
           kind: 'vip_suite_cam',
@@ -1314,6 +1319,19 @@ export function stepSimulation(state, dt, callbacks) {
         if (didVip !== false) {
           state._vipSuiteShownCount = (state._vipSuiteShownCount || 0) + 1;
           state._vipCooldown = 90.0;
+        }
+      } else if (
+        (state._fanSignShownCount || 0) < 2 &&
+        (state._fanSignCooldown || 0) <= 0 &&
+        Math.random() < 0.26
+      ) {
+        const didFan = state._onCutsceneHook({
+          kind: 'fan_reaction',
+          mood: 'home_hype'
+        });
+        if (didFan !== false) {
+          state._fanSignShownCount = (state._fanSignShownCount || 0) + 1;
+          state._fanSignCooldown = 68.0;
         }
       } else if (
         (state._mascotCutawayCount || 0) < 2 &&

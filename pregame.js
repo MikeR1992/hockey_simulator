@@ -1414,6 +1414,23 @@ export class PreGameShowController {
 
     const pl = (n, s, pPlural) => `${n} ${Number(n) === 1 ? s : pPlural}`;
 
+    // Build league-wide goalie SV% leaderboard from season stats so announcers compare netminders to peers!
+    const hasCurGoalies = Object.values(curStatsMap).some(s => s && s.gp > 0 && (s.shotsAgainst > 0 || s.saves > 0));
+    const leaguePoolMap = hasCurGoalies ? curStatsMap : priorStatsMap;
+    const leagueGoalieRanks = [];
+    for (const [k, st] of Object.entries(leaguePoolMap)) {
+      if (!st || !(st.gp > 0) || !((st.shotsAgainst || 0) > 0 || (st.saves || 0) > 0)) continue;
+      const gSv = Number(st.savePct) || (st.shotsAgainst > 0 ? st.saves / st.shotsAgainst : 0);
+      if (gSv > 0) leagueGoalieRanks.push({ id: k.toLowerCase(), svPct: gSv, gp: st.gp });
+    }
+    leagueGoalieRanks.sort((a, b) => b.svPct - a.svPct || b.gp - a.gp);
+    const oppGoalie = state.players.find(o => o.team !== side && o.isGoalie) || null;
+    const oppGoalieId = oppGoalie ? String(oppGoalie.player_id || '').toLowerCase() : '';
+    const oppGoalieSt = oppGoalieId ? (curStatsMap[oppGoalieId] && curStatsMap[oppGoalieId].gp > 0 ? curStatsMap[oppGoalieId] : priorStatsMap[oppGoalieId]) : null;
+    const oppSvPct = oppGoalieSt && oppGoalieSt.gp > 0
+      ? (Number(oppGoalieSt.savePct) || (oppGoalieSt.shotsAgainst > 0 ? oppGoalieSt.saves / oppGoalieSt.shotsAgainst : 0))
+      : 0;
+
     for (const p of players) {
       const pid = String(p.player_id || '').toLowerCase();
       const cur = curStatsMap[pid] || null;
@@ -1439,39 +1456,59 @@ export class PreGameShowController {
           const svStr = fmtSvPct(svPct);
           const scopePhrase = isPrior ? `last season` : `this season`;
 
+          const totalRanked = leagueGoalieRanks.length;
+          const rankPos = totalRanked >= 3 ? (leagueGoalieRanks.findIndex(g => g.id === pid) + 1) : 0;
+
           statsTiles = [
             { label: 'GP', value: `${activeSt.gp}` },
             { label: 'SAVE %', value: svStr },
-            { label: 'GAA', value: gaa.toFixed(2) },
+            { label: rankPos > 0 ? 'MEHL RANK' : 'GAA', value: rankPos > 0 ? `#${rankPos} OF ${totalRanked}` : gaa.toFixed(2) },
             { label: 'SV / SA', value: `${activeSt.saves}/${activeSt.shotsAgainst || activeSt.saves}` }
           ];
 
-          if (svPct >= 0.925) {
+          if (svPct >= 0.925 || (rankPos === 1 && svPct >= 0.905)) {
             score = 13.0;
             tone = 'good';
-            badge = `ELITE FORM • ${svStr} SV%`;
-            pbpText = `In the ${teamName} crease, ${p.name} has been sensational ${scopePhrase} with a ${svStr} save percentage and ${gaa.toFixed(2)} goals against average.`;
+            badge = rankPos === 1
+              ? `#1 IN MEHL • ${svStr} SV%`
+              : (rankPos > 0 && rankPos <= 3 ? `TOP ${rankPos} IN MEHL • ${svStr} SV%` : `LEAGUE-ELITE • ${svStr} SV%`);
+            const rankPhrase = rankPos === 1
+              ? `, pacing every single goaltender across the league`
+              : (rankPos > 0 && rankPos <= 4 ? `, ranking number ${rankPos} among all starters across the league` : `, outperforming almost every other goaltender in Middle-earth`);
+            pbpText = `In the ${teamName} crease, ${p.name} has been sensational ${scopePhrase} with a ${svStr} save percentage${rankPhrase}.`;
             colorText = isKnownUnderdog
-              ? `What a surprise story — ${p.name} was never billed as a headline star, yet those numbers well north of ninety percent are flat-out elite!`
-              : (isKnownStar
-                ? `Everyone around the league knows ${p.name} is an elite talent, and playing well above ninety percent is living right up to that billing.`
-                : `Well above the ninety-percent mark — shooters will have to earn every single inch tonight.`);
+              ? `What a surprise story — ${p.name} was never billed as a headline star, yet is outplaying nearly every big-name netminder in the league right now!`
+              : (oppGoalie && oppSvPct > 0 && svPct - oppSvPct >= 0.025
+                ? `Compared to ${oppGoalie.name}'s ${fmtSvPct(oppSvPct)} mark at the other end, ${p.name} gives ${teamName} a clear statistical edge in the crease tonight.`
+                : `Right up there with the stingiest goaltenders in all of Middle-earth — shooters have to earn every single inch.`);
           } else if (svPct >= 0.900) {
             score = 9.0;
             tone = 'good';
-            badge = `SOLID • ${svStr} SV%`;
-            pbpText = `Getting loose in the ${teamName} crease is ${p.name}, posting a good, dependable ${svStr} save percentage across ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}.`;
+            badge = (rankPos > 0 && rankPos <= Math.ceil(totalRanked * 0.5))
+              ? `UPPER TIER • ${svStr} SV%`
+              : `SOLID STARTER • ${svStr} SV%`;
+            const peerNote = rankPos > 0 && totalRanked >= 5
+              ? `sitting number ${rankPos} among the league's ${totalRanked} starters`
+              : `stacking up well against starting netminders around the league`;
+            pbpText = `Getting loose in the ${teamName} crease is ${p.name}, posting a dependable ${svStr} save percentage across ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase} — ${peerNote}.`;
             colorText = isKnownUnderdog
-              ? `Holding right at that solid ninety-percent mark is better than many critics expected coming in.`
-              : `Giving ${teamName} steady, reliable goaltending right around that ninety-percent benchmark.`;
+              ? `Holding ground ahead of plenty of bigger names around the league — much steadier than critics expected coming in.`
+              : (oppGoalie && oppSvPct > 0 && Math.abs(svPct - oppSvPct) < 0.015
+                ? `Almost dead even with ${oppGoalie.name} across the ice, so this goaltending duel could come down to one late deflection.`
+                : `Giving ${teamName} reliable upper-half goaltending compared to the rest of the league.`);
           } else if (svPct > 0) {
             score = 12.6;
             tone = 'bad';
-            badge = `BELOW .900 • ${svStr} SV%`;
-            pbpText = `Between the pipes for ${teamName}, ${p.name} is looking to bounce back ${scopePhrase} after dipping below ninety percent to a ${svStr} save percentage.`;
+            badge = `TRAILING PEERS • ${svStr} SV%`;
+            const trailNote = rankPos > 0 && totalRanked >= 5 && rankPos >= totalRanked - 3
+              ? `near the bottom of the league's goaltending ranks`
+              : `trailing most other starters across the league`;
+            pbpText = `Between the pipes for ${teamName}, ${p.name} is looking to climb the leaderboard ${scopePhrase}, currently ${trailNote} with a ${svStr} save percentage.`;
             colorText = isKnownStar
-              ? `Given ${p.name}'s reputation as one of the premier goalies in Middle-earth, sitting below ninety percent is completely unexpected — expect a fierce bounce-back tonight.`
-              : `Anything under ninety percent makes life tough on your defense. ${p.name} needs a couple clean early saves to settle in.`;
+              ? `Given ${p.name}'s reputation as one of the premier goalies in Middle-earth, lagging behind peers around the league is a surprise — expect a fierce bounce-back tonight.`
+              : (oppGoalie && oppSvPct >= 0.905
+                ? `Going head-to-head against ${oppGoalie.name}'s ${fmtSvPct(oppSvPct)} mark at the other end, ${p.name} will need a couple clean early stops to match that pace.`
+                : `When your save numbers trail the rest of the league's starters, your defense has to clear second chances in a hurry.`);
           } else {
             score = 7.5;
             tone = 'neutral';

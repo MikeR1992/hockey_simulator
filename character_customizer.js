@@ -9,27 +9,29 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { TEAM_PALETTES, clamp } from './ai.js';
+import { TEAM_PALETTES, getSideJerseyPalette, clamp } from './ai.js';
 
 const _EMPTY_SET = new Set();
 
-const _SHARED_VERTEX_MATS = {
-  matte: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.50, metalness: 0.05 }),
-  metallic: new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.28, metalness: 0.55 })
-};
+const _SHARED_VERTEX_MAT = new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  vertexColors: true,
+  roughness: 0.42,
+  metalness: 0.08
+});
 
 /**
  * Merges static leaf THREE.Mesh descendants inside `container` (stopping before animated
  * sub-pivots in `stopNames`). Opaque untextured non-emissive PBR parts are unified via
- * linear vertex colors into matte/metallic buckets so an entire multi-material head, limb,
- * or coach collapses to 1-2 WebGL draw calls with identical colors and shading!
+ * linear vertex colors into a single vertex-color PBR mesh so an entire multi-material head,
+ * stick, skate/leg, mascot, or coach limb collapses to 1 WebGL draw call with crisp shading!
  */
 export function mergeStaticLeafMeshes(container, stopNames = _EMPTY_SET, excludeNames = _EMPTY_SET) {
   if (!container) return;
   container.updateWorldMatrix(true, true);
   const invContainer = container.matrixWorld.clone().invert();
   const exactBuckets = new Map();
-  const vtxBuckets = { matte: [], metallic: [] };
+  const vtxMeshes = [];
 
   function canUseVertexColorBucket(mat) {
     if (!mat || !mat.isMeshStandardMaterial) return false;
@@ -53,8 +55,7 @@ export function mergeStaticLeafMeshes(container, stopNames = _EMPTY_SET, exclude
         !excludeNames.has(child.name)
       ) {
         if (canUseVertexColorBucket(child.material)) {
-          const kind = (child.material.metalness || 0) >= 0.30 ? 'metallic' : 'matte';
-          vtxBuckets[kind].push(child);
+          vtxMeshes.push(child);
         } else {
           let list = exactBuckets.get(child.material);
           if (!list) {
@@ -72,16 +73,14 @@ export function mergeStaticLeafMeshes(container, stopNames = _EMPTY_SET, exclude
 
   const relMat = new THREE.Matrix4();
 
-  // 1. Merge opaque untextured PBR meshes using linear vertex colors (matte & metallic)
-  for (const kind of ['matte', 'metallic']) {
-    const meshes = vtxBuckets[kind];
-    if (meshes.length < 2) continue;
+  // 1. Merge opaque untextured PBR meshes using linear vertex colors into 1 draw call
+  if (vtxMeshes.length >= 2) {
     const geos = [];
     let anyCast = false;
     let anyReceive = false;
     let valid = true;
 
-    for (const m of meshes) {
+    for (const m of vtxMeshes) {
       if (!m.geometry || !m.geometry.attributes || !m.geometry.attributes.position) {
         valid = false;
         break;
@@ -110,20 +109,19 @@ export function mergeStaticLeafMeshes(container, stopNames = _EMPTY_SET, exclude
 
     if (!valid || geos.length < 2) {
       for (const g of geos) g.dispose();
-      continue;
+    } else {
+      const mergedGeo = mergeGeometries(geos, false);
+      for (const g of geos) g.dispose();
+      if (mergedGeo) {
+        for (const m of vtxMeshes) {
+          if (m.parent) m.parent.remove(m);
+        }
+        const mergedMesh = new THREE.Mesh(mergedGeo, _SHARED_VERTEX_MAT);
+        mergedMesh.castShadow = anyCast;
+        mergedMesh.receiveShadow = anyReceive;
+        container.add(mergedMesh);
+      }
     }
-
-    const mergedGeo = mergeGeometries(geos, false);
-    for (const g of geos) g.dispose();
-    if (!mergedGeo) continue;
-
-    for (const m of meshes) {
-      if (m.parent) m.parent.remove(m);
-    }
-    const mergedMesh = new THREE.Mesh(mergedGeo, _SHARED_VERTEX_MATS[kind]);
-    mergedMesh.castShadow = anyCast;
-    mergedMesh.receiveShadow = anyReceive;
-    container.add(mergedMesh);
   }
 
   // 2. Merge remaining special materials (emissive warpaint, translucent netting/ghosts, MeshBasic) by exact material
@@ -1845,7 +1843,7 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
     for (const side of ['left', 'right']) {
       const slot = slots[side];
       const teamKey = state.matchup[side] || (side === 'left' ? 'blue' : 'red');
-      const pal = TEAM_PALETTES[teamKey] || TEAM_PALETTES.blue;
+      const pal = getSideJerseyPalette(state, side) || TEAM_PALETTES[teamKey] || TEAM_PALETTES.blue;
       const teamName = (state.teamNames && state.teamNames[side]) || pal.label || teamKey;
       const rawCoach = (state.teamCoaches && state.teamCoaches[side]) || DEFAULT_TEAM_COACHES[teamKey] || 'Head Coach';
 

@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RINK, TEAM_PALETTES, clamp, lerp, isLeftSide } from './ai.js';
+import { RINK, TEAM_PALETTES, getSideJerseyPalette, clamp, lerp, isLeftSide } from './ai.js';
 import { mergeStaticLeafMeshes, buildCoachFigure, normalizeCharKey } from './character_customizer.js';
 import { getArenaTheme, pickMatchVipSuiteGuests } from './arena_lore.js';
 export { pickMatchVipSuiteGuests };
@@ -39,8 +39,33 @@ function makeRoundedRinkRingShape(inset) {
   return shape;
 }
 
+function stripDownwardFaces(geo) {
+  const src = geo.index ? geo.toNonIndexed() : geo;
+  src.computeVertexNormals();
+  const pos = src.attributes.position.array;
+  const nrm = src.attributes.normal.array;
+  const triCount = src.attributes.position.count / 3;
+  const keepPos = [];
+  const keepNrm = [];
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 9;
+    const ny = (nrm[base + 1] + nrm[base + 4] + nrm[base + 7]) / 3;
+    if (ny < -0.92) continue; // Bottom face buried inside stadium bench — never visible
+    for (let k = 0; k < 9; k++) {
+      keepPos.push(pos[base + k]);
+      keepNrm.push(nrm[base + k]);
+    }
+  }
+  if (src !== geo) src.dispose();
+  geo.dispose();
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(keepPos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(keepNrm, 3));
+  return out;
+}
+
 function buildSingleFanGeometry() {
-  // Clean 3-part low-poly spectator (~36 tris total) baked into 1 BufferGeometry:
+  // Clean 3-part low-poly spectator (~50 tris total after bottom-face cull) baked into 1 BufferGeometry:
   //   y in [0.0..2.10]  : Sweater torso (tinted by instanceColor)
   //   y in [2.12..2.98] : Face/head (warm skin blend in shader)
   //   y in [2.98..3.32] : Team beanie/cap/hood (tinted by instanceColor)
@@ -63,8 +88,7 @@ function buildSingleFanGeometry() {
   armR.translate(0.16, 2.18, 0.92);
 
   const merged = mergeGeometries([torso, head, cap, armL, armR], false);
-  merged.computeVertexNormals();
-  return merged;
+  return stripDownwardFaces(merged);
 }
 
 function createGpuCrowdMesh(maxCount = 440) {
@@ -177,9 +201,10 @@ function createGpuCrowdMesh(maxCount = 440) {
     const z = -17.2 - row * 7.2;
     const y = 3.55 + row * 3.35;
     for (let x = -8; x <= 208; x += 5.1) {
-      // Leave narrow aisles for arena stairs + front-row pocket at x=155 for the 3D Home Mascot Stage!
+      // Leave narrow aisles for arena stairs + front-row pockets at x=45 (Superfan Sign Section) & x=155 (Home Mascot Stage)!
+      const signPocket = row === 0 ? 8.2 : 2.2;
       const mascotClear = row === 0 ? 5.6 : 2.2;
-      if (Math.abs(x - 45) < 2.2 || Math.abs(x - 100) < 2.2 || Math.abs(x - 155) < mascotClear) continue;
+      if (Math.abs(x - 45) < signPocket || Math.abs(x - 100) < 2.2 || Math.abs(x - 155) < mascotClear) continue;
       seats.push({ x: x + (row % 2) * 1.4, y, z });
     }
   }
@@ -496,14 +521,13 @@ function buildThemedIndoorBowl(theme, homePalette) {
     }
   }
 
-  // Front-row Mascot Stage Platform right behind the far-side glass at x = 155!
+  // Front-row Superfan Sign Railing Platform at x = 45 & Mascot Stage Platform at x = 155!
+  addBox(group, 15.8, 0.55, 3.0, 45, 3.55, -15.4, homeMat);
+  addBox(group, 15.8, 0.92, 0.22, 45, 4.10, -13.9, accentMat);
   addCyl(group, 3.4, 3.7, 0.75, 155, 3.65, -14.2, homeMat, 18);
   addCyl(group, 3.55, 3.55, 0.18, 155, 4.06, -14.2, accentMat, 18);
 
-  // Collapse the entire multi-hundred-piece indoor stadium into ~3 static draw calls!
-  mergeStaticLeafMeshes(group);
-
-  // Mount crisp illuminated Menu Fascia Signboards on both Concourse Food Stands (2 lightweight planes)
+  // Mount crisp illuminated Menu Fascia Signboards on both Concourse Food Stands (merged into 1 draw call!)
   if (typeof document !== 'undefined' && theme.food) {
     const signCanvas = document.createElement('canvas');
     signCanvas.width = 512;
@@ -533,12 +557,17 @@ function buildThemedIndoorBowl(theme, homePalette) {
     }
   }
 
+  // Collapse the entire multi-hundred-piece indoor stadium + concession signs into ~3 static draw calls!
+  mergeStaticLeafMeshes(group);
+
   group.traverse(o => {
     if (o.isMesh) {
       o.castShadow = false;
       o.receiveShadow = false;
     }
   });
+  group.matrixAutoUpdate = false;
+  group.updateMatrixWorld(true);
   return group;
 }
 
@@ -595,6 +624,7 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
       new THREE.PlaneGeometry(1.25, 1.25),
       new THREE.MeshBasicMaterial({ map: homeCrestTex, transparent: true, depthWrite: false })
     );
+    crestPlane.name = 'MascotCrest';
     crestPlane.position.set(0, 2.25, 1.25);
     bodyBounce.add(crestPlane);
   }
@@ -609,6 +639,7 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
 
   // Left & Right Cheering Arms (Right arm waves a Team Pennant Flag!)
   const armLPivot = new THREE.Group();
+  armLPivot.name = 'ArmLPivot';
   armLPivot.position.set(-1.26, 2.75, 0.05);
   addCyl(armLPivot, 0.32, 0.30, 1.25, -0.38, 0.45, 0, sweaterMat, 8, 0, 0, 0.55);
   const mittL = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), furMat);
@@ -617,6 +648,7 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
   bodyBounce.add(armLPivot);
 
   const armRPivot = new THREE.Group();
+  armRPivot.name = 'ArmRPivot';
   armRPivot.position.set(1.26, 2.75, 0.05);
   addCyl(armRPivot, 0.32, 0.30, 1.25, 0.38, 0.45, 0, sweaterMat, 8, 0, 0, -0.55);
   const mittR = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), furMat);
@@ -624,6 +656,7 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
   armRPivot.add(mittR);
   // Rally Pennant Stick & Flag in Right Mitt (hidden when holding T-shirt cannon or guitar stick)!
   const pennantGroup = new THREE.Group();
+  pennantGroup.name = 'PennantGroup';
   addCyl(pennantGroup, 0.06, 0.06, 2.2, 0.78, 1.95, 0.08, ivoryMat, 6);
   addBox(pennantGroup, 1.25, 0.72, 0.08, 1.42, 2.68, 0.08, accMat);
   addBox(pennantGroup, 0.85, 0.24, 0.10, 1.32, 2.68, 0.09, sweaterMat);
@@ -633,12 +666,14 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
   // --- Toggleable Mascot Cutscene Routine Props (0 extra draw calls when hidden!) ---
   // 1. T-Shirt Cannon + Arcing Souvenir Tee into the Upper Bowl
   const cannonGroup = new THREE.Group();
+  cannonGroup.name = 'CannonGroup';
   cannonGroup.visible = false;
   addCyl(cannonGroup, 0.28, 0.34, 2.35, 0, 2.55, 1.15, accMat, 10, -0.78, 0, 0);
   addCyl(cannonGroup, 0.34, 0.34, 0.26, 0, 3.35, 1.95, darkMat, 10, -0.78, 0, 0);
   bodyBounce.add(cannonGroup);
 
   const flyingTee = new THREE.Group();
+  flyingTee.name = 'FlyingTee';
   flyingTee.visible = false;
   addCyl(flyingTee, 0.24, 0.24, 0.78, 0, 0, 0, sweaterMat, 8, 0, 0, Math.PI * 0.5);
   addCyl(flyingTee, 0.25, 0.25, 0.22, 0, 0, 0, trimMat, 8, 0, 0, Math.PI * 0.5);
@@ -646,6 +681,7 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
 
   // 2. Concourse Rally War-Drum
   const drumGroup = new THREE.Group();
+  drumGroup.name = 'DrumGroup';
   drumGroup.visible = false;
   addCyl(drumGroup, 0.96, 0.92, 1.35, 0, 1.15, 1.52, sweaterMat, 14);
   addCyl(drumGroup, 0.99, 0.99, 0.16, 0, 1.82, 1.52, accMat, 14);
@@ -654,6 +690,7 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
 
   // 3. Oversized Air-Guitar Hockey Stick
   const guitarGroup = new THREE.Group();
+  guitarGroup.name = 'GuitarGroup';
   guitarGroup.visible = false;
   addBox(guitarGroup, 3.85, 0.16, 0.12, 0.15, 2.25, 1.36, ivoryMat, 0, 0, 0.28);
   addBox(guitarGroup, 0.95, 0.42, 0.12, -1.72, 1.86, 1.38, accMat, 0, 0, 0.52);
@@ -661,6 +698,7 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
 
   // Oversized Cartoon Mascot Head Pivot
   const headPivot = new THREE.Group();
+  headPivot.name = 'HeadPivot';
   headPivot.position.set(0, 3.65, 0.05);
   bodyBounce.add(headPivot);
 
@@ -756,6 +794,21 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
     }
   }
 
+  // Merge each animated mascot sub-pivot into 1 vertex-color draw call (-27 draw calls!)
+  mergeStaticLeafMeshes(
+    bodyBounce,
+    new Set(['ArmLPivot', 'ArmRPivot', 'CannonGroup', 'GuitarGroup', 'HeadPivot']),
+    new Set(['MascotCrest'])
+  );
+  mergeStaticLeafMeshes(headPivot);
+  mergeStaticLeafMeshes(armLPivot);
+  mergeStaticLeafMeshes(armRPivot, new Set(['PennantGroup']));
+  mergeStaticLeafMeshes(pennantGroup);
+  mergeStaticLeafMeshes(cannonGroup);
+  mergeStaticLeafMeshes(flyingTee);
+  mergeStaticLeafMeshes(drumGroup);
+  mergeStaticLeafMeshes(guitarGroup);
+
   // Crisp Overhead Mascot Nameplate Sprite
   if (typeof document !== 'undefined') {
     const bc = document.createElement('canvas');
@@ -801,6 +854,221 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
     flyingTee,
     drumGroup,
     guitarGroup
+  };
+}
+
+const LORE_CROWD_SIGNS = [
+  'YOU SHALL NOT SCORE!',
+  'ONE GOAL TO RULE THEM ALL!',
+  'NOBODY TOSSES A DWARF!',
+  'SECOND BREAKFAST, THEN OT!',
+  'REF NEEDS A PALANTIR!',
+  'PO-TA-TOES & POWER PLAYS!'
+];
+
+/**
+ * Builds the Front-Row Glass-Side Superfan Sign Section at `(45, 3.85, -15.4)`:
+ * 3 Home superfans + 1 traveling Away fan holding poster signs & foam finger, all
+ * sharing ONE single 512x384 CanvasTexture sign atlas and merged vertex-color bodies (~5 draw calls total!).
+ */
+function buildFanSignSection(theme, homePal, awayPal, state) {
+  const root = new THREE.Group();
+  root.position.set(45, 3.85, -15.4);
+
+  const homeShort = (homePal && homePal.short) || 'HOME';
+  const awayShort = (awayPal && awayPal.short) || 'AWAY';
+  const homeTeamLabel = ((state && state.teamNames && state.teamNames.right) || (homePal && homePal.label) || homeShort).toUpperCase();
+  const awayTeamLabel = ((state && state.teamNames && state.teamNames.left) || (awayPal && awayPal.label) || awayShort).toUpperCase();
+
+  let homeStar = homeShort;
+  let homeGoalie = 'OUR GOALIE';
+  if (state && Array.isArray(state.players)) {
+    const isGoaliePl = p => Boolean(p.isGoalie || p.role === 'G' || p.role === 'goalie');
+    const hSkaters = state.players.filter(p => !isLeftSide(p.team) && !isGoaliePl(p));
+    const hG = state.players.find(p => !isLeftSide(p.team) && isGoaliePl(p));
+    if (hSkaters.length > 0) {
+      hSkaters.sort((a, b) => ((b.overall || b.rating || 80) - (a.overall || a.rating || 80)));
+      homeStar = String(hSkaters[0].name || homeShort).split(' ')[0].toUpperCase();
+    }
+    if (hG && hG.name) {
+      homeGoalie = String(hG.name).split(' ')[0].toUpperCase();
+    }
+  }
+
+  let hash = 0;
+  const seedStr = `${homeTeamLabel}|${awayTeamLabel}|${(state && state.gameId) || ''}`;
+  for (let i = 0; i < seedStr.length; i++) hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0;
+  const loreSign = LORE_CROWD_SIGNS[hash % LORE_CROWD_SIGNS.length];
+
+  const signSpecs = [
+    {
+      top: `FEAR ${homeStar}!`,
+      bot: `LET'S GO ${homeShort}!`,
+      bg: '#fef9c3',
+      border: (homePal && homePal.hex) || '#2563eb',
+      ink: '#0f172a',
+      accent: (homePal && homePal.secondaryHex) || '#b45309'
+    },
+    {
+      top: loreSign,
+      bot: `${homeGoalie} = BRICK WALL`,
+      bg: '#ffffff',
+      border: '#dc2626',
+      ink: '#111827',
+      accent: (homePal && homePal.hex) || '#1d4ed8'
+    },
+    {
+      top: `ALL THE WAY FROM`,
+      bot: `${awayTeamLabel}!`,
+      bg: '#f1f5f9',
+      border: (awayPal && awayPal.hex) || '#dc2626',
+      ink: '#0f172a',
+      accent: (awayPal && awayPal.secondaryHex) || '#334155'
+    }
+  ];
+
+  const signSummaries = [
+    `${signSpecs[0].top} — ${signSpecs[0].bot}`,
+    `${signSpecs[1].top} (${signSpecs[1].bot})`,
+    `${signSpecs[2].top} ${signSpecs[2].bot}`
+  ];
+
+  let signAtlasMat = null;
+  if (typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 384; // 3 horizontal poster bands of 512 x 128
+    const ctx = c.getContext('2d');
+    for (let i = 0; i < 3; i++) {
+      const sp = signSpecs[i];
+      const y0 = i * 128;
+      ctx.fillStyle = sp.bg;
+      ctx.fillRect(4, y0 + 4, 504, 120);
+      ctx.strokeStyle = sp.border;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(9, y0 + 9, 494, 110);
+
+      ctx.fillStyle = sp.ink;
+      ctx.font = '900 34px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(sp.top, 256, y0 + 46, 468);
+
+      ctx.fillStyle = sp.accent;
+      ctx.font = '900 28px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.fillText(sp.bot, 256, y0 + 90, 468);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    signAtlasMat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, toneMapped: false });
+  } else {
+    signAtlasMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3, side: THREE.DoubleSide });
+  }
+
+  function makeAtlasSignPlane(w, h, slotIdx) {
+    const g = new THREE.PlaneGeometry(w, h);
+    const uv = g.attributes.uv;
+    // Canvas y=0 is top (v=1), slot 0 -> v in [2/3..1], slot 1 -> [1/3..2/3], slot 2 -> [0..1/3]
+    const vMax = 1.0 - slotIdx / 3.0 - 0.008;
+    const vMin = 1.0 - (slotIdx + 1) / 3.0 + 0.008;
+    for (let i = 0; i < uv.count; i++) {
+      const origV = uv.getY(i);
+      uv.setY(i, origV > 0.5 ? vMax : vMin);
+    }
+    uv.needsUpdate = true;
+    const m = new THREE.Mesh(g, signAtlasMat);
+    m.name = 'FanPosterPlane';
+    return m;
+  }
+
+  const homeMainMat = new THREE.MeshStandardMaterial({ color: homePal ? homePal.skater : 0x2563eb, roughness: 0.55 });
+  const homeSecMat = new THREE.MeshStandardMaterial({ color: homePal ? homePal.secondary : 0xfacc15, roughness: 0.50 });
+  const awayMainMat = new THREE.MeshStandardMaterial({ color: awayPal ? awayPal.skater : 0xdc2626, roughness: 0.55 });
+  const awaySecMat = new THREE.MeshStandardMaterial({ color: awayPal ? awayPal.secondary : 0xe2e8f0, roughness: 0.50 });
+  const skinMatA = new THREE.MeshStandardMaterial({ color: 0xe8b996, roughness: 0.65 });
+  const skinMatB = new THREE.MeshStandardMaterial({ color: 0xd69e76, roughness: 0.65 });
+  const woodStickMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.55 });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 });
+
+  function buildSuperfanBody(parent, xOff, sweaterMat, hatMat, skinMat, scaleY = 1.0) {
+    addBox(parent, 1.15, 0.95 * scaleY, 0.85, xOff, 0.48 * scaleY, 0, pantsMat);
+    addBox(parent, 1.38, 1.55 * scaleY, 0.98, xOff, 1.68 * scaleY, 0, sweaterMat);
+    addBox(parent, 1.42, 0.26, 1.02, xOff, 1.25 * scaleY, 0, hatMat);
+    addBox(parent, 0.92, 0.90, 0.90, xOff, 2.92 * scaleY, 0.04, skinMat);
+    addBox(parent, 0.98, 0.36, 0.96, xOff, 3.48 * scaleY, 0.02, hatMat);
+  }
+
+  // Group 1: 3 Home Superfans (`dx = -5.4, -1.6, +2.2`) so they bounce & pump signs in unison!
+  const homeBounce = new THREE.Group();
+  root.add(homeBounce);
+  buildSuperfanBody(homeBounce, -5.4, homeMainMat, homeSecMat, skinMatA, 1.02);
+  buildSuperfanBody(homeBounce, -1.6, homeSecMat, homeMainMat, skinMatB, 0.90);
+  buildSuperfanBody(homeBounce, 2.2, homeMainMat, homeSecMat, skinMatA, 1.05);
+
+  const homeArms = new THREE.Group();
+  homeArms.name = 'HomeArmsPivot';
+  homeArms.position.set(0, 2.35, 0.12);
+  homeBounce.add(homeArms);
+
+  // Fan 0 (-5.4): Two arms holding Poster Sign #0 overhead!
+  addBox(homeArms, 0.36, 1.45, 0.36, -6.15, 0.65, 0.12, homeMainMat, 0, 0, 0.12);
+  addBox(homeArms, 0.36, 1.45, 0.36, -4.65, 0.65, 0.12, homeMainMat, 0, 0, -0.12);
+  addBox(homeArms, 0.10, 1.85, 0.10, -5.4, 1.55, 0.18, woodStickMat);
+  const homeSign0 = makeAtlasSignPlane(4.35, 2.15, 0);
+  homeSign0.position.set(-5.4, 2.65, 0.24);
+  homeArms.add(homeSign0);
+
+  // Fan 1 (-1.6): Waving Giant Home Team Foam #1 Finger!
+  addBox(homeArms, 0.36, 1.25, 0.36, -2.35, 0.55, 0.12, homeSecMat, 0, 0, 0.25);
+  addBox(homeArms, 0.36, 1.45, 0.36, -0.85, 0.72, 0.14, homeSecMat, 0, 0, -0.18);
+  addBox(homeArms, 0.82, 1.15, 0.22, -0.72, 1.85, 0.18, homeMainMat);
+  addBox(homeArms, 0.30, 0.95, 0.22, -0.58, 2.72, 0.18, homeMainMat);
+
+  // Fan 2 (+2.2): Two arms holding Lore/Goalie Poster Sign #1 overhead!
+  addBox(homeArms, 0.36, 1.45, 0.36, 1.45, 0.65, 0.12, homeMainMat, 0, 0, 0.12);
+  addBox(homeArms, 0.36, 1.45, 0.36, 2.95, 0.65, 0.12, homeMainMat, 0, 0, -0.12);
+  addBox(homeArms, 0.10, 1.85, 0.10, 2.2, 1.55, 0.18, woodStickMat);
+  const homeSign1 = makeAtlasSignPlane(4.55, 2.15, 1);
+  homeSign1.position.set(2.2, 2.65, 0.24);
+  homeArms.add(homeSign1);
+
+  // Group 2: 1 Brave Visiting Away Fan (`dx = +6.1`) holding Away Road-Trip Poster Sign #2!
+  const awayBounce = new THREE.Group();
+  root.add(awayBounce);
+  buildSuperfanBody(awayBounce, 6.1, awayMainMat, awaySecMat, skinMatB, 0.98);
+
+  const awayArms = new THREE.Group();
+  awayArms.name = 'AwayArmsPivot';
+  awayArms.position.set(6.1, 2.30, 0.12);
+  awayBounce.add(awayArms);
+  addBox(awayArms, 0.36, 1.42, 0.36, -0.72, 0.62, 0.12, awayMainMat, 0, 0, 0.12);
+  addBox(awayArms, 0.36, 1.42, 0.36, 0.72, 0.62, 0.12, awayMainMat, 0, 0, -0.12);
+  addBox(awayArms, 0.10, 1.75, 0.10, 0, 1.48, 0.18, woodStickMat);
+  const awaySign = makeAtlasSignPlane(3.95, 2.05, 2);
+  awaySign.position.set(0, 2.55, 0.24);
+  awayArms.add(awaySign);
+
+  // Collapse static fan bodies, arms & shared-atlas poster planes into minimal draw calls!
+  mergeStaticLeafMeshes(homeBounce, new Set(['HomeArmsPivot']));
+  mergeStaticLeafMeshes(homeArms);
+  mergeStaticLeafMeshes(awayBounce, new Set(['AwayArmsPivot']));
+  mergeStaticLeafMeshes(awayArms);
+
+  root.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    }
+  });
+
+  return {
+    root,
+    homeBounce,
+    homeArms,
+    awayBounce,
+    awayArms,
+    signSummaries,
+    animT: 0
   };
 }
 
@@ -1108,7 +1376,7 @@ function buildExteriorSkyDiorama(theme, homePalette, homeCrestTex) {
       startX,
       startZ,
       gateX,
-      gateZ: 138.8,
+      gateZ: 134.0,
       phaseOffset: (i * 0.6180339) % 1.0,
       speed: 0.068 + (i % 5) * 0.009,
       bobPhase: i * 1.91,
@@ -1416,6 +1684,7 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
 
   let builtSig = '';
   let builtVipSig = '';
+  let builtSignSig = '';
   let builtLockerSig = '';
   let cheerHomeLevel = 0.13;
   let cheerAwayLevel = 0.13;
@@ -1424,6 +1693,7 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
   let mascotRig = null;
   let mascotPhase = 0;
   let vipSuiteRig = null;
+  let fanSignRig = null;
   let lockerRoomRig = null;
   let exteriorDiorama = null;
   const extDummy = new THREE.Object3D();
@@ -1489,18 +1759,24 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       const turnBlend = clamp(u / 0.42, 0, 1);
       const midX = lerp(sp.startX, sp.gateX, turnBlend * 0.72 + u * 0.28);
       const posZ = lerp(sp.startZ, sp.gateZ, u);
-      const nextU = Math.min(1.0, u + 0.02);
-      const nextTurn = clamp(nextU / 0.42, 0, 1);
-      const nextX = lerp(sp.startX, sp.gateX, nextTurn * 0.72 + nextU * 0.28);
-      const nextZ = lerp(sp.startZ, sp.gateZ, nextU);
-      const yaw = Math.atan2(nextZ - posZ, nextX - midX);
-      const stride = ac.time * 8.4 + sp.bobPhase;
-      const bobY = Math.abs(Math.sin(stride)) * 0.42;
-      const portalFade = u > 0.94 ? clamp((1.0 - u) / 0.06, 0.05, 1.0) : 1.0;
 
-      extDummy.position.set(midX, bobY, posZ);
-      extDummy.rotation.set(0, -yaw, Math.sin(stride) * 0.06);
-      extDummy.scale.set(1.08 * portalFade, sp.hScale * 1.12 * portalFade, sp.wScale * 1.08 * portalFade);
+      // Walk through the glowing z=138.2 stadium doorway at 100% full natural size, then disappear cleanly inside!
+      if (posZ <= 137.8) {
+        extDummy.position.set(midX, 0, posZ);
+        extDummy.scale.set(0, 0, 0);
+      } else {
+        const nextU = Math.min(1.0, u + 0.02);
+        const nextTurn = clamp(nextU / 0.42, 0, 1);
+        const nextX = lerp(sp.startX, sp.gateX, nextTurn * 0.72 + nextU * 0.28);
+        const nextZ = lerp(sp.startZ, sp.gateZ, nextU);
+        const yaw = Math.atan2(nextZ - posZ, nextX - midX);
+        const stride = ac.time * 8.4 + sp.bobPhase;
+        const bobY = Math.abs(Math.sin(stride)) * 0.42;
+
+        extDummy.position.set(midX, bobY, posZ);
+        extDummy.rotation.set(0, -yaw, Math.sin(stride) * 0.06);
+        extDummy.scale.set(1.08, sp.hScale * 1.12, sp.wScale * 1.08);
+      }
       extDummy.updateMatrix();
       ac.mesh.setMatrixAt(i, extDummy.matrix);
     }
@@ -1513,6 +1789,8 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     const awayTeamId = (state.matchup && state.matchup.left) || 'osgiliath';
     const homePal = TEAM_PALETTES[homeTeamId] || TEAM_PALETTES.red;
     const awayPal = TEAM_PALETTES[awayTeamId] || TEAM_PALETTES.blue;
+    const homeActivePal = getSideJerseyPalette(state, 'right') || homePal;
+    const awayActivePal = getSideJerseyPalette(state, 'left') || awayPal;
     const theme = getArenaTheme(homeTeamId);
 
     // Ensure VIP Suite Guests are selected once per match (avoiding any player/coach/ref on the ice!)
@@ -1521,12 +1799,14 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       state._vipMatchKey = matchKey;
       state.vipSuiteGuests = pickMatchVipSuiteGuests(state);
       state._vipSuiteShownCount = 0;
+      state._fanSignShownCount = 0;
     }
 
-    const sig = `${theme.id}|${homeTeamId}|${homePal ? homePal.hex : ''}|${awayTeamId}|${awayPal ? awayPal.hex : ''}`;
+    const sig = `${theme.id}|${homeTeamId}|${homePal ? homePal.hex : ''}|${awayTeamId}|${awayActivePal ? awayActivePal.hex : ''}`;
     if (builtSig !== sig) {
       builtSig = sig;
       builtVipSig = '';
+      builtSignSig = '';
       for (let i = indoorMount.children.length - 1; i >= 0; i--) {
         const ch = indoorMount.children[i];
         if (ch !== crowd.mesh) indoorMount.remove(ch);
@@ -1540,7 +1820,7 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       exteriorDiorama = buildExteriorSkyDiorama(theme, homePal, crestTex);
       exteriorMount.add(exteriorDiorama);
 
-      recolorCrowd(homePal, awayPal);
+      recolorCrowd(homePal, awayActivePal);
       updateExteriorArrivalCrowd(0);
       if (scene.background && scene.background.isColor) {
         scene.background.setHex(theme.skyTopHex);
@@ -1560,6 +1840,22 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       indoorMount.add(vipSuiteRig.root);
     }
 
+    const firstHomePlayer = Array.isArray(state.players)
+      ? (state.players.find(p => !isLeftSide(p.team)) || {}).name || ''
+      : '';
+    const signSig = `${sig}|${homeActivePal ? homeActivePal.hex : ''}|${firstHomePlayer}`;
+    if (builtSignSig !== signSig) {
+      builtSignSig = signSig;
+      if (fanSignRig && fanSignRig.root) {
+        indoorMount.remove(fanSignRig.root);
+      }
+      fanSignRig = buildFanSignSection(theme, homeActivePal, awayActivePal, state);
+      indoorMount.add(fanSignRig.root);
+      state.fanSignTexts = fanSignRig.signSummaries;
+    } else if (fanSignRig && !state.fanSignTexts) {
+      state.fanSignTexts = fanSignRig.signSummaries;
+    }
+
     // Build / update 3D Locker Room Set ONLY when `state.isLockerRoomShot === true`!
     const isLocker = Boolean(state.isLockerRoomShot);
     const isSky = Boolean(state.isExteriorSkyShot) && !isLocker;
@@ -1570,7 +1866,7 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     if (isLocker) {
       const lrSide = state.lockerRoomTeamSide === 'left' ? 'left' : 'right';
       const lrTeamId = lrSide === 'left' ? awayTeamId : homeTeamId;
-      const lrPal = lrSide === 'left' ? awayPal : homePal;
+      const lrPal = lrSide === 'left' ? awayActivePal : homeActivePal;
       const lrTeamName = (state.teamNames && state.teamNames[lrSide]) || lrTeamId;
       const lrCoach = (state.teamCoaches && state.teamCoaches[lrSide]) || 'Head Coach';
       const nextLockerSig = `${lrTeamId}|${lrPal ? lrPal.hex : ''}|${lrTeamName}|${lrCoach}`;
@@ -1590,7 +1886,7 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
           cr.body.position.y = Math.abs(Math.sin(lt * 8.5)) * 0.55;
           cr.headPiv.rotation.set(0, Math.sin(lt * 3.0) * 0.25, 0);
           cr.armL.rotation.z = 2.15 + Math.sin(lt * 11.0) * 0.28;
-          cr.armR.rotation.z = 2.15 - Math.sin(lt * 11.0) * 0.28;
+          cr.armR.rotation.z = 2.15 - Math.cos(lt * 11.0) * 0.28;
         } else if (mood === 'defeat') {
           cr.body.position.y = 0;
           cr.headPiv.rotation.set(0, Math.sin(lt * 3.6) * 0.34, 0.22);
@@ -1645,10 +1941,10 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
 
     let targetCheerHome;
     let targetCheerAway;
-    if (homeScored) {
+    if (homeScored || (state.isFanSignSpotlight && state.fanReactionMood !== 'away_goal')) {
       targetCheerHome = 1.0;
       targetCheerAway = 0.0; // Visiting Away fans sit silent & motionless when Home scores!
-    } else if (awayScored) {
+    } else if (awayScored || (state.isFanSignSpotlight && state.fanReactionMood === 'away_goal')) {
       targetCheerHome = 0.0; // Home fans sit silent & motionless when the opponent scores!
       targetCheerAway = 1.0; // Only visiting Away fans jump & cheer!
     } else if (state.isMascotSpotlight) {
@@ -1667,6 +1963,49 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     cheerAwayLevel = lerp(cheerAwayLevel, targetCheerAway, clamp(dt * rateAway, 0, 1));
     crowd.uniforms.uCheerHome.value = cheerHomeLevel;
     crowd.uniforms.uCheerAway.value = cheerAwayLevel;
+
+    // Animate the 3D Superfan Sign Section (pumping signs high on Home goals/saves, slumping in shock on Away goals!)
+    if (fanSignRig && !state.paused) {
+      fanSignRig.animT += dt;
+      const ft = fanSignRig.animT;
+      const signSpotlight = Boolean(state.isFanSignSpotlight);
+      const mood = state.fanReactionMood || (awayScored ? 'away_goal' : (homeScored ? 'home_goal' : 'ambient'));
+
+      if (awayScored || mood === 'away_goal') {
+        // Visiting Away fan jumps & pumps their road sign high while Home superfans slump & lower signs in disbelief!
+        fanSignRig.homeBounce.position.y = 0;
+        fanSignRig.homeBounce.rotation.x = 0.10;
+        fanSignRig.homeArms.position.y = 1.85;
+        fanSignRig.homeArms.rotation.set(0.38, 0, Math.sin(ft * 2.5) * 0.05);
+
+        fanSignRig.awayBounce.position.y = Math.abs(Math.sin(ft * 9.6)) * 0.92;
+        fanSignRig.awayBounce.rotation.x = 0;
+        fanSignRig.awayArms.position.y = 2.75 + Math.abs(Math.sin(ft * 9.6)) * 0.35;
+        fanSignRig.awayArms.rotation.set(-0.08, Math.sin(ft * 6.4) * 0.16, Math.sin(ft * 8.2) * 0.12);
+      } else if (homeScored || signSpotlight || cheerHomeLevel > 0.52) {
+        // Home superfans leap & pump their Middle-earth signs & foam finger while Away fan slumps!
+        fanSignRig.homeBounce.position.y = Math.abs(Math.sin(ft * 9.2)) * 0.88;
+        fanSignRig.homeBounce.rotation.x = 0;
+        fanSignRig.homeArms.position.y = 2.78 + Math.abs(Math.sin(ft * 9.2)) * 0.34;
+        fanSignRig.homeArms.rotation.set(-0.06, Math.sin(ft * 5.2) * 0.10, Math.sin(ft * 7.8) * 0.08);
+
+        fanSignRig.awayBounce.position.y = 0;
+        fanSignRig.awayBounce.rotation.x = 0.12;
+        fanSignRig.awayArms.position.y = 1.82;
+        fanSignRig.awayArms.rotation.set(0.42, 0, 0);
+      } else {
+        // Ambient live play: gentle rhythmic sign-waving along the glass!
+        fanSignRig.homeBounce.position.y = Math.abs(Math.sin(ft * 3.1)) * 0.12;
+        fanSignRig.homeBounce.rotation.x = 0;
+        fanSignRig.homeArms.position.y = 2.35 + Math.sin(ft * 2.8) * 0.10;
+        fanSignRig.homeArms.rotation.set(0, Math.sin(ft * 1.9) * 0.06, Math.sin(ft * 2.4) * 0.04);
+
+        fanSignRig.awayBounce.position.y = Math.abs(Math.cos(ft * 2.9)) * 0.10;
+        fanSignRig.awayBounce.rotation.x = 0;
+        fanSignRig.awayArms.position.y = 2.30 + Math.cos(ft * 2.6) * 0.08;
+        fanSignRig.awayArms.rotation.set(0, Math.cos(ft * 1.7) * 0.06, 0);
+      }
+    }
 
     // Animate the 3D Home Mascot (celebrating Home goals, slumping on Away goals, or performing 4 varied routines!)
     if (mascotRig && !state.paused) {
@@ -1757,5 +2096,14 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     }
   }
 
-  return { update, rootGroup, indoorMount, exteriorMount, lockerRoomMount, crowd, getMascotRig: () => mascotRig };
+  return {
+    update,
+    rootGroup,
+    indoorMount,
+    exteriorMount,
+    lockerRoomMount,
+    crowd,
+    getMascotRig: () => mascotRig,
+    getFanSignRig: () => fanSignRig
+  };
 }

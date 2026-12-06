@@ -33,9 +33,14 @@ export class InstantReplayController {
     this.onAngle2Start = opts.onAngle2Start || null;
     this.onReplayComplete = opts.onReplayComplete || null;
 
-    this.frames = [];
-    this.simClock = 0;
     this.maxHistorySimSec = 4.2;
+    this.recordInterval = 0.024; // ~41.6 Hz — interpolated at 60+ FPS during 0.5x playback
+    this._ringCap = 192;
+    this._ring = new Array(this._ringCap);
+    this._ringHead = 0; // index of oldest valid slot
+    this._ringCount = 0;
+    this._recordAccum = 0;
+    this.simClock = 0;
 
     this.pendingTrigger = null; // { kind, title, goalSide, originY, eventSimTime, postRollRem }
     this.activeReplay = null;   // { id, kind, title, goalSide, originY, angles, angleIdx, cursor, holdTimer, clipFrames }
@@ -60,7 +65,9 @@ export class InstantReplayController {
   }
 
   reset() {
-    this.frames.length = 0;
+    this._ringHead = 0;
+    this._ringCount = 0;
+    this._recordAccum = 0;
     this.simClock = 0;
     this.saveCooldown = 0;
     this.cancelAll();
@@ -100,53 +107,139 @@ export class InstantReplayController {
     }
   }
 
+  _writeSnapshot(state) {
+    let writeIdx;
+    if (this._ringCount < this._ringCap) {
+      writeIdx = (this._ringHead + this._ringCount) % this._ringCap;
+      this._ringCount++;
+    } else {
+      writeIdx = this._ringHead;
+      this._ringHead = (this._ringHead + 1) % this._ringCap;
+    }
+
+    const puck = state.puck;
+    let snap = this._ring[writeIdx];
+    if (!snap) {
+      snap = { t: 0, puck: { trail: [] }, players: [] };
+      this._ring[writeIdx] = snap;
+    }
+    snap.t = this.simClock;
+
+    const sp = snap.puck;
+    sp.x = puck.x;
+    sp.y = puck.y;
+    sp.z = puck.z || 0;
+    sp.vx = puck.vx;
+    sp.vy = puck.vy;
+    sp.isShot = Boolean(puck.isShot);
+    sp.isSlapshot = Boolean(puck.isSlapshot);
+    sp.shotTeam = puck.shotTeam || null;
+    sp.ownerId = puck.owner ? puck.owner.id : null;
+
+    const srcTrail = Array.isArray(puck.trail) ? puck.trail : null;
+    const trailLen = srcTrail ? srcTrail.length : 0;
+    sp.trail.length = trailLen;
+    for (let i = 0; i < trailLen; i++) {
+      const pt = srcTrail[i];
+      let dst = sp.trail[i];
+      if (!dst) {
+        dst = { x: 0, y: 0, z: 0, speed: 0, isShot: false, isSlapshot: false };
+        sp.trail[i] = dst;
+      }
+      dst.x = pt.x;
+      dst.y = pt.y;
+      dst.z = pt.z;
+      dst.speed = pt.speed;
+      dst.isShot = pt.isShot;
+      dst.isSlapshot = pt.isSlapshot;
+    }
+
+    const srcPlayers = state.players;
+    const pLen = srcPlayers.length;
+    snap.players.length = pLen;
+    for (let i = 0; i < pLen; i++) {
+      const p = srcPlayers[i];
+      let dp = snap.players[i];
+      if (!dp) {
+        dp = {};
+        snap.players[i] = dp;
+      }
+      dp.id = p.id;
+      dp.x = p.x;
+      dp.y = p.y;
+      dp.vx = p.vx;
+      dp.vy = p.vy;
+      dp.facing = p.facing;
+      dp.aiTag = p.aiTag || '';
+      dp.celebRole = p.celebRole || null;
+      dp.celebStyle = p.celebStyle || null;
+      dp.concededReaction = p.concededReaction || null;
+      dp.slapWindupTimer = p.slapWindupTimer || 0;
+      dp.slapWindupTotal = p.slapWindupTotal || 0.45;
+      dp.slapFollowTimer = p.slapFollowTimer || 0;
+      dp.hitAnimTimer = p.hitAnimTimer || 0;
+      dp.knockdownTimer = p.knockdownTimer || 0;
+      dp.saveType = p.saveType || null;
+      dp.saveTimer = p.saveTimer || 0;
+      dp.saveSide = p.saveSide || 1;
+      dp.penaltyState = p.penaltyState || null;
+      dp.penaltyClock = p.penaltyClock || 0;
+    }
+
+    const cutoff = this.simClock - this.maxHistorySimSec;
+    while (this._ringCount > 2) {
+      const secondIdx = (this._ringHead + 1) % this._ringCap;
+      if (this._ring[secondIdx].t < cutoff) {
+        this._ringHead = secondIdx;
+        this._ringCount--;
+      } else {
+        break;
+      }
+    }
+  }
+
+  _findOriginY(lookbackT, fallbackY) {
+    for (let k = this._ringCount - 1; k >= 0; k--) {
+      const f = this._ring[(this._ringHead + k) % this._ringCap];
+      if (f && f.t <= lookbackT) return f.puck.y;
+    }
+    return fallbackY;
+  }
+
+  _cloneOrderedClipFrames() {
+    const out = new Array(this._ringCount);
+    for (let k = 0; k < this._ringCount; k++) {
+      const s = this._ring[(this._ringHead + k) % this._ringCap];
+      out[k] = {
+        t: s.t,
+        puck: {
+          x: s.puck.x,
+          y: s.puck.y,
+          z: s.puck.z,
+          vx: s.puck.vx,
+          vy: s.puck.vy,
+          isShot: s.puck.isShot,
+          isSlapshot: s.puck.isSlapshot,
+          shotTeam: s.puck.shotTeam,
+          ownerId: s.puck.ownerId,
+          trail: s.puck.trail.map(pt => ({ ...pt }))
+        },
+        players: s.players.map(p => ({ ...p }))
+      };
+    }
+    return out;
+  }
+
   recordFrame(state, simDt) {
     if (simDt <= 0 || this.activeReplay) return;
     this.simClock += simDt;
+    if (!this.enabled) return;
 
-    const puck = state.puck;
-    const snap = {
-      t: this.simClock,
-      puck: {
-        x: puck.x,
-        y: puck.y,
-        z: puck.z || 0,
-        vx: puck.vx,
-        vy: puck.vy,
-        isShot: Boolean(puck.isShot),
-        isSlapshot: Boolean(puck.isSlapshot),
-        shotTeam: puck.shotTeam || null,
-        ownerId: puck.owner ? puck.owner.id : null,
-        trail: Array.isArray(puck.trail) ? puck.trail.map(pt => ({ x: pt.x, y: pt.y, z: pt.z, speed: pt.speed, isShot: pt.isShot, isSlapshot: pt.isSlapshot })) : []
-      },
-      players: state.players.map(p => ({
-        id: p.id,
-        x: p.x,
-        y: p.y,
-        vx: p.vx,
-        vy: p.vy,
-        facing: p.facing,
-        aiTag: p.aiTag || '',
-        celebRole: p.celebRole || null,
-        celebStyle: p.celebStyle || null,
-        concededReaction: p.concededReaction || null,
-        slapWindupTimer: p.slapWindupTimer || 0,
-        slapWindupTotal: p.slapWindupTotal || 0.45,
-        slapFollowTimer: p.slapFollowTimer || 0,
-        hitAnimTimer: p.hitAnimTimer || 0,
-        knockdownTimer: p.knockdownTimer || 0,
-        saveType: p.saveType || null,
-        saveTimer: p.saveTimer || 0,
-        saveSide: p.saveSide || 1,
-        penaltyState: p.penaltyState || null,
-        penaltyClock: p.penaltyClock || 0
-      }))
-    };
-
-    this.frames.push(snap);
-    const cutoff = this.simClock - this.maxHistorySimSec;
-    while (this.frames.length > 2 && this.frames[1].t < cutoff) {
-      this.frames.shift();
+    this._recordAccum += simDt;
+    const finishingPostRoll = Boolean(this.pendingTrigger && (this.pendingTrigger.postRollRem - simDt) <= 0);
+    if (this._ringCount === 0 || this._recordAccum >= this.recordInterval || finishingPostRoll) {
+      this._recordAccum = 0;
+      this._writeSnapshot(state);
     }
 
     if (this.pendingTrigger) {
@@ -158,20 +251,14 @@ export class InstantReplayController {
   }
 
   triggerGoalReplay(state, goalEvent, scoringSide) {
-    if (!this.enabled || this.frames.length < 12) return;
+    if (!this.enabled || this._ringCount < 10) return;
+    this._writeSnapshot(state);
     const goalSide = isLeftSide(scoringSide) ? 'right' : 'left';
     const scorerName = (goalEvent && goalEvent.scorer && goalEvent.scorer.name) || 'Goal';
     const prefix = state.isOvertime ? 'OT WINNER' : 'GOAL';
 
     // Look back ~0.6s to find the shooter's release Y so camera frames the shooting lane!
-    const lookbackT = this.simClock - 0.55;
-    let originY = state.puck.y;
-    for (let i = this.frames.length - 1; i >= 0; i--) {
-      if (this.frames[i].t <= lookbackT) {
-        originY = this.frames[i].puck.y;
-        break;
-      }
-    }
+    const originY = this._findOriginY(this.simClock - 0.55, state.puck.y);
 
     // Allow ~1.48 sim-seconds (~2.0 real seconds) of LIVE goal celebration, teammate huddle & beaten goalie reaction first!
     this.pendingTrigger = {
@@ -186,23 +273,16 @@ export class InstantReplayController {
   }
 
   triggerSaveReplay(state, saveInfo) {
-    if (!this.enabled || this.saveCooldown > 0 || this.pendingTrigger || this.activeReplay || this.frames.length < 12) {
+    if (!this.enabled || this.saveCooldown > 0 || this.pendingTrigger || this.activeReplay || this._ringCount < 10) {
       return;
     }
     const goalie = saveInfo && saveInfo.goalie;
     if (!goalie) return;
+    this._writeSnapshot(state);
 
     this.saveCooldown = 24.0; // Keep save replays reserved for rare, standout moments!
     const goalSide = isLeftSide(goalie.team) ? 'left' : 'right';
-
-    const lookbackT = this.simClock - 0.45;
-    let originY = 50;
-    for (let i = this.frames.length - 1; i >= 0; i--) {
-      if (this.frames[i].t <= lookbackT) {
-        originY = this.frames[i].puck.y;
-        break;
-      }
-    }
+    const originY = this._findOriginY(this.simClock - 0.45, 50);
 
     this.pendingTrigger = {
       kind: 'save',
@@ -218,9 +298,9 @@ export class InstantReplayController {
   _launchFromPending() {
     const trig = this.pendingTrigger;
     this.pendingTrigger = null;
-    if (!trig || !this.enabled || this.frames.length < 8) return;
+    if (!trig || !this.enabled || this._ringCount < 8) return;
 
-    const clipFrames = this.frames.slice();
+    const clipFrames = this._cloneOrderedClipFrames();
     const minT = clipFrames[0].t;
     const maxT = clipFrames[clipFrames.length - 1].t;
     const clipEnd = Math.min(maxT, trig.eventSimTime + (trig.kind === 'goal' ? 0.62 : 0.34));

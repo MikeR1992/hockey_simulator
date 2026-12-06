@@ -442,8 +442,18 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     },
     onAngle2Start: meta => commentary.onReplayAngle2(meta),
     onReplayComplete: rep => {
-      if (rep && rep.kind === 'goal' && !isFastSimming && visible && !state.pendingFinalAfterGoal && Math.random() < 0.38) {
-        cutscenes.trigger(state, { kind: 'coach_upset', coachSide: rep.goalSide, reasonKind: 'goal' });
+      if (rep && rep.kind === 'goal' && !isFastSimming && visible && !state.pendingFinalAfterGoal) {
+        const roll = Math.random();
+        if (roll < 0.28) {
+          cutscenes.trigger(state, { kind: 'coach_upset', coachSide: rep.goalSide, reasonKind: 'goal' });
+        } else if (roll < 0.46) {
+          const awayScoredGoal = rep.scoringSide ? isLeftSide(rep.scoringSide) : rep.goalSide === 'right';
+          cutscenes.trigger(state, {
+            kind: 'fan_reaction',
+            mood: awayScoredGoal ? 'away_goal' : 'home_goal',
+            postGoal: true
+          });
+        }
       }
     }
   });

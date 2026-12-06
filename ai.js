@@ -127,15 +127,16 @@ function hexLuminance(hexInt) {
 
 const JERSEY_PATTERNS = ['royal_yoke', 'heritage_triple', 'chevron_band', 'chest_sash', 'armor_trim', 'classic_twin'];
 
-export function registerTeamPalette(teamId, spec = {}) {
-  if (!teamId) return TEAM_PALETTES.blue;
+function buildPaletteEntry(teamId, spec = {}, isAlt = false) {
   const primaryInt = parseHexToInt(spec.primary || spec.hex || '#2563eb', 0x2563eb);
   const goalieInt = spec.goalie ? parseHexToInt(spec.goalie, darkenHex(primaryInt, 0.86)) : darkenHex(primaryInt, 0.86);
-  const helmetInt = spec.helmet ? parseHexToInt(spec.helmet, darkenHex(primaryInt, 0.76)) : darkenHex(primaryInt, 0.76);
-  const pantsInt = spec.pants ? parseHexToInt(spec.pants, 0x0f172a) : 0x0f172a;
   const lum = hexLuminance(primaryInt);
   const isLight = lum > 0.64;
   const isVeryDark = lum < 0.14;
+  const helmetInt = spec.helmet
+    ? parseHexToInt(spec.helmet, darkenHex(primaryInt, 0.76))
+    : (isLight && spec.secondary ? parseHexToInt(spec.secondary, 0x1e293b) : darkenHex(primaryInt, 0.76));
+  const pantsInt = spec.pants ? parseHexToInt(spec.pants, 0x0f172a) : 0x0f172a;
   const defaultSecHex = isLight ? '#1e293b' : (isVeryDark ? '#d97706' : '#fbbf24');
   const defaultTrimHex = isLight ? '#d97706' : '#f8fafc';
   const secInt = parseHexToInt(spec.secondary || spec.secondaryHex || defaultSecHex, 0xfbbf24);
@@ -150,11 +151,12 @@ export function registerTeamPalette(teamId, spec = {}) {
   let hash = 0;
   const idStr = String(teamId);
   for (let i = 0; i < idStr.length; i++) hash = (hash * 31 + idStr.charCodeAt(i)) >>> 0;
-  const pattern = spec.jerseyPattern || JERSEY_PATTERNS[hash % JERSEY_PATTERNS.length];
+  const pattern = spec.jerseyPattern || spec.pattern || JERSEY_PATTERNS[hash % JERSEY_PATTERNS.length];
 
-  const entry = {
+  return {
     label: spec.label || spec.name || String(teamId),
     short: (spec.short || spec.abbrev || String(teamId).slice(0, 4)).toUpperCase(),
+    isAlternate: Boolean(isAlt),
     skater: primaryInt,
     goalie: goalieInt,
     helmet: helmetInt,
@@ -177,12 +179,202 @@ export function registerTeamPalette(teamId, spec = {}) {
     dotHex: isVeryDark ? '#64748b' : intToHexStr(primaryInt),
     logoUrl: spec.logo || spec.logoUrl || null
   };
+}
+
+function buildAutoAltSpec(mainEntry) {
+  const mainLum = hexLuminance(mainEntry.skater);
+  const secLum = hexLuminance(mainEntry.secondary);
+  if (mainLum < 0.48) {
+    // Dark or medium-dark main jersey -> crisp heritage cream/silver/secondary light alternate!
+    const altPrimary = secLum > 0.58 ? mainEntry.secondaryHex : '#f4efe2';
+    const altSec = mainEntry.hex;
+    const altTrim = secLum <= 0.58 ? mainEntry.secondaryHex : mainEntry.trimHex;
+    return {
+      label: mainEntry.label,
+      short: mainEntry.short,
+      primary: altPrimary,
+      secondary: altSec,
+      trim: altTrim,
+      collar: altSec,
+      helmet: mainEntry.helmet,
+      pants: mainEntry.pants,
+      jerseyPattern: mainEntry.jerseyPattern,
+      logoUrl: mainEntry.logoUrl
+    };
+  }
+  // Light/bright main jersey -> bold dark secondary/navy/charcoal alternate!
+  const altPrimary = secLum < 0.38 ? mainEntry.secondaryHex : '#162235';
+  return {
+    label: mainEntry.label,
+    short: mainEntry.short,
+    primary: altPrimary,
+    secondary: mainEntry.hex,
+    trim: '#f8fafc',
+    collar: mainEntry.hex,
+    helmet: parseHexToInt(altPrimary, 0x162235),
+    pants: mainEntry.pants,
+    jerseyPattern: mainEntry.jerseyPattern,
+    logoUrl: mainEntry.logoUrl
+  };
+}
+
+export const TEAM_ALT_PALETTES = {};
+for (const baseKey of TEAM_ORDER) {
+  const basePal = TEAM_PALETTES[baseKey];
+  if (basePal) {
+    TEAM_ALT_PALETTES[baseKey] = buildPaletteEntry(baseKey, buildAutoAltSpec(basePal), true);
+  }
+}
+
+export function registerTeamPalette(teamId, spec = {}, altSpec = null) {
+  if (!teamId) return TEAM_PALETTES.blue;
+  const entry = buildPaletteEntry(teamId, spec, false);
   TEAM_PALETTES[teamId] = entry;
+  if (altSpec) {
+    TEAM_ALT_PALETTES[teamId] = buildPaletteEntry(
+      teamId,
+      { label: entry.label, short: entry.short, logoUrl: entry.logoUrl, ...altSpec },
+      true
+    );
+  } else if (TEAM_ALT_PALETTES[teamId]) {
+    TEAM_ALT_PALETTES[teamId].label = entry.label;
+    TEAM_ALT_PALETTES[teamId].short = entry.short;
+    if (entry.logoUrl) TEAM_ALT_PALETTES[teamId].logoUrl = entry.logoUrl;
+  } else {
+    TEAM_ALT_PALETTES[teamId] = buildPaletteEntry(teamId, buildAutoAltSpec(entry), true);
+  }
   return entry;
 }
 
-export function getTeamPalette(teamId) {
+export function getTeamPalette(teamId, useAlt = false) {
+  if (useAlt && TEAM_ALT_PALETTES[teamId]) return TEAM_ALT_PALETTES[teamId];
   return TEAM_PALETTES[teamId] || TEAM_PALETTES.blue;
+}
+
+function hexToHslStats(hexInt) {
+  const r = ((hexInt >> 16) & 255) / 255;
+  const g = ((hexInt >> 8) & 255) / 255;
+  const b = (hexInt & 255) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) * 0.5;
+  let h = 0;
+  let s = 0;
+  if (d > 1e-5) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return { r, g, b, h, s, l, c: d, lum };
+}
+
+function perceptualJerseyDist(a, b) {
+  const dr = a.r - b.r;
+  const dg = a.g - b.g;
+  const db = a.b - b.b;
+  // Redmean-inspired perceptual distance normalized to ~[0..1.73]
+  return Math.sqrt(0.30 * dr * dr + 0.59 * dg * dg + 0.11 * db * db) * 1.732;
+}
+
+/**
+ * Determines whether two jersey palettes are hard to distinguish on the ice:
+ *  - Both sweaters are very dark (`lum < 0.235`), OR
+ *  - Both sweaters share the same color family / close hue (e.g. two shades of green, two reds, two golds, two blues), OR
+ *  - Very close overall perceptual color (e.g. warm silver-grey vs stone-ivory), while allowing two distinct light colors!
+ */
+export function areTeamPalettesClashing(palA, palB) {
+  if (!palA || !palB) return false;
+  const a = hexToHslStats(palA.skater);
+  const b = hexToHslStats(palB.skater);
+
+  // 1. Both jerseys are extremely dark (e.g. charcoal-black vs midnight navy or dark forest green)
+  if (a.lum < 0.235 && b.lum < 0.235) return true;
+
+  // 2. Direct perceptual RGB/luminance closeness (e.g. stone-ivory vs warm silver-grey, or identical colors)
+  const pDist = perceptualJerseyDist(a, b);
+  if (pDist < 0.34) return true;
+
+  // 3. Same color family among chromatic jerseys (chroma `c = max - min > 0.18` avoids pale cream/ivory false-matching gold/orange!)
+  if (a.c > 0.18 && b.c > 0.18) {
+    let dHue = Math.abs(a.h - b.h);
+    if (dHue > 180) dHue = 360 - dHue;
+    if (dHue <= 34 && Math.abs(a.lum - b.lum) < 0.54) return true;
+    // Green-to-Teal overlap (e.g. Mirkwood green vs Lake-Town deep teal)
+    if (dHue <= 54 && a.lum < 0.42 && b.lum < 0.42 && Math.abs(a.lum - b.lum) < 0.20) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Ensures `state.altJerseySides = { left: boolean, right: boolean }` is resolved once per match:
+ *  - Always defaults to `{ left: false, right: false }` (Main vs Main) unless the two Main jerseys clash!
+ *  - On a clash, picks ONE of the two teams at random to wear its Secondary/Alternate jersey!
+ */
+export function ensureMatchJerseys(state) {
+  if (!state || !state.matchup) return { left: false, right: false };
+  const leftId = state.matchup.left || 'blue';
+  const rightId = state.matchup.right || 'red';
+  const sig = `${state.gameId || ''}|${leftId}|${rightId}`;
+
+  if (state._jerseyMatchSig !== sig || !state.altJerseySides) {
+    state._jerseyMatchSig = sig;
+    const leftMain = getTeamPalette(leftId, false);
+    const rightMain = getTeamPalette(rightId, false);
+
+    let useLeftAlt = false;
+    let useRightAlt = false;
+
+    if (leftId === rightId) {
+      if (Math.random() < 0.5) useLeftAlt = true;
+      else useRightAlt = true;
+    } else if (areTeamPalettesClashing(leftMain, rightMain)) {
+      const leftAlt = getTeamPalette(leftId, true);
+      const rightAlt = getTeamPalette(rightId, true);
+      const pickLeftFirst = Math.random() < 0.5;
+
+      const leftResolves = !areTeamPalettesClashing(leftAlt, rightMain);
+      const rightResolves = !areTeamPalettesClashing(leftMain, rightAlt);
+
+      if (pickLeftFirst) {
+        if (leftResolves || !rightResolves) useLeftAlt = true;
+        else useRightAlt = true;
+      } else {
+        if (rightResolves || !leftResolves) useRightAlt = true;
+        else useLeftAlt = true;
+      }
+    }
+
+    state.altJerseySides = { left: useLeftAlt, right: useRightAlt };
+  }
+
+  if (Array.isArray(state.players)) {
+    for (const p of state.players) {
+      const side = isLeftSide(p.team) ? 'left' : 'right';
+      p.useAltJersey = Boolean(state.altJerseySides[side]);
+    }
+  }
+  return state.altJerseySides;
+}
+
+export function getSideJerseyPalette(state, side) {
+  const s = side === 'right' ? 'right' : 'left';
+  const tid = (state && state.matchup && state.matchup[s]) || (s === 'left' ? 'blue' : 'red');
+  const useAlt = Boolean(state && state.altJerseySides && state.altJerseySides[s]);
+  return getTeamPalette(tid, useAlt);
+}
+
+export function getPlayerJerseyPalette(player, state = null) {
+  if (!player) return TEAM_PALETTES.blue;
+  const tid = player.teamId || player.team || 'blue';
+  const side = isLeftSide(player.team) ? 'left' : 'right';
+  const useAlt = state && state.altJerseySides
+    ? Boolean(state.altJerseySides[side])
+    : Boolean(player.useAltJersey);
+  return getTeamPalette(tid, useAlt);
 }
 
 export function recordTeamTouch(puck, player) {

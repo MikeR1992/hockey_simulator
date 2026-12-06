@@ -2537,7 +2537,7 @@ export class CommentaryDirector {
       }
     }
 
-    // 7. Live In-Game Goalie Storylines (Calibrated Around .900 SV%: .900 Good, .925+ Great, < .900 Mediocre/Rough)
+    // 7. Live In-Game Goalie Storylines (Compared Against League Starters & Tonight's Opposing Netminder)
     for (const g of goalies) {
       const gs = g.gameStats;
       if (!gs || (gs.shotsAgainst || 0) < 6) continue;
@@ -2545,18 +2545,24 @@ export class CommentaryDirector {
       const svPct = gs.saves / sa;
       const gOvr = g.overall || 84;
       const isFili = String(g.player_id || '').toLowerCase() === 'fili';
+      const oppG = goalies.find(o => o.team !== g.team) || null;
+      const oppGs = oppG ? oppG.gameStats : null;
+      const oppSv = oppGs && (oppGs.shotsAgainst || 0) >= 4 ? oppGs.saves / oppGs.shotsAgainst : null;
 
       const greatId = `goalie_clinic_${g.id}`;
       const roughId = `goalie_rough_${g.id}`;
 
       if (svPct >= 0.925 && !this.usedTopics.has(greatId)) {
+        const duelPhrase = oppG && oppSv !== null && svPct - oppSv >= 0.06
+          ? `, clearly winning the goaltending duel over ${oppG.name} so far`
+          : '';
         candidates.push({
           id: greatId,
           weight: 12,
           turns: [
             {
               speaker: 'pbp',
-              text: `${g.name} has been sensational tonight — stopping ${gs.saves} of ${sa} shots, well north of ninety percent for ${state.teamNames[g.team]}!`,
+              text: `${g.name} has been sensational tonight — turning aside ${gs.saves} of ${sa} shots for ${state.teamNames[g.team]}${duelPhrase}!`,
               delayAfter: 250
             },
             {
@@ -2564,19 +2570,22 @@ export class CommentaryDirector {
               text: isFili
                 ? `Classic Fili! Even when his positioning wanders a bit wide, his elite speed and athleticism snap right back across the crease to rob shooters!`
                 : (gOvr <= 81
-                  ? `What an unexpected clinic — ${g.name} is not billed as one of the league's superstar netminders, yet is playing lights-out tonight!`
-                  : `Ninety percent is good in this league, and what ${g.name} is doing well above that mark tonight is flat-out great goaltending.`)
+                  ? `What an unexpected clinic — ${g.name} is not billed as one of the league's superstar netminders, yet is outplaying almost every starter in Middle-earth tonight!`
+                  : `That is top-of-the-league goaltending right there — stacking up with the very best crease performances we see anywhere in the MEHL.`)
             }
           ]
         });
       } else if (svPct < 0.875 && gs.goalsAgainst >= 3 && !this.usedTopics.has(roughId)) {
+        const oppEdgeNote = oppG && oppSv !== null && oppSv >= 0.90
+          ? ` while ${oppG.name} has been much steadier at the other end`
+          : '';
         candidates.push({
           id: roughId,
           weight: 10,
           turns: [
             {
               speaker: 'pbp',
-              text: `Tough sledding in the crease for ${g.name} tonight — ${gs.goalsAgainst} goals allowed on ${sa} shots, well below that ninety-percent mark.`,
+              text: `Tough sledding in the crease for ${g.name} tonight — ${gs.goalsAgainst} goals allowed on ${sa} shots${oppEdgeNote}.`,
               delayAfter: 250
             },
             {
@@ -2584,8 +2593,8 @@ export class CommentaryDirector {
               text: isFili
                 ? `That is the one risk with Fili's ultra-athletic style — when his positioning gets loose against crisp passing, even his speed cannot catch every puck.`
                 : (gOvr >= 89
-                  ? `Very uncharacteristic off-night for a netminder of ${g.name}'s lofty reputation — nobody expected to see ${g.name} fighting the puck like this.`
-                  : `Below ninety percent is a rough night between the pipes, so ${state.teamNames[g.team]} really needs to tighten up slot coverage in front.`)
+                  ? `Very uncharacteristic off-night for a netminder of ${g.name}'s lofty reputation — usually ${g.name} ranks right alongside the stingiest goalies in the league.`
+                  : `Well off the pace of top starters around the league tonight, so ${state.teamNames[g.team]} really needs to tighten up slot coverage in front.`)
             }
           ]
         });

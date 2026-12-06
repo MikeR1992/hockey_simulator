@@ -15,7 +15,16 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { RINK, TEAM_PALETTES, getOpponentGoalX, isLeftSide, clamp, lerp } from './ai.js';
+import {
+  RINK,
+  TEAM_PALETTES,
+  ensureMatchJerseys,
+  getPlayerJerseyPalette,
+  getOpponentGoalX,
+  isLeftSide,
+  clamp,
+  lerp
+} from './ai.js';
 import { getTeamLogoImage, getTeamLogoSrc, onLogoLoaded } from './logos.js';
 import {
   applyProceduralPlayerCustomization,
@@ -439,13 +448,14 @@ function buildHollowWallGroup() {
   const innerBoard = makeRoundedRinkShape(0.0);
   outerBoard.holes.push(innerBoard);
 
+  const opaqueBoards = new THREE.Group();
   const boardGeo = new THREE.ExtrudeGeometry(outerBoard, {
     depth: 3.85,
     bevelEnabled: true,
     bevelThickness: 0.12,
     bevelSize: 0.10,
-    bevelSegments: 2,
-    curveSegments: 32
+    bevelSegments: 1,
+    curveSegments: 24
   });
   // Rotate shape (X, Y) so shape Y -> world +Z and extrude +Z -> world +Y
   boardGeo.rotateX(Math.PI / 2);
@@ -459,12 +469,12 @@ function buildHollowWallGroup() {
   const boardMesh = new THREE.Mesh(boardGeo, boardMat);
   boardMesh.castShadow = true;
   boardMesh.receiveShadow = true;
-  group.add(boardMesh);
+  opaqueBoards.add(boardMesh);
 
   // Subtle Middle-earth product sponsorships along inner dasher boards (1 draw call, muted contrast)
   const sponsorTex = createDasherBoardSponsorTexture(8);
   if (sponsorTex) {
-    const adGeo = buildPerimeterBandGeometry(-0.125, 0.65, 3.92, 168);
+    const adGeo = buildPerimeterBandGeometry(-0.125, 0.65, 3.92, 112);
     const adMat = new THREE.MeshStandardMaterial({
       map: sponsorTex,
       roughness: 0.46,
@@ -474,14 +484,13 @@ function buildHollowWallGroup() {
     group.add(new THREE.Mesh(adGeo, adMat));
   }
 
-  // Yellow kickplate along bottom inside of boards
-  const kickGeo = buildPerimeterBandGeometry(-0.135, 0.02, 0.64, 140);
+  // Yellow kickplate along bottom inside of boards (FrontSide facing ice)
+  const kickGeo = buildPerimeterBandGeometry(-0.135, 0.02, 0.64, 96);
   const kickMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
-    roughness: 0.45,
-    side: THREE.DoubleSide
+    roughness: 0.45
   });
-  group.add(new THREE.Mesh(kickGeo, kickMat));
+  opaqueBoards.add(new THREE.Mesh(kickGeo, kickMat));
 
   // Red/Blue top cap sill along top of dasher boards
   const capOuter = makeRoundedRinkShape(-1.42);
@@ -490,7 +499,7 @@ function buildHollowWallGroup() {
   const capGeo = new THREE.ExtrudeGeometry(capOuter, {
     depth: 0.24,
     bevelEnabled: false,
-    curveSegments: 32
+    curveSegments: 24
   });
   capGeo.rotateX(Math.PI / 2);
   capGeo.translate(0, 4.02, 0);
@@ -499,24 +508,9 @@ function buildHollowWallGroup() {
     roughness: 0.35,
     metalness: 0.12
   });
-  group.add(new THREE.Mesh(capGeo, capMat));
+  opaqueBoards.add(new THREE.Mesh(capGeo, capMat));
 
-  // Tempered arena plexiglass above boards (single-pass MeshStandardMaterial avoids
-  // Three.js's expensive full-scene transmissionRenderTarget double-render pass!)
-  const glassGeo = buildPerimeterBandGeometry(0.62, 4.02, 9.1, 140);
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0xcce6ff,
-    transparent: true,
-    opacity: 0.18,
-    roughness: 0.08,
-    metalness: 0.12,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  group.add(new THREE.Mesh(glassGeo, glassMat));
-
-  // Stanchions spaced cleanly around perimeter (merged into 1 draw call!)
-  const stanchionGroup = new THREE.Group();
+  // Stanchions spaced cleanly around perimeter (merged together with opaque boards into 1 draw call!)
   const stanchionPts = makeRoundedRinkShape(-0.62).getSpacedPoints(36);
   const stanchionGeo = new THREE.BoxGeometry(0.24, 5.1, 0.24);
   const stanchionMat = new THREE.MeshStandardMaterial({
@@ -528,11 +522,27 @@ function buildHollowWallGroup() {
     const pt = stanchionPts[i];
     const post = new THREE.Mesh(stanchionGeo, stanchionMat);
     post.position.set(pt.x, 6.55, pt.y);
-    stanchionGroup.add(post);
+    opaqueBoards.add(post);
   }
-  mergeStaticLeafMeshes(stanchionGroup);
-  group.add(stanchionGroup);
+  mergeStaticLeafMeshes(opaqueBoards);
+  group.add(opaqueBoards);
 
+  // Tempered arena plexiglass above boards (single-pass MeshStandardMaterial avoids
+  // Three.js's expensive full-scene transmissionRenderTarget double-render pass!)
+  const glassGeo = buildPerimeterBandGeometry(0.62, 4.02, 9.1, 96);
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xcce6ff,
+    transparent: true,
+    opacity: 0.18,
+    roughness: 0.08,
+    metalness: 0.12,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  group.add(new THREE.Mesh(glassGeo, glassMat));
+
+  group.matrixAutoUpdate = false;
+  group.updateMatrixWorld(true);
   return group;
 }
 
@@ -1199,11 +1209,11 @@ function getGoaliePadTexture(palette) {
 function getModelSignature(player, hasCustomLoaded = false) {
   const b = player.build || {};
   const colorKey = player.teamId || player.team || 'blue';
-  const pal = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
+  const pal = getPlayerJerseyPalette(player) || TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
   const charId = player.player_id || player.name || '';
   const hand = player.hand || 'R';
   const num = player.num || '';
-  return `${charId}|${num}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.hex}|${pal.secondaryHex || ''}|${pal.trimHex || ''}|${pal.collarHex || ''}|${pal.jerseyPattern || ''}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+  return `${charId}|${num}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.isAlternate ? 1 : 0}|${pal.hex}|${pal.secondaryHex || ''}|${pal.trimHex || ''}|${pal.collarHex || ''}|${pal.jerseyPattern || ''}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
 }
 
 /**
@@ -1253,7 +1263,7 @@ function mirrorSubtreeAcrossZ(rootNode) {
 
 function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
   const colorKey = player.teamId || player.team || 'blue';
-  const palette = TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
+  const palette = getPlayerJerseyPalette(player) || TEAM_COLORS[colorKey] || TEAM_COLORS.blue;
   const primaryHex = palette.skater;
   const secondaryHex = palette.secondary !== undefined ? palette.secondary : primaryHex;
 
@@ -1646,7 +1656,7 @@ export class HockeyRenderer3D {
     // 2. Scene & Camera
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x09111f);
-    this.scene.fog = new THREE.FogExp2(0x09111f, 0.0022);
+    this.scene.fog = new THREE.Fog(0x09111f, 185, 420);
 
     this.camera = new THREE.PerspectiveCamera(40, 2, 1, 650);
     this.camera.position.set(100, 82, 158);
@@ -2247,11 +2257,11 @@ export class HockeyRenderer3D {
     if (this.qualityPreset === 'ultra') {
       dpr = Math.min(rawDpr, 2.0);
     } else if (this.qualityPreset === 'high') {
-      // Smart Viewport Pixel Budget (~1.45M physical pixels):
-      // Keeps full 2.0x Retina on phones while capping large 1080p/1440p Windows laptop
-      // viewports around ~1.1x-1.25x (with hardware MSAA) so integrated GPUs stay locked at 60 FPS!
-      const budgetDpr = Math.max(1.0, Math.sqrt(1450000 / Math.max(1, w * h)));
-      dpr = Math.min(rawDpr, 2.0, budgetDpr);
+      // Smart Viewport Pixel Budget (~1.10M physical pixels):
+      // Keeps crisp Retina on compact screens while capping large 1080p/1440p viewports
+      // around ~1.0x-1.15x (with hardware MSAA) so GPUs stay locked at 60 FPS!
+      const budgetDpr = Math.max(1.0, Math.sqrt(1100000 / Math.max(1, w * h)));
+      dpr = Math.min(rawDpr, 1.75, budgetDpr);
     } else if (this.qualityPreset === 'balanced') {
       dpr = Math.min(rawDpr, 1.0);
     } else {
@@ -2341,12 +2351,10 @@ export class HockeyRenderer3D {
     }
 
     // Batch static leaf sub-meshes per articulated joint (~5x fewer draw calls, 100% identical joint animation!)
+    // Back + L/R Shoulder jersey numbers share `numMat` and now merge into 1 single draw call per player!
     const excludeBadges = new Set([
       'CaptainBadge',
       'JerseyCrest',
-      'JerseyBackNumber',
-      'JerseyShoulderNumL',
-      'JerseyShoulderNumR',
       'TorsoJersey',
       'GoalieTorso'
     ]);
@@ -3610,7 +3618,7 @@ export class HockeyRenderer3D {
         continue;
       }
       line.visible = true;
-      const pal = TEAM_COLORS[p.teamId || p.team] || TEAM_COLORS.blue;
+      const pal = getPlayerJerseyPalette(p, state) || TEAM_COLORS[p.teamId || p.team] || TEAM_COLORS.blue;
       line.material.color.setHex((p.teamId === 'white') ? 0x475569 : pal.skater);
       const pos = line.geometry.attributes.position;
       pos.setXYZ(0, p.x, 0.12, p.y);
@@ -3844,6 +3852,7 @@ export class HockeyRenderer3D {
   }
 
   render(state, dt, simDt = dt) {
+    ensureMatchJerseys(state);
     this._simTime = (this._simTime || 0) + simDt;
     this._updateCenterIceLogo(state);
 
