@@ -14,7 +14,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RINK, TEAM_PALETTES, clamp, lerp } from './ai.js';
+import { RINK, TEAM_PALETTES, clamp, lerp, isLeftSide } from './ai.js';
 import { mergeStaticLeafMeshes } from './character_customizer.js';
 import { getArenaTheme } from './arena_lore.js';
 
@@ -68,22 +68,32 @@ function buildSingleFanGeometry() {
 
 function createGpuCrowdMesh(maxCount = 440) {
   const geo = buildSingleFanGeometry();
+  const fanTeamArr = new Float32Array(maxCount);
+  const fanTeamAttr = new THREE.InstancedBufferAttribute(fanTeamArr, 1);
+  geo.setAttribute('aFanTeam', fanTeamAttr);
+
   const uniforms = {
     uTime: { value: 0 },
-    uCheer: { value: 0.15 },
+    uCheerHome: { value: 0.14 },
+    uCheerAway: { value: 0.14 },
     uSplash: { value: new THREE.Vector4(0, -999, 0, 0) } // xyz = impact world pos, w = intensity (0..1)
   };
+  // Backwards-compatible alias
+  uniforms.uCheer = uniforms.uCheerHome;
 
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   mat.onBeforeCompile = shader => {
     shader.uniforms.uTime = uniforms.uTime;
-    shader.uniforms.uCheer = uniforms.uCheer;
+    shader.uniforms.uCheerHome = uniforms.uCheerHome;
+    shader.uniforms.uCheerAway = uniforms.uCheerAway;
     shader.uniforms.uSplash = uniforms.uSplash;
 
     shader.vertexShader =
       `
+      attribute float aFanTeam;
       uniform float uTime;
-      uniform float uCheer;
+      uniform float uCheerHome;
+      uniform float uCheerAway;
       uniform vec4 uSplash;
       varying float vLocalY;
       ` +
@@ -93,7 +103,11 @@ function createGpuCrowdMesh(maxCount = 440) {
         #include <begin_vertex>
         vLocalY = position.y;
         float fid = float(gl_InstanceID);
-        float phase = fid * 1.731 + uTime * (2.6 + uCheer * 5.2);
+        float myCheer = aFanTeam > 0.5
+          ? uCheerHome
+          : (aFanTeam < -0.5 ? uCheerAway : 0.10 * max(uCheerHome, uCheerAway));
+        float activeMask = smoothstep(0.03, 0.10, myCheer);
+        float phase = fid * 1.731 + uTime * (2.5 + myCheer * 5.3);
         float armMask = step(0.64, abs(position.z));
 
         // Crowd Splash Reaction when a skater gets hurled over the glass into the stands!
@@ -101,12 +115,12 @@ function createGpuCrowdMesh(maxCount = 440) {
         float splashDist = length(instWorld.xz - uSplash.xz);
         float splashNear = uSplash.w * smoothstep(24.0, 2.5, splashDist);
 
-        float hop = max(0.0, sin(phase)) * (0.10 + uCheer * 0.68 + splashNear * 2.15);
+        float hop = activeMask * max(0.0, sin(phase)) * (0.08 + myCheer * 0.70) + max(0.0, sin(phase)) * splashNear * 2.15;
         transformed.y += hop;
 
-        // Wave cheering arms high on goals, hits, and brawls!
+        // Wave cheering arms high ONLY when this fan's team scores (or during brawls/splash)!
         if (armMask > 0.5 && position.y > 1.55) {
-          float wave = (0.18 + uCheer * 0.95 + splashNear * 1.35) * (0.55 + 0.45 * sin(phase * 1.4 + position.z * 2.0));
+          float wave = activeMask * (0.14 + myCheer * 0.96) * (0.55 + 0.45 * sin(phase * 1.4 + position.z * 2.0)) + splashNear * 1.35;
           transformed.y += wave;
           transformed.x += wave * 0.28;
         }
@@ -185,11 +199,13 @@ function createGpuCrowdMesh(maxCount = 440) {
     dummy.scale.set(1.0, hScale, wScale);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
+    fanTeamArr[i] = 1.0;
   }
   mesh.count = usedCount;
   mesh.instanceMatrix.needsUpdate = true;
+  fanTeamAttr.needsUpdate = true;
 
-  return { mesh, uniforms, maxSeats: usedCount };
+  return { mesh, uniforms, maxSeats: usedCount, fanTeamArr, fanTeamAttr };
 }
 
 function addBox(parent, sx, sy, sz, x, y, z, mat, rx = 0, ry = 0, rz = 0) {
@@ -588,11 +604,42 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
   const mittR = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), furMat);
   mittR.position.set(0.72, 1.02, 0);
   armRPivot.add(mittR);
-  // Rally Pennant Stick & Flag in Right Mitt!
-  addCyl(armRPivot, 0.06, 0.06, 2.2, 0.78, 1.95, 0.08, ivoryMat, 6);
-  addBox(armRPivot, 1.25, 0.72, 0.08, 1.42, 2.68, 0.08, accMat);
-  addBox(armRPivot, 0.85, 0.24, 0.10, 1.32, 2.68, 0.09, sweaterMat);
+  // Rally Pennant Stick & Flag in Right Mitt (hidden when holding T-shirt cannon or guitar stick)!
+  const pennantGroup = new THREE.Group();
+  addCyl(pennantGroup, 0.06, 0.06, 2.2, 0.78, 1.95, 0.08, ivoryMat, 6);
+  addBox(pennantGroup, 1.25, 0.72, 0.08, 1.42, 2.68, 0.08, accMat);
+  addBox(pennantGroup, 0.85, 0.24, 0.10, 1.32, 2.68, 0.09, sweaterMat);
+  armRPivot.add(pennantGroup);
   bodyBounce.add(armRPivot);
+
+  // --- Toggleable Mascot Cutscene Routine Props (0 extra draw calls when hidden!) ---
+  // 1. T-Shirt Cannon + Arcing Souvenir Tee into the Upper Bowl
+  const cannonGroup = new THREE.Group();
+  cannonGroup.visible = false;
+  addCyl(cannonGroup, 0.28, 0.34, 2.35, 0, 2.55, 1.15, accMat, 10, -0.78, 0, 0);
+  addCyl(cannonGroup, 0.34, 0.34, 0.26, 0, 3.35, 1.95, darkMat, 10, -0.78, 0, 0);
+  bodyBounce.add(cannonGroup);
+
+  const flyingTee = new THREE.Group();
+  flyingTee.visible = false;
+  addCyl(flyingTee, 0.24, 0.24, 0.78, 0, 0, 0, sweaterMat, 8, 0, 0, Math.PI * 0.5);
+  addCyl(flyingTee, 0.25, 0.25, 0.22, 0, 0, 0, trimMat, 8, 0, 0, Math.PI * 0.5);
+  root.add(flyingTee);
+
+  // 2. Concourse Rally War-Drum
+  const drumGroup = new THREE.Group();
+  drumGroup.visible = false;
+  addCyl(drumGroup, 0.96, 0.92, 1.35, 0, 1.15, 1.52, sweaterMat, 14);
+  addCyl(drumGroup, 0.99, 0.99, 0.16, 0, 1.82, 1.52, accMat, 14);
+  addCyl(drumGroup, 0.92, 0.92, 0.08, 0, 1.88, 1.52, ivoryMat, 14);
+  root.add(drumGroup);
+
+  // 3. Oversized Air-Guitar Hockey Stick
+  const guitarGroup = new THREE.Group();
+  guitarGroup.visible = false;
+  addBox(guitarGroup, 3.85, 0.16, 0.12, 0.15, 2.25, 1.36, ivoryMat, 0, 0, 0.28);
+  addBox(guitarGroup, 0.95, 0.42, 0.12, -1.72, 1.86, 1.38, accMat, 0, 0, 0.52);
+  bodyBounce.add(guitarGroup);
 
   // Oversized Cartoon Mascot Head Pivot
   const headPivot = new THREE.Group();
@@ -725,7 +772,18 @@ function buildMascotActor(theme, homePalette, homeCrestTex) {
     }
   });
 
-  return { root, bodyBounce, headPivot, armLPivot, armRPivot };
+  return {
+    root,
+    bodyBounce,
+    headPivot,
+    armLPivot,
+    armRPivot,
+    pennantGroup,
+    cannonGroup,
+    flyingTee,
+    drumGroup,
+    guitarGroup
+  };
 }
 
 /**
@@ -961,7 +1019,8 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
   indoorMount.add(crowd.mesh);
 
   let builtSig = '';
-  let cheerLevel = 0.14;
+  let cheerHomeLevel = 0.13;
+  let cheerAwayLevel = 0.13;
   let splashTimer = 0;
   let splashMaxTimer = 1.0;
   let mascotRig = null;
@@ -979,16 +1038,30 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     for (let i = 0; i < crowd.maxSeats; i++) {
       const h = (i * 37 + 11) % 100;
       let col;
-      if (h < 46) col = cHome1;
-      else if (h < 68) col = cHome2;
-      else if (h < 82) col = cAway;
-      else if (h < 91) col = cNeutralA;
-      else col = cNeutralB;
+      let allegiance = 1.0; // +1 = Home fan, -1 = Away fan, 0 = Neutral
+      if (h < 50) {
+        col = cHome1;
+        allegiance = 1.0;
+      } else if (h < 76) {
+        col = cHome2;
+        allegiance = 1.0;
+      } else if (h < 92) {
+        col = cAway;
+        allegiance = -1.0;
+      } else if (h < 96) {
+        col = cNeutralA;
+        allegiance = 0.0;
+      } else {
+        col = cNeutralB;
+        allegiance = 0.0;
+      }
       crowd.mesh.setColorAt(i, col);
+      crowd.fanTeamArr[i] = allegiance;
     }
     if (crowd.mesh.instanceColor) {
       crowd.mesh.instanceColor.needsUpdate = true;
     }
+    crowd.fanTeamAttr.needsUpdate = true;
   }
 
   function update(state, dt, qualityPreset = 'high') {
@@ -1036,25 +1109,109 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       scene.fog.far = isSky ? 720 : 420;
     }
 
-    // Animate GPU Crowd Excitement & Over-the-Glass Splash!
+    // Animate GPU Crowd Excitement BY TEAM ALLEGIANCE so fans ONLY cheer when THEIR team scores!
     crowd.uniforms.uTime.value += dt;
-    const targetCheer =
-      state.phase === 'goal' ? 1.0 :
-      (state.crowdExcitement !== undefined ? state.crowdExcitement : (state.isPreGame ? 0.28 : 0.16));
-    cheerLevel = lerp(cheerLevel, targetCheer, clamp(dt * 4.5, 0, 1));
-    crowd.uniforms.uCheer.value = cheerLevel;
+    const isGoalPhase = state.phase === 'goal';
+    const awayScored = isGoalPhase && (state.statusTeam ? isLeftSide(state.statusTeam) : Boolean(state.puck && state.puck.x > 100));
+    const homeScored = isGoalPhase && !awayScored;
 
-    // Animate the 3D Home Mascot dancing, hopping & waving its rally pennant behind the glass!
+    let targetCheerHome;
+    let targetCheerAway;
+    if (homeScored) {
+      targetCheerHome = 1.0;
+      targetCheerAway = 0.0; // Visiting Away fans sit silent & motionless when Home scores!
+    } else if (awayScored) {
+      targetCheerHome = 0.0; // Home fans sit silent & motionless when the opponent scores!
+      targetCheerAway = 1.0; // Only visiting Away fans jump & cheer!
+    } else if (state.isMascotSpotlight) {
+      targetCheerHome = 0.90;
+      targetCheerAway = 0.0;
+    } else {
+      const baseAmbient =
+        state.crowdExcitement !== undefined ? state.crowdExcitement : (state.isPreGame ? 0.24 : 0.13);
+      targetCheerHome = baseAmbient;
+      targetCheerAway = baseAmbient;
+    }
+
+    const rateHome = targetCheerHome === 0 ? 12.0 : 4.8;
+    const rateAway = targetCheerAway === 0 ? 12.0 : 4.8;
+    cheerHomeLevel = lerp(cheerHomeLevel, targetCheerHome, clamp(dt * rateHome, 0, 1));
+    cheerAwayLevel = lerp(cheerAwayLevel, targetCheerAway, clamp(dt * rateAway, 0, 1));
+    crowd.uniforms.uCheerHome.value = cheerHomeLevel;
+    crowd.uniforms.uCheerAway.value = cheerAwayLevel;
+
+    // Animate the 3D Home Mascot (celebrating Home goals, slumping on Away goals, or performing 4 varied routines!)
     if (mascotRig && !state.paused) {
-      const excited = Boolean(state.phase === 'goal' || state.isMascotSpotlight || cheerLevel > 0.55);
-      mascotPhase += dt * (excited ? 8.8 : 4.0);
-      const hop = Math.abs(Math.sin(mascotPhase)) * (excited ? 0.95 : 0.24);
-      mascotRig.bodyBounce.position.y = hop;
-      mascotRig.bodyBounce.rotation.y = Math.sin(mascotPhase * 0.55) * (excited ? 0.42 : 0.22);
-      mascotRig.headPivot.rotation.z = Math.sin(mascotPhase * 0.85) * 0.16;
-      mascotRig.headPivot.rotation.x = Math.cos(mascotPhase * 1.1) * 0.10;
-      mascotRig.armLPivot.rotation.z = 0.25 + Math.sin(mascotPhase * 1.35) * (excited ? 0.65 : 0.30);
-      mascotRig.armRPivot.rotation.z = -0.25 - Math.cos(mascotPhase * 1.55) * (excited ? 0.72 : 0.38);
+      const routine = state.isMascotSpotlight ? state.mascotRoutine : null;
+      const rProg = clamp(state.mascotRoutineProgress || 0, 0, 1);
+
+      mascotRig.cannonGroup.visible = routine === 'tshirt_cannon';
+      mascotRig.flyingTee.visible = routine === 'tshirt_cannon';
+      mascotRig.drumGroup.visible = routine === 'drum_chant';
+      mascotRig.guitarGroup.visible = routine === 'stick_guitar';
+      mascotRig.pennantGroup.visible = routine !== 'tshirt_cannon' && routine !== 'stick_guitar';
+
+      if (awayScored) {
+        // Opponent scored: Home Mascot droops head & shoulders in disappointment (never cheers opponent!)
+        mascotRig.bodyBounce.position.set(0, 0, 0);
+        mascotRig.bodyBounce.rotation.set(0.10, 0, 0);
+        mascotRig.headPivot.rotation.set(0.32, Math.sin(crowd.uniforms.uTime.value * 2.2) * 0.14, 0);
+        mascotRig.armLPivot.rotation.set(0, 0, 0.72);
+        mascotRig.armRPivot.rotation.set(0, 0, -0.72);
+      } else if (routine === 'tshirt_cannon') {
+        mascotPhase += dt * 7.5;
+        mascotRig.bodyBounce.position.set(0, Math.abs(Math.sin(mascotPhase)) * 0.35, 0);
+        mascotRig.bodyBounce.rotation.set(-0.12, Math.sin(rProg * Math.PI * 2) * 0.35, 0);
+        mascotRig.headPivot.rotation.set(-0.22, 0, 0);
+        mascotRig.armLPivot.rotation.set(-0.55, 0, -0.35);
+        mascotRig.armRPivot.rotation.set(-0.55, 0, 0.35);
+        // Launch 2 arcing souvenir T-shirts up into the upper grandstand!
+        const shotP = (rProg * 2.0) % 1.0;
+        mascotRig.flyingTee.position.set(
+          Math.sin(rProg * Math.PI * 2) * 2.5,
+          3.6 + shotP * 11.5 + Math.sin(shotP * Math.PI) * 4.5,
+          1.8 - shotP * 18.0
+        );
+        mascotRig.flyingTee.rotation.x = shotP * 10.0;
+      } else if (routine === 'drum_chant') {
+        mascotPhase += dt * 13.5;
+        mascotRig.bodyBounce.position.set(0, Math.abs(Math.sin(mascotPhase * 0.5)) * 0.42, 0);
+        mascotRig.bodyBounce.rotation.set(0.08, 0, 0);
+        mascotRig.headPivot.rotation.set(Math.sin(mascotPhase) * 0.18, 0, 0);
+        mascotRig.armLPivot.rotation.set(-0.65 + Math.sin(mascotPhase) * 0.55, 0, -0.25);
+        mascotRig.armRPivot.rotation.set(-0.65 - Math.sin(mascotPhase) * 0.55, 0, 0.25);
+      } else if (routine === 'glass_boogie') {
+        mascotPhase += dt * 9.5;
+        mascotRig.bodyBounce.position.set(
+          Math.sin(rProg * Math.PI * 2) * 1.45,
+          Math.abs(Math.sin(mascotPhase)) * 0.85,
+          0
+        );
+        mascotRig.bodyBounce.rotation.set(0, rProg * Math.PI * 4.0, Math.sin(mascotPhase) * 0.12);
+        mascotRig.headPivot.rotation.set(0, 0, Math.sin(mascotPhase) * 0.22);
+        mascotRig.armLPivot.rotation.set(0, 0, 0.15 + Math.sin(mascotPhase * 1.4) * 0.75);
+        mascotRig.armRPivot.rotation.set(0, 0, -0.15 - Math.cos(mascotPhase * 1.4) * 0.75);
+      } else if (routine === 'stick_guitar') {
+        mascotPhase += dt * 14.0;
+        mascotRig.bodyBounce.position.set(0, Math.abs(Math.sin(mascotPhase * 0.5)) * 0.52, 0);
+        mascotRig.bodyBounce.rotation.set(-0.18, Math.sin(mascotPhase * 0.35) * 0.38, 0);
+        mascotRig.headPivot.rotation.set(Math.sin(mascotPhase * 0.9) * 0.24, 0, 0.14);
+        mascotRig.armLPivot.rotation.set(-0.45, 0, -0.35);
+        mascotRig.armRPivot.rotation.set(-0.45 + Math.sin(mascotPhase * 1.8) * 0.45, 0, 0.42);
+      } else {
+        const excited = Boolean(homeScored || cheerHomeLevel > 0.55);
+        mascotPhase += dt * (excited ? 8.8 : 4.0);
+        const hop = Math.abs(Math.sin(mascotPhase)) * (excited ? 0.95 : 0.22);
+        mascotRig.bodyBounce.position.set(0, hop, 0);
+        mascotRig.bodyBounce.rotation.set(0, Math.sin(mascotPhase * 0.55) * (excited ? 0.42 : 0.20), 0);
+        mascotRig.headPivot.rotation.set(
+          Math.cos(mascotPhase * 1.1) * 0.10,
+          0,
+          Math.sin(mascotPhase * 0.85) * 0.16
+        );
+        mascotRig.armLPivot.rotation.set(0, 0, 0.25 + Math.sin(mascotPhase * 1.35) * (excited ? 0.65 : 0.30));
+        mascotRig.armRPivot.rotation.set(0, 0, -0.25 - Math.cos(mascotPhase * 1.55) * (excited ? 0.72 : 0.38));
+      }
     }
 
     if (state.crowdSplash) {

@@ -105,9 +105,10 @@ export class CutsceneController {
         moveId,
         refType: event.refType || (ref && ref.type) || 'standard',
         timer: 0,
-        duration: 5.75,
+        duration: 5.95,
         impactPlayed: false,
         reactionSfxPlayed: false,
+        wizardZapPlayed: false,
         cx,
         cy,
         attackerId: atk.id,
@@ -231,32 +232,62 @@ export class CutsceneController {
       return true;
     }
 
-    if (event.kind === 'arena_mascot_food') {
+    if (event.kind === 'arena_mascot' || event.kind === 'arena_mascot_food') {
       const homeId = event.homeTeamId || (state.matchup && state.matchup.right) || 'minastirith';
       const theme = getArenaTheme(homeId);
       const mascotName = (theme.mascot && theme.mascot.name) || 'Home Mascot';
-      const standLabel = (theme.food && theme.food.standLabel) || 'Arena Concessions';
-      const sigFood = (theme.food && theme.food.signatureItem) || 'Local Arena Fare';
-      this.cooldown = 34.0;
+      const allRoutines = ['tshirt_cannon', 'drum_chant', 'glass_boogie', 'stick_guitar'];
+      const routine = allRoutines.includes(event.routine)
+        ? event.routine
+        : allRoutines[this.cutSeq % allRoutines.length];
+
+      const routineMeta = {
+        tshirt_cannon: {
+          kicker: '🐾 IN-ARENA MASCOT CAM • T-SHIRT CANNON',
+          title: `${mascotName} blasts free team tees high into the upper bowl!`,
+          pbp: `Look behind the glass — ${mascotName} has the T-shirt launcher out and is firing souvenirs straight into the upper deck!`,
+          color: `Nothing wakes up the home faithful on a whistle quite like free gear flying into the rafters.`
+        },
+        drum_chant: {
+          kicker: '🐾 IN-ARENA MASCOT CAM • WAR-DRUM RALLY',
+          title: `${mascotName} pounds the giant rally drum to get the home crowd roaring!`,
+          pbp: `${mascotName} is hammering away on the big war-drum on the concourse stage, leading the whole lower bowl in a chant!`,
+          color: `You can feel that rhythm vibrating right through the broadcast booth!`
+        },
+        glass_boogie: {
+          kicker: '🐾 IN-ARENA MASCOT CAM • STAGE SPIN & BOOGIE',
+          title: `${mascotName} busts out a full 360 spin move behind the glass!`,
+          pbp: `${mascotName} is putting on a dance clinic behind the glass — full spin move and moonwalk for the home fans!`,
+          color: `Honestly, that footwork might be smoother than half the defensemen on the ice tonight.`
+        },
+        stick_guitar: {
+          kicker: '🐾 IN-ARENA MASCOT CAM • AIR-STICK SOLO',
+          title: `${mascotName} shreds an air-guitar solo on an oversized hockey stick!`,
+          pbp: `There goes ${mascotName} on the mascot stage, shredding an air-guitar solo on a giant twig!`,
+          color: `Top-tier showmanship during the stoppage — the home section is loving every second of it.`
+        }
+      }[routine];
+
+      this.cooldown = 44.0;
       this.activeScene = {
-        kind: 'arena_mascot_food',
+        kind: 'arena_mascot',
+        routine,
         timer: 0,
-        duration: 3.85,
+        duration: 3.45,
         cx: 155,
         cy: -14.2,
-        kicker: `🐾 IN-ARENA FAN CAM • ${standLabel}`,
-        title: `${mascotName} fires up the crowd — Tonight's Arena Special: ${sigFood}!`
+        kicker: routineMeta.kicker,
+        title: routineMeta.title
       };
       if (
         this.commentary &&
         typeof this.commentary.isBusy === 'function' &&
-        !this.commentary.isBusy() &&
-        theme.food
+        !this.commentary.isBusy()
       ) {
         this.commentary.enqueueExchange(
           [
-            { speaker: 'pbp', text: theme.food.interiorPbp, delayAfter: 200 },
-            { speaker: 'color', text: theme.food.interiorColor }
+            { speaker: 'pbp', text: routineMeta.pbp, delayAfter: 180 },
+            { speaker: 'color', text: routineMeta.color }
           ],
           1,
           true
@@ -308,10 +339,14 @@ export class CutsceneController {
         }
         if (!sc.reactionSfxPlayed && sc.timer >= 2.85) {
           sc.reactionSfxPlayed = true;
-          if (sc.refType === 'wizard' && state.sfx && state.sfx.lightningStrike) {
-            state.sfx.lightningStrike();
-          } else if (state.sfx && state.sfx.whistle) {
+          if (state.sfx && state.sfx.whistle) {
             state.sfx.whistle();
+          }
+        }
+        if (sc.refType === 'wizard' && !sc.wizardZapPlayed && sc.timer >= 4.65) {
+          sc.wizardZapPlayed = true;
+          if (state.sfx && state.sfx.lightningStrike) {
+            state.sfx.lightningStrike();
           }
         }
       } else if ((sc.kind === 'penalty_anger' || sc.kind === 'frustrated_play') && !sc.slamPlayed && sc.timer >= 1.15) {
@@ -339,7 +374,7 @@ export class CutsceneController {
     let cutsceneCamera = null;
     let crowdExcitement = undefined;
     let crowdSplash = null;
-    let overrideBolt = state.lightningBolt;
+    let overrideBolt = sc.kind === 'major_brawl' ? null : state.lightningBolt;
 
     if (sc.kind === 'major_brawl') {
       crowdExcitement = 1.0;
@@ -348,8 +383,10 @@ export class CutsceneController {
       const cy = sc.cy;
 
       // Phase 1 (0..2.95s): The ridiculous cartoon attack!
-      // Phase 2 (2.95..5.75s): Dramatic reaction from BOTH teams, coaches & BOTH referees!
+      // Phase 2 (2.95..4.65s): Outraged reaction from BOTH teams, coaches & referees (Wizard Ref raises staff)!
+      // Finale  (4.65..5.95s): Wizard Referee blasts the offender with a 10:00 Major Lightning Bolt right at the end!
       const isReactionPhase = t >= 2.95;
+      const isWizardZapFinale = sc.refType === 'wizard' && t >= 4.65;
 
       let atkX = cx - 2.2, atkY = cy, atkLiftY = 0, atkFacing = 0, atkEmote = 'argue';
       let vicX = cx + 2.2, vicY = cy, vicLiftY = 0, vicFacing = Math.PI, vicEmote = 'argue';
@@ -387,11 +424,10 @@ export class CutsceneController {
           }
         } else {
           // Dazed victim sprawled near the boards after scrambling back while teams & refs erupt!
-          const zapped = sc.refType === 'wizard';
           atkX = cx - 2.8;
           atkY = cy + 4.5;
           atkFacing = Math.PI * 0.35;
-          atkEmote = zapped ? 'zapped_freeze' : 'angry_slam';
+          atkEmote = isWizardZapFinale ? 'zapped_freeze' : 'angry_slam';
           vicX = cx + 4.2;
           vicY = 6.5;
           vicLiftY = 0;
@@ -402,7 +438,6 @@ export class CutsceneController {
       } else if (move === 'helicopter_slam') {
         if (t < 2.35) {
           // Lift horizontally overhead and spin like a helicopter rotor!
-          const spinP = clamp(t / 2.35, 0, 1);
           const spinAng = t * 14.5;
           atkX = cx;
           atkY = cy;
@@ -420,7 +455,7 @@ export class CutsceneController {
           atkX = cx - 2.5;
           atkY = cy;
           atkFacing = 0.2;
-          atkEmote = (isReactionPhase && sc.refType === 'wizard') ? 'zapped_freeze' : 'gloat_flex';
+          atkEmote = isWizardZapFinale ? 'zapped_freeze' : 'gloat_flex';
           vicX = cx + 2.6;
           vicY = cy + 0.6;
           vicLiftY = lerp(6.6, 0, slamP);
@@ -455,7 +490,7 @@ export class CutsceneController {
           atkX = cx - 2.2;
           atkY = cy;
           atkFacing = 0.35;
-          atkEmote = sc.refType === 'wizard' ? 'zapped_freeze' : 'angry_slam';
+          atkEmote = isWizardZapFinale ? 'zapped_freeze' : 'angry_slam';
           vicX = cx + 8.5;
           vicY = cy;
           vicRoll = 1.45;
@@ -489,7 +524,7 @@ export class CutsceneController {
           atkX = cx - 2.4;
           atkY = cy;
           atkFacing = Math.PI * 0.4;
-          atkEmote = sc.refType === 'wizard' ? 'zapped_freeze' : 'sneaky_shrug';
+          atkEmote = isWizardZapFinale ? 'zapped_freeze' : 'sneaky_shrug';
           vicX = cx + 5.0;
           vicY = cy;
           vicFacing = 0;
@@ -523,7 +558,7 @@ export class CutsceneController {
           atkX = cx - 2.4;
           atkY = cy;
           atkFacing = Math.PI * 0.4;
-          atkEmote = sc.refType === 'wizard' ? 'zapped_freeze' : 'sneaky_shrug';
+          atkEmote = isWizardZapFinale ? 'zapped_freeze' : 'sneaky_shrug';
           vicX = cx + 2.4;
           vicY = cy;
           vicRoll = 1.46;
@@ -546,7 +581,7 @@ export class CutsceneController {
           atkX = cx - 2.6;
           atkY = cy;
           atkFacing = Math.PI * 0.35;
-          atkEmote = sc.refType === 'wizard' ? 'zapped_freeze' : 'gloat_flex';
+          atkEmote = isWizardZapFinale ? 'zapped_freeze' : 'gloat_flex';
           vicX = cx + 2.6;
           vicY = cy;
           vicRoll = 1.46;
@@ -559,7 +594,7 @@ export class CutsceneController {
       let mateSlot = 0;
       clonedPlayers = state.players.map(p => {
         if (p.id === sc.attackerId) {
-          const zappedNow = isReactionPhase && sc.refType === 'wizard';
+          const zappedNow = isWizardZapFinale;
           return {
             ...p,
             penaltyState: zappedNow ? 'lightning' : null,
@@ -572,7 +607,7 @@ export class CutsceneController {
             brawlLiftY: atkLiftY,
             cutsceneEmote: atkEmote,
             cutsceneTimer: t,
-            aiTag: isReactionPhase ? '🟥 10:00 MAJOR!' : 'MAYHEM!!'
+            aiTag: zappedNow ? '⚡ 10:00 ZAPPED!' : (isReactionPhase ? '🟥 10:00 MAJOR!' : 'MAYHEM!!')
           };
         }
         if (p.id === sc.victimId) {
@@ -616,15 +651,18 @@ export class CutsceneController {
         };
       });
 
-      // Stage BOTH Referees skating urgently in & signaling the 10:00 Major (or Wizard Staff Bolt!)
+      // Stage BOTH Referees skating urgently in & signaling the 10:00 Major (or Wizard Staff Bolt at the Finale!)
       const refRush = clamp((t - 1.8) / 1.25, 0, 1);
       clonedRefs = clonedRefs.map((r, idx) => {
         if (r.type === 'wizard') {
+          const raisingStaff = t >= 3.45 && idx === 0;
           return {
             ...r,
-            castTimer: isReactionPhase && idx === 0 ? 1.8 : 0,
+            castTimer: raisingStaff ? 1.8 : 0,
             facing: Math.atan2(atkY - r.y, atkX - r.x),
-            cutsceneBanner: isReactionPhase ? '⚡ 10:00 MAJOR BOLT!' : 'WATCHING!'
+            cutsceneBanner: isWizardZapFinale
+              ? '⚡ 10:00 MAJOR BOLT!'
+              : (raisingStaff ? '⚡ RAISING STAFF...' : (isReactionPhase ? 'WHISTLE!!' : 'WATCHING!'))
           };
         }
         const destX = clamp(cx + (idx === 0 ? -5.6 : 5.6), 20, 180);
@@ -644,7 +682,7 @@ export class CutsceneController {
         };
       });
 
-      if (isReactionPhase && sc.refType === 'wizard') {
+      if (isWizardZapFinale) {
         const wRef = clonedRefs[0] || { x: 80, y: 5.5 };
         overrideBolt = {
           fromX: wRef.x,
@@ -652,8 +690,8 @@ export class CutsceneController {
           x: atkX,
           y: atkY,
           targetId: sc.attackerId,
-          timer: clamp(4.65 - t, 0, 1.5),
-          maxTimer: 1.5
+          timer: clamp(5.95 - t, 0, 1.3),
+          maxTimer: 1.3
         };
       }
 
@@ -827,24 +865,27 @@ export class CutsceneController {
         look: { x: sc.cx, y: 3.3, z: sc.cy },
         lerpSpeed: 8.5
       };
-    } else if (sc.kind === 'arena_mascot_food') {
+    } else if (sc.kind === 'arena_mascot' || sc.kind === 'arena_mascot_food') {
       crowdExcitement = 0.88;
       cutsceneCamera = {
         cutKey,
         pos: {
-          x: lerp(147.5, 161.5, prog),
-          y: lerp(10.8, 9.6, prog),
-          z: lerp(10.5, 5.2, prog)
+          x: lerp(146.5, 162.5, prog),
+          y: lerp(10.6, 9.2, prog),
+          z: lerp(11.5, 4.8, prog)
         },
-        look: { x: 155.0, y: 9.8, z: -22.5 },
-        lerpSpeed: 6.0
+        look: { x: 155.0, y: 8.8, z: -15.5 },
+        lerpSpeed: 6.5
       };
     }
 
+    const isMascotCut = sc.kind === 'arena_mascot' || sc.kind === 'arena_mascot_food';
     return {
       ...state,
       isCutscene: true,
-      isMascotSpotlight: sc.kind === 'arena_mascot_food',
+      isMascotSpotlight: isMascotCut,
+      mascotRoutine: isMascotCut ? (sc.routine || 'tshirt_cannon') : null,
+      mascotRoutineProgress: isMascotCut ? prog : 0,
       showOverlay: false,
       crowdExcitement,
       crowdSplash,

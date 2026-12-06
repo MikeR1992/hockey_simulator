@@ -658,16 +658,20 @@ export function triggerMajorBrawl(attacker, victim, originKind, state, onLog) {
     attacker.aiTag = '⚡ 10:00 ZAPPED!';
     attacker.aiDetail = `10:00 Major Lightning Penalty — ${moveSpec.shortCall}!`;
 
-    state.lightningBolt = {
-      fromX: ref.x,
-      fromY: ref.y,
-      x: fx,
-      y: fy,
-      targetId: attacker.id,
-      timer: 1.55,
-      maxTimer: 1.55
-    };
-    if (state.sfx && state.sfx.lightningStrike) state.sfx.lightningStrike();
+    if (typeof state._onCutsceneHook !== 'function') {
+      state.lightningBolt = {
+        fromX: ref.x,
+        fromY: ref.y,
+        x: fx,
+        y: fy,
+        targetId: attacker.id,
+        timer: 1.55,
+        maxTimer: 1.55
+      };
+      if (state.sfx && state.sfx.lightningStrike) state.sfx.lightningStrike();
+    } else {
+      state.lightningBolt = null;
+    }
   } else {
     const boxX = isLeftSide(attacker.team) ? 94.0 : 106.0;
     attacker.penaltyState = 'box';
@@ -986,6 +990,9 @@ export function stepSimulation(state, dt, callbacks) {
   if ((state.brawlCooldown || 0) > 0 && state.phase === 'play') {
     state.brawlCooldown = Math.max(0, state.brawlCooldown - dt);
   }
+  if ((state._mascotCooldown || 0) > 0 && state.phase !== 'final') {
+    state._mascotCooldown = Math.max(0, state._mascotCooldown - dt);
+  }
 
   if (state.phase === 'final') {
     return;
@@ -1072,12 +1079,26 @@ export function stepSimulation(state, dt, callbacks) {
           iceX: clamp(fp.x, 22, 178),
           iceY: clamp(fp.y, 20, 80)
         });
-      } else if (!state._mascotCutawayShown && Math.random() < 0.25) {
-        state._mascotCutawayShown = true;
-        state._onCutsceneHook({
-          kind: 'arena_mascot_food',
+      } else if (
+        (state._mascotCutawayCount || 0) < 2 &&
+        (state._mascotCooldown || 0) <= 0 &&
+        Math.random() < 0.24
+      ) {
+        const allRoutines = ['tshirt_cannon', 'drum_chant', 'glass_boogie', 'stick_guitar'];
+        if (!Array.isArray(state._usedMascotRoutines)) state._usedMascotRoutines = [];
+        const unused = allRoutines.filter(r => !state._usedMascotRoutines.includes(r));
+        const pool = unused.length > 0 ? unused : allRoutines;
+        const routine = pool[Math.floor(Math.random() * pool.length)];
+        const didTrigger = state._onCutsceneHook({
+          kind: 'arena_mascot',
+          routine,
           homeTeamId: (state.matchup && state.matchup.right) || 'minastirith'
         });
+        if (didTrigger !== false) {
+          state._mascotCutawayCount = (state._mascotCutawayCount || 0) + 1;
+          state._mascotCooldown = 62.0;
+          state._usedMascotRoutines.push(routine);
+        }
       }
     }
   };
@@ -1466,19 +1487,48 @@ export function stepSimulation(state, dt, callbacks) {
     let navX = p.targetX;
     let navY = p.targetY;
 
-    // 4-Zone Topological Goal-Cage & Behind-the-Net Navigator:
-    // Allows effortless behind-the-net post-to-post gliding AND crisp wraparound exits without snapping backward!
+    // 4-Zone Topological Goal-Cage & Behind-the-Net Navigator (with Deadband Hysteresis):
+    // Allows effortless behind-the-net post-to-post gliding AND crisp wraparound exits without snapping or oscillating!
     if (!p.isGoalie && Math.hypot(navX - p.x, navY - p.y) > 1.0) {
+      const nearLeftCageZone = Math.min(p.x, navX) < 18.0;
+      const nearRightCageZone = Math.max(p.x, navX) > 182.0;
+      if (!nearLeftCageZone && !nearRightCageZone) {
+        p._cageTopSide = undefined;
+        p._cageClearedPost = false;
+      }
+
+      const pickStableTop = (preferNav) => {
+        const primaryY = preferNav ? navY : p.y;
+        const secondaryY = preferNav ? p.y : navY;
+        if (Math.abs(primaryY - 50) > 3.6) {
+          p._cageTopSide = primaryY < 50;
+        } else if (Math.abs(secondaryY - 50) > 3.6) {
+          p._cageTopSide = secondaryY < 50;
+        } else if (typeof p._cageTopSide !== 'boolean') {
+          p._cageTopSide = p.y <= 50;
+        }
+        return p._cageTopSide;
+      };
+
+      const checkPostClearHyst = (goTop) => {
+        if (p._cageClearedPost) {
+          if (goTop ? p.y > 40.2 : p.y < 59.8) p._cageClearedPost = false;
+        } else {
+          if (goTop ? p.y <= 38.2 : p.y >= 61.8) p._cageClearedPost = true;
+        }
+        return Boolean(p._cageClearedPost);
+      };
+
       // --- LEFT CAGE ([9.45, 14.22] x [42.85, 57.15], behind lane x ≈ 4.8) ---
-      if (Math.min(p.x, navX) < 18.0) {
+      if (nearLeftCageZone) {
         if (p.x < 9.2 && navX < 9.2) {
           // Zone 1: Pure behind-the-net traversal — glide straight across y = 50 in the clear lane!
           navX = clamp(navX, 4.4, 5.4);
         } else if (p.x < 9.6 && navX >= 9.6) {
-          // Zone 2: Exiting from behind the net to the front — round whichever post leads to navY!
-          const exitTop = Math.abs(navY - 50) > 2.0 ? navY < 50 : p.y < 50;
-          const clearExitY = exitTop ? 36.8 : 63.2;
-          const clearedPost = exitTop ? p.y <= 38.6 : p.y >= 61.4;
+          // Zone 2: Exiting from behind the net to the front — round whichever post leads to navY (locked with hysteresis)!
+          const exitTop = pickStableTop(true);
+          const clearExitY = exitTop ? 36.6 : 63.4;
+          const clearedPost = checkPostClearHyst(exitTop);
           if (!clearedPost) {
             navX = 4.8;
             navY = clearExitY;
@@ -1488,15 +1538,15 @@ export function stepSimulation(state, dt, callbacks) {
           }
         } else if (p.x >= 9.6 && navX < 9.6 && p.x < 28.0) {
           // Zone 3: Entering behind the net from the front — swing cleanly outside the nearer goalpost!
-          const entryTop = Math.abs(p.y - 50) > 1.8 ? p.y < 50 : navY < 50;
-          const clearEntryY = entryTop ? 36.8 : 63.2;
-          const clearedPost = entryTop ? p.y <= 38.6 : p.y >= 61.4;
+          const entryTop = pickStableTop(false);
+          const clearEntryY = entryTop ? 36.6 : 63.4;
+          const clearedPost = checkPostClearHyst(entryTop);
           if (!clearedPost) {
             navX = Math.max(p.x, 16.8);
             navY = clearEntryY;
           } else {
             navX = 4.8;
-            navY = entryTop ? Math.min(navY, 38.2) : Math.max(navY, 61.8);
+            navY = entryTop ? Math.min(navY, 38.0) : Math.max(navY, 62.0);
           }
         } else if (
           p.x >= 9.6 &&
@@ -1505,20 +1555,20 @@ export function stepSimulation(state, dt, callbacks) {
           pointToSegmentDist(11.8, 50, p.x, p.y, navX, navY) < 9.4
         ) {
           // Zone 4: Front-to-front cross-ice path clipping cage — clear front crease!
-          const goTop = Math.abs(p.y - 50) > 1.8 ? p.y < 50 : navY < 50;
+          const goTop = pickStableTop(false);
           navX = 18.0;
-          navY = goTop ? 36.8 : 63.2;
+          navY = goTop ? 36.6 : 63.4;
         }
       }
 
       // --- RIGHT CAGE ([185.78, 190.55] x [42.85, 57.15], behind lane x ≈ 195.2) ---
-      if (Math.max(p.x, navX) > 182.0) {
+      if (nearRightCageZone) {
         if (p.x > 190.8 && navX > 190.8) {
           navX = clamp(navX, 194.6, 195.6);
         } else if (p.x > 190.4 && navX <= 190.4) {
-          const exitTop = Math.abs(navY - 50) > 2.0 ? navY < 50 : p.y < 50;
-          const clearExitY = exitTop ? 36.8 : 63.2;
-          const clearedPost = exitTop ? p.y <= 38.6 : p.y >= 61.4;
+          const exitTop = pickStableTop(true);
+          const clearExitY = exitTop ? 36.6 : 63.4;
+          const clearedPost = checkPostClearHyst(exitTop);
           if (!clearedPost) {
             navX = 195.2;
             navY = clearExitY;
@@ -1527,15 +1577,15 @@ export function stepSimulation(state, dt, callbacks) {
             navY = clearExitY;
           }
         } else if (p.x <= 190.4 && navX > 190.4 && p.x > 172.0) {
-          const entryTop = Math.abs(p.y - 50) > 1.8 ? p.y < 50 : navY < 50;
-          const clearEntryY = entryTop ? 36.8 : 63.2;
-          const clearedPost = entryTop ? p.y <= 38.6 : p.y >= 61.4;
+          const entryTop = pickStableTop(false);
+          const clearEntryY = entryTop ? 36.6 : 63.4;
+          const clearedPost = checkPostClearHyst(entryTop);
           if (!clearedPost) {
             navX = Math.min(p.x, 183.2);
             navY = clearEntryY;
           } else {
             navX = 195.2;
-            navY = entryTop ? Math.min(navY, 38.2) : Math.max(navY, 61.8);
+            navY = entryTop ? Math.min(navY, 38.0) : Math.max(navY, 62.0);
           }
         } else if (
           p.x <= 190.4 &&
@@ -1543,9 +1593,9 @@ export function stepSimulation(state, dt, callbacks) {
           Math.min(p.x, navX) < 192.5 &&
           pointToSegmentDist(188.2, 50, p.x, p.y, navX, navY) < 9.4
         ) {
-          const goTop = Math.abs(p.y - 50) > 1.8 ? p.y < 50 : navY < 50;
+          const goTop = pickStableTop(false);
           navX = 182.0;
-          navY = goTop ? 36.8 : 63.2;
+          navY = goTop ? 36.6 : 63.4;
         }
       }
     }
@@ -2043,6 +2093,59 @@ export function stepSimulation(state, dt, callbacks) {
     }
   } else {
     state.liveStallTimer = 0;
+  }
+
+  // Sliding-Window Net-Displacement Oscillation Watchdog:
+  // Catches back-and-forth oscillations (where instantaneous speed > 2.8 ft/s so liveStallTimer stays 0,
+  // yet net displacement over 2.35s is < 6.2 ft — e.g., behind-the-net or post-boundary chatter!).
+  if (!(puck.owner && puck.owner.isGoalie)) {
+    if (typeof state._puckAnchorX !== 'number' || typeof state._puckAnchorY !== 'number') {
+      state._puckAnchorX = puck.x;
+      state._puckAnchorY = puck.y;
+      state._puckAnchorTimer = 0;
+    } else if (Math.hypot(puck.x - state._puckAnchorX, puck.y - state._puckAnchorY) < 6.2) {
+      state._puckAnchorTimer = (state._puckAnchorTimer || 0) + dt;
+      if (state._puckAnchorTimer >= 2.35) {
+        state._puckAnchorTimer = 0;
+        const exitTopSide = puck.y <= 50 ? -1 : 1;
+        const nearBehindCage = puck.x < 18.0 || puck.x > 182.0;
+        if (puck.owner && !puck.owner.isGoalie) {
+          const carrier = puck.owner;
+          carrier.pickupCooldown = 0.65;
+          carrier.behindNetTimer = 2.5;
+          carrier.behindNetExitSide = exitTopSide;
+          puck.owner = null;
+          puck.lastPasserId = carrier.id;
+          puck.lastTouchTeam = carrier.team;
+          const outX = puck.x < 100 ? 28.0 : 172.0;
+          const outY = exitTopSide < 0 ? 18.0 : 82.0;
+          const outAng = Math.atan2(outY - puck.y, outX - puck.x);
+          puck.vx = Math.cos(outAng) * (nearBehindCage ? 52 : 42);
+          puck.vy = Math.sin(outAng) * (nearBehindCage ? 52 : 42);
+          puck.isShot = false;
+          puck.isSlapshot = false;
+          if (state.sfx) state.sfx.pass(50);
+          onLog(`${carrier.name} rims the puck around the corner boards to break free!`, carrier.team);
+        } else if (!puck.owner) {
+          const outX = puck.x < 100 ? 30.0 : 170.0;
+          const outY = exitTopSide < 0 ? 20.0 : 80.0;
+          const outAng = Math.atan2(outY - puck.y, outX - puck.x);
+          puck.vx = Math.cos(outAng) * 44;
+          puck.vy = Math.sin(outAng) * 44;
+          puck.isShot = false;
+          puck.isSlapshot = false;
+          if (state.sfx) state.sfx.stickTap();
+        }
+        state._puckAnchorX = puck.x;
+        state._puckAnchorY = puck.y;
+      }
+    } else {
+      state._puckAnchorX = puck.x;
+      state._puckAnchorY = puck.y;
+      state._puckAnchorTimer = 0;
+    }
+  } else {
+    state._puckAnchorTimer = 0;
   }
 
   if (puck.owner) {

@@ -1239,27 +1239,27 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   } else if (isSharpShooter) {
     if (zRoll < 0.62) {
       pickingTopCorner = true;
-      baseAimZ = 2.92 + Math.random() * 0.90; // 2.92..3.82 ft — hunting bar-down & upper-90!
+      baseAimZ = 2.74 + Math.random() * 0.78; // 2.74..3.52 ft — hunting bar-down & upper-90 without spraying high!
     } else if (zRoll < 0.86) {
-      baseAimZ = 1.85 + Math.random() * 1.00;
+      baseAimZ = 1.75 + Math.random() * 0.95;
     } else {
       baseAimZ = 0.24 + Math.random() * 0.65;
     }
   } else if (isSlapshot) {
     if (zRoll < 0.44) {
       pickingTopCorner = true;
-      baseAimZ = 2.75 + Math.random() * 1.05;
+      baseAimZ = 2.65 + Math.random() * 0.86;
     } else if (zRoll < 0.78) {
-      baseAimZ = 1.45 + Math.random() * 1.25;
+      baseAimZ = 1.45 + Math.random() * 1.15;
     } else {
       baseAimZ = 0.28 + Math.random() * 0.85;
     }
   } else {
     if (zRoll < 0.48) {
       pickingTopCorner = true;
-      baseAimZ = 2.82 + Math.random() * 0.96; // Regular skaters also look upstairs regularly!
+      baseAimZ = 2.70 + Math.random() * 0.82;
     } else if (zRoll < 0.80) {
-      baseAimZ = 1.65 + Math.random() * 1.10;
+      baseAimZ = 1.60 + Math.random() * 1.05;
     } else {
       baseAimZ = 0.24 + Math.random() * 0.68;
     }
@@ -1268,10 +1268,11 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const goalieY = oppGoalie ? oppGoalie.y : 50;
   const topSpace = goalieY - RINK.GOAL_Y_MIN;
   const botSpace = RINK.GOAL_Y_MAX - goalieY;
-  const postInset = pickingTopCorner ? (isSharpShooter ? 1.32 : 1.68) : (style === 'sniper' ? 1.55 : 2.15);
+  const postInset = pickingTopCorner ? (isSharpShooter ? 1.75 : 2.10) : (style === 'sniper' ? 1.95 : 2.38);
   let aimY = topSpace > botSpace ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
 
-  // Check nearby defensive pressure & skating speed for realistic shot dispersion (missed nets!)
+  // Check nearby defensive pressure & distance to net:
+  // Close-range shots have low miss odds (~4–8%, still possible!), scaling up smoothly with distance!
   let nearestDef = 999;
   for (const p of state.players) {
     if (p.team !== shooter.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerPenalized(p)) {
@@ -1280,18 +1281,19 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   }
   const rawDist = Math.hypot(goalX - shooter.x, 50 - shooter.y);
   const shooterSpd = Math.hypot(shooter.vx, shooter.vy);
-  const distFactor = clamp(0.76 + rawDist / 68, 0.80, 1.48);
-  const pressureMult = nearestDef < 7.5 ? 1.32 : (nearestDef < 11.5 ? 1.14 : 1.0);
-  const rushMult = shooterSpd > 30 ? 1.10 : 1.0;
-  const slapMult = isSlapshot ? 1.24 : 1.0;
-  const styleAcc = style === 'sniper' ? 0.82 : (style === 'aggressive' ? 1.08 : 1.0);
+  const accNorm = clamp((accSkill - 58) / 41, 0, 1);
+  const distFactor = clamp(0.44 + Math.pow(rawDist / 38, 1.32) * 0.80, 0.52, 1.45);
+  const pressureMult = nearestDef < 7.0 ? 1.28 : (nearestDef < 11.5 ? 1.10 : 1.0);
+  const rushMult = shooterSpd > 30 ? 1.07 : 1.0;
+  const slapMult = isSlapshot ? 1.16 : 1.0;
+  const styleAcc = style === 'sniper' ? 0.84 : (style === 'aggressive' ? 1.06 : 1.0);
   const forehandAcc = isOnForehandFlank(shooter.x, shooter.y, shooter.team, hand) ? 0.93 : 1.0;
-  const variantAcc = shotVariant === 'deke' ? 0.72 : (shotVariant === 'across' ? 0.84 : 1.0);
+  const variantAcc = shotVariant === 'deke' ? 0.72 : (shotVariant === 'across' ? 0.80 : 1.0);
 
-  // Calibrated so elite snipers hit ~78% on target while wilder power/pressured shots miss wide ~25–35% of the time!
-  const baseSpreadY = lerp(13.4, 5.45, accAbility);
+  // Triangular error distribution (`random() - random()`) clusters most shots near target while preserving realistic misses!
+  const baseSpreadY = lerp(6.6, 3.65, accNorm);
   const maxErrorY = baseSpreadY * distFactor * pressureMult * rushMult * slapMult * styleAcc * forehandAcc * variantAcc;
-  aimY += (Math.random() - 0.5) * 2 * maxErrorY;
+  aimY += (Math.random() - Math.random()) * maxErrorY;
 
   const dx = goalX - shooter.x;
   const dy = aimY - shooter.y;
@@ -1300,9 +1302,9 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const variantSpd = shotVariant === 'deke' ? 0.84 : (shotVariant === 'across' ? 0.93 : 1.0);
   const shotSpeed = (isSlapshot ? 148.0 : 114.0) * pwrAbility * powerBoost * variantSpd;
 
-  const baseSpreadZ = lerp(1.38, 0.42, accAbility);
-  const maxErrorZ = baseSpreadZ * clamp(distFactor * 0.90, 0.80, 1.30) * pressureMult * (isSlapshot ? 1.18 : 1.0);
-  const aimZ = Math.max(0.10, baseAimZ + (Math.random() - 0.48) * 2 * maxErrorZ);
+  const baseSpreadZ = lerp(0.96, 0.38, accNorm);
+  const maxErrorZ = baseSpreadZ * clamp(0.46 + distFactor * 0.58, 0.54, 1.26) * pressureMult * (isSlapshot ? 1.14 : 1.0);
+  const aimZ = Math.max(0.10, baseAimZ + (Math.random() - Math.random()) * maxErrorZ);
 
   // Exact analytical flight time accounting for exponential air drag (`drag = 0.58^dt`, k = -ln(0.58) ≈ 0.5447)
   // paired with aerodynamic shot gravity (14.0 ft/s²) so rising top-corner shots hit the net at exact `aimZ`!
@@ -1725,6 +1727,14 @@ function chooseBreakawayPlan(owner, oppGoalie, oppGoalX, attackDir) {
   };
 }
 
+function resolveStableTopHalf(ent, deadband = 3.8) {
+  if (!ent) return true;
+  if (ent.y < 50 - deadband) ent._stableTop = true;
+  else if (ent.y > 50 + deadband) ent._stableTop = false;
+  else if (typeof ent._stableTop !== 'boolean') ent._stableTop = ent.y < 50;
+  return ent._stableTop;
+}
+
 export function updateGoalieAI(g, state, onWhistle) {
   const puck = state.puck;
   const homeX = getOwnGoalX(g.team);
@@ -1732,7 +1742,8 @@ export function updateGoalieAI(g, state, onWhistle) {
 
   if (puckBehindMyNet) {
     const postOffsetX = isLeftSide(g.team) ? 1.45 : -1.45;
-    const nearPostY = puck.y < 50 ? RINK.GOAL_Y_MIN + 1.5 : RINK.GOAL_Y_MAX - 1.5;
+    const puckTop = resolveStableTopHalf(puck, 3.0);
+    const nearPostY = puckTop ? RINK.GOAL_Y_MIN + 1.5 : RINK.GOAL_Y_MAX - 1.5;
     g.targetX = homeX + postOffsetX;
     g.targetY = lerp(50, nearPostY, clamp(Math.abs(puck.y - 50) / 14, 0.35, 1.0));
     g.facing = isLeftSide(g.team) ? 0 : Math.PI;
@@ -1877,10 +1888,11 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         owner.behindNetTimer = 0;
       }
 
+      const carrierTop = resolveStableTopHalf(owner, 4.2);
+
       if (weakSideWing && !(weakSideWing.knockdownTimer > 0)) {
         const wStyle = weakSideWing.style || 'balanced';
         const wHand = weakSideWing.hand || 'R';
-        const carrierTop = owner.y < 50;
         const favoredOffWingY = (wHand === 'L')
           ? (attackDir === 1 ? 64 : 36)
           : (attackDir === 1 ? 36 : 64);
@@ -1918,7 +1930,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         const pStyle = pointPlayer.style || 'balanced';
         const pHand = pointPlayer.hand || 'R';
         if (!inOffZone) {
-          const baseY = clamp(50 + (owner.y < 50 ? 13 : -13) + (pointPlayer.routeBiasY || 0) * 0.6, 24, 76);
+          const baseY = clamp(50 + (carrierTop ? 13 : -13) + (pointPlayer.routeBiasY || 0) * 0.6, 24, 76);
           const pointX = clamp(owner.x + attackDir * (14 + (pointPlayer.routeBiasX || 0) * 0.6), 30, 170);
           const spaced = adjustTargetForOpenIce(pointX, baseY, pointPlayer, skaters, iceObstacles, 14, 24);
           pointPlayer.targetX = spaced.x;
@@ -1931,8 +1943,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             : (attackDir === 1 ? 41 : 59);
           const candidates = [
             { x: oppGoalX - attackDir * 40, y: favoredPointY, priority: pStyle === 'sniper' ? 18 : 15, tag: 'HIGH SLOT', detail: `Walking blue line to ${pHand}-shot lane` },
-            { x: oppGoalX - attackDir * 44, y: owner.y < 50 ? 66 : 34, priority: 14, tag: 'WIDE OUTLET', detail: 'Sliding wide away from pressure for reset pass' },
-            { x: oppGoalX - attackDir * 29, y: 50 + (owner.y < 50 ? 9 : -9), priority: (pStyle === 'aggressive' || carrierBehindNet) ? 17 : 11, tag: 'CREEP IN', detail: 'Creeping down into high slot for one-timer' }
+            { x: oppGoalX - attackDir * 44, y: carrierTop ? 66 : 34, priority: 14, tag: 'WIDE OUTLET', detail: 'Sliding wide away from pressure for reset pass' },
+            { x: oppGoalX - attackDir * 29, y: 50 + (carrierTop ? 9 : -9), priority: (pStyle === 'aggressive' || carrierBehindNet) ? 17 : 11, tag: 'CREEP IN', detail: 'Creeping down into high slot for one-timer' }
           ];
           const chosen = findBestOpenOffensiveSpot(candidates, pointPlayer, owner, skaters, activeOpponents);
           const spaced = adjustTargetForOpenIce(chosen.x, chosen.y, pointPlayer, skaters, iceObstacles, 13, 23);
@@ -2091,7 +2103,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         !wantsBehindNet &&
         (defenderBlockingDrive || statueBlockingDrive || carrierStalled || (nearestDef < 8.2 && shotLaneBlocked) || (inOffZone && owner.maneuverMode === 'curl' && owner.holdTimer < 1.2 && shootScore < 48));
 
-      if (!wantsBehindNet) {
+      if (!wantsBehindNet && !carrierBehindNet && forwardGoalDist > 5.0) {
         owner.behindNetExitSide = null;
       }
 
@@ -2146,24 +2158,36 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         carryDetail = 'Clear lane to the goal — driving straight to the net!';
       } else if (wantsBehindNet) {
         if (!owner.behindNetExitSide) {
-          owner.behindNetExitSide = owner.y < 50 ? 1 : -1;
+          // Pick whichever post has MORE open space away from opposing defenders and LOCK it for the whole visit!
+          const postX = oppGoalX - attackDir * 4.5;
+          let minTopDef = 999;
+          let minBotDef = 999;
+          for (const d of activeOpponents) {
+            minTopDef = Math.min(minTopDef, Math.hypot(d.x - postX, d.y - 37.5));
+            minBotDef = Math.min(minBotDef, Math.hypot(d.x - postX, d.y - 62.5));
+          }
+          if (Math.abs(minBotDef - minTopDef) > 3.5) {
+            owner.behindNetExitSide = minBotDef >= minTopDef ? 1 : -1;
+          } else {
+            owner.behindNetExitSide = carrierTop ? 1 : -1;
+          }
         }
         const exitSide = owner.behindNetExitSide;
-        if ((owner.behindNetTimer || 0) < 0.90) {
+        if ((owner.behindNetTimer || 0) < 0.85) {
           const behindX = isLeftSide(team) ? 195.2 : 4.8;
-          const swayY = 50 + exitSide * 11.2;
+          const swayY = 50 + exitSide * 11.8;
           const spaced = adjustTargetForOpenIce(behindX, swayY, owner, skaters, iceObstacles, 10, 17, true);
           owner.targetX = spaced.x;
           owner.targetY = spaced.y;
           carryTag = 'BEHIND NET';
-          carryDetail = 'Gliding behind the net to attack the far post!';
+          carryDetail = 'Gliding behind the net to attack the open post!';
         } else {
-          const wrapY = 50 + exitSide * 12.2;
-          const wrapX = oppGoalX - attackDir * 15.5;
+          // Keep `owner.behindNetExitSide` LOCKED while curling out so `wrapY` NEVER flips across y=50!
+          const wrapY = 50 + exitSide * 13.8;
+          const wrapX = oppGoalX - attackDir * 17.5;
           owner.targetX = wrapX;
           owner.targetY = wrapY;
           owner.recentWrapTimer = 2.4;
-          owner.behindNetExitSide = null;
           owner.maneuverMode = 'drive';
           carryTag = 'WRAPAROUND!';
           carryDetail = 'Curling out from behind the net to attack the front!';
@@ -2175,7 +2199,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         if (owner.y < 23) escapeDirY = 1;
         else if (owner.y > 77) escapeDirY = -1;
         else if (refDef) escapeDirY = owner.y >= refDef.y ? 1 : -1;
-        else escapeDirY = owner.y < 50 ? 1 : -1;
+        else escapeDirY = carrierTop ? 1 : -1;
 
         const lateralCutY = clamp(owner.y + escapeDirY * 18.0, 16, 84);
         let safeX;
@@ -2207,7 +2231,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         owner.targetX = oppGoalX - attackDir * 17;
         owner.targetY = clamp(lerp(owner.y, 50, 0.78), 38, 62);
       } else {
-        const laneY = clamp((owner.y < 50 ? 31 : 69) + (owner.routeBiasY || 0) * 0.4, 20, 80);
+        const laneY = clamp((carrierTop ? 31 : 69) + (owner.routeBiasY || 0) * 0.4, 20, 80);
         const driveX = oppGoalX - attackDir * (22 + Math.abs(owner.routeBiasX || 0) * 0.4);
         const evasive = adjustTargetForOpenIce(driveX, laneY, owner, skaters, iceObstacles, 17, 23);
         owner.targetX = evasive.x;
@@ -2314,6 +2338,25 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           (owner.holdTimer >= 0.34 || nearestDef < 10.5 || defenderBlockingDrive || carrierBehindNet)
         ) {
           executePass(owner, bestPass, state, onLog);
+        } else if (carrierBehindNet && (owner.behindNetTimer || 0) >= 1.85 && offPuck.length > 0) {
+          // Escape valve: never stay trapped behind the cage — rim/feed puck out to open corner/point!
+          const fallbackMate = (bestPass && bestPass.target) || pointPlayer || offPuck[0];
+          const rimSide = (owner.behindNetExitSide || (carrierTop ? 1 : -1)) > 0 ? 84 : 16;
+          executePass(
+            owner,
+            {
+              target: fallbackMate,
+              leadX: clamp(oppGoalX - attackDir * 28, 24, 176),
+              leadY: clamp(lerp(fallbackMate.y, rimSide, 0.55), 14, 86),
+              score: 52,
+              blocked: false
+            },
+            state,
+            onLog
+          );
+          owner.behindNetTimer = 0;
+          owner.behindNetExitSide = null;
+          owner.recentWrapTimer = 2.0;
         } else {
           owner.aiTag = carryTag;
           owner.aiDetail = carryDetail;
@@ -2332,6 +2375,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       const shorthandedPK = skaters.length < opponents.length && skaters.length <= 2;
 
       const carrierBehindOurNet = isLeftSide(team) ? owner.x < ownGoalX - 0.5 : owner.x > ownGoalX + 0.5;
+      const ownerTop = resolveStableTopHalf(owner, 4.2);
 
       if (shorthandedPK) {
         // 2-on-3 Shorthanded Penalty Kill Box/Diamond:
@@ -2345,8 +2389,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         if (pkPresser && !(pkPresser.knockdownTimer > 0)) {
           pkPresser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           if (carrierBehindOurNet) {
-            pkPresser.targetX = ownGoalX + attackDir * 3.8;
-            pkPresser.targetY = owner.y < 50 ? 37.8 : 62.2;
+            pkPresser.targetX = ownGoalX + attackDir * 4.5;
+            pkPresser.targetY = ownerTop ? 37.8 : 62.2;
             pkPresser.aiTag = 'PK CONTAIN';
             pkPresser.aiDetail = `Containing ${owner.name} at post (Penalty Kill)`;
           } else {
@@ -2362,7 +2406,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           const backdoorThreat = activeOpponents
             .filter(o => o.id !== owner.id)
             .sort((a, b) => Math.hypot(a.x - ownGoalX, a.y - 50) - Math.hypot(b.x - ownGoalX, b.y - 50))[0];
-          const slotY = backdoorThreat ? lerp(50, backdoorThreat.y, 0.52) : (owner.y < 50 ? 57 : 43);
+          const slotY = backdoorThreat ? lerp(50, backdoorThreat.y, 0.52) : (ownerTop ? 57 : 43);
           pkSlot.targetX = ownGoalX + attackDir * 16.5;
           pkSlot.targetY = clamp(slotY, 37, 63);
           pkSlot.aiTag = 'PK SLOT';
@@ -2397,8 +2441,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         if (presser && !(presser.knockdownTimer > 0)) {
           presser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           if (carrierBehindOurNet) {
-            presser.targetX = ownGoalX + attackDir * 3.8;
-            presser.targetY = owner.y < 50 ? 37.8 : 62.2;
+            presser.targetX = ownGoalX + attackDir * 4.5;
+            presser.targetY = ownerTop ? 37.8 : 62.2;
             presser.aiTag = 'ZONE CONTAIN';
             presser.aiDetail = `Containing ${owner.name} at the post (Zone)`;
           } else {
@@ -2412,7 +2456,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
         if (lowAnchor && !(lowAnchor.knockdownTimer > 0)) {
           lowAnchor.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
-          const seamY = owner.y < 50 ? 60.5 : 39.5;
+          const seamY = ownerTop ? 60.5 : 39.5;
           lowAnchor.targetX = ownGoalX + attackDir * 17.5;
           lowAnchor.targetY = seamY;
           lowAnchor.aiTag = 'ZONE LOW';
@@ -2421,7 +2465,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
         if (highWing && !(highWing.knockdownTimer > 0)) {
           highWing.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
-          const highY = owner.y < 50 ? 36.5 : 63.5;
+          const highY = ownerTop ? 36.5 : 63.5;
           highWing.targetX = ownGoalX + attackDir * 30.0;
           highWing.targetY = highY;
           highWing.aiTag = 'ZONE HIGH';
@@ -2443,8 +2487,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
           if (attacker && attacker.id === owner.id) {
             if (carrierBehindOurNet) {
-              defender.targetX = ownGoalX + attackDir * 3.5;
-              defender.targetY = owner.y < 50 ? 37.8 : 62.2;
+              defender.targetX = ownGoalX + attackDir * 4.5;
+              defender.targetY = ownerTop ? 37.8 : 62.2;
               defender.aiTag = 'CUT OFF POST';
               defender.aiDetail = `Cutting off ${owner.name} wraparound`;
               continue;

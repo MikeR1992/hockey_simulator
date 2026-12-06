@@ -601,7 +601,19 @@ export function findRelationshipTopics(state, usedTopics = new Set()) {
   return results;
 }
 
-const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const _recentPickedLines = [];
+const RECENT_PICK_WINDOW = 36;
+function pick(arr) {
+  if (!Array.isArray(arr) || arr.length === 0) return '';
+  if (arr.length === 1) return arr[0];
+  const fresh = arr.filter(item => !_recentPickedLines.includes(item));
+  const last = _recentPickedLines[_recentPickedLines.length - 1];
+  const pool = fresh.length > 0 ? fresh : arr.filter(item => item !== last);
+  const chosen = pool[Math.floor(Math.random() * pool.length)];
+  _recentPickedLines.push(chosen);
+  if (_recentPickedLines.length > RECENT_PICK_WINDOW) _recentPickedLines.shift();
+  return chosen;
+}
 
 export class CommentaryDirector {
   /**
@@ -1082,7 +1094,16 @@ export class CommentaryDirector {
 
     const away = state.teamNames.left;
     const home = state.teamNames.right;
-    const dropTurn = { speaker: 'pbp', text: pick([`Puck is down — ${away} and ${home} are underway!`, `Opening faceoff — game on!`]) };
+    const dropTurn = {
+      speaker: 'pbp',
+      text: pick([
+        `Puck is down — ${away} and ${home} are underway!`,
+        `Opening faceoff — game on!`,
+        `Centers tie up at center ice — we are underway!`,
+        `The puck drops, and ${away} and ${home} are off and skating!`,
+        `Opening draw is down — let us play some hockey!`
+      ])
+    };
 
     // If warmup chapter was manually skipped mid-sentence, clear cleanly; if finishing naturally, never clip!
     if (this.currentSpeech || this.queue.length > 0) {
@@ -1111,12 +1132,20 @@ export class CommentaryDirector {
     const aRec = ctx.teamRecords && ctx.teamRecords[state.matchup.left];
     const hRec = ctx.teamRecords && ctx.teamRecords[state.matchup.right];
 
-    let introPbp = `${away} at ${home} — game on!`;
+    let introPbp = pick([
+      `${away} at ${home} — game on!`,
+      `${away} visits ${home} — we are underway!`,
+      `Puck drops between ${away} and ${home}!`
+    ]);
     if (state.gameMeta && state.gameMeta.isPlayoff && state.gameMeta.seriesBanner) {
       introPbp = `${away} at ${home} — ${state.gameMeta.seriesBanner}!`;
     }
 
-    let introColor = `Great to be with you — fast ice ahead tonight.`;
+    let introColor = pick([
+      `Great to be with you — fast ice ahead tonight.`,
+      `Wide-open three-on-three space ahead — buckle up for a fast one.`,
+      `Fresh sheet of ice and plenty of speed on both benches tonight.`
+    ]);
     if (aRec && hRec && (aRec.gp > 0 || hRec.gp > 0)) {
       const aSpoken = this.formatRecordForSpeech(aRec.record);
       const hSpoken = this.formatRecordForSpeech(hRec.record);
@@ -1152,8 +1181,16 @@ export class CommentaryDirector {
     const homeS = state.score.right;
     const leadTeam = awayS > homeS ? state.teamNames.left : (homeS > awayS ? state.teamNames.right : null);
     const shortScore = awayS === homeS
-      ? `Tied ${awayS} to ${homeS}!`
-      : `${Math.max(awayS, homeS)} to ${Math.min(awayS, homeS)} ${leadTeam}!`;
+      ? pick([
+          `We are tied ${awayS} to ${homeS}!`,
+          `All knotted up at ${awayS}!`,
+          `Brand-new hockey game at ${awayS} apiece!`
+        ])
+      : pick([
+          `${Math.max(awayS, homeS)} to ${Math.min(awayS, homeS)} ${leadTeam}!`,
+          `${leadTeam} leads ${Math.max(awayS, homeS)} to ${Math.min(awayS, homeS)}!`,
+          `It is ${Math.max(awayS, homeS)} to ${Math.min(awayS, homeS)} for ${leadTeam}!`
+        ]);
 
     const scorerObj = state.players.find(p => p.id === ev.scorer.id || p.name === scorerName);
     const playerGoalsTonight = scorerObj && scorerObj.gameStats ? scorerObj.gameStats.goals : 1;
@@ -1167,17 +1204,44 @@ export class CommentaryDirector {
 
     let pbpLine;
     if (state.isOvertime || ev.isOTWinner) {
-      pbpLine = `SCORES! ${scorerName} wins it in overtime for ${teamName}!`;
+      pbpLine = pick([
+        `SCORES! ${scorerName} wins it in overtime for ${teamName}!`,
+        `GAME OVER! ${scorerName} buries the overtime winner for ${teamName}!`,
+        `SUDDEN DEATH WINNER! ${scorerName} ends it for ${teamName}!`
+      ]);
     } else if (playerGoalsTonight === 3) {
-      pbpLine = `SCORES! ${scorerName} completes the hat trick! ${shortScore}`;
+      pbpLine = pick([
+        `SCORES! ${scorerName} completes the hat trick! ${shortScore}`,
+        `HAT TRICK! ${scorerName} buries goal number three! ${shortScore}`,
+        `CAPS ON THE ICE! ${scorerName} has the hat trick! ${shortScore}`
+      ]);
     } else if (playerGoalsTonight >= 4) {
-      pbpLine = `SCORES! ${scorerName} has ${gWordLow} goals tonight! ${shortScore}`;
+      pbpLine = pick([
+        `SCORES! ${scorerName} has ${gWordLow} goals tonight! ${shortScore}`,
+        `UNSTOPPABLE! That is ${gWordLow} goals tonight for ${scorerName}! ${shortScore}`,
+        `ANOTHER ONE! ${scorerName} makes it ${gWordLow} on the night! ${shortScore}`
+      ]);
     } else if (goalElev >= 3.42) {
-      pbpLine = `BAR DOWN! ${scorerName} roofs it! ${shortScore}`;
+      pbpLine = pick([
+        `BAR DOWN! ${scorerName} roofs it! ${shortScore}`,
+        `OFF THE IRON AND IN! ${scorerName} goes bar down! ${shortScore}`,
+        `ROOF JOB! ${scorerName} wires it right under the bar! ${shortScore}`
+      ]);
     } else if (goalElev >= 2.75) {
-      pbpLine = `TOP SHELF! ${scorerName} picks the upper corner! ${shortScore}`;
+      pbpLine = pick([
+        `TOP SHELF! ${scorerName} picks the upper corner! ${shortScore}`,
+        `SNIPE! ${scorerName} buries it top corner! ${shortScore}`,
+        `UPSTAIRS! ${scorerName} goes high glove side and scores! ${shortScore}`
+      ]);
     } else {
-      pbpLine = `${pick(['SCORES!', 'GOAL!'])} ${scorerName}! ${shortScore}`;
+      pbpLine = pick([
+        `SCORES! ${scorerName}! ${shortScore}`,
+        `GOAL! ${scorerName} lights the lamp! ${shortScore}`,
+        `HE SCORES — ${scorerName} buries it for ${teamName}! ${shortScore}`,
+        `IN THE BACK OF THE NET! ${scorerName} cashes in! ${shortScore}`,
+        `BANG! ${scorerName} finds the twine! ${shortScore}`,
+        `SCORES! ${scorerName} finishes it off! ${shortScore}`
+      ]);
     }
 
     const scorerOvr = (scorerObj && scorerObj.overall) || 84;
@@ -1187,46 +1251,89 @@ export class CommentaryDirector {
     let colorLine;
     if (state.isOvertime || ev.isOTWinner) {
       colorLine = scorerOvr <= 80
-        ? `What an improbable overtime hero — nobody had ${scorerName} circled as the superstar, yet what a clutch winner!`
-        : `Sudden-death dagger by ${scorerName}!`;
+        ? pick([
+            `What an improbable overtime hero — nobody had ${scorerName} circled as the superstar, yet what a clutch winner!`,
+            `Of all the skaters on the ice, the unsung underdog ${scorerName} delivers the sudden-death dagger!`
+          ])
+        : pick([
+            `Sudden-death dagger by ${scorerName} — cold-blooded finish with the game on the line!`,
+            `One mistake in three-on-three overtime and ${scorerName} makes them pay immediately!`
+          ]);
     } else if (ev.isPowerPlayGoal) {
-      colorLine = `${teamName} cashes in on the power play!`;
+      colorLine = pick([
+        `${teamName} cashes in on the power play — crisp puck movement to pull the penalty kill apart!`,
+        `Clinical three-on-two execution by ${teamName} to convert with the man advantage!`,
+        `Make a mistake taking a penalty against ${teamName}, and that power-play unit makes you pay.`
+      ]);
     } else if (playerGoalsTonight === 2) {
       colorLine = scorerOvr <= 80
-        ? `Two goals tonight for ${scorerName}! Completely unexpected offensive outburst from an unsung grinder!`
-        : `Second goal tonight for ${scorerName} — on hat-trick watch now.`;
+        ? pick([
+            `Two goals tonight for ${scorerName}! Completely unexpected offensive outburst from an unsung grinder!`,
+            `Multi-goal night for ${scorerName} — nobody saw that coming on the pre-game scouting report!`
+          ])
+        : pick([
+            `Second goal tonight for ${scorerName} — officially on hat-trick watch now.`,
+            `${scorerName} is feeling it tonight — two goals already and hunting for a third!`,
+            `Every time ${scorerName} touches the puck in the slot tonight, it looks dangerous.`
+          ]);
     } else if (playerGoalsTonight === 3) {
-      colorLine = `Three goals tonight — ${scorerName} has the hat trick!`;
+      colorLine = pick([
+        `Three goals tonight — ${scorerName} has been completely unstoppable in the offensive zone!`,
+        `A clinic in finishing — three goals on the board for ${scorerName}!`
+      ]);
     } else if (playerGoalsTonight >= 4) {
-      colorLine = `${gWord} goals tonight for ${scorerName} — an unbelievable performance!`;
+      colorLine = pick([
+        `${gWord} goals tonight for ${scorerName} — an unforgettable individual performance!`,
+        `${gWord} goals in a single game! Defenders simply have no answer for ${scorerName} tonight.`
+      ]);
     } else if (scorerOvr <= 80 && (oppGoalieOvr >= 88 || Math.random() < 0.72)) {
       colorLine = pick([
         `What an unexpected bonus for ${teamName} — ${scorerName} is not known around the league as a headline scorer, yet buries that chance!`,
-        `Surprise finish there! Nobody expected ${scorerName} to outduel ${oppGoalie ? oppGoalie.name : 'the goalie'} clean like that!`
+        `Surprise finish there! Nobody expected ${scorerName} to outduel ${oppGoalie ? oppGoalie.name : 'the goalie'} clean like that!`,
+        `Depth scoring makes all the difference — ${scorerName} steps up way above expectations on that release!`
       ]);
     } else if (scorerOvr >= 92 && Math.random() < 0.48) {
       colorLine = pick([
         `Right on script — everyone knows ${scorerName} is one of the premier talents in Middle-earth, and you cannot leave a star like that open!`,
-        `Zero surprise there — when a world-class finisher like ${scorerName} gets time in the slot, it is in the back of the net.`
+        `Zero surprise there — when a world-class finisher like ${scorerName} gets time in the slot, it is in the back of the net.`,
+        `Superstars do superstar things — give ${scorerName} half a stride of room and the red light is coming on.`
       ]);
     } else if (goalElev >= 2.85) {
       colorLine = pick([
         `Picked that top corner clean where the goalie had zero chance.`,
-        `Postage-stamp snipe right under the bar by ${scorerName}!`
+        `Postage-stamp snipe right under the bar by ${scorerName}!`,
+        `No goaltender in Middle-earth is catching that — laser beam into the top shelf.`,
+        `Head up all the way, saw daylight above the shoulder, and roofed it.`
       ]);
     } else if (ev.assists && ev.assists.length > 0) {
       const primary = ev.assists[0].name;
       colorLine = pick([
         `Crisp setup from ${primary} right on the tape.`,
-        `Great pass by ${primary} to open the net.`,
-        `${primary} threads the seam, and ${scorerName} buries it.`
+        `Great pass by ${primary} to open up the net.`,
+        `${primary} threads the seam, and ${scorerName} makes no mistake.`,
+        `Vision from ${primary} drew the defense over and left ${scorerName} wide open.`,
+        `Picture-perfect give-and-go — ${primary} put that pass on a silver platter.`,
+        `Goalie had to respect ${primary}, and that cross-ice feed froze the crease.`
       ]);
     } else if (style === 'sniper') {
-      colorLine = `${scorerName} picked that corner clean.`;
+      colorLine = pick([
+        `${scorerName} picked that corner with a lightning-quick release.`,
+        `Off the blade in a blink — classic sniper's finish from ${scorerName}.`,
+        `Used the defender as a screen and snapped it past the blocker.`
+      ]);
     } else if (style === 'grinder') {
-      colorLine = `Hard-working finish right on the doorstep.`;
+      colorLine = pick([
+        `Hard-working finish right on the doorstep.`,
+        `Won the body position in the blue paint and muscled it home.`,
+        `Greasy, determined goal right in the trenches by ${scorerName}.`
+      ]);
     } else {
-      colorLine = `All ${scorerName} on the unassisted effort.`;
+      colorLine = pick([
+        `All ${scorerName} on the unassisted individual effort.`,
+        `Created the turnover, drove the lane, and finished it solo.`,
+        `Pure speed and determination from ${scorerName} to cash that one in.`,
+        `Patient hands in tight to wait out the goaltender and tuck it home.`
+      ]);
     }
 
     // Brief 240ms gap for the initial horn blast, then crisp call before next faceoff!
@@ -1262,22 +1369,46 @@ export class CommentaryDirector {
 
       let pbpBrawl;
       if (moveId === 'glass_yeet') {
-        pbpBrawl = `OH MY GOODNESS! ${offenderName} picks up ${victimName} and throws them right over the glass into the crowd!`;
+        pbpBrawl = pick([
+          `OH MY GOODNESS! ${offenderName} picks up ${victimName} and throws them right over the glass into the crowd!`,
+          `ARE YOU KIDDING ME?! ${offenderName} hoists ${victimName} overhead and launches them straight into the first row!`
+        ]);
       } else if (moveId === 'helicopter_slam') {
-        pbpBrawl = `COMPLETE PANDEMONIUM! ${offenderName} spins ${victimName} overhead like a helicopter and slams them to the ice!`;
+        pbpBrawl = pick([
+          `COMPLETE PANDEMONIUM! ${offenderName} spins ${victimName} overhead like a helicopter and slams them to the ice!`,
+          `UTTER BEDLAM! ${offenderName} twirls ${victimName} overhead like a propeller before slamming them flat!`
+        ]);
       } else if (moveId === 'haymaker_uppercut') {
-        pbpBrawl = `GLOVES ARE OFF! ${offenderName} launches ${victimName} sky-high with a massive uppercut!`;
+        pbpBrawl = pick([
+          `GLOVES ARE OFF! ${offenderName} launches ${victimName} sky-high with a massive uppercut!`,
+          `WHAT A HAYMAKER! ${offenderName} sends ${victimName} flipping through the air!`
+        ]);
       } else if (moveId === 'stick_bonk_behind') {
-        pbpBrawl = `WHAT A CHEAP SHOT! ${offenderName} sneaks up behind ${victimName} with a two-handed stick chop — timber!`;
+        pbpBrawl = pick([
+          `WHAT A CHEAP SHOT! ${offenderName} sneaks up behind ${victimName} with a two-handed stick chop — timber!`,
+          `OUTRAGEOUS! ${offenderName} tiptoes behind ${victimName} and levels them like a felled oak tree!`
+        ]);
       } else if (moveId === 'can_opener_flip') {
-        pbpBrawl = `UNBELIEVABLE! ${offenderName} hooks the skates from behind and flips ${victimName} heels over head!`;
+        pbpBrawl = pick([
+          `UNBELIEVABLE! ${offenderName} hooks the skates from behind and flips ${victimName} heels over head!`,
+          `SNEAK ATTACK! ${offenderName} yanks the skates right out from under ${victimName}!`
+        ]);
       } else {
-        pbpBrawl = `PURE MAYHEM! ${offenderName} leaps onto ${victimName}'s shoulders and pounds on the helmet!`;
+        pbpBrawl = pick([
+          `PURE MAYHEM! ${offenderName} leaps onto ${victimName}'s shoulders and pounds on the helmet!`,
+          `ABSOLUTE CIRCUS ON ICE! ${offenderName} climbs right onto ${victimName}'s back like a wild goblin!`
+        ]);
       }
 
       const colorBrawl = info.refType === 'wizard'
-        ? `Both benches lose their minds! Wizard Referee ${refName} blasts ${offenderName} with a ten-minute major lightning spell, though ${victimName} looks badly rattled out there!`
-        : `Both teams swarm in furious! That is an automatic ten-minute major on ${offenderName}, and ${victimName} is visibly shaken up with reduced speed for this power play!`;
+        ? pick([
+            `Both benches lose their minds, and right at the end Wizard Referee ${refName} lowers the boom with a ten-minute major lightning bolt! ${victimName} looks badly rattled too!`,
+            `Total chaos from both clubs before ${refName} raises the staff and freezes ${offenderName} solid for ten minutes! ${victimName} is shaken up for this power play!`
+          ])
+        : pick([
+            `Both teams swarm in furious! Automatic ten-minute major on ${offenderName}, and ${victimName} is visibly shaken up with reduced speed for this power play!`,
+            `Benches are losing their minds! ${refName} escorts ${offenderName} straight to the box for ten minutes while ${victimName} tries to shake off the cobwebs!`
+          ]);
 
       this.enqueueExchange(
         [
@@ -1300,7 +1431,9 @@ export class CommentaryDirector {
             speaker: 'pbp',
             text: pick([
               `Penalty! Wizard Referee ${refName} strikes ${offenderName} with lightning for ${callLower}!`,
-              `Lightning from ${refName}! ${offenderName} is zapped in place — five minutes for ${callLower}!`
+              `Lightning from ${refName}! ${offenderName} is zapped in place — five minutes for ${callLower}!`,
+              `CRACK OF THUNDER! ${refName} zaps ${offenderName} right on the spot for ${callLower}!`,
+              `Staff goes up and ${offenderName} gets hit with a five-minute lightning bolt for ${callLower}!`
             ]),
             delayAfter: 200
           },
@@ -1308,7 +1441,9 @@ export class CommentaryDirector {
             speaker: 'color',
             text: pick([
               `${offenderName} cannot move a muscle out there — ${ppTeam} goes to a three-on-two power play!`,
-              `Frozen solid right on the ice! Huge five-minute power play chance for ${ppTeam}.`
+              `Frozen solid right on the ice! Huge five-minute power play chance for ${ppTeam}.`,
+              `You do not argue with a Wizard official — ${offenderName} is a statue on the ice for five minutes!`,
+              `Now skaters have to weave right around ${offenderName} while ${ppTeam} works the man advantage!`
             ])
           }
         ],
@@ -1325,7 +1460,11 @@ export class CommentaryDirector {
         [
           {
             speaker: 'pbp',
-            text: `Arm is up from ${refName} — delayed ${callLower} penalty coming on ${offenderName}!`
+            text: pick([
+              `Arm is up from ${refName} — delayed ${callLower} penalty coming on ${offenderName}!`,
+              `Delayed call coming! ${refName} has ${offenderName} pegged for ${callLower}!`,
+              `Referee's arm goes straight up — ${offenderName} is getting called for ${callLower} on the touch!`
+            ])
           }
         ],
         2,
@@ -1344,7 +1483,9 @@ export class CommentaryDirector {
             speaker: 'pbp',
             text: pick([
               `Whistle blows! ${refName} sends ${offenderName} to the penalty box — five minutes for ${callLower}!`,
-              `Penalty call by ${refName}! ${offenderName} gets five minutes in the box for ${callLower}!`
+              `Penalty call by ${refName}! ${offenderName} gets five minutes in the box for ${callLower}!`,
+              `There is the whistle — ${offenderName} heads to the sin bin for five minutes on the ${callLower} call!`,
+              `${refName} makes it official: five minutes in the box for ${offenderName} for ${callLower}!`
             ]),
             delayAfter: 200
           },
@@ -1352,7 +1493,9 @@ export class CommentaryDirector {
             speaker: 'color',
             text: pick([
               `${offenderName} is furious with that call, slamming the stick — ${ppTeam} gets a huge three-on-two power play!`,
-              `${offenderName} is barking at the officials all the way to the box. Big power play ahead for ${ppTeam}!`
+              `${offenderName} is barking at the officials all the way to the box. Big power play ahead for ${ppTeam}!`,
+              `Undisciplined stick there by ${offenderName}, and now ${ppTeam} has tons of open ice on the man advantage.`,
+              `Coach is shaking his head on the bench — tough time to hand ${ppTeam} a five-minute power play.`
             ])
           }
         ],
@@ -1377,10 +1520,22 @@ export class CommentaryDirector {
       ? `tied ${aG} to ${hG}`
       : (aG > hG ? `${away} up ${aG} to ${hG}` : `${home} up ${hG} to ${aG}`);
 
-    const pbpLine = `End of the ${pName}, ${scoreDesc}.`;
-    let colorLine = `Shots are ${aSog} to ${hSog}.`;
+    const pbpLine = pick([
+      `Horn sounds to end the ${pName} period, ${scoreDesc}.`,
+      `End of the ${pName}, ${scoreDesc}.`,
+      `That will do it for the ${pName} period — ${scoreDesc}.`
+    ]);
+    let colorLine = pick([
+      `Shots on goal stand at ${aSog} for ${away} and ${hSog} for ${home}.`,
+      `Shot counter reads ${aSog} to ${hSog} heading to the break.`,
+      `Fast pace that frame — shots are ${aSog} to ${hSog}.`
+    ]);
     if (endedPeriodNum >= regPeriods && aG === hG) {
-      colorLine = `Next goal wins it in sudden-death overtime!`;
+      colorLine = pick([
+        `Regulation solves nothing — next goal wins it in sudden-death overtime!`,
+        `Buckle up — sudden-death overtime is coming right up!`,
+        `No margin for error now — next puck past the goal line ends it!`
+      ]);
     }
 
     this.enqueueExchange(
@@ -1404,9 +1559,17 @@ export class CommentaryDirector {
     const loseTeam = away.goals > home.goals ? home : away;
     const star1 = result.threeStars && result.threeStars[0];
 
-    const pbpLine = `Final horn! ${winTeam.name} wins ${winTeam.goals} to ${loseTeam.goals}!`;
+    const pbpLine = pick([
+      `Final horn! ${winTeam.name} wins ${winTeam.goals} to ${loseTeam.goals}!`,
+      `There is the horn! ${winTeam.name} takes it ${winTeam.goals} to ${loseTeam.goals}!`,
+      `Ballgame! ${winTeam.name} closes out a ${winTeam.goals} to ${loseTeam.goals} victory!`
+    ]);
     const colorLine = star1
-      ? `First star tonight goes to ${star1.name}.`
+      ? pick([
+          `Well-earned first star tonight goes to ${star1.name}.`,
+          `${star1.name} takes home first-star honors after a standout night.`,
+          `Headline performance from ${star1.name} to seal it for ${winTeam.name}.`
+        ])
       : `Hard-fought win for ${winTeam.name}.`;
 
     this.enqueueExchange(
@@ -1425,19 +1588,25 @@ export class CommentaryDirector {
       ? pick([
           `Look at the full extension from the crease angle!`,
           `Track that glove and pad work in slow motion.`,
-          `What a desperation stop from the reverse angle!`
+          `What a desperation stop from the reverse angle!`,
+          `Watch the lateral push across the blue paint right here.`,
+          `Kept his eyes locked on the release the entire way.`,
+          `Robbed a sure goal — look how close that came to crossing the line!`
         ])
       : pick([
           `Look at that release from the crease angle.`,
           `Watch how fast that puck finds daylight on the replay.`,
-          `Great look from the goal line — beat him clean.`
+          `Great look from the goal line — beat him clean.`,
+          `Zero wasted motion on the stick blade — off the tape and in.`,
+          `From behind the net you can see just how small that window was.`,
+          `Watch the goalie bite on the initial look right before the finish.`
         ]);
     this.enqueueExchange([{ speaker: 'color', text: line }], 1, true);
   }
 
   /**
    * Filters raw emergent Play-by-Play text lines from `physics.js` / `ai.js` into short,
-   * real-time 2–5 word calls so the announcer finishes while the play is still happening!
+   * real-time 2–6 word calls so the announcer finishes while the play is still happening!
    */
   onLogEvent(state, text, side, isHighlight) {
     if (this.mode === 'off' || !text || state.phase === 'final') return;
@@ -1450,8 +1619,22 @@ export class CommentaryDirector {
     const penSpellOut = text.match(/^The lightning spell fades —\s+(.+?)\s+can move again/i);
     const returnedSkater = (penBoxOut && penBoxOut[1]) || (penSpellOut && penSpellOut[1]);
     if (returnedSkater && this.pbpFlowCooldown <= 0) {
+      const rName = returnedSkater.trim();
       this.pbpFlowCooldown = 3.5;
-      this.enqueueExchange([{ speaker: 'pbp', text: `${returnedSkater.trim()} is back — teams are at full strength!` }], 2, false);
+      this.enqueueExchange(
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `${rName} is back — teams are at full strength!`,
+              `Penalty is over — ${rName} rejoins the play at even strength!`,
+              `${rName} is loose again — we are back to three on three!`
+            ])
+          }
+        ],
+        2,
+        false
+      );
       return;
     }
 
@@ -1461,7 +1644,17 @@ export class CommentaryDirector {
       this.pbpFlowCooldown = 3.6;
       const clearer = pkClearMatch[1].trim();
       this.enqueueExchange(
-        [{ speaker: 'pbp', text: pick([`${clearer} ices it down the rink!`, `Shorthanded clear by ${clearer}!`]) }],
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `${clearer} ices it down the rink!`,
+              `Shorthanded clear by ${clearer}!`,
+              `${clearer} fires it all the way down to kill precious seconds!`,
+              `Big penalty-kill clear off the stick of ${clearer}!`
+            ])
+          }
+        ],
         2,
         false
       );
@@ -1473,7 +1666,14 @@ export class CommentaryDirector {
       this.pbpExciteCooldown = 3.0;
       const lastId = state.puck && state.puck.lastShooterId;
       const shooter = lastId && state.players.find(p => p.id === lastId);
-      const line = shooter ? `${shooter.name} rings the crossbar!` : `Off the crossbar!`;
+      const line = shooter
+        ? pick([
+            `${shooter.name} rings the crossbar!`,
+            `Off the crossbar by ${shooter.name}!`,
+            `${shooter.name} rattles the upper iron!`,
+            `Crossbar denies ${shooter.name}!`
+          ])
+        : pick([`Off the crossbar!`, `Rattles the crossbar!`]);
       this.enqueueExchange([{ speaker: 'pbp', text: line }], 2, false);
       return;
     }
@@ -1481,7 +1681,14 @@ export class CommentaryDirector {
       this.pbpExciteCooldown = 3.0;
       const lastId = state.puck && state.puck.lastShooterId;
       const shooter = lastId && state.players.find(p => p.id === lastId);
-      const line = shooter ? `${shooter.name} hits the post!` : `That one rings off the post!`;
+      const line = shooter
+        ? pick([
+            `${shooter.name} hits the post!`,
+            `${shooter.name} rings it off the iron!`,
+            `Post! ${shooter.name} beat the goalie cleanly!`,
+            `Loud ping off the pipe on ${shooter.name}'s shot!`
+          ])
+        : pick([`That one rings off the post!`, `Ping off the goal pipe!`]);
       this.enqueueExchange([{ speaker: 'pbp', text: line }], 2, false);
       return;
     }
@@ -1492,7 +1699,20 @@ export class CommentaryDirector {
       this.pbpExciteCooldown = 3.2;
       const gName = despMatch[1].trim();
       this.enqueueExchange(
-        [{ speaker: 'pbp', text: pick([`${gName} makes a huge save!`, `${gName} robs him!`, `${gName} flashes out to stop it!`]) }],
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `${gName} makes a huge save!`,
+              `${gName} robs him blind!`,
+              `${gName} flashes out to stop it!`,
+              `What a desperation lunge by ${gName}!`,
+              `Larceny in the crease by ${gName}!`,
+              `Spectacular stop from ${gName}!`,
+              `${gName} stretches across to keep it out!`
+            ])
+          }
+        ],
         2,
         false
       );
@@ -1508,7 +1728,19 @@ export class CommentaryDirector {
       const hitter = hitPair[1].trim();
       const target = hitPair[2].trim();
       this.enqueueExchange(
-        [{ speaker: 'pbp', text: pick([`${hitter} hits ${target}!`, `${hitter} checks ${target}!`, `${hitter} levels ${target}!`]) }],
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `${hitter} levels ${target}!`,
+              `Heavy body check by ${hitter} on ${target}!`,
+              `${hitter} finishes a booming hit on ${target}!`,
+              `${hitter} pastes ${target} along the boards!`,
+              `${hitter} steps up and flattens ${target}!`,
+              `${hitter} separates ${target} from the puck!`
+            ])
+          }
+        ],
         2,
         false
       );
@@ -1520,50 +1752,243 @@ export class CommentaryDirector {
       if (/curls out from behind the net and tucks a wraparound/i.test(text)) {
         const who = text.split(' curls')[0].trim();
         this.pbpFlowCooldown = 4.5;
-        this.enqueueExchange([{ speaker: 'pbp', text: pick([`${who} tries the wraparound!`, `${who} wraps it out front!`]) }], 2, false);
+        this.enqueueExchange(
+          [
+            {
+              speaker: 'pbp',
+              text: pick([
+                `${who} tries the wraparound!`,
+                `${who} wraps it out front!`,
+                `${who} curls around the post and jams at it!`,
+                `Wraparound bid at the side of the cage by ${who}!`
+              ])
+            }
+          ],
+          2,
+          false
+        );
       } else if (/fakes out the goalie and tucks a breakaway deke/i.test(text)) {
         const who = text.split(' fakes')[0].trim();
         this.pbpFlowCooldown = 4.2;
-        this.enqueueExchange([{ speaker: 'pbp', text: `${who} dekes to the open side!` }], 2, false);
+        this.enqueueExchange(
+          [
+            {
+              speaker: 'pbp',
+              text: pick([
+                `${who} dekes to the open side!`,
+                `${who} sells the fake and tucks it!`,
+                `Silky forehand-backhand move by ${who}!`
+              ])
+            }
+          ],
+          2,
+          false
+        );
       } else if (/cuts across the crease and snaps/i.test(text)) {
         const who = text.split(' cuts')[0].trim();
         this.pbpFlowCooldown = 4.2;
-        this.enqueueExchange([{ speaker: 'pbp', text: `${who} cuts across the crease!` }], 2, false);
+        this.enqueueExchange(
+          [
+            {
+              speaker: 'pbp',
+              text: pick([
+                `${who} cuts across the crease!`,
+                `${who} drags it laterally across the blue paint!`,
+                `${who} walks right across the goal mouth!`
+              ])
+            }
+          ],
+          2,
+          false
+        );
       } else if (/^BOOM! (.+?) winds up/i.test(text)) {
         const m = text.match(/^BOOM! (.+?) winds up/i);
         this.pbpFlowCooldown = 4.8;
-        this.enqueueExchange([{ speaker: 'pbp', text: pick([`${m[1]} blasts a slapshot!`, `${m[1]} unloads!`]) }], 1, false);
+        this.enqueueExchange(
+          [
+            {
+              speaker: 'pbp',
+              text: pick([
+                `${m[1]} blasts a slapshot!`,
+                `${m[1]} unloads a heavy clapper!`,
+                `${m[1]} leans into a booming slapshot!`,
+                `Big windup and a cannon from ${m[1]}!`,
+                `${m[1]} hammers one toward the cage!`
+              ])
+            }
+          ],
+          1,
+          false
+        );
       } else if (/fires a one-timer/i.test(text) && Math.random() < 0.65) {
         const who = text.split(' fires')[0].trim();
         this.pbpFlowCooldown = 4.8;
-        this.enqueueExchange([{ speaker: 'pbp', text: `${who} fires a one-timer!` }], 1, false);
+        this.enqueueExchange(
+          [
+            {
+              speaker: 'pbp',
+              text: pick([
+                `${who} fires a one-timer!`,
+                `${who} hammers the one-timer off the pass!`,
+                `Quick one-time blast from ${who}!`,
+                `${who} lets the one-timer fly!`
+              ])
+            }
+          ],
+          1,
+          false
+        );
       } else if (/corner-picking wrist shot/i.test(text) && Math.random() < 0.55) {
         const who = text.split(' fires')[0].trim();
         this.pbpFlowCooldown = 5.0;
-        this.enqueueExchange([{ speaker: 'pbp', text: `${who} snaps a shot!` }], 1, false);
+        this.enqueueExchange(
+          [
+            {
+              speaker: 'pbp',
+              text: pick([
+                `${who} snaps a quick wrister!`,
+                `${who} wires a wrist shot on goal!`,
+                `${who} lets a sharp snap shot go!`,
+                `Quick release from the slot by ${who}!`,
+                `${who} darts in and fires!`
+              ])
+            }
+          ],
+          1,
+          false
+        );
       } else if (/sails wide of the net/i.test(text) && Math.random() < 0.45) {
         const m = text.match(/^WIDE!\s+(.+?)'s shot sails wide/i);
         this.pbpFlowCooldown = 4.8;
-        if (m) this.enqueueExchange([{ speaker: 'pbp', text: `${m[1]} misses wide!` }], 1, false);
+        if (m) {
+          this.enqueueExchange(
+            [
+              {
+                speaker: 'pbp',
+                text: pick([
+                  `${m[1]} misses just wide!`,
+                  `${m[1]} pulls that shot wide of the post!`,
+                  `Just wide of the target from ${m[1]}!`,
+                  `${m[1]} whistles one past the outside post!`
+                ])
+              }
+            ],
+            1,
+            false
+          );
+        }
       } else if (/sails high over the crossbar/i.test(text) && Math.random() < 0.5) {
         const m = text.match(/^HIGH!\s+(.+?)'s shot sails high/i);
         this.pbpFlowCooldown = 4.8;
-        if (m) this.enqueueExchange([{ speaker: 'pbp', text: `${m[1]} fires it high!` }], 1, false);
+        if (m) {
+          this.enqueueExchange(
+            [
+              {
+                speaker: 'pbp',
+                text: pick([
+                  `${m[1]} fires it high over the glass!`,
+                  `${m[1]} sails that one over the crossbar!`,
+                  `Too high from ${m[1]} — over the cage!`
+                ])
+              }
+            ],
+            1,
+            false
+          );
+        }
       } else if (/threads a centering pass from behind the net to (.+?)!/i.test(text) && this.behindNetCallCooldown <= 0) {
         const m = text.match(/^(.+?) threads a centering pass from behind the net to (.+?)!/i);
         this.pbpFlowCooldown = 5.0;
         this.behindNetCallCooldown = 12.0;
         if (m) {
-          this.enqueueExchange([{ speaker: 'pbp', text: `${m[1]} centers to ${m[2]}!` }], 1, false);
+          this.enqueueExchange(
+            [
+              {
+                speaker: 'pbp',
+                text: pick([
+                  `${m[1]} centers out front to ${m[2]}!`,
+                  `Feed from behind the net — ${m[1]} finds ${m[2]}!`,
+                  `${m[1]} slips it into the slot for ${m[2]}!`
+                ])
+              }
+            ],
+            1,
+            false
+          );
         }
       } else if (/^FLASHING GLOVE! (.+?) snags/i.test(text) && Math.random() < 0.5) {
         const m = text.match(/^FLASHING GLOVE! (.+?) snags/i);
         this.pbpFlowCooldown = 4.8;
-        if (m) this.enqueueExchange([{ speaker: 'pbp', text: `${m[1]} flashes the glove!` }], 1, false);
+        if (m) {
+          this.enqueueExchange(
+            [
+              {
+                speaker: 'pbp',
+                text: pick([
+                  `${m[1]} flashes the leather!`,
+                  `${m[1]} plucks it out of mid-air with the glove!`,
+                  `Crisp glove snag by ${m[1]}!`,
+                  `${m[1]} windmills the catching glove!`
+                ])
+              }
+            ],
+            1,
+            false
+          );
+        }
       } else if (/^Kick SAVE by (.+?) —/i.test(text) && Math.random() < 0.45) {
         const m = text.match(/^Kick SAVE by (.+?) —/i);
         this.pbpFlowCooldown = 4.8;
-        if (m) this.enqueueExchange([{ speaker: 'pbp', text: `${m[1]} kicks it out!` }], 1, false);
+        if (m) {
+          this.enqueueExchange(
+            [
+              {
+                speaker: 'pbp',
+                text: pick([
+                  `${m[1]} kicks it aside with the pad!`,
+                  `Sharp right-pad kick save from ${m[1]}!`,
+                  `${m[1]} steers it to the corner with the leg pad!`
+                ])
+              }
+            ],
+            1,
+            false
+          );
+        }
+      } else if (/drops into a wide butterfly and steers/i.test(text) && Math.random() < 0.35) {
+        const who = text.split(' drops')[0].trim();
+        this.pbpFlowCooldown = 4.8;
+        this.enqueueExchange(
+          [
+            {
+              speaker: 'pbp',
+              text: pick([
+                `${who} seals the ice in the butterfly!`,
+                `Solid pad stop by ${who}!`,
+                `${who} turns that aside into the corner!`
+              ])
+            }
+          ],
+          1,
+          false
+        );
+      } else if (/sacrifices the body to block/i.test(text) && Math.random() < 0.5) {
+        const who = text.split(' sacrifices')[0].trim();
+        this.pbpFlowCooldown = 4.8;
+        this.enqueueExchange(
+          [
+            {
+              speaker: 'pbp',
+              text: pick([
+                `Big shot block in the lane by ${who}!`,
+                `${who} steps right in front of that blast!`,
+                `Fearless block out high from ${who}!`
+              ])
+            }
+          ],
+          1,
+          false
+        );
       }
     }
   }
@@ -1598,7 +2023,19 @@ export class CommentaryDirector {
       this.breakawayCallCooldown = 9.0;
       this.pbpExciteCooldown = 2.8;
       this.enqueueExchange(
-        [{ speaker: 'pbp', text: pick([`${owner.name} has a breakaway!`, `${owner.name} is in alone!`]) }],
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `${owner.name} has a breakaway!`,
+              `${owner.name} is in all alone!`,
+              `Clear breakaway for ${owner.name}!`,
+              `${owner.name} bursts free behind the defense!`,
+              `Nobody between ${owner.name} and the goaltender!`,
+              `Here comes ${owner.name} in alone on goal!`
+            ])
+          }
+        ],
         2,
         false
       );
@@ -1725,8 +2162,21 @@ export class CommentaryDirector {
         id: 'handedness_read',
         weight: 7,
         turns: [
-          { speaker: 'pbp', text: `Watch how ${lp.name} sets up on that left-handed stick when working the flank.`, delayAfter: 250 },
-          { speaker: 'color', text: `Having that blade turned toward the middle of the rink opens up one-timer angles the goalie has to respect right away.` }
+          {
+            speaker: 'pbp',
+            text: pick([
+              `Watch how ${lp.name} sets up on that left-handed stick when working the flank.`,
+              `Notice ${lp.name} opening the hips along the half-wall with that left-shot blade.`
+            ]),
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `Having that blade turned toward the middle of the rink opens up one-timer angles the goalie has to respect right away.`,
+              `It disguises the release point — defenders never know whether the pass or the snap shot is coming.`
+            ])
+          }
         ]
       });
     }
@@ -1740,28 +2190,47 @@ export class CommentaryDirector {
         id: `zone_def_${zoneSide}`,
         weight: 8,
         turns: [
-          { speaker: 'pbp', text: `Notice ${zTeam} dropping into a compact one-two zone look in their own end.`, delayAfter: 250 },
-          { speaker: 'color', text: `Smart adjustment. Instead of chasing behind the net, they are protecting both slot seams and forcing perimeter shots.` }
-        ]
-      });
-    }
-
-    // 5. Home Arena Mascot & Signature Concourse Food Banter!
-    const homeId = (state.matchup && state.matchup.right) || 'minastirith';
-    const homeTheme = getArenaTheme(homeId);
-    if (homeTheme && homeTheme.mascot && homeTheme.food && !this.usedTopics.has(`arena_fare_${homeTheme.id}`)) {
-      candidates.push({
-        id: `arena_fare_${homeTheme.id}`,
-        weight: 10,
-        turns: [
           {
             speaker: 'pbp',
-            text: `Down by the glass ${homeName} mascot ${homeTheme.mascot.name} is still going strong right below ${homeTheme.food.standLabel}.`,
+            text: pick([
+              `Notice ${zTeam} dropping into a compact one-two zone look in their own end.`,
+              `${zTeam} is collapsing tight around the slot instead of chasing into the corners.`
+            ]),
             delayAfter: 250
           },
           {
             speaker: 'color',
-            text: homeTheme.food.interiorColor
+            text: pick([
+              `Smart adjustment. Instead of chasing behind the net, they are protecting both slot seams and forcing perimeter shots.`,
+              `Keep everything to the outside and let your goaltender see the release — textbook defensive discipline.`
+            ])
+          }
+        ]
+      });
+    }
+
+    // 5. Home Arena Architecture & Partisan Crowd Atmosphere (NO food mentions mid-game — food is strictly Pre-Game!)
+    const homeId = (state.matchup && state.matchup.right) || 'minastirith';
+    const homeTheme = getArenaTheme(homeId);
+    if (homeTheme && !this.usedTopics.has(`arena_vibe_${homeTheme.id}`)) {
+      candidates.push({
+        id: `arena_vibe_${homeTheme.id}`,
+        weight: 7,
+        turns: [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `You can really feel the home-ice energy inside ${homeTheme.arenaName || (homeName + ' Arena')} tonight.`,
+              `Great atmosphere under the rafters here for ${homeName} — every rush up ice gets this building buzzing.`
+            ]),
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `This crowd knows its hockey — dead quiet when the visitors threaten, and ready to blow the roof off whenever ${homeName} attacks.`,
+              `Home-ice advantage in Middle-earth is real, especially with how loud these lower-bowl sections get on momentum swings.`
+            ])
           }
         ]
       });
@@ -1783,12 +2252,18 @@ export class CommentaryDirector {
           turns: [
             {
               speaker: 'pbp',
-              text: `How about the night ${p.name} is putting together for ${tName} — ${ptsTonight} ${ptsTonight === 1 ? 'point' : 'points'} already!`,
+              text: pick([
+                `How about the night ${p.name} is putting together for ${tName} — ${ptsTonight} ${ptsTonight === 1 ? 'point' : 'points'} already!`,
+                `Give credit where it is due — ${p.name} is making a huge impact on the scoresheet tonight for ${tName}!`
+              ]),
               delayAfter: 250
             },
             {
               speaker: 'color',
-              text: `Completely unexpected! Around the league ${p.name} is known more as a gritty role-player than a star, yet tonight ${p.name} is outplaying much bigger names!`
+              text: pick([
+                `Completely unexpected! Around the league ${p.name} is known more as a gritty role-player than a star, yet tonight ${p.name} is outplaying much bigger names!`,
+                `Nobody had ${p.name} circled as the offensive catalyst coming in, which makes this performance an enormous lift for ${tName}.`
+              ])
             }
           ]
         });
@@ -1803,12 +2278,18 @@ export class CommentaryDirector {
           turns: [
             {
               speaker: 'pbp',
-              text: `${p.name} already has ${ptsTonight} points tonight for ${tName}, taking complete command of this game.`,
+              text: pick([
+                `${p.name} already has ${ptsTonight} points tonight for ${tName}, taking complete command of this game.`,
+                `Another multi-point clinic tonight from ${tName} standout ${p.name} with ${ptsTonight} points so far.`
+              ]),
               delayAfter: 250
             },
             {
               speaker: 'color',
-              text: `No surprise whatsoever — everybody in Middle-earth knows ${p.name} is an elite superstar, and this is exactly the dominance you expect.`
+              text: pick([
+                `No surprise whatsoever — everybody in Middle-earth knows ${p.name} is an elite superstar, and this is exactly the dominance you expect.`,
+                `Living right up to the billing — when an all-world talent like ${p.name} smells blood in open ice, good luck slowing that line down.`
+              ])
             }
           ]
         });
@@ -1824,12 +2305,18 @@ export class CommentaryDirector {
           turns: [
             {
               speaker: 'pbp',
-              text: `Surprisingly quiet night on the scoresheet so far for ${tName} star ${p.name}, still held without a point.`,
+              text: pick([
+                `Surprisingly quiet night on the scoresheet so far for ${tName} star ${p.name}, still held without a point.`,
+                `Still zeros across the scoresheet tonight for ${p.name} — not something you say very often.`
+              ]),
               delayAfter: 250
             },
             {
               speaker: 'color',
-              text: `Considering ${p.name}'s reputation as one of the premier players in the game, ${oppName} deserves huge credit for bottling up every rush.`
+              text: pick([
+                `Considering ${p.name}'s reputation as one of the premier players in the game, ${oppName} deserves huge credit for bottling up every rush.`,
+                `They have taken away time and space every time ${p.name} crosses the blue line — terrific defensive gameplan by ${oppName}.`
+              ])
             }
           ]
         });
@@ -1931,14 +2418,104 @@ export class CommentaryDirector {
       }
     }
 
+    // 8. Shot-Volume Disparity & Possession Tilt
+    const aShots = (state.stats && state.stats.sog && state.stats.sog.left) || 0;
+    const hShots = (state.stats && state.stats.sog && state.stats.sog.right) || 0;
+    if (aShots + hShots >= 10 && Math.abs(aShots - hShots) >= 5 && !this.usedTopics.has('shot_tilt_story')) {
+      const shotLeader = aShots > hShots ? awayName : homeName;
+      const hiS = Math.max(aShots, hShots);
+      const loS = Math.min(aShots, hShots);
+      candidates.push({
+        id: 'shot_tilt_story',
+        weight: 9,
+        turns: [
+          {
+            speaker: 'pbp',
+            text: `Look at the shot clock right now — ${shotLeader} holds a ${hiS} to ${loS} edge in shots on goal.`,
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `Sustained offensive-zone time is wearing down the defense — eventually that volume creates rebounds in the paint.`,
+              `They are winning the loose-puck races along the boards and funneling everything toward the crease.`
+            ])
+          }
+        ]
+      });
+    }
+
+    // 9. Three-on-Three Transition Speed & Odd-Man Rush Discipline
+    if (state.period >= 1 && (aShots + hShots) >= 6 && !this.usedTopics.has('pace_3v3_transition')) {
+      candidates.push({
+        id: 'pace_3v3_transition',
+        weight: 7,
+        turns: [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `Breakneck pace in this three-on-three format — one missed shot or blocked pass turns into an instant counterattack the other way.`,
+              `There is nowhere to hide in three-on-three hockey — every turnover at the offensive blue line becomes a footrace.`
+            ]),
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `Puck management is everything. Circle back and keep possession if the lane closes rather than forcing a pass into shin pads.`,
+              `Watch the third skater high in the zone — whoever reads the transition fastest controls the middle of the ice.`
+            ])
+          }
+        ]
+      });
+    }
+
+    // 10. Net-Front Crease Battles & Rebound Control
+    if (state.period >= 2 && !this.usedTopics.has('crease_rebound_detail')) {
+      candidates.push({
+        id: 'crease_rebound_detail',
+        weight: 7,
+        turns: [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `Both clubs are working hard to get inside position right at the top of the blue paint.`,
+              `Watch the battle for sticks right in front of the crease whenever a point shot comes through.`
+            ]),
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `First shots from distance rarely beat good goaltenders clean — it is all about taking away the eyes and hunting second chances.`,
+              `Tie up the stick blade first, clear the body second — that is how defensemen win the slot.`
+            ])
+          }
+        ]
+      });
+    }
+
     const totalHits = (state.stats.hits.left || 0) + (state.stats.hits.right || 0);
     if (totalHits >= 5 && !this.usedTopics.has('physical_game')) {
       candidates.push({
         id: 'physical_game',
         weight: 9,
         turns: [
-          { speaker: 'pbp', text: `The physicality has really ramped up out there — ${totalHits} heavy body checks already between ${awayName} and ${homeName}!`, delayAfter: 250 },
-          { speaker: 'color', text: `Neither club is giving an inch of free ice. You have to keep your head up coming across the middle tonight.` }
+          {
+            speaker: 'pbp',
+            text: pick([
+              `The physicality has really ramped up out there — ${totalHits} heavy body checks already between ${awayName} and ${homeName}!`,
+              `Boards are rattling tonight — ${totalHits} big hits logged already in this matchup!`
+            ]),
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `Neither club is giving an inch of free ice. You have to keep your head up coming across the middle tonight.`,
+              `Heavy playoff-style hockey — every trip into the corner comes with a price tag.`
+            ])
+          }
         ]
       });
     }
@@ -1948,20 +2525,46 @@ export class CommentaryDirector {
         id: 'clutch_time',
         weight: 12,
         turns: [
-          { speaker: 'pbp', text: `Crunch time in the third period — one bounce or one mistake could decide this whole game.`, delayAfter: 250 },
-          { speaker: 'color', text: `Look for the playmakers to use the space behind the net rather than forcing low-percentage turnovers at the blue line.` }
+          {
+            speaker: 'pbp',
+            text: pick([
+              `Crunch time in the third period — one bounce or one mistake could decide this whole game.`,
+              `Tight hockey down the stretch of the third — every faceoff and every clear looms huge now.`
+            ]),
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `Look for the playmakers to use the space behind the net rather than forcing low-percentage turnovers at the blue line.`,
+              `Short shifts, smart sticks, and get pucks deep behind the defensemen — championship habits right here.`
+            ])
+          }
         ]
       });
     }
 
-    // 8. Coaching Matchup behind the glass
+    // 11. Coaching Matchup behind the glass
     if (state.teamCoaches && state.teamCoaches.left && state.teamCoaches.right && !this.usedTopics.has('coaches_duel')) {
       candidates.push({
         id: 'coaches_duel',
         weight: 6,
         turns: [
-          { speaker: 'pbp', text: `Both benches are animated across the ice — ${state.teamCoaches.left} and ${state.teamCoaches.right} barking out adjustments.`, delayAfter: 250 },
-          { speaker: 'color', text: `A chess match within the game — trying to get the right style matchups out there in open three-on-three space.` }
+          {
+            speaker: 'pbp',
+            text: pick([
+              `Both benches are animated across the ice — ${state.teamCoaches.left} and ${state.teamCoaches.right} barking out adjustments.`,
+              `Glance over at the benches — ${state.teamCoaches.left} and ${state.teamCoaches.right} are working the whiteboard on every whistle.`
+            ]),
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `A chess match within the game — trying to get the right style matchups out there in open three-on-three space.`,
+              `Both coaches want last change on the defensive-zone draws to keep their top checker matched against the primary sniper.`
+            ])
+          }
         ]
       });
     }
