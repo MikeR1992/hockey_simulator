@@ -145,8 +145,9 @@ function createGpuCrowdMesh(maxCount = 440) {
     const z = -17.2 - row * 7.2;
     const y = 3.55 + row * 3.35;
     for (let x = -8; x <= 208; x += 5.1) {
-      // Leave narrow aisles for arena stairs
-      if (Math.abs(x - 45) < 2.2 || Math.abs(x - 100) < 2.2 || Math.abs(x - 155) < 2.2) continue;
+      // Leave narrow aisles for arena stairs + front-row pocket at x=155 for the 3D Home Mascot Stage!
+      const mascotClear = row === 0 ? 5.6 : 2.2;
+      if (Math.abs(x - 45) < 2.2 || Math.abs(x - 100) < 2.2 || Math.abs(x - 155) < mascotClear) continue;
       seats.push({ x: x + (row % 2) * 1.4, y, z });
     }
   }
@@ -440,8 +441,64 @@ function buildThemedIndoorBowl(theme, homePalette) {
     }
   }
 
+  // 3. CONCOURSE CONCESSION STALLS (x = 45 & x = 155 on the Far Concourse Promenade, y = 10.8..16.2, z = -37.5)
+  const warmKitchenMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7, toneMapped: false });
+  const pastryMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.55 });
+  const concXs = [45, 155];
+  for (const cx of concXs) {
+    // Counter base & wood/stone serving ledge
+    addBox(group, 14.2, 2.2, 2.6, cx, 11.7, -36.6, pillarMat);
+    addBox(group, 14.8, 0.36, 3.1, cx, 12.9, -36.4, accentMat);
+    // Warm illuminated back kitchen recess
+    addBox(group, 12.6, 3.2, 0.6, cx, 14.3, -38.4, warmKitchenMat);
+    // Side framing posts & striped team awning
+    addBox(group, 0.75, 4.2, 2.4, cx - 6.7, 13.9, -36.6, homeMat);
+    addBox(group, 0.75, 4.2, 2.4, cx + 6.7, 13.9, -36.6, homeMat);
+    addBox(group, 15.6, 0.65, 3.8, cx, 16.2, -36.2, homeMat, 0.16, 0, 0);
+    addBox(group, 15.8, 0.30, 3.9, cx, 16.55, -36.2, secMat, 0.16, 0, 0);
+    // Little 3D golden pies, loaves & tankards lined up on the counter!
+    for (const ox of [-4.4, -1.6, 1.5, 4.3]) {
+      addCyl(group, 0.52, 0.44, 0.42, cx + ox, 13.28, -36.1, pastryMat, 10);
+    }
+  }
+
+  // Front-row Mascot Stage Platform right behind the far-side glass at x = 155!
+  addCyl(group, 3.4, 3.7, 0.75, 155, 3.65, -14.2, homeMat, 18);
+  addCyl(group, 3.55, 3.55, 0.18, 155, 4.06, -14.2, accentMat, 18);
+
   // Collapse the entire multi-hundred-piece indoor stadium into ~3 static draw calls!
   mergeStaticLeafMeshes(group);
+
+  // Mount crisp illuminated Menu Fascia Signboards on both Concourse Food Stands (2 lightweight planes)
+  if (typeof document !== 'undefined' && theme.food) {
+    const signCanvas = document.createElement('canvas');
+    signCanvas.width = 512;
+    signCanvas.height = 112;
+    const sctx = signCanvas.getContext('2d');
+    sctx.fillStyle = '#0f172a';
+    sctx.fillRect(0, 0, 512, 112);
+    sctx.strokeStyle = '#fbbf24';
+    sctx.lineWidth = 6;
+    sctx.strokeRect(4, 4, 504, 104);
+    sctx.fillStyle = '#fde68a';
+    sctx.font = '900 30px system-ui, -apple-system, "Segoe UI", sans-serif';
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.fillText(theme.food.standLabel || 'ARENA CONCESSIONS', 256, 42, 484);
+    sctx.fillStyle = '#cbd5e1';
+    sctx.font = '700 20px system-ui, -apple-system, "Segoe UI", sans-serif';
+    sctx.fillText(theme.food.menuSub || 'HOT PIES • COLD ALES', 256, 80, 480);
+
+    const signTex = new THREE.CanvasTexture(signCanvas);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
+    for (const cx of concXs) {
+      const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(14.8, 2.65), signMat);
+      signMesh.position.set(cx, 15.85, -34.2);
+      group.add(signMesh);
+    }
+  }
+
   group.traverse(o => {
     if (o.isMesh) {
       o.castShadow = false;
@@ -449,6 +506,226 @@ function buildThemedIndoorBowl(theme, homePalette) {
     }
   });
   return group;
+}
+
+/**
+ * Builds the named 3D Home Team Mascot standing on the glass-side Mascot Stage (`x = 155, z = -14.2`).
+ * Features oversized expressive mascot head with species-specific ears/antlers/horns/tusks/beak/hat,
+ * home team sweater + chest logo, waving foam pennant, and floating nameplate!
+ */
+function buildMascotActor(theme, homePalette, homeCrestTex) {
+  const mascot = theme.mascot || {
+    name: 'Pinnacle the White Eagle',
+    shortBadge: 'PINNACLE EAGLE',
+    kind: 'eagle',
+    furHex: 0xe2e8f0,
+    accentHex: 0xfbbf24
+  };
+
+  const root = new THREE.Group();
+  root.position.set(155, 4.15, -14.2);
+  root.scale.setScalar(1.32);
+
+  const bodyBounce = new THREE.Group();
+  root.add(bodyBounce);
+
+  const furMat = new THREE.MeshStandardMaterial({ color: mascot.furHex || 0xcbd5e1, roughness: 0.68 });
+  const accMat = new THREE.MeshStandardMaterial({ color: mascot.accentHex || theme.accentHex, roughness: 0.42, metalness: 0.15 });
+  const sweaterMat = new THREE.MeshStandardMaterial({
+    color: homePalette ? homePalette.skater : theme.accentHex,
+    roughness: 0.52
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: (homePalette && homePalette.secondary !== undefined) ? homePalette.secondary : 0xfacc15,
+    roughness: 0.48
+  });
+  const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35 });
+  const ivoryMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, roughness: 0.35 });
+
+  // Oversized mascot boots & plump legs
+  addBox(bodyBounce, 0.78, 0.45, 1.08, -0.58, 0.22, 0.14, darkMat);
+  addBox(bodyBounce, 0.78, 0.45, 1.08, 0.58, 0.22, 0.14, darkMat);
+  addCyl(bodyBounce, 0.44, 0.40, 1.05, -0.56, 0.85, 0, furMat, 10);
+  addCyl(bodyBounce, 0.44, 0.40, 1.05, 0.56, 0.85, 0, furMat, 10);
+
+  // Plump mascot sweater torso + secondary hem stripe + Home Team Crest on chest!
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(1.28, 14, 12), sweaterMat);
+  belly.scale.set(1.06, 1.15, 0.96);
+  belly.position.set(0, 2.15, 0);
+  bodyBounce.add(belly);
+  addCyl(bodyBounce, 1.29, 1.24, 0.34, 0, 1.42, 0, trimMat, 16);
+
+  if (homeCrestTex) {
+    const crestPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.25, 1.25),
+      new THREE.MeshBasicMaterial({ map: homeCrestTex, transparent: true, depthWrite: false })
+    );
+    crestPlane.position.set(0, 2.25, 1.25);
+    bodyBounce.add(crestPlane);
+  }
+
+  // Fluffy tail for squirrel / otter / hound / stallion
+  if (mascot.kind === 'squirrel') {
+    const tail = new THREE.Mesh(new THREE.SphereGeometry(0.75, 10, 10), accMat);
+    tail.scale.set(0.7, 1.55, 0.85);
+    tail.position.set(0, 2.2, -1.25);
+    bodyBounce.add(tail);
+  }
+
+  // Left & Right Cheering Arms (Right arm waves a Team Pennant Flag!)
+  const armLPivot = new THREE.Group();
+  armLPivot.position.set(-1.26, 2.75, 0.05);
+  addCyl(armLPivot, 0.32, 0.30, 1.25, -0.38, 0.45, 0, sweaterMat, 8, 0, 0, 0.55);
+  const mittL = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), furMat);
+  mittL.position.set(-0.72, 1.02, 0);
+  armLPivot.add(mittL);
+  bodyBounce.add(armLPivot);
+
+  const armRPivot = new THREE.Group();
+  armRPivot.position.set(1.26, 2.75, 0.05);
+  addCyl(armRPivot, 0.32, 0.30, 1.25, 0.38, 0.45, 0, sweaterMat, 8, 0, 0, -0.55);
+  const mittR = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), furMat);
+  mittR.position.set(0.72, 1.02, 0);
+  armRPivot.add(mittR);
+  // Rally Pennant Stick & Flag in Right Mitt!
+  addCyl(armRPivot, 0.06, 0.06, 2.2, 0.78, 1.95, 0.08, ivoryMat, 6);
+  addBox(armRPivot, 1.25, 0.72, 0.08, 1.42, 2.68, 0.08, accMat);
+  addBox(armRPivot, 0.85, 0.24, 0.10, 1.32, 2.68, 0.09, sweaterMat);
+  bodyBounce.add(armRPivot);
+
+  // Oversized Cartoon Mascot Head Pivot
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 3.65, 0.05);
+  bodyBounce.add(headPivot);
+
+  const headSphere = new THREE.Mesh(new THREE.SphereGeometry(1.12, 14, 12), furMat);
+  headSphere.scale.set(1.06, 0.98, 1.02);
+  headPivot.add(headSphere);
+
+  // Big cheerful mascot eyes
+  for (const sx of [-0.40, 0.40]) {
+    const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), whiteMat);
+    eyeW.position.set(sx, 0.20, 0.96);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), darkMat);
+    pupil.position.set(sx, 0.20, 1.14);
+    headPivot.add(eyeW, pupil);
+  }
+
+  // Species-specific snout, beak, ears, horns, antlers & hats!
+  const k = mascot.kind;
+  if (k === 'eagle' || k === 'raven' || k === 'swan' || k === 'thrush') {
+    const beakCol = k === 'raven' ? 0xf59e0b : 0xfbbf24;
+    const beakMat = new THREE.MeshStandardMaterial({ color: beakCol, roughness: 0.35 });
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.92, 8), beakMat);
+    beak.rotation.x = Math.PI * 0.5;
+    beak.position.set(0, -0.06, 1.32);
+    headPivot.add(beak);
+    // Feathered head crest / royal crown
+    addBox(headPivot, 0.32, 0.52, 0.85, 0, 1.12, -0.05, accMat);
+    if (k === 'raven') {
+      addCyl(headPivot, 0.48, 0.42, 0.35, 0, 1.16, 0, accMat, 8);
+    }
+  } else {
+    // Muzzle & cute dark nose
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.50, 10, 8), ivoryMat);
+    muzzle.scale.set(1.15, 0.78, 0.85);
+    muzzle.position.set(0, -0.20, 0.98);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 8), darkMat);
+    nose.position.set(0, -0.08, 1.36);
+    headPivot.add(muzzle, nose);
+  }
+
+  if (k === 'stag') {
+    // Branching Elven Stag Antlers!
+    for (const sx of [-1, 1]) {
+      addCyl(headPivot, 0.08, 0.12, 1.35, sx * 0.55, 1.35, -0.05, accMat, 6, 0, 0, -sx * 0.32);
+      addCyl(headPivot, 0.06, 0.08, 0.72, sx * 0.88, 1.62, 0.08, accMat, 6, 0.2, 0, -sx * 0.78);
+      addCyl(headPivot, 0.06, 0.08, 0.62, sx * 0.42, 1.78, -0.05, accMat, 6, 0, 0, sx * 0.28);
+    }
+  } else if (k === 'ram') {
+    // Curled Blue-Mountain Ram Horns!
+    for (const sx of [-1, 1]) {
+      addCyl(headPivot, 0.22, 0.28, 0.85, sx * 1.05, 0.55, 0.05, accMat, 8, 0.4, 0, sx * 1.15);
+      addCyl(headPivot, 0.16, 0.22, 0.70, sx * 1.22, 0.08, 0.35, accMat, 8, 1.1, 0, sx * 0.35);
+    }
+  } else if (k === 'boar' || k === 'walrus') {
+    // Curved Ivory Tusks!
+    const tuskDir = k === 'walrus' ? -1 : 1;
+    for (const sx of [-0.34, 0.34]) {
+      addCyl(headPivot, 0.06, 0.12, 0.68, sx, -0.35 + tuskDir * 0.18, 1.22, ivoryMat, 8, tuskDir * -0.35, 0, 0);
+    }
+    if (k === 'walrus') {
+      addCyl(headPivot, 0.72, 0.82, 0.48, 0, 1.02, 0, accMat, 12);
+    } else {
+      addBox(headPivot, 0.30, 0.55, 1.1, 0, 1.12, -0.05, accMat);
+    }
+  } else if (k === 'rabbit') {
+    // Tall Rabbit Ears + Mayor's Purple Top-Hat!
+    for (const sx of [-0.42, 0.42]) {
+      addBox(headPivot, 0.32, 1.45, 0.18, sx, 1.55, -0.08, furMat, 0, 0, -sx * 0.15);
+    }
+    addCyl(headPivot, 0.78, 0.78, 0.12, 0, 1.04, 0.05, accMat, 14);
+    addCyl(headPivot, 0.52, 0.48, 0.78, 0, 1.45, 0.05, accMat, 14);
+  } else if (k === 'stallion') {
+    // Horse Ears + Golden/Chestnut Flowing Mane!
+    for (const sx of [-0.52, 0.52]) {
+      addBox(headPivot, 0.24, 0.62, 0.22, sx, 1.12, 0.05, furMat, 0, 0, -sx * 0.2);
+    }
+    addBox(headPivot, 0.34, 1.35, 0.75, 0, 0.62, -0.78, accMat);
+  } else {
+    // Badger / Otter / Hedgehog / Squirrel / Hound rounded ears + signature hat!
+    for (const sx of [-0.68, 0.68]) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), furMat);
+      ear.position.set(sx, 0.88, 0);
+      headPivot.add(ear);
+    }
+    if (k === 'badger') {
+      // Moria Miner Helmet + Glowing Headlamp!
+      addCyl(headPivot, 0.76, 0.92, 0.46, 0, 0.98, 0, accMat, 12);
+      addBox(headPivot, 0.32, 0.28, 0.25, 0, 1.02, 0.90, whiteMat);
+    } else if (k === 'otter' || k === 'hedgehog') {
+      // Buckland Sou'wester / Hobbiton Flat-Cap!
+      addCyl(headPivot, 0.88, 0.92, 0.16, 0, 0.96, 0.08, accMat, 14);
+      addCyl(headPivot, 0.64, 0.72, 0.36, 0, 1.14, 0, accMat, 12);
+    }
+  }
+
+  // Crisp Overhead Mascot Nameplate Sprite
+  if (typeof document !== 'undefined') {
+    const bc = document.createElement('canvas');
+    bc.width = 384;
+    bc.height = 72;
+    const bctx = bc.getContext('2d');
+    bctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    bctx.beginPath();
+    bctx.roundRect(6, 6, 372, 60, 18);
+    bctx.fill();
+    bctx.strokeStyle = '#fbbf24';
+    bctx.lineWidth = 4;
+    bctx.stroke();
+    bctx.fillStyle = '#fde68a';
+    bctx.font = '900 25px system-ui, -apple-system, "Segoe UI", sans-serif';
+    bctx.textAlign = 'center';
+    bctx.textBaseline = 'middle';
+    bctx.fillText(`🐾 ${mascot.shortBadge || mascot.name.toUpperCase()}`, 192, 37, 348);
+
+    const bTex = new THREE.CanvasTexture(bc);
+    bTex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: bTex, transparent: true, depthTest: true }));
+    sprite.scale.set(5.4, 1.02, 1);
+    sprite.position.set(0, 6.05, 0);
+    root.add(sprite);
+  }
+
+  root.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    }
+  });
+
+  return { root, bodyBounce, headPivot, armLPivot, armRPivot };
 }
 
 /**
@@ -687,6 +964,8 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
   let cheerLevel = 0.14;
   let splashTimer = 0;
   let splashMaxTimer = 1.0;
+  let mascotRig = null;
+  let mascotPhase = 0;
 
   function recolorCrowd(homePalette, awayPalette) {
     const cHome1 = new THREE.Color(homePalette ? homePalette.skater : 0x2563eb);
@@ -728,10 +1007,12 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
         const ch = indoorMount.children[i];
         if (ch !== crowd.mesh) indoorMount.remove(ch);
       }
+      const crestTex = typeof getLogoTextureFn === 'function' ? getLogoTextureFn(homeTeamId) : null;
       indoorMount.add(buildThemedIndoorBowl(theme, homePal));
+      mascotRig = buildMascotActor(theme, homePal, crestTex);
+      indoorMount.add(mascotRig.root);
 
       exteriorMount.clear();
-      const crestTex = typeof getLogoTextureFn === 'function' ? getLogoTextureFn(homeTeamId) : null;
       exteriorMount.add(buildExteriorSkyDiorama(theme, homePal, crestTex));
 
       recolorCrowd(homePal, awayPal);
@@ -763,6 +1044,19 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     cheerLevel = lerp(cheerLevel, targetCheer, clamp(dt * 4.5, 0, 1));
     crowd.uniforms.uCheer.value = cheerLevel;
 
+    // Animate the 3D Home Mascot dancing, hopping & waving its rally pennant behind the glass!
+    if (mascotRig && !state.paused) {
+      const excited = Boolean(state.phase === 'goal' || state.isMascotSpotlight || cheerLevel > 0.55);
+      mascotPhase += dt * (excited ? 8.8 : 4.0);
+      const hop = Math.abs(Math.sin(mascotPhase)) * (excited ? 0.95 : 0.24);
+      mascotRig.bodyBounce.position.y = hop;
+      mascotRig.bodyBounce.rotation.y = Math.sin(mascotPhase * 0.55) * (excited ? 0.42 : 0.22);
+      mascotRig.headPivot.rotation.z = Math.sin(mascotPhase * 0.85) * 0.16;
+      mascotRig.headPivot.rotation.x = Math.cos(mascotPhase * 1.1) * 0.10;
+      mascotRig.armLPivot.rotation.z = 0.25 + Math.sin(mascotPhase * 1.35) * (excited ? 0.65 : 0.30);
+      mascotRig.armRPivot.rotation.z = -0.25 - Math.cos(mascotPhase * 1.55) * (excited ? 0.72 : 0.38);
+    }
+
     if (state.crowdSplash) {
       crowd.uniforms.uSplash.value.set(
         state.crowdSplash.x,
@@ -780,5 +1074,5 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     }
   }
 
-  return { update, rootGroup, indoorMount, exteriorMount, crowd };
+  return { update, rootGroup, indoorMount, exteriorMount, crowd, getMascotRig: () => mascotRig };
 }

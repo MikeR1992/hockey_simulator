@@ -821,8 +821,8 @@ export function constrainCircleToRink(ent, restitution = 0.5, radiusOverride = n
 function collideSkaterWithGoalExterior(p) {
   if (p.penaltyState === 'box') return;
   const boxes = [
-    { x1: 8.8, x2: RINK.GOAL_LEFT_X + 0.25, y1: RINK.GOAL_Y_MIN - 0.45, y2: RINK.GOAL_Y_MAX + 0.45, cxMid: 11.6 },
-    { x1: RINK.GOAL_RIGHT_X - 0.25, x2: 191.2, y1: RINK.GOAL_Y_MIN - 0.45, y2: RINK.GOAL_Y_MAX + 0.45, cxMid: 188.4 }
+    { x1: 9.45, x2: RINK.GOAL_LEFT_X + 0.22, y1: RINK.GOAL_Y_MIN - 0.35, y2: RINK.GOAL_Y_MAX + 0.35, cxMid: 11.8 },
+    { x1: RINK.GOAL_RIGHT_X - 0.22, x2: 190.55, y1: RINK.GOAL_Y_MIN - 0.35, y2: RINK.GOAL_Y_MAX + 0.35, cxMid: 188.2 }
   ];
   for (const b of boxes) {
     const cx = clamp(p.x, b.x1, b.x2);
@@ -843,12 +843,14 @@ function collideSkaterWithGoalExterior(p) {
         p.vy -= vn * ny;
       }
 
-      // If non-goalie is touching the top/bottom side mesh of the cage, add a crisp tangential slide
-      // toward whichever end of the cage leads to their target so they never stall on the side of the net!
-      if (!p.isGoalie && Math.abs(ny) > 0.65 && p.targetX !== undefined) {
-        const slideDirX = p.targetX >= b.cxMid ? 1 : -1;
-        if (Math.abs(p.vx) < 15) {
-          p.vx += slideDirX * 9.5;
+      if (!p.isGoalie) {
+        // Tangential slide along top/bottom side mesh OR back mesh toward target so skaters never stall!
+        if (Math.abs(ny) > 0.65 && p.targetX !== undefined) {
+          const slideDirX = p.targetX >= b.cxMid ? 1 : -1;
+          if (Math.abs(p.vx) < 16) p.vx += slideDirX * 10.5;
+        } else if (Math.abs(nx) > 0.65 && p.targetY !== undefined) {
+          const slideDirY = p.targetY >= 50 ? 1 : -1;
+          if (Math.abs(p.vy) < 16) p.vy += slideDirY * 10.5;
         }
       }
     } else if (d <= 1e-4) {
@@ -1070,6 +1072,12 @@ export function stepSimulation(state, dt, callbacks) {
           iceX: clamp(fp.x, 22, 178),
           iceY: clamp(fp.y, 20, 80)
         });
+      } else if (!state._mascotCutawayShown && Math.random() < 0.25) {
+        state._mascotCutawayShown = true;
+        state._onCutsceneHook({
+          kind: 'arena_mascot_food',
+          homeTeamId: (state.matchup && state.matchup.right) || 'minastirith'
+        });
       }
     }
   };
@@ -1178,17 +1186,118 @@ export function stepSimulation(state, dt, callbacks) {
   if (state.phase === 'goal') {
     state.phaseTimer -= dt;
     updateRefereePosition(state, dt);
-    const netDrag = Math.pow(0.012, dt);
-    state.puck.x += state.puck.vx * dt;
-    state.puck.y += state.puck.vy * dt;
-    state.puck.vx *= netDrag;
-    state.puck.vy *= netDrag;
-    if (state.puck.x < 100) {
-      state.puck.x = clamp(state.puck.x, 10.1, RINK.GOAL_LEFT_X - 0.15);
-    } else {
-      state.puck.x = clamp(state.puck.x, RINK.GOAL_RIGHT_X + 0.15, 189.9);
+
+    // 3D Physics-Based Post-Goal Puck Motion Inside the Cage (Twine Pillowing, Back-Pipe Kick, Gravity & Ice Bounce!)
+    const pk = state.puck;
+    pk.owner = null;
+    pk.isShot = false;
+    pk.isSlapshot = false;
+    if (typeof pk.z !== 'number') pk.z = 0.45;
+    if (typeof pk.vz !== 'number') pk.vz = 0;
+
+    const inLeftCage = pk.x < 100;
+    const goalSteps = 4;
+    const subDt = dt / goalSteps;
+    const yMinIn = RINK.GOAL_Y_MIN + 0.62;
+    const yMaxIn = RINK.GOAL_Y_MAX - 0.62;
+
+    for (let gs = 0; gs < goalSteps; gs++) {
+      pk.vz -= 28.0 * subDt;
+      pk.x += pk.vx * subDt;
+      pk.y += pk.vy * subDt;
+      pk.z += pk.vz * subDt;
+
+      // Ice bounce & sliding friction vs. light air drag
+      if (pk.z <= 0) {
+        pk.z = 0;
+        if (pk.vz < -2.0) {
+          pk.vz = -pk.vz * 0.34;
+          pk.vx *= 0.84;
+          pk.vy *= 0.84;
+        } else {
+          pk.vz = 0;
+        }
+        const iceDrag = Math.pow(0.16, subDt);
+        pk.vx *= iceDrag;
+        pk.vy *= iceDrag;
+      } else {
+        const airDrag = Math.pow(0.76, subDt);
+        pk.vx *= airDrag;
+        pk.vy *= airDrag;
+      }
+
+      // Top roof mesh absorption (4.0 ft crossbar -> 3.78 ft inner roof twine)
+      if (pk.z > 3.78) {
+        pk.z = 3.78;
+        pk.vz = -Math.abs(pk.vz) * 0.24 - 2.2;
+        pk.vx *= 0.68;
+        pk.vy *= 0.72;
+      }
+
+      // Left / Right side twine cushioning
+      if (pk.y < yMinIn) {
+        pk.y = yMinIn;
+        pk.vy = Math.abs(pk.vy) * 0.26;
+        pk.vx *= 0.56;
+        pk.vz *= 0.55;
+      } else if (pk.y > yMaxIn) {
+        pk.y = yMaxIn;
+        pk.vy = -Math.abs(pk.vy) * 0.26;
+        pk.vx *= 0.56;
+        pk.vz *= 0.55;
+      }
+
+      // Sloped back twine & center/base steel pipe rebound
+      const slopeFrac = clamp(pk.z / 3.82, 0, 1);
+      if (inLeftCage) {
+        const backTwineX = lerp(9.88, 11.05, slopeFrac);
+        if (pk.x < backTwineX) {
+          pk.x = backTwineX;
+          const hitCenterPipe = Math.abs(pk.y - 50) < 0.62 || pk.z < 0.24;
+          if (hitCenterPipe && Math.abs(pk.vx) > 22) {
+            pk.vx = Math.abs(pk.vx) * 0.34;
+            pk.vy += (pk.y >= 50 ? 1 : -1) * 3.2;
+            pk.vz = pk.vz * 0.42 - 2.8;
+          } else {
+            pk.vx = Math.abs(pk.vx) * 0.17;
+            pk.vy *= 0.45;
+            pk.vz = pk.vz * 0.30 - 3.6;
+          }
+        } else if (pk.x > RINK.GOAL_LEFT_X - 0.18) {
+          pk.x = RINK.GOAL_LEFT_X - 0.18;
+          pk.vx = -Math.abs(pk.vx) * 0.22;
+        }
+      } else {
+        const backTwineX = lerp(190.12, 188.95, slopeFrac);
+        if (pk.x > backTwineX) {
+          pk.x = backTwineX;
+          const hitCenterPipe = Math.abs(pk.y - 50) < 0.62 || pk.z < 0.24;
+          if (hitCenterPipe && Math.abs(pk.vx) > 22) {
+            pk.vx = -Math.abs(pk.vx) * 0.34;
+            pk.vy += (pk.y >= 50 ? 1 : -1) * 3.2;
+            pk.vz = pk.vz * 0.42 - 2.8;
+          } else {
+            pk.vx = -Math.abs(pk.vx) * 0.17;
+            pk.vy *= 0.45;
+            pk.vz = pk.vz * 0.30 - 3.6;
+          }
+        } else if (pk.x < RINK.GOAL_RIGHT_X + 0.18) {
+          pk.x = RINK.GOAL_RIGHT_X + 0.18;
+          pk.vx = Math.abs(pk.vx) * 0.22;
+        }
+      }
     }
-    state.puck.y = clamp(state.puck.y, RINK.GOAL_Y_MIN + 0.7, RINK.GOAL_Y_MAX - 0.7);
+
+    if (Array.isArray(pk.trail)) {
+      const spd3d = Math.hypot(pk.vx, pk.vy, pk.vz);
+      if (spd3d > 3.5) {
+        pk.trail.push({ x: pk.x, y: pk.y, z: pk.z, speed: Math.hypot(pk.vx, pk.vy), isShot: false, isSlapshot: false });
+        if (pk.trail.length > 18) pk.trail.shift();
+      } else if (pk.trail.length > 0) {
+        pk.trail.shift();
+      }
+    }
+
     const skaterGlide = Math.pow(0.22, dt);
     for (const pl of state.players) {
       if (isPlayerPenalized(pl)) continue;
@@ -1357,44 +1466,86 @@ export function stepSimulation(state, dt, callbacks) {
     let navX = p.targetX;
     let navY = p.targetY;
 
-    // Full 2D Goal-Cage Detour Steering: prevents skaters from ever getting stuck on the side or back of either net!
-    if (!p.isGoalie) {
-      // Left net cage center (11.6, 50), exterior [8.8, 14.5] x [42.5, 57.5]
-      const segNearLeftCage =
-        Math.min(p.x, navX) < 16.2 &&
-        Math.max(p.x, navX) > 7.2 &&
-        pointToSegmentDist(11.6, 50, p.x, p.y, navX, navY) < 9.8 &&
-        Math.hypot(navX - p.x, navY - p.y) > 1.2;
-
-      if (segNearLeftCage) {
-        const goTop = Math.abs(p.y - 50) > 1.5 ? p.y < 50 : navY < 50;
-        const clearY = goTop ? 35.6 : 64.4;
-        if (p.x >= 8.0 && p.x <= 15.6 && Math.abs(p.y - 50) < 12.2) {
-          // Skater is right beside the top/bottom mesh — clear X first before cutting across Y!
-          navX = navX >= 11.6 ? 17.6 : 6.2;
-          navY = clearY;
-        } else {
-          navX = navX < p.x ? 6.4 : 17.4;
-          navY = clearY;
+    // 4-Zone Topological Goal-Cage & Behind-the-Net Navigator:
+    // Allows effortless behind-the-net post-to-post gliding AND crisp wraparound exits without snapping backward!
+    if (!p.isGoalie && Math.hypot(navX - p.x, navY - p.y) > 1.0) {
+      // --- LEFT CAGE ([9.45, 14.22] x [42.85, 57.15], behind lane x ≈ 4.8) ---
+      if (Math.min(p.x, navX) < 18.0) {
+        if (p.x < 9.2 && navX < 9.2) {
+          // Zone 1: Pure behind-the-net traversal — glide straight across y = 50 in the clear lane!
+          navX = clamp(navX, 4.4, 5.4);
+        } else if (p.x < 9.6 && navX >= 9.6) {
+          // Zone 2: Exiting from behind the net to the front — round whichever post leads to navY!
+          const exitTop = Math.abs(navY - 50) > 2.0 ? navY < 50 : p.y < 50;
+          const clearExitY = exitTop ? 36.8 : 63.2;
+          const clearedPost = exitTop ? p.y <= 38.6 : p.y >= 61.4;
+          if (!clearedPost) {
+            navX = 4.8;
+            navY = clearExitY;
+          } else if (p.x < 15.8 && pointToSegmentDist(11.8, 50, p.x, p.y, navX, navY) < 9.2) {
+            navX = 17.8;
+            navY = clearExitY;
+          }
+        } else if (p.x >= 9.6 && navX < 9.6 && p.x < 28.0) {
+          // Zone 3: Entering behind the net from the front — swing cleanly outside the nearer goalpost!
+          const entryTop = Math.abs(p.y - 50) > 1.8 ? p.y < 50 : navY < 50;
+          const clearEntryY = entryTop ? 36.8 : 63.2;
+          const clearedPost = entryTop ? p.y <= 38.6 : p.y >= 61.4;
+          if (!clearedPost) {
+            navX = Math.max(p.x, 16.8);
+            navY = clearEntryY;
+          } else {
+            navX = 4.8;
+            navY = entryTop ? Math.min(navY, 38.2) : Math.max(navY, 61.8);
+          }
+        } else if (
+          p.x >= 9.6 &&
+          navX >= 9.6 &&
+          Math.max(p.x, navX) > 7.5 &&
+          pointToSegmentDist(11.8, 50, p.x, p.y, navX, navY) < 9.4
+        ) {
+          // Zone 4: Front-to-front cross-ice path clipping cage — clear front crease!
+          const goTop = Math.abs(p.y - 50) > 1.8 ? p.y < 50 : navY < 50;
+          navX = 18.0;
+          navY = goTop ? 36.8 : 63.2;
         }
       }
 
-      // Right net cage center (188.4, 50), exterior [185.5, 191.2] x [42.5, 57.5]
-      const segNearRightCage =
-        Math.min(p.x, navX) < 192.8 &&
-        Math.max(p.x, navX) > 183.8 &&
-        pointToSegmentDist(188.4, 50, p.x, p.y, navX, navY) < 9.8 &&
-        Math.hypot(navX - p.x, navY - p.y) > 1.2;
-
-      if (segNearRightCage) {
-        const goTop = Math.abs(p.y - 50) > 1.5 ? p.y < 50 : navY < 50;
-        const clearY = goTop ? 35.6 : 64.4;
-        if (p.x >= 184.4 && p.x <= 192.0 && Math.abs(p.y - 50) < 12.2) {
-          navX = navX <= 188.4 ? 182.4 : 193.8;
-          navY = clearY;
-        } else {
-          navX = navX > p.x ? 193.6 : 182.6;
-          navY = clearY;
+      // --- RIGHT CAGE ([185.78, 190.55] x [42.85, 57.15], behind lane x ≈ 195.2) ---
+      if (Math.max(p.x, navX) > 182.0) {
+        if (p.x > 190.8 && navX > 190.8) {
+          navX = clamp(navX, 194.6, 195.6);
+        } else if (p.x > 190.4 && navX <= 190.4) {
+          const exitTop = Math.abs(navY - 50) > 2.0 ? navY < 50 : p.y < 50;
+          const clearExitY = exitTop ? 36.8 : 63.2;
+          const clearedPost = exitTop ? p.y <= 38.6 : p.y >= 61.4;
+          if (!clearedPost) {
+            navX = 195.2;
+            navY = clearExitY;
+          } else if (p.x > 184.2 && pointToSegmentDist(188.2, 50, p.x, p.y, navX, navY) < 9.2) {
+            navX = 182.2;
+            navY = clearExitY;
+          }
+        } else if (p.x <= 190.4 && navX > 190.4 && p.x > 172.0) {
+          const entryTop = Math.abs(p.y - 50) > 1.8 ? p.y < 50 : navY < 50;
+          const clearEntryY = entryTop ? 36.8 : 63.2;
+          const clearedPost = entryTop ? p.y <= 38.6 : p.y >= 61.4;
+          if (!clearedPost) {
+            navX = Math.min(p.x, 183.2);
+            navY = clearEntryY;
+          } else {
+            navX = 195.2;
+            navY = entryTop ? Math.min(navY, 38.2) : Math.max(navY, 61.8);
+          }
+        } else if (
+          p.x <= 190.4 &&
+          navX <= 190.4 &&
+          Math.min(p.x, navX) < 192.5 &&
+          pointToSegmentDist(188.2, 50, p.x, p.y, navX, navY) < 9.4
+        ) {
+          const goTop = Math.abs(p.y - 50) > 1.8 ? p.y < 50 : navY < 50;
+          navX = 182.0;
+          navY = goTop ? 36.8 : 63.2;
         }
       }
     }
@@ -1435,22 +1586,23 @@ export function stepSimulation(state, dt, callbacks) {
           p.vy = lerp(p.vy, dist > 0.05 ? (dy / dist) * wantSpd : 0, clamp(dt * 8.5, 0, 1));
         } else {
           // Post-reaction: goalie reads trajectory & explodes laterally toward predicted intercept Y!
+          // Speed/athleticism-based goalies (e.g. Fili: 99 ATH / 99 REF) get explosive lateral recovery push!
           const dtPlane = Math.max(0, (p.x - state.puck.x) / state.puck.vx);
           if (state.puck.goalieReadOffset === null || state.puck.goalieReadOffset === undefined) {
-            const readErrMax = lerp(2.15, 0.45, (posNorm * 0.55 + refNorm * 0.45)) * (1 + (state.puck.shotScreen || 0) * 0.95);
+            const readErrMax = lerp(2.15, 0.42, (posNorm * 0.48 + refNorm * 0.52)) * (1 + (state.puck.shotScreen || 0) * 0.95);
             state.puck.goalieReadOffset = (Math.random() - 0.5) * 2 * readErrMax;
           }
           const predY = clamp(
             state.puck.y + state.puck.vy * Math.min(dtPlane, 0.45) + (state.puck.goalieReadOffset || 0),
-            RINK.GOAL_Y_MIN + 1.2,
-            RINK.GOAL_Y_MAX - 1.2
+            RINK.GOAL_Y_MIN + 1.1,
+            RINK.GOAL_Y_MAX - 1.1
           );
           const trackDy = predY - p.y;
-          const pushSpeed = (lerp(19.5, 34.0, athNorm * 0.58 + refNorm * 0.42) / sizeInertia) * (inDesperation ? 0.35 : 1.0);
-          const wantVy = clamp(trackDy * 13.5, -pushSpeed, pushSpeed);
-          const wantVx = clamp(dx * 7.0, -14, 14);
-          p.vx = lerp(p.vx, wantVx, clamp(dt * 13, 0, 1));
-          p.vy = lerp(p.vy, wantVy, clamp(dt * 15 / sizeInertia, 0, 1));
+          const pushSpeed = (lerp(19.2, 38.2, athNorm * 0.62 + refNorm * 0.38) / sizeInertia) * (inDesperation ? 0.35 : 1.0);
+          const wantVy = clamp(trackDy * 14.5, -pushSpeed, pushSpeed);
+          const wantVx = clamp(dx * 7.5, -15, 15);
+          p.vx = lerp(p.vx, wantVx, clamp(dt * 14, 0, 1));
+          p.vy = lerp(p.vy, wantVy, clamp(dt * (15 + athNorm * 3.5) / sizeInertia, 0, 1));
         }
       } else {
         const inButterfly = (p.saveTimer > 0 && p.saveType === 'butterfly') || shotIncoming;
@@ -1459,12 +1611,12 @@ export function stepSimulation(state, dt, callbacks) {
 
         const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 80;
         const athAbility = clamp(athSkill / 100, 0.25, 1.0);
-        const maxGSpeed = 34.0 * athAbility * stanceSpeedMult;
-        const wantSpeed = Math.min(maxGSpeed, dist * 9);
+        const maxGSpeed = 36.5 * athAbility * stanceSpeedMult;
+        const wantSpeed = Math.min(maxGSpeed, dist * 9.5);
         const dvx = dist > 0.05 ? (dx / dist) * wantSpeed : 0;
         const dvy = dist > 0.05 ? (dy / dist) * wantSpeed : 0;
-        p.vx = lerp(p.vx, dvx, clamp(dt * 12 * stanceAccelMult, 0, 1));
-        p.vy = lerp(p.vy, dvy, clamp(dt * 12 * stanceAccelMult, 0, 1));
+        p.vx = lerp(p.vx, dvx, clamp(dt * 12.5 * stanceAccelMult, 0, 1));
+        p.vy = lerp(p.vy, dvy, clamp(dt * 12.5 * stanceAccelMult, 0, 1));
       }
     } else {
       const windupGlide = p.slapWindupTimer > 0 ? 0.78 : (state.puck.owner === p ? 0.96 : 1.0);
@@ -1472,33 +1624,40 @@ export function stepSimulation(state, dt, callbacks) {
       const spdNorm = clamp((spdSkill - 60) / 39, 0.0, 1.0);
       const rattledDrag = (p.rattledTimer || 0) > 0 ? 0.89 : 1.0;
       const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag;
-      const accel = lerp(5.6, 7.1, spdNorm) * (p.style === 'elusive' ? 1.10 : 1.0) * rattledDrag;
-      const arriveFactor = dist < 5.5 ? dist / 5.5 : 1;
+      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag;
+      const arriveFactor = dist < 4.2 ? clamp(dist / 4.2, 0.22, 1) : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
       const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
+
+      // Edge-dig / hockey-stop boost when reversing or cutting sharply so skaters never stall before changing direction!
+      const curSpd = Math.hypot(p.vx, p.vy);
+      const desSpd = Math.hypot(desiredVx, desiredVy);
+      const velDot = p.vx * desiredVx + p.vy * desiredVy;
+      const isSharpTurn = curSpd > 2.5 && desSpd > 2.5 && velDot < curSpd * desSpd * 0.25;
+      const accel = isSharpTurn ? baseAccel * 1.85 : baseAccel;
 
       p.vx = lerp(p.vx, desiredVx, clamp(dt * accel, 0, 1));
       p.vy = lerp(p.vy, desiredVy, clamp(dt * accel, 0, 1));
 
-      if (p.slapWindupTimer <= 0 && Math.hypot(p.vx, p.vy) > 2.2) {
+      if (p.slapWindupTimer <= 0 && Math.hypot(p.vx, p.vy) > 2.0) {
         const velAngle = Math.atan2(p.vy, p.vx);
         let diff = velAngle - p.facing;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        p.facing += diff * clamp(dt * 10, 0, 1);
+        p.facing += diff * clamp(dt * 11.5, 0, 1);
       }
 
       // Anti-stall failsafe near goal cages
       const nearEitherCage =
-        (p.x > 7.5 && p.x < 16.5 && Math.abs(p.y - 50) < 11.5) ||
-        (p.x > 183.5 && p.x < 192.5 && Math.abs(p.y - 50) < 11.5);
-      if (nearEitherCage && dist > 4.0 && Math.hypot(p.vx, p.vy) < 4.5) {
+        (p.x > 6.5 && p.x < 17.0 && Math.abs(p.y - 50) < 12.0) ||
+        (p.x > 183.0 && p.x < 193.5 && Math.abs(p.y - 50) < 12.0);
+      if (nearEitherCage && dist > 3.5 && Math.hypot(p.vx, p.vy) < 5.0) {
         p.netStuckTimer = (p.netStuckTimer || 0) + dt;
-        if (p.netStuckTimer > 0.22) {
-          const cageX = p.x < 100 ? 11.6 : 188.4;
-          const pushY = p.y < 50 ? -1 : 1;
-          p.vy += pushY * 18;
-          p.vx += (p.x >= cageX ? 1 : -1) * 12;
+        if (p.netStuckTimer > 0.18) {
+          const cageX = p.x < 100 ? 11.8 : 188.2;
+          const pushY = navY < 50 ? -1 : 1;
+          p.vy += pushY * 20;
+          p.vx += (p.x >= cageX ? 1 : -1) * 11;
           p.netStuckTimer = 0;
         }
       } else {
@@ -1997,7 +2156,11 @@ export function stepSimulation(state, dt, callbacks) {
         }
       }
 
-      puck.lastGoalElevation = pz;
+      if (!usePhysicsShots && !(puck.z > 0.05)) {
+        puck.z = 1.45;
+        puck.vz = 0;
+      }
+      puck.lastGoalElevation = puck.z || 0;
       if (usePhysicsShots && pz >= 2.75) {
         const shooter = findAttackerForShot(scoringSide);
         const cornerSide = puck.y < 50 ? 'top-left' : 'top-right';
@@ -2208,10 +2371,16 @@ export function stepSimulation(state, dt, callbacks) {
           const wasSlap = Boolean(puck.isSlapshot);
           p.saveSide = puck.y >= p.y ? 1 : -1;
 
+          const gAth = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 80;
+          const isAthleticRecovery = gAth >= 94 && (Math.abs(p.vy) > 6.5 || Math.abs(puck.y - p.y) > 1.85);
+          const showAcrobatic = isDesperateStretch || isAthleticRecovery;
+          const heldAcroChance = gAth >= 94 ? 0.36 : 0.18;
+          const rebAcroChance = gAth >= 94 ? 0.40 : 0.22;
+
           if (Math.random() < holdProb) {
             assignPuckTo(p, state, onLog);
             const roll = Math.random();
-            if (isDesperateStretch && roll < 0.18) {
+            if (showAcrobatic && roll < heldAcroChance) {
               const despRoll = Math.random();
               if (despRoll < 0.48) {
                 p.saveType = 'windmill';
@@ -2250,7 +2419,7 @@ export function stepSimulation(state, dt, callbacks) {
             p.pickupCooldown = 0.38;
 
             const roll = Math.random();
-            if (isDesperateStretch && roll < 0.22) {
+            if (showAcrobatic && roll < rebAcroChance) {
               const despRoll = Math.random();
               if (despRoll < 0.44) {
                 p.saveType = 'stack';

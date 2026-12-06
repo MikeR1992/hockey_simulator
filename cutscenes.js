@@ -13,6 +13,7 @@
 // Zero gameplay/RNG mutation: produces a pure visual `renderState` clone while holding `simDt = 0`.
 
 import { clamp, lerp } from './ai.js';
+import { getArenaTheme } from './arena_lore.js';
 
 export class CutsceneController {
   /**
@@ -224,6 +225,41 @@ export class CutsceneController {
           ],
           1,
           false
+        );
+      }
+      this._emitHud();
+      return true;
+    }
+
+    if (event.kind === 'arena_mascot_food') {
+      const homeId = event.homeTeamId || (state.matchup && state.matchup.right) || 'minastirith';
+      const theme = getArenaTheme(homeId);
+      const mascotName = (theme.mascot && theme.mascot.name) || 'Home Mascot';
+      const standLabel = (theme.food && theme.food.standLabel) || 'Arena Concessions';
+      const sigFood = (theme.food && theme.food.signatureItem) || 'Local Arena Fare';
+      this.cooldown = 34.0;
+      this.activeScene = {
+        kind: 'arena_mascot_food',
+        timer: 0,
+        duration: 3.85,
+        cx: 155,
+        cy: -14.2,
+        kicker: `🐾 IN-ARENA FAN CAM • ${standLabel}`,
+        title: `${mascotName} fires up the crowd — Tonight's Arena Special: ${sigFood}!`
+      };
+      if (
+        this.commentary &&
+        typeof this.commentary.isBusy === 'function' &&
+        !this.commentary.isBusy() &&
+        theme.food
+      ) {
+        this.commentary.enqueueExchange(
+          [
+            { speaker: 'pbp', text: theme.food.interiorPbp, delayAfter: 200 },
+            { speaker: 'color', text: theme.food.interiorColor }
+          ],
+          1,
+          true
         );
       }
       this._emitHud();
@@ -791,11 +827,24 @@ export class CutsceneController {
         look: { x: sc.cx, y: 3.3, z: sc.cy },
         lerpSpeed: 8.5
       };
+    } else if (sc.kind === 'arena_mascot_food') {
+      crowdExcitement = 0.88;
+      cutsceneCamera = {
+        cutKey,
+        pos: {
+          x: lerp(147.5, 161.5, prog),
+          y: lerp(10.8, 9.6, prog),
+          z: lerp(10.5, 5.2, prog)
+        },
+        look: { x: 155.0, y: 9.8, z: -22.5 },
+        lerpSpeed: 6.0
+      };
     }
 
     return {
       ...state,
       isCutscene: true,
+      isMascotSpotlight: sc.kind === 'arena_mascot_food',
       showOverlay: false,
       crowdExcitement,
       crowdSplash,

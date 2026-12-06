@@ -538,7 +538,7 @@ export const PLAYER_TRAITS = {
   oin:                { hand: 'R', style: 'playmaker' },
   ori:                { hand: 'R', style: 'playmaker' },
   kili:               { hand: 'R', style: 'sniper' },
-  fili:               { hand: 'R', style: 'balanced' },
+  fili:               { hand: 'R', style: 'elusive' },
   bofur:              { hand: 'R', style: 'balanced' },
   bifur:              { hand: 'R', style: 'grinder' },
   bombur:             { hand: 'R', style: 'grinder' },
@@ -677,7 +677,7 @@ export const GOALIE_SKILL_DELTAS = {
   merrybrandybuck:    [+5, -2, -4, +1],
   bombur:             [-6, +7, +7, -8],
   celeborn:           [-2, +5, +3, -6],
-  fili:               [+3, +1, -1, -3],
+  fili:               [+7, -14, +0, +7],
   gloin:              [-3, +4, +3, -4],
   dori:               [-2, +3, +3, -4],
   bifur:              [+2, -2, +2, -2],
@@ -1536,16 +1536,20 @@ function adjustTargetForOpenIce(tx, ty, self, teammates, opponents, oppRadius = 
     }
   }
 
-  const minX = allowBehindNet ? 5.4 : 18.5;
-  const maxX = allowBehindNet ? 194.6 : 181.5;
+  const minX = allowBehindNet ? 4.5 : 18.5;
+  const maxX = allowBehindNet ? 195.5 : 181.5;
   rx = clamp(rx, minX, maxX);
   ry = clamp(ry, 10.5, 89.5);
 
-  // Keep target coordinates cleanly clear of the physical goal-cage exterior & side mesh
-  if (rx > 7.6 && rx < 15.8 && ry > 40.4 && ry < 59.6) {
-    ry = ry < 50 ? 37.8 : 62.2;
-  } else if (rx > 184.2 && rx < 192.4 && ry > 40.4 && ry < 59.6) {
-    ry = ry < 50 ? 37.8 : 62.2;
+  if (allowBehindNet && tx < 9.2) {
+    rx = clamp(rx, 4.5, 5.4);
+  } else if (allowBehindNet && tx > 190.8) {
+    rx = clamp(rx, 194.6, 195.5);
+  } else if (rx > 8.2 && rx < 15.8 && ry > 40.4 && ry < 59.6) {
+    // Keep target coordinates cleanly clear of the physical goal-cage exterior & side mesh
+    ry = ry < 50 ? 37.4 : 62.6;
+  } else if (rx > 184.2 && rx < 191.8 && ry > 40.4 && ry < 59.6) {
+    ry = ry < 50 ? 37.4 : 62.6;
   }
 
   return { x: rx, y: ry };
@@ -1746,13 +1750,25 @@ export function updateGoalieAI(g, state, onWhistle) {
     }
 
     const posRating = (g.skills && g.skills.positioning) || g.ratings.positioning || 80;
+    const athRating = (g.skills && g.skills.athleticism) || g.ratings.reflexes || 80;
     const posAbility = clamp(posRating / 100, 0.25, 1.0);
-    const creaseDepth = lerp(2.8, 5.6, posAbility);
+    // Athletic, speed-based goalies with weaker positioning (e.g. Fili: 99 ATH / 78 POS)
+    // challenge aggressively & occasionally drift/over-commit off square angles, relying on blinding recovery speed!
+    const posInconsistency = clamp((86 - posRating) / 18, 0, 1);
+    g.posDriftPhase = (g.posDriftPhase ?? ((g.num || 1) * 1.73)) + 0.036;
+    const wanderY = posInconsistency > 0.02
+      ? (Math.sin(g.posDriftPhase) * 1.55 + clamp((puck.vy || 0) * 0.055, -1.1, 1.1)) * posInconsistency
+      : 0;
+    const wanderDepth = posInconsistency > 0.02
+      ? Math.cos(g.posDriftPhase * 0.72) * 0.85 * posInconsistency + (athRating >= 94 ? 0.65 : 0)
+      : 0;
+
+    const creaseDepth = clamp(lerp(2.9, 5.5, posAbility) + wanderDepth, 2.5, 6.2);
     g.targetX = homeX + Math.cos(clampedAngle) * creaseDepth;
     g.targetY = clamp(
-      50 + Math.sin(clampedAngle) * (creaseDepth * 1.15),
-      RINK.GOAL_Y_MIN + 1.8,
-      RINK.GOAL_Y_MAX - 1.8
+      50 + Math.sin(clampedAngle) * (creaseDepth * 1.15) + wanderY,
+      RINK.GOAL_Y_MIN + 1.4,
+      RINK.GOAL_Y_MAX - 1.4
     );
     g.facing = Math.atan2(puck.y - g.y, puck.x - g.x);
   }
@@ -2065,15 +2081,19 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         !(owner.recentWrapTimer > 0 && !carrierBehindNet) &&
         (carrierBehindNet ||
           (owner.maneuverMode === 'behind_net' &&
-            forwardGoalDist < 19 &&
-            Math.abs(owner.y - 50) > 15 &&
-            shootScore < 49));
+            forwardGoalDist < 30 &&
+            Math.abs(owner.y - 50) > 12 &&
+            shootScore < 55));
 
       const wantsPossessionProtect =
         !onBreakaway &&
         !hasClearPathToNet &&
         !wantsBehindNet &&
         (defenderBlockingDrive || statueBlockingDrive || carrierStalled || (nearestDef < 8.2 && shotLaneBlocked) || (inOffZone && owner.maneuverMode === 'curl' && owner.holdTimer < 1.2 && shootScore < 48));
+
+      if (!wantsBehindNet) {
+        owner.behindNetExitSide = null;
+      }
 
       if (onBreakaway && owner.breakawayPlan) {
         const plan = owner.breakawayPlan;
@@ -2125,20 +2145,25 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         carryTag = 'DRIVE NET!';
         carryDetail = 'Clear lane to the goal — driving straight to the net!';
       } else if (wantsBehindNet) {
-        if ((owner.behindNetTimer || 0) < 0.95) {
-          const behindX = isLeftSide(team) ? 194.0 : 6.0;
-          const swayY = 50 + (owner.y < 50 ? -8.5 : 8.5);
-          const spaced = adjustTargetForOpenIce(behindX, swayY, owner, skaters, iceObstacles, 11, 18, true);
+        if (!owner.behindNetExitSide) {
+          owner.behindNetExitSide = owner.y < 50 ? 1 : -1;
+        }
+        const exitSide = owner.behindNetExitSide;
+        if ((owner.behindNetTimer || 0) < 0.90) {
+          const behindX = isLeftSide(team) ? 195.2 : 4.8;
+          const swayY = 50 + exitSide * 11.2;
+          const spaced = adjustTargetForOpenIce(behindX, swayY, owner, skaters, iceObstacles, 10, 17, true);
           owner.targetX = spaced.x;
           owner.targetY = spaced.y;
           carryTag = 'BEHIND NET';
-          carryDetail = 'Using space behind the net to protect possession!';
+          carryDetail = 'Gliding behind the net to attack the far post!';
         } else {
-          const wrapY = owner.y < 50 ? 61 : 39;
-          const wrapX = oppGoalX - attackDir * 15.0;
+          const wrapY = 50 + exitSide * 12.2;
+          const wrapX = oppGoalX - attackDir * 15.5;
           owner.targetX = wrapX;
           owner.targetY = wrapY;
-          owner.recentWrapTimer = 1.45;
+          owner.recentWrapTimer = 2.4;
+          owner.behindNetExitSide = null;
           owner.maneuverMode = 'drive';
           carryTag = 'WRAPAROUND!';
           carryDetail = 'Curling out from behind the net to attack the front!';
@@ -2259,11 +2284,14 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         const angleCos = Math.abs(oppGoalX - owner.x) / Math.max(distToGoal, 1);
         const isHighDangerShot =
           !carrierBehindNet && distToGoal < 29 && angleCos > 0.72 && shootScore >= 56;
+        const isWraparoundFinish =
+          !carrierBehindNet && (owner.recentWrapTimer || 0) > 0 && distToGoal <= 23 && shootScore >= 44;
 
-        if (isHighDangerShot || (!carrierBehindNet && effShoot >= effPass && effShoot >= carryScore && shootScore >= 52)) {
+        if (isWraparoundFinish || isHighDangerShot || (!carrierBehindNet && effShoot >= effPass && effShoot >= carryScore && shootScore >= 52)) {
           const slapDistMin = ownerStyle === 'aggressive' ? 21 : 23;
           const canWindupSlap =
             !onBreakaway &&
+            !(owner.recentWrapTimer > 0) &&
             distToGoal >= slapDistMin &&
             nearestDef > 8.8 &&
             !(owner.justReceivedTimer > 0 && distToGoal < 30);
@@ -2488,6 +2516,13 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       const margin = (designatedChaser.r || RINK.SKATER_R) + 0.18;
       let cx = clamp(chaserLeadX, margin, RINK.W - margin);
       let cy = clamp(chaserLeadY, margin, RINK.H - margin);
+
+      // Keep loose-puck chaser coordinates outside the physical goal-cage iron so skaters sweep cleanly behind the net!
+      if (cx > 5.5 && cx < 15.2 && cy > 40.8 && cy < 59.2) {
+        cx = cx < 11.8 ? 4.8 : 16.4;
+      } else if (cx > 184.8 && cx < 194.5 && cy > 40.8 && cy < 59.2) {
+        cx = cx > 188.2 ? 195.2 : 183.6;
+      }
 
       // If an opposing skater is also converging right on the loose puck, add a small tangential
       // board-battle angle offset so the two chasers don't symmetrically wedge nose-to-nose!

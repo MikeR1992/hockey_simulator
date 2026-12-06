@@ -64,6 +64,24 @@ export function renderPreGameCardHtml(card, getCrestUrl) {
     `;
   }
 
+  if (card.type === 'arena_interior') {
+    return `
+      <div class="pg-kicker-row">
+        <span>🐾 ${escHtml(card.kicker)}</span>
+        <span style="color:#fbbf24">🍖 ${escHtml(card.standLabel)}</span>
+      </div>
+      <div class="pg-spotlight-wrap">
+        <div class="pg-player-id">
+          <img class="pg-crest" src="${crest(card.homeId)}" alt="" />
+          <div>
+            <div style="font-weight:900; font-size:0.98rem; letter-spacing:0.01em; color:#fde68a">Mascot: ${escHtml(card.mascotName)}</div>
+            <div style="font-size:0.76rem; color:#cbd5e1">Signature Fare: <strong>${escHtml(card.signatureFood)}</strong></div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   if (card.type === 'matchup') {
     const a = card.away;
     const h = card.home;
@@ -783,8 +801,9 @@ export class PreGameShowController {
       ...state,
       isPreGame: true,
       isExteriorSkyShot: ch.kind === 'arena_skyview',
+      isMascotSpotlight: ch.kind === 'arena_interior',
       phase: isLineups ? 'faceoff' : 'pregame',
-      statusText: ch.kind === 'arena_skyview' ? 'LIVE SKY-CAM' : 'PRE-GAME WARMUPS',
+      statusText: ch.kind === 'arena_skyview' ? 'LIVE SKY-CAM' : (ch.kind === 'arena_interior' ? 'INSIDE THE ARENA' : 'PRE-GAME WARMUPS'),
       showOverlay: false, // Clean TV broadcast picture during Pre-Game Show
       players: clonedPlayers,
       selectedId: ch.spotlightPlayer ? ch.spotlightPlayer.id : state.selectedId,
@@ -815,8 +834,26 @@ export class PreGameShowController {
       };
     }
 
+    if (ch.kind === 'arena_interior') {
+      // Chapter 2: Inside-the-Arena Fan & Concourse Cam framing the 3D Home Mascot & Illuminated Food Stand!
+      return {
+        cutKey,
+        pos: {
+          x: lerp(146.5, 162.5, prog),
+          y: lerp(11.4, 9.6, prog),
+          z: lerp(13.0, 5.5, prog)
+        },
+        look: {
+          x: 155.0,
+          y: lerp(9.4, 10.2, prog),
+          z: -23.0
+        },
+        lerpSpeed: 4.0
+      };
+    }
+
     if (ch.kind === 'wide') {
-      // Chapter 2: Sweeping indoor arena crane shot gliding over center ice watching both teams warm up
+      // Chapter 3: Sweeping indoor arena crane shot gliding over center ice watching both teams warm up
       const camX = lerp(78, 122, prog);
       const camY = lerp(35, 25, prog);
       const camZ = lerp(114, 90, prog);
@@ -829,7 +866,7 @@ export class PreGameShowController {
     }
 
     if (ch.kind === 'coaches') {
-      // Chapter 3: Low rinkside pan from Away Coach (x=76, z=-5) across to Home Coach (x=124, z=-5)
+      // Chapter 4: Low rinkside pan from Away Coach (x=76, z=-5) across to Home Coach (x=124, z=-5)
       const pan = prog < 0.38 ? 0 : (prog > 0.72 ? 1 : (prog - 0.38) / 0.34);
       const ease = pan * pan * (3 - 2 * pan);
       const focusBenchX = lerp(76, 124, ease);
@@ -842,7 +879,7 @@ export class PreGameShowController {
     }
 
     if (ch.kind === 'shooting_drills') {
-      // Chapter 6: Over-the-slot Shooting Gallery Cam watching skaters rip practice shots on both goalies!
+      // Chapter 7: Over-the-slot Shooting Gallery Cam watching skaters rip practice shots on both goalies!
       const side = secondHalfShots ? 'right' : 'left';
       const goalX = side === 'left' ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
       const dir = side === 'left' ? 1 : -1;
@@ -897,7 +934,7 @@ export class PreGameShowController {
       }
     }
 
-    // Chapter 7: Skate-in to Center Ice rising smoothly toward Broadcast framing
+    // Chapter 8: Skate-in to Center Ice rising smoothly toward Broadcast framing
     const rise = prog * prog * (3 - 2 * prog);
     return {
       cutKey,
@@ -922,7 +959,7 @@ export class PreGameShowController {
   }
 
   // ==========================================================================
-  // Storyline & Statistics Builder (7 Chapters: Sky-Cam + Warmups + Spotlights!)
+  // Storyline & Statistics Builder (8 Chapters: Sky-Cam + Mascot/Food + Warmups!)
   // ==========================================================================
 
   _buildBroadcastChapters(state) {
@@ -940,23 +977,26 @@ export class PreGameShowController {
     // Chapter 1: Aerial Sky-Cam Outside the Home Stadium & Region!
     const chSky = this._buildSkyViewChapter(state, awayId, homeId, awayName, homeName);
 
-    // Chapter 2: Wide Indoor Warmups & Matchup Tale of the Tape
+    // Chapter 2: Inside-the-Arena Home Mascot & Signature Concourse Food Spotlight!
+    const chInterior = this._buildArenaInteriorChapter(state, homeId, homeName);
+
+    // Chapter 3: Wide Indoor Warmups & Matchup Tale of the Tape
     const ch1 = this._buildMatchupChapter(state, awayId, homeId, awayName, homeName, aRec, hRec);
 
-    // Chapter 3: Behind the Benches (Away Coach & Home Coach)
+    // Chapter 4: Behind the Benches (Away Coach & Home Coach)
     const ch2 = this._buildCoachesChapter(state, awayName, homeName, awayCoach, homeCoach, aRec, hRec);
 
-    // Chapter 4 & 5: Away Spotlight + Home Spotlight
+    // Chapter 5 & 6: Away Spotlight + Home Spotlight
     const awayPick = this._pickTeamSpotlight(state, 'left', null);
     const homePick = this._pickTeamSpotlight(state, 'right', awayPick);
 
-    // Chapter 6: Shooting Gallery & Crease Practice Drills
+    // Chapter 7: Shooting Gallery & Crease Practice Drills
     const ch5 = this._buildShootingDrillsChapter(state, awayId, homeId, awayName, homeName);
 
-    // Chapter 7: Starting Lineups, Two-Official Crew & Skate-In to Center Ice
+    // Chapter 8: Starting Lineups, Two-Official Crew & Skate-In to Center Ice
     const ch6 = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
 
-    return [chSky, ch1, ch2, awayPick, homePick, ch5, ch6];
+    return [chSky, chInterior, ch1, ch2, awayPick, homePick, ch5, ch6];
   }
 
   _buildSkyViewChapter(state, awayId, homeId, awayName, homeName) {
@@ -964,8 +1004,8 @@ export class PreGameShowController {
     return {
       kind: 'arena_skyview',
       focusSide: 'right',
-      chapterLabel: 'CHAPTER 1/7 • ARENA SKY-CAM',
-      minDuration: 9.8,
+      chapterLabel: 'CHAPTER 1/8 • ARENA SKY-CAM',
+      minDuration: 9.4,
       turns: [
         { speaker: 'pbp', text: theme.skyIntroPbp, delayAfter: 220 },
         { speaker: 'color', text: theme.skyIntroColor, delayAfter: 260 }
@@ -978,6 +1018,36 @@ export class PreGameShowController {
         region: theme.region,
         capacity: theme.capacity,
         matchupLine: `${awayName} at ${homeName}`
+      }
+    };
+  }
+
+  _buildArenaInteriorChapter(state, homeId, homeName) {
+    const theme = getArenaTheme(homeId);
+    const mascotName = (theme.mascot && theme.mascot.name) || 'Home Mascot';
+    const standLabel = (theme.food && theme.food.standLabel) || 'Arena Concessions';
+    const sigFood = (theme.food && theme.food.signatureItem) || 'Local Arena Fare';
+    const pbpLine = (theme.food && theme.food.interiorPbp) ||
+      `Stepping inside ${theme.arenaName}, ${homeName} mascot ${mascotName} has this home crowd buzzing!`;
+    const colorLine = (theme.food && theme.food.interiorColor) ||
+      `And fans are lined up along the upper concourse for ${sigFood} before the opening puck drop!`;
+
+    return {
+      kind: 'arena_interior',
+      focusSide: 'right',
+      chapterLabel: 'CHAPTER 2/8 • MASCOT & ARENA FARE',
+      minDuration: 9.8,
+      turns: [
+        { speaker: 'pbp', text: pbpLine, delayAfter: 220 },
+        { speaker: 'color', text: colorLine, delayAfter: 260 }
+      ],
+      card: {
+        type: 'arena_interior',
+        kicker: `INSIDE ${theme.arenaName.toUpperCase()}`,
+        homeId,
+        mascotName,
+        standLabel,
+        signatureFood: sigFood
       }
     };
   }
@@ -1044,7 +1114,7 @@ export class PreGameShowController {
     let colorText;
 
     if (state.gameMeta && state.gameMeta.isPlayoff && state.gameMeta.seriesBanner) {
-      pbpText = `Heading inside the bowl as warmups get underway — ${awayName} visiting ${homeName}, ${state.gameMeta.seriesBanner}!`;
+      pbpText = `Down to the ice as warmups get underway — ${awayName} visiting ${homeName}, ${state.gameMeta.seriesBanner}!`;
       colorText = `Playoff intensity is already buzzing through the glass. Every loose puck in warmups has extra snap tonight.`;
     } else if (aSum.hasRecord && hSum.hasRecord) {
       const aSpoken = this._formatSpokenRecord(aRec.record);
@@ -1064,7 +1134,7 @@ export class PreGameShowController {
       if (Math.abs(aSum.avgOvr - hSum.avgOvr) >= 5) {
         const fav = aSum.avgOvr > hSum.avgOvr ? awayName : homeName;
         const dog = aSum.avgOvr > hSum.avgOvr ? homeName : awayName;
-        colorText = `On paper ${fav} holds the talent edge at ${Math.max(aSum.avgOvr, hSum.avgOvr)} overall, so ${dog} will need relentless structure and goaltending tonight.`;
+        colorText = `Around the league ${fav} is known as the deeper star-studded favorite, so ${dog} will need relentless structure and timely goaltending to pull the upset.`;
       } else {
         colorText = `Both clubs look crisp moving the puck in warmups — three-on-three space leaves nowhere to hide out there.`;
       }
@@ -1073,7 +1143,7 @@ export class PreGameShowController {
     return {
       kind: 'wide',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 2/7 • ARENA WARMUPS',
+      chapterLabel: 'CHAPTER 3/8 • ARENA WARMUPS',
       minDuration: 10.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
@@ -1142,7 +1212,7 @@ export class PreGameShowController {
     return {
       kind: 'coaches',
       focusSide: 'right',
-      chapterLabel: 'CHAPTER 3/7 • BEHIND THE BENCHES',
+      chapterLabel: 'CHAPTER 4/8 • BEHIND THE BENCHES',
       minDuration: 10.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
@@ -1196,11 +1266,14 @@ export class PreGameShowController {
       const activeSt = (cur && cur.gp > 0) ? cur : ((prior && prior.gp > 0) ? prior : null);
       const statScope = (cur && cur.gp > 0) ? 'SEASON STATS' : ((prior && prior.gp > 0) ? `${priorLabel.toUpperCase()} STATS` : 'SCOUTING REPORT');
       const isPrior = !(cur && cur.gp > 0) && Boolean(prior && prior.gp > 0);
+      const ovr = p.overall || 84;
+      const isKnownStar = ovr >= 90;
+      const isKnownUnderdog = ovr <= 80;
 
       if (p.isGoalie) {
         let score = 5.0;
         let tone = 'neutral';
-        let badge = `${p.overall || 84} OVR GOALIE`;
+        let badge = isKnownStar ? 'STAR NETMINDER' : (isKnownUnderdog ? 'UNDERDOG IN NET' : 'STARTING GOALIE');
         let pbpText = '';
         let colorText = '';
         let statsTiles = [];
@@ -1218,48 +1291,67 @@ export class PreGameShowController {
             { label: 'SV / SA', value: `${activeSt.saves}/${activeSt.shotsAgainst || activeSt.saves}` }
           ];
 
-          if (svPct >= 0.885 || (gaa <= 2.25 && activeSt.saves >= 18)) {
-            score = 12.5;
-            tone = 'good';
-            badge = `LOCKED IN • ${svStr} SV%`;
-            pbpText = `In the ${teamName} crease, ${p.name} has been dialed in ${scopePhrase} with a ${svStr} save percentage and ${gaa.toFixed(2)} goals against average.`;
-            colorText = `Look how calm ${p.name} looks tracking warmup shots right into the breadbasket. Shooters will have to earn every inch tonight.`;
-          } else if (svPct > 0 && (svPct <= 0.785 || gaa >= 4.5)) {
+          if (svPct >= 0.925) {
             score = 13.0;
+            tone = 'good';
+            badge = `ELITE FORM • ${svStr} SV%`;
+            pbpText = `In the ${teamName} crease, ${p.name} has been sensational ${scopePhrase} with a ${svStr} save percentage and ${gaa.toFixed(2)} goals against average.`;
+            colorText = isKnownUnderdog
+              ? `What a surprise story — ${p.name} was never billed as a headline star, yet those numbers well north of ninety percent are flat-out elite!`
+              : (isKnownStar
+                ? `Everyone around the league knows ${p.name} is an elite talent, and playing well above ninety percent is living right up to that billing.`
+                : `Well above the ninety-percent mark — shooters will have to earn every single inch tonight.`);
+          } else if (svPct >= 0.900) {
+            score = 9.0;
+            tone = 'good';
+            badge = `SOLID • ${svStr} SV%`;
+            pbpText = `Getting loose in the ${teamName} crease is ${p.name}, posting a good, dependable ${svStr} save percentage across ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}.`;
+            colorText = isKnownUnderdog
+              ? `Holding right at that solid ninety-percent mark is better than many critics expected coming in.`
+              : `Giving ${teamName} steady, reliable goaltending right around that ninety-percent benchmark.`;
+          } else if (svPct > 0) {
+            score = 12.6;
             tone = 'bad';
-            badge = `TOUGH STRETCH • ${svStr} SV%`;
-            pbpText = `Between the pipes for ${teamName}, ${p.name} is looking to rebound ${scopePhrase} after posting a ${svStr} save percentage and ${gaa.toFixed(2)} goals against.`;
-            colorText = `Too many leaky rebounds have found the back of the net lately. ${p.name} needs a couple clean early stops tonight to settle the nerves.`;
+            badge = `BELOW .900 • ${svStr} SV%`;
+            pbpText = `Between the pipes for ${teamName}, ${p.name} is looking to bounce back ${scopePhrase} after dipping below ninety percent to a ${svStr} save percentage.`;
+            colorText = isKnownStar
+              ? `Given ${p.name}'s reputation as one of the premier goalies in Middle-earth, sitting below ninety percent is completely unexpected — expect a fierce bounce-back tonight.`
+              : `Anything under ninety percent makes life tough on your defense. ${p.name} needs a couple clean early saves to settle in.`;
           } else {
             score = 7.5;
             tone = 'neutral';
             badge = `STEADY • ${svStr} SV%`;
-            pbpText = `Getting loose in the ${teamName} crease is ${p.name}, carrying a ${svStr} save percentage across ${pl(activeSt.gp, 'appearance', 'appearances')} ${scopePhrase}.`;
+            pbpText = `Getting loose in the ${teamName} crease is ${p.name} across ${pl(activeSt.gp, 'appearance', 'appearances')} ${scopePhrase}.`;
             colorText = `Solid lateral push from post to post in warmups — rebound control around the slot will be crucial tonight.`;
           }
         } else {
-          const ovr = p.overall || 84;
           statsTiles = [
-            { label: 'RATING', value: `${ovr} OVR` },
+            { label: 'TIER', value: isKnownStar ? 'ELITE STAR' : (isKnownUnderdog ? 'UNDERDOG' : 'PROVEN') },
             { label: 'GLOVE/PAD', value: `${Math.round((p.reflex || 0.8) * 99)}` },
             { label: 'POSITION', value: 'GOALIE' },
             { label: 'SWEATER', value: `#${p.num || 1}` }
           ];
-          if (ovr >= 88) {
+          if (pid === 'fili') {
+            score = 11.8;
+            tone = 'good';
+            badge = `ACROBATIC PHENOM`;
+            pbpText = `All eyes on the ${teamName} crease — Fili is widely considered the premier goaltender in all of Middle-earth!`;
+            colorText = `His positioning can get loose and adventurous at times, yet his blinding speed and athleticism erase mistakes nobody else could recover from.`;
+          } else if (ovr >= 88) {
             score = 9.5;
             tone = 'good';
-            badge = `ELITE NETMINDER • ${ovr} OVR`;
-            pbpText = `Focusing on the ${teamName} crease — ${p.name} checks in at ${ovr} overall as teammates test the corners in warmups.`;
-            colorText = `Quick glove hand and textbook angles. Beating ${p.name} clean from distance rarely works.`;
+            badge = `ACCLAIMED NETMINDER`;
+            pbpText = `Focusing on the ${teamName} crease — ${p.name} comes in widely respected as one of the top netminders in the game.`;
+            colorText = `Quick glove hand and calm presence. Beating ${p.name} clean from distance rarely works.`;
           } else if (ovr <= 81) {
             score = 9.8;
             tone = 'bad';
-            badge = `TESTED IN NET • ${ovr} OVR`;
-            pbpText = `All eyes on ${p.name} in the ${teamName} net tonight — rated ${ovr} overall and facing heavy firepower.`;
-            colorText = `Opposing shooters will test ${p.name} early and often from the slot. Defenders have to clear the porch in front.`;
+            badge = `UNDERDOG TEST IN NET`;
+            pbpText = `Big test ahead for ${p.name} in the ${teamName} net tonight against some serious offensive firepower.`;
+            colorText = `Not known around the league as a headline star in goal, so ${teamName}'s defenders have to clear the porch and limit rebounds.`;
           } else {
             score = 6.8;
-            pbpText = `${p.name} takes warmup shots in the ${teamName} crease at ${ovr} overall.`;
+            pbpText = `${p.name} takes warmup shots in the ${teamName} crease, known around the league as a steady, dependable starter.`;
             colorText = `Tracking the puck cleanly through traffic during drills — early confidence is everything for a goaltender.`;
           }
         }
@@ -1278,7 +1370,7 @@ export class PreGameShowController {
           colorText
         });
       } else {
-        // Skater evaluation (Good or Bad!)
+        // Skater evaluation (Good or Bad + Reputation vs. Performance!)
         let score = 5.5;
         let tone = 'neutral';
         const styleLbl = PLAYER_STYLE_LABELS[p.style] || 'Balanced';
@@ -1299,18 +1391,24 @@ export class PreGameShowController {
             { label: 'PTS (SH%)', value: `${activeSt.points} (${fmtPct(shPct)})` }
           ];
 
-          if (ptsPg >= 2.4 || activeSt.goals >= 4 || activeSt.points >= 7) {
+          if (ptsPg >= 2.2 || activeSt.goals >= 4 || activeSt.points >= 7) {
             score = 13.2;
             tone = 'good';
             badge = `ON FIRE • ${activeSt.points} PTS IN ${activeSt.gp} GP`;
             pbpText = `Watch ${p.name} wheeling for ${teamName} — ${pl(activeSt.goals, 'goal', 'goals')} and ${pl(activeSt.points, 'point', 'points')} in ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}!`;
-            colorText = `Everything ${p.name} touches is turning into offense right now. Even in warmups that release is jumping off the blade.`;
-          } else if (activeSt.goals === 0 && (activeSt.shots >= 5 || (p.overall || 84) >= 84)) {
+            colorText = isKnownUnderdog
+              ? `Nobody saw this coming! ${p.name} is not usually talked about among the league's top stars, making this scoring tear a huge surprise!`
+              : (isKnownStar
+                ? `Everybody knows ${p.name} is one of the premier talents in Middle-earth, and this torrid pace is living up to every bit of that reputation.`
+                : `Everything ${p.name} touches is turning into offense right now.`);
+          } else if (activeSt.goals === 0 && (activeSt.shots >= 5 || ovr >= 86)) {
             score = 12.8;
             tone = 'bad';
             badge = `COLD STREAK • 0G ON ${activeSt.shots} SOG`;
             pbpText = `Keep an eye on ${p.name} for ${teamName} — still searching for a goal ${scopePhrase} despite ${pl(activeSt.shots, 'shot', 'shots')} on net.`;
-            colorText = `Gripping the stick a little tight lately. ${teamName} really needs ${p.name} to crash the slot and cash in a dirty rebound tonight.`;
+            colorText = isKnownStar
+              ? `Shocking drought given how gifted everyone knows ${p.name} is — a player of that caliber will not stay quiet much longer.`
+              : `Gripping the stick a little tight lately. ${teamName} really needs ${p.name} to crash the slot and cash in a rebound tonight.`;
           } else if (activeSt.shots >= 14 && shPct < 0.09) {
             score = 12.2;
             tone = 'bad';
@@ -1322,18 +1420,19 @@ export class PreGameShowController {
             tone = 'bad';
             badge = `HELD SCORELESS • 0 PTS`;
             pbpText = `${p.name} enters tonight still looking to get on the scoresheet for ${teamName} after going pointless through ${pl(activeSt.gp, 'game', 'games')}.`;
-            colorText = `Quiet start so far — skating with extra jump in warmups trying to spark something early.`;
+            colorText = isKnownStar
+              ? `Very uncharacteristic quiet stretch for a marquee star of ${p.name}'s reputation — watch out for a statement game tonight.`
+              : `Quiet start so far — skating with extra jump in warmups trying to spark something early.`;
           } else {
             score = 8.4;
             tone = ptsPg >= 1.5 ? 'good' : 'neutral';
             badge = `${activeSt.goals}G ${activeSt.assists}A • ${styleLbl.toUpperCase()}`;
             pbpText = `Spotlighting ${p.name} for ${teamName} — ${pl(activeSt.goals, 'goal', 'goals')} and ${pl(activeSt.assists, 'assist', 'assists')} across ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}.`;
-            colorText = `Playing that ${styleLbl.toLowerCase()} game with a ${p.hand === 'L' ? 'left' : 'right'}-handed stick, always dangerous with time in the circles.`;
+            colorText = `Playing that ${styleLbl.toLowerCase()} game with a ${p.hand === 'L' ? 'left' : 'right'}-handed stick, right in line with what ${teamName} expects.`;
           }
         } else {
-          const ovr = p.overall || 84;
           statsTiles = [
-            { label: 'RATING', value: `${ovr} OVR` },
+            { label: 'REPUTATION', value: ovr >= 92 ? 'SUPERSTAR' : (ovr <= 79 ? 'UNDERDOG' : 'REGULAR') },
             { label: 'STYLE', value: styleLbl.toUpperCase() },
             { label: 'SHOOTS', value: p.hand === 'L' ? 'LEFT' : 'RIGHT' },
             { label: 'SWEATER', value: `#${p.num || 9}` }
@@ -1341,18 +1440,18 @@ export class PreGameShowController {
           if (ovr >= 92) {
             score = 11.5;
             tone = 'good';
-            badge = `SUPERSTAR • ${ovr} OVR`;
-            pbpText = `Player to watch in ${teamName} warmups: number ${p.num || 9}, ${p.name}, checking in at an elite ${ovr} overall rating.`;
+            badge = `SUPERSTAR THREAT`;
+            pbpText = `Player to watch in ${teamName} warmups: number ${p.num || 9}, ${p.name}, widely known as one of the premier superstars in the league.`;
             colorText = `Dynamic ${styleLbl.toLowerCase()} instincts with a ${p.hand === 'L' ? 'left' : 'right'}-handed release — leave ${p.name} alone in the slot and the red light goes on.`;
-          } else if (ovr <= 78) {
+          } else if (ovr <= 79) {
             score = 11.2;
             tone = 'bad';
-            badge = `UNDERDOG • ${ovr} OVR`;
-            pbpText = `Interesting matchup test for ${teamName}'s ${p.name}, rated ${ovr} overall entering tonight's action.`;
-            colorText = `Giving up some raw firepower on paper — ${p.name} cannot afford turnovers at the blue line and has to win shifts with hustle.`;
+            badge = `SCRAPPY UNDERDOG`;
+            pbpText = `Interesting matchup test for ${teamName}'s ${p.name}, viewed around the league as a scrappy underdog entering tonight's action.`;
+            colorText = `Nobody expects flashy highlight-reel magic, yet ${p.name} loves proving doubters wrong with pure hustle on the forecheck.`;
           } else {
             score = 7.8;
-            pbpText = `Watching ${p.name} loosen up for ${teamName} — a ${ovr} overall ${styleLbl.toLowerCase()} shooting ${p.hand === 'L' ? 'left' : 'right'}.`;
+            pbpText = `Watching ${p.name} loosen up for ${teamName} — respected across the league as a skilled ${styleLbl.toLowerCase()} shooting ${p.hand === 'L' ? 'left' : 'right'}.`;
             colorText = `Crisp edges through the warmup cones. Look for ${p.name} to hunt open ice off the rush.`;
           }
         }
@@ -1375,7 +1474,7 @@ export class PreGameShowController {
 
     candidates.sort((a, b) => (b.score + Math.random() * 1.6) - (a.score + Math.random() * 1.6));
     const chosen = candidates[0];
-    const chNum = side === 'left' ? 4 : 5;
+    const chNum = side === 'left' ? 5 : 6;
     const sideTitle = side === 'left' ? 'AWAY WARMUP SPOTLIGHT' : 'HOME WARMUP SPOTLIGHT';
     const roleLabel = chosen.player.isGoalie
       ? `#${chosen.player.num || 1} Goalie`
@@ -1385,7 +1484,7 @@ export class PreGameShowController {
       kind: 'spotlight',
       focusSide: side,
       spotlightPlayer: chosen.player,
-      chapterLabel: `CHAPTER ${chNum}/7 • ${sideTitle}`,
+      chapterLabel: `CHAPTER ${chNum}/8 • ${sideTitle}`,
       minDuration: 11.2,
       turns: [
         { speaker: 'pbp', text: chosen.pbpText, delayAfter: 220 },
@@ -1433,7 +1532,7 @@ export class PreGameShowController {
     return {
       kind: 'shooting_drills',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 6/7 • SHOOTING GALLERY DRILLS',
+      chapterLabel: 'CHAPTER 7/8 • SHOOTING GALLERY DRILLS',
       minDuration: 11.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
@@ -1483,7 +1582,7 @@ export class PreGameShowController {
     return {
       kind: 'lineups',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 7/7 • STARTING LINEUPS',
+      chapterLabel: 'CHAPTER 8/8 • STARTING LINEUPS',
       minDuration: 8.8,
       turns: [
         { speaker: 'pbp', text: `Warmups are complete — ${awayName} and ${homeName} gliding to center ice for the opening faceoff!`, delayAfter: 200 },

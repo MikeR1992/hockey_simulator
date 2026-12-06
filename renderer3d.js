@@ -358,6 +358,79 @@ function buildPerimeterBandGeometry(radiusOffset, yBottom, yTop, segments = 128)
   return geo;
 }
 
+function createDasherBoardSponsorTexture(maxAnisotropy = 8) {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 4096;
+  c.height = 192;
+  const ctx = c.getContext('2d');
+
+  // Crisp off-white dasher board base so black puck & skaters pop with 100% clarity
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(0, 0, c.width, c.height);
+
+  const sponsors = [
+    { title: 'OLD TOBY LEAF CO.',     sub: 'SOUTHFARTHING RESERVE',    color: '#2d5a3c', icon: '🌿' },
+    { title: 'PRANCING PONY ALES',    sub: 'BREE CROSSROADS BREWERY',  color: '#7c4a1e', icon: '🍺' },
+    { title: 'LOTHLÓRIEN LEMBAS',     sub: 'OFFICIAL MEHL WAYBREAD',   color: '#4d5e24', icon: '✨' },
+    { title: 'EREBOR MITHRIL WORKS',  sub: 'FORGED UNDER THE MOUNTAIN', color: '#334e68', icon: '⚒' },
+    { title: 'GREEN DRAGON INN',      sub: 'BYWATER PIES & ALES',      color: '#2b5948', icon: '🐉' },
+    { title: 'GWAIHIR EXPRESS',       sub: 'EAGLE OVERNIGHT COURIER',  color: '#2b4c7e', icon: '🦅' },
+    { title: "FARMER MAGGOT'S",       sub: 'BAMFURLONG MUSHROOMS',     color: '#6b4423', icon: '🍄' },
+    { title: 'CÍRDAN SHIPYARDS',      sub: 'GREY HAVENS MARITIME',     color: '#365673', icon: '⛵' },
+    { title: 'MIRUVOR TONIC',         sub: 'IMLADRIS HYDRATION',       color: '#285e61', icon: '💧' },
+    { title: 'DURIN STONE & ANVIL',   sub: 'KHAZAD-DÛM OUTFITTERS',    color: '#475569', icon: '⛏' },
+    { title: "BARLIMAN'S MALT",       sub: 'YES, IT COMES IN PINTS',   color: '#744210', icon: '🌾' },
+    { title: 'DALE TOYMAKERS',        sub: 'GUILD OF THE NORTH',       color: '#742a2a', icon: '🔔' }
+  ];
+
+  // Subtle vertical dasher board panel seams
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+  ctx.lineWidth = 2;
+  for (let x = 0; x < c.width; x += 128) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, c.height);
+    ctx.stroke();
+  }
+
+  // Render muted (~52% alpha), clean heritage sponsor wordmarks with generous white breathing space
+  const slotW = c.width / sponsors.length;
+  for (let i = 0; i < sponsors.length; i++) {
+    const sp = sponsors[i];
+    const cx = (i + 0.5) * slotW;
+    const boxW = slotW * 0.62;
+    const boxH = 122;
+    const bx = cx - boxW * 0.5;
+    const by = (c.height - boxH) * 0.5;
+
+    ctx.save();
+    ctx.globalAlpha = 0.50;
+
+    // Soft tinted heritage border
+    ctx.strokeStyle = sp.color;
+    ctx.lineWidth = 3.5;
+    ctx.strokeRect(bx, by, boxW, boxH);
+
+    // Subtle top/bottom accent hairlines
+    ctx.fillStyle = sp.color;
+    ctx.font = '800 30px system-ui, -apple-system, "Segoe UI", Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${sp.icon} ${sp.title}`, cx, by + 46, boxW - 22);
+
+    ctx.font = '700 17px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(sp.sub, cx, by + 88, boxW - 26);
+
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 function buildHollowWallGroup() {
   const group = new THREE.Group();
 
@@ -388,8 +461,21 @@ function buildHollowWallGroup() {
   boardMesh.receiveShadow = true;
   group.add(boardMesh);
 
+  // Subtle Middle-earth product sponsorships along inner dasher boards (1 draw call, muted contrast)
+  const sponsorTex = createDasherBoardSponsorTexture(8);
+  if (sponsorTex) {
+    const adGeo = buildPerimeterBandGeometry(-0.125, 0.65, 3.92, 168);
+    const adMat = new THREE.MeshStandardMaterial({
+      map: sponsorTex,
+      roughness: 0.46,
+      metalness: 0.04,
+      side: THREE.DoubleSide
+    });
+    group.add(new THREE.Mesh(adGeo, adMat));
+  }
+
   // Yellow kickplate along bottom inside of boards
-  const kickGeo = buildPerimeterBandGeometry(-0.06, 0.02, 0.62, 140);
+  const kickGeo = buildPerimeterBandGeometry(-0.135, 0.02, 0.64, 140);
   const kickMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
     roughness: 0.45,
@@ -2746,7 +2832,7 @@ export class HockeyRenderer3D {
 
     if (puck.owner) {
       this.puckElevation = 0;
-    } else if (typeof puck.z === 'number' && (state.shotModel !== 'classic' || state.isPreGame || puck.z > 0.01)) {
+    } else if (typeof puck.z === 'number' && (state.shotModel !== 'classic' || state.isPreGame || state.phase === 'goal' || puck.z > 0.01)) {
       this.puckElevation = clamp(puck.z * PUCK_Z_TO_3D, 0, 7.6);
     } else {
       let targetY = 0;

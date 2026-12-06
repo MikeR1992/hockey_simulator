@@ -170,9 +170,10 @@ export class InstantReplayController {
       kind: 'goal',
       title: `${prefix}: ${scorerName.toUpperCase()}`,
       goalSide,
+      scoringSide: scoringSide || state.statusTeam || null,
       originY,
       eventSimTime: this.simClock,
-      postRollRem: 0.36
+      postRollRem: 0.74
     };
   }
 
@@ -199,6 +200,7 @@ export class InstantReplayController {
       kind: 'save',
       title: `GREAT SAVE: ${goalie.name.toUpperCase()}`,
       goalSide,
+      scoringSide: null,
       originY,
       eventSimTime: this.simClock,
       postRollRem: 0.32
@@ -224,6 +226,8 @@ export class InstantReplayController {
       kind: trig.kind,
       title: trig.title,
       goalSide: trig.goalSide,
+      scoringSide: trig.scoringSide || null,
+      eventSimTime: trig.eventSimTime,
       originY: trig.originY,
       clipFrames,
       angles: [
@@ -355,9 +359,16 @@ export class InstantReplayController {
     };
 
     const goalX = rep.goalSide === 'left' ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
+    const goalScoredYet =
+      rep.kind === 'goal' &&
+      typeof rep.eventSimTime === 'number' &&
+      t >= rep.eventSimTime;
 
     return {
       ...liveState,
+      phase: goalScoredYet ? 'goal' : 'play',
+      statusTeam: goalScoredYet ? (rep.scoringSide || liveState.statusTeam) : null,
+      crowdExcitement: goalScoredYet ? 1.0 : 0.22,
       showOverlay: false,
       selectedId: null,
       lightningBolt: null,

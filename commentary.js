@@ -11,6 +11,7 @@
 //   2. Fallback: Dual-voice browser `speechSynthesis` when running standalone without a Python backend.
 
 import { PLAYER_STYLE_LABELS, isLeftSide } from './ai.js';
+import { getArenaTheme } from './arena_lore.js';
 
 const SPEAKER_META = {
   pbp:   { name: 'Halbarad', badge: 'PLAY-BY-PLAY', color: '#38bdf8' },
@@ -19,6 +20,10 @@ const SPEAKER_META = {
 
 // Iconic Middle-earth scouting & lore notes for Level-2 booth conversations
 const CHARACTER_SPOTLIGHTS = {
+  fili: [
+    'Fili is widely considered the best goaltender in all of Middle-earth, though his style gives goalie coaches heart palpitations!',
+    'His positioning is far from textbook and he will wander off his angles, yet his blinding athleticism and recovery speed let him make impossible lunging saves.'
+  ],
   legolas: [
     'Watch Legolas drift into that weak-side circle with his left-handed release.',
     'Give the Woodland Realm sniper even a sliver of daylight inside the post and he will pick the top corner clean.'
@@ -1175,17 +1180,35 @@ export class CommentaryDirector {
       pbpLine = `${pick(['SCORES!', 'GOAL!'])} ${scorerName}! ${shortScore}`;
     }
 
+    const scorerOvr = (scorerObj && scorerObj.overall) || 84;
+    const oppGoalie = state.players.find(p => p.isGoalie && p.team !== scoringSide);
+    const oppGoalieOvr = (oppGoalie && oppGoalie.overall) || 84;
+
     let colorLine;
     if (state.isOvertime || ev.isOTWinner) {
-      colorLine = `Sudden-death dagger by ${scorerName}!`;
+      colorLine = scorerOvr <= 80
+        ? `What an improbable overtime hero — nobody had ${scorerName} circled as the superstar, yet what a clutch winner!`
+        : `Sudden-death dagger by ${scorerName}!`;
     } else if (ev.isPowerPlayGoal) {
       colorLine = `${teamName} cashes in on the power play!`;
     } else if (playerGoalsTonight === 2) {
-      colorLine = `Second goal tonight for ${scorerName} — on hat-trick watch now.`;
+      colorLine = scorerOvr <= 80
+        ? `Two goals tonight for ${scorerName}! Completely unexpected offensive outburst from an unsung grinder!`
+        : `Second goal tonight for ${scorerName} — on hat-trick watch now.`;
     } else if (playerGoalsTonight === 3) {
       colorLine = `Three goals tonight — ${scorerName} has the hat trick!`;
     } else if (playerGoalsTonight >= 4) {
       colorLine = `${gWord} goals tonight for ${scorerName} — an unbelievable performance!`;
+    } else if (scorerOvr <= 80 && (oppGoalieOvr >= 88 || Math.random() < 0.72)) {
+      colorLine = pick([
+        `What an unexpected bonus for ${teamName} — ${scorerName} is not known around the league as a headline scorer, yet buries that chance!`,
+        `Surprise finish there! Nobody expected ${scorerName} to outduel ${oppGoalie ? oppGoalie.name : 'the goalie'} clean like that!`
+      ]);
+    } else if (scorerOvr >= 92 && Math.random() < 0.48) {
+      colorLine = pick([
+        `Right on script — everyone knows ${scorerName} is one of the premier talents in Middle-earth, and you cannot leave a star like that open!`,
+        `Zero surprise there — when a world-class finisher like ${scorerName} gets time in the slot, it is in the back of the net.`
+      ]);
     } else if (goalElev >= 2.85) {
       colorLine = pick([
         `Picked that top corner clean where the goalie had zero chance.`,
@@ -1723,17 +1746,186 @@ export class CommentaryDirector {
       });
     }
 
-    // 5. Live In-Game Storylines (Goalie Duel, Physicality, Tight 3rd Period)
-    for (const g of goalies) {
-      const gs = g.gameStats;
-      const tid = `goalie_clinic_${g.id}`;
-      if (gs && gs.saves >= 7 && gs.goalsAgainst <= 1 && !this.usedTopics.has(tid)) {
+    // 5. Home Arena Mascot & Signature Concourse Food Banter!
+    const homeId = (state.matchup && state.matchup.right) || 'minastirith';
+    const homeTheme = getArenaTheme(homeId);
+    if (homeTheme && homeTheme.mascot && homeTheme.food && !this.usedTopics.has(`arena_fare_${homeTheme.id}`)) {
+      candidates.push({
+        id: `arena_fare_${homeTheme.id}`,
+        weight: 10,
+        turns: [
+          {
+            speaker: 'pbp',
+            text: `Down by the glass ${homeName} mascot ${homeTheme.mascot.name} is still going strong right below ${homeTheme.food.standLabel}.`,
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: homeTheme.food.interiorColor
+          }
+        ]
+      });
+    }
+
+    // 6. Player Skill Reputation vs. Expected / Unexpected Performance (Never Speaking Raw Rating Numbers!)
+    for (const p of skaters) {
+      const gs = p.gameStats || {};
+      const ovr = p.overall || 84;
+      const ptsTonight = (gs.goals || 0) + (gs.assists || 0);
+      const tName = state.teamNames[p.team];
+
+      // 6a. Unheralded underdog delivering a surprise game!
+      const surpId = `skill_surprise_tonight_${p.id}`;
+      if (ovr <= 80 && ((gs.goals || 0) >= 1 || ptsTonight >= 2) && !this.usedTopics.has(surpId)) {
         candidates.push({
-          id: tid,
+          id: surpId,
+          weight: 13,
+          turns: [
+            {
+              speaker: 'pbp',
+              text: `How about the night ${p.name} is putting together for ${tName} — ${ptsTonight} ${ptsTonight === 1 ? 'point' : 'points'} already!`,
+              delayAfter: 250
+            },
+            {
+              speaker: 'color',
+              text: `Completely unexpected! Around the league ${p.name} is known more as a gritty role-player than a star, yet tonight ${p.name} is outplaying much bigger names!`
+            }
+          ]
+        });
+      }
+
+      // 6b. Known superstar dominating right on cue!
+      const expStarId = `skill_expected_star_${p.id}`;
+      if (ovr >= 91 && ptsTonight >= 2 && !this.usedTopics.has(expStarId)) {
+        candidates.push({
+          id: expStarId,
           weight: 11,
           turns: [
-            { speaker: 'pbp', text: `${g.name} has been a brick wall tonight — ${gs.saves} saves already for ${state.teamNames[g.team]}.`, delayAfter: 250 },
-            { speaker: 'color', text: `Tracking pucks cleanly through traffic and sealing both posts when the play goes behind the net. Textbook goaltending.` }
+            {
+              speaker: 'pbp',
+              text: `${p.name} already has ${ptsTonight} points tonight for ${tName}, taking complete command of this game.`,
+              delayAfter: 250
+            },
+            {
+              speaker: 'color',
+              text: `No surprise whatsoever — everybody in Middle-earth knows ${p.name} is an elite superstar, and this is exactly the dominance you expect.`
+            }
+          ]
+        });
+      }
+
+      // 6c. Known superstar surprisingly held quiet late in the game!
+      const quietStarId = `skill_quiet_star_${p.id}`;
+      if (ovr >= 91 && state.period >= 2 && ptsTonight === 0 && !this.usedTopics.has(quietStarId)) {
+        const oppName = state.teamNames[isLeftSide(p.team) ? 'right' : 'left'];
+        candidates.push({
+          id: quietStarId,
+          weight: 11,
+          turns: [
+            {
+              speaker: 'pbp',
+              text: `Surprisingly quiet night on the scoresheet so far for ${tName} star ${p.name}, still held without a point.`,
+              delayAfter: 250
+            },
+            {
+              speaker: 'color',
+              text: `Considering ${p.name}'s reputation as one of the premier players in the game, ${oppName} deserves huge credit for bottling up every rush.`
+            }
+          ]
+        });
+      }
+
+      // 6d. Season-long overachiever or underachiever relative to league reputation
+      const st = ctx.playerSeasonStats && ctx.playerSeasonStats[p.player_id];
+      const seaExpId = `skill_season_exp_${p.player_id}`;
+      if (st && st.gp >= 2 && !this.usedTopics.has(seaExpId)) {
+        const ppg = st.points / st.gp;
+        if (ovr <= 80 && ppg >= 1.5) {
+          candidates.push({
+            id: seaExpId,
+            weight: 12,
+            turns: [
+              {
+                speaker: 'pbp',
+                text: `${p.name} has been one of the biggest surprises of the season with ${st.points} points in ${st.gp} games for ${tName}.`,
+                delayAfter: 250
+              },
+              {
+                speaker: 'color',
+                text: `Nobody expected offensive numbers like that from an unsung underdog — ${p.name} is shattering every pre-season scouting report!`
+              }
+            ]
+          });
+        } else if (ovr >= 90 && ppg < 0.85) {
+          candidates.push({
+            id: seaExpId,
+            weight: 11,
+            turns: [
+              {
+                speaker: 'pbp',
+                text: `Unusual stat line entering tonight — ${p.name} has just ${st.points} ${st.points === 1 ? 'point' : 'points'} through ${st.gp} games.`,
+                delayAfter: 250
+              },
+              {
+                speaker: 'color',
+                text: `Given how widely respected ${p.name} is as an all-world talent, that slow start is a shock, though stars like that always break through eventually.`
+              }
+            ]
+          });
+        }
+      }
+    }
+
+    // 7. Live In-Game Goalie Storylines (Calibrated Around .900 SV%: .900 Good, .925+ Great, < .900 Mediocre/Rough)
+    for (const g of goalies) {
+      const gs = g.gameStats;
+      if (!gs || (gs.shotsAgainst || 0) < 6) continue;
+      const sa = gs.shotsAgainst;
+      const svPct = gs.saves / sa;
+      const gOvr = g.overall || 84;
+      const isFili = String(g.player_id || '').toLowerCase() === 'fili';
+
+      const greatId = `goalie_clinic_${g.id}`;
+      const roughId = `goalie_rough_${g.id}`;
+
+      if (svPct >= 0.925 && !this.usedTopics.has(greatId)) {
+        candidates.push({
+          id: greatId,
+          weight: 12,
+          turns: [
+            {
+              speaker: 'pbp',
+              text: `${g.name} has been sensational tonight — stopping ${gs.saves} of ${sa} shots, well north of ninety percent for ${state.teamNames[g.team]}!`,
+              delayAfter: 250
+            },
+            {
+              speaker: 'color',
+              text: isFili
+                ? `Classic Fili! Even when his positioning wanders a bit wide, his elite speed and athleticism snap right back across the crease to rob shooters!`
+                : (gOvr <= 81
+                  ? `What an unexpected clinic — ${g.name} is not billed as one of the league's superstar netminders, yet is playing lights-out tonight!`
+                  : `Ninety percent is good in this league, and what ${g.name} is doing well above that mark tonight is flat-out great goaltending.`)
+            }
+          ]
+        });
+      } else if (svPct < 0.875 && gs.goalsAgainst >= 3 && !this.usedTopics.has(roughId)) {
+        candidates.push({
+          id: roughId,
+          weight: 10,
+          turns: [
+            {
+              speaker: 'pbp',
+              text: `Tough sledding in the crease for ${g.name} tonight — ${gs.goalsAgainst} goals allowed on ${sa} shots, well below that ninety-percent mark.`,
+              delayAfter: 250
+            },
+            {
+              speaker: 'color',
+              text: isFili
+                ? `That is the one risk with Fili's ultra-athletic style — when his positioning gets loose against crisp passing, even his speed cannot catch every puck.`
+                : (gOvr >= 89
+                  ? `Very uncharacteristic off-night for a netminder of ${g.name}'s lofty reputation — nobody expected to see ${g.name} fighting the puck like this.`
+                  : `Below ninety percent is a rough night between the pipes, so ${state.teamNames[g.team]} really needs to tighten up slot coverage in front.`)
+            }
           ]
         });
       }
@@ -1762,7 +1954,7 @@ export class CommentaryDirector {
       });
     }
 
-    // 6. Coaching Matchup behind the glass
+    // 8. Coaching Matchup behind the glass
     if (state.teamCoaches && state.teamCoaches.left && state.teamCoaches.right && !this.usedTopics.has('coaches_duel')) {
       candidates.push({
         id: 'coaches_duel',

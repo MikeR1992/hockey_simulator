@@ -1,8 +1,8 @@
 // ============================================================================
-// arena_lore.js — Home Arena Names, Regional Settings & Broadcast Metadata
+// arena_lore.js — Home Arena Names, Mascots, Concourse Fare & Broadcast Metadata
 // ============================================================================
 // Pure ES module (zero DOM / Three.js imports) shared by `arena_environments.js`,
-// `pregame.js`, and `commentary.js`.
+// `pregame.js`, `cutscenes.js`, and `commentary.js`.
 
 export const ARENA_THEMES = {
   moria: {
@@ -19,7 +19,21 @@ export const ARENA_THEMES = {
     groundHex: 0x1e2430,
     waterHex: 0x0f2942,
     skyIntroPbp: 'Live high above the Misty Mountains, welcome inside the cavernous stone gates of Khazad-dûm Pillared Coliseum in Moria!',
-    skyIntroColor: 'Carved straight into living mountain rock — those towering Dwarven pillars behind the benches trap every ounce of crowd noise right on the ice!'
+    skyIntroColor: 'Carved straight into living mountain rock — those towering Dwarven pillars behind the benches trap every ounce of crowd noise right on the ice!',
+    mascot: {
+      name: 'Durin the Cave-Badger',
+      shortBadge: 'DURIN THE BADGER',
+      kind: 'badger',
+      furHex: 0x334155,
+      accentHex: 0xfbbf24
+    },
+    food: {
+      standLabel: "DURIN'S DEEP HEARTH PIES",
+      signatureItem: 'Smoked Cavern-Mushroom & Malt-Braised Mutton Hand-Pies',
+      menuSub: 'HOT HEARTH PIES • DARK STOUT',
+      interiorPbp: 'Inside the bowl, home mascot Durin the Cave-Badger is firing up the glass seats right in front of Durin’s Deep Hearth Pies!',
+      interiorColor: 'You have not lived until you have tried their smoked cavern-mushroom and malt-braised mutton hand-pies fresh out of the stone ovens between periods!'
+    }
   },
   erebor: {
     id: 'erebor',
@@ -35,7 +49,21 @@ export const ARENA_THEMES = {
     groundHex: 0x292524,
     waterHex: 0x164e63,
     skyIntroPbp: 'From the shadow of the Lonely Mountain, welcome to the Great Forge Arena of Erebor!',
-    skyIntroColor: 'You can feel the heat of the royal smelters in the concourse while keeping a fast, crisp sheet of ice down in the bowl.'
+    skyIntroColor: 'You can feel the heat of the royal smelters in the concourse while keeping a fast, crisp sheet of ice down in the bowl.',
+    mascot: {
+      name: 'Clink the Golden Raven',
+      shortBadge: 'CLINK THE RAVEN',
+      kind: 'raven',
+      furHex: 0x1e293b,
+      accentHex: 0xf59e0b
+    },
+    food: {
+      standLabel: 'ROYAL SMELTER SMOKEHOUSE',
+      signatureItem: 'Cram-Crusted Honey-Glazed Boar Ribs',
+      menuSub: 'FORGE RIBS • SPICED CRAM',
+      interiorPbp: 'There is Erebor mascot Clink the Golden Raven flapping along the glass below the Royal Smelter Smokehouse!',
+      interiorColor: 'Fans line up two tiers deep for those cram-crusted honey-glazed boar ribs — smoked right over Lonely Mountain forge coals!'
+    }
   },
   thorinshall: {
     id: 'thorinshall',
@@ -51,7 +79,21 @@ export const ARENA_THEMES = {
     groundHex: 0x1e293b,
     waterHex: 0x1d4ed8,
     skyIntroPbp: "High in the Blue Mountains of western Eriador, welcome to Thorin's Hall Hammer Rink!",
-    skyIntroColor: 'Silver-inlaid Ered Luin stone pillars surround every seat in the house — one of the toughest road buildings in the league.'
+    skyIntroColor: 'Silver-inlaid Ered Luin stone pillars surround every seat in the house — one of the toughest road buildings in the league.',
+    mascot: {
+      name: 'Bram the Blue-Mountain Ram',
+      shortBadge: 'BRAM THE RAM',
+      kind: 'ram',
+      furHex: 0x94a3b8,
+      accentHex: 0x38bdf8
+    },
+    food: {
+      standLabel: 'SILVER-VEIN PASTY CO.',
+      signatureItem: 'Ered Luin Pepper-Beef Pasties & Hot Spiced Mead',
+      menuSub: 'MINER PASTIES • HOT MEAD',
+      interiorPbp: 'Down by the plexiglass, Thorin’s Hall mascot Bram the Blue-Mountain Ram is banging his foam hammer right beneath Silver-Vein Pasty Company!',
+      interiorColor: 'Those Ered Luin pepper-beef pasties with a mug of hot spiced mead are mandatory winter hockey fuel up here in the Blue Mountains.'
+    }
   },
   ironhills: {
     id: 'ironhills',
@@ -67,7 +109,21 @@ export const ARENA_THEMES = {
     groundHex: 0x3b2316,
     waterHex: 0x1e293b,
     skyIntroPbp: 'Live from the rugged eastern crags of the Iron Hills, welcome to Ironworks Foundry Coliseum!',
-    skyIntroColor: 'Riveted iron girders and glowing foundry braziers overhead — built for bruising, heavy-checking hockey.'
+    skyIntroColor: 'Riveted iron girders and glowing foundry braziers overhead — built for bruising, heavy-checking hockey.',
+    mascot: {
+      name: 'Grimhorn the Iron War-Boar',
+      shortBadge: 'GRIMHORN WAR-BOAR',
+      kind: 'boar',
+      furHex: 0x78350f,
+      accentHex: 0xf59e0b
+    },
+    food: {
+      standLabel: 'FOUNDRY SKILLET GRILL',
+      signatureItem: 'Cast-Iron Skillet Sausages & Forge-Charred Onions',
+      menuSub: 'SKILLET BRATS • CHARRED ONIONS',
+      interiorPbp: 'Inside Ironworks Coliseum, mascot Grimhorn the Iron War-Boar is pumping up the lower bowl beneath the Foundry Skillet Grill!',
+      interiorColor: 'You can smell those sizzling cast-iron skillet sausages and forge-charred onions all the way up here in the broadcast gondola!'
+    }
   },
   rivendell: {
     id: 'rivendell',
@@ -83,7 +139,21 @@ export const ARENA_THEMES = {
     groundHex: 0x14332b,
     waterHex: 0x0284c7,
     skyIntroPbp: 'Sweeping down through the misty waterfalls of the Bruinen gorge, welcome to Imladris Waterfall Pavilion in Rivendell!',
-    skyIntroColor: 'Graceful Elven colonnades and starlight rafters — arguably the most breathtaking hockey venue anywhere in Middle-earth.'
+    skyIntroColor: 'Graceful Elven colonnades and starlight rafters — arguably the most breathtaking hockey venue anywhere in Middle-earth.',
+    mascot: {
+      name: 'Starwing the Silver Stag',
+      shortBadge: 'STARWING THE STAG',
+      kind: 'stag',
+      furHex: 0xcbd5e1,
+      accentHex: 0x38bdf8
+    },
+    food: {
+      standLabel: 'HOMELY HOUSE CONFECTIONS',
+      signatureItem: 'Warm Honey-Fig Tartlets & Sparkling Miruvor Cordial',
+      menuSub: 'FIG TARTLETS • MIRUVOR TONIC',
+      interiorPbp: 'A look inside the pavilion at Rivendell’s mascot Starwing the Silver Stag greeting fans below Homely House Confections!',
+      interiorColor: 'No greasy stadium nachos in Elrond’s building — warm honey-fig tartlets and sparkling Miruvor cordial keep this crowd energized!'
+    }
   },
   lindon: {
     id: 'lindon',
@@ -99,7 +169,21 @@ export const ARENA_THEMES = {
     groundHex: 0x1e293b,
     waterHex: 0x0369a1,
     skyIntroPbp: 'Along the shimmering silver shores of the Gulf of Lune, welcome to Grey Havens Silver Harbor Rink in Lindon!',
-    skyIntroColor: 'Sea-stone Elven arches and swan-ship rafters right beside the harbor — fast ice and crisp coastal air tonight.'
+    skyIntroColor: 'Sea-stone Elven arches and swan-ship rafters right beside the harbor — fast ice and crisp coastal air tonight.',
+    mascot: {
+      name: 'Pipper the Sea-Swan',
+      shortBadge: 'PIPPER SEA-SWAN',
+      kind: 'swan',
+      furHex: 0xf1f5f9,
+      accentHex: 0x38bdf8
+    },
+    food: {
+      standLabel: 'HARBOR QUAY SEAFOOD',
+      signatureItem: 'Crisp Gulf-of-Lune Sea-Salted Cod & Lemon Herb Flatbread',
+      menuSub: 'CRISPY HARBOR COD • HERB BREAD',
+      interiorPbp: 'Checking inside the harbor bowl — Lindon mascot Pipper the Sea-Swan is waving to the faithful beneath Harbor Quay Seafood!',
+      interiorColor: 'Right off Círdan’s fishing boats — crisp Gulf-of-Lune sea-salted cod on warm lemon-herb flatbread is the undisputed fan favorite here.'
+    }
   },
   lothlorien: {
     id: 'lothlorien',
@@ -115,7 +199,21 @@ export const ARENA_THEMES = {
     groundHex: 0x2d3a19,
     waterHex: 0x0ea5e9,
     skyIntroPbp: 'Soaring above the golden canopy of Lothlórien, welcome to the Caras Galadhon Mallorn Dome!',
-    skyIntroColor: 'Living silver Mallorn trunks rise behind the seating bowl to support a golden-leafed stadium roof — pure magic on skates.'
+    skyIntroColor: 'Living silver Mallorn trunks rise behind the seating bowl to support a golden-leafed stadium roof — pure magic on skates.',
+    mascot: {
+      name: 'Mallorny the Golden Squirrel',
+      shortBadge: 'MALLORNY SQUIRREL',
+      kind: 'squirrel',
+      furHex: 0xd97706,
+      accentHex: 0xfacc15
+    },
+    food: {
+      standLabel: 'GALADHRIM WAYBREAD BAKERY',
+      signatureItem: 'Toasted Cinnamon Lembas Waffles & Golden-Wood Nectar',
+      menuSub: 'LEMBAS WAFFLES • GOLD NECTAR',
+      interiorPbp: 'Down by the glass, Lothlórien’s beloved mascot Mallorny the Golden Squirrel is dancing beneath the Galadhrim Waybread Bakery!',
+      interiorColor: 'One bite of those toasted cinnamon Lembas waffles allegedly sustains a hockey fan through quadruple overtime, yet everybody still orders two!'
+    }
   },
   mirkwood: {
     id: 'mirkwood',
@@ -131,7 +229,21 @@ export const ARENA_THEMES = {
     groundHex: 0x132a18,
     waterHex: 0x0f766e,
     skyIntroPbp: 'Deep beneath the misty boughs of Northern Greenwood, welcome to Woodland Realm Cavern Gardens in Mirkwood!',
-    skyIntroColor: 'Ancient carved oak arches and glowing woodland lanterns — visiting skaters say the shadows play tricks on your peripheral vision!'
+    skyIntroColor: 'Ancient carved oak arches and glowing woodland lanterns — visiting skaters say the shadows play tricks on your peripheral vision!',
+    mascot: {
+      name: 'Thistle the White Hart',
+      shortBadge: 'THISTLE WHITE HART',
+      kind: 'stag',
+      furHex: 0xf8fafc,
+      accentHex: 0x84cc16
+    },
+    food: {
+      standLabel: "THRANDUIL'S CELLAR GRILL",
+      signatureItem: 'Rosemary Woodland Venison Skewers & Dorwinion Red Cider',
+      menuSub: 'VENISON SKEWERS • DORWINION CIDER',
+      interiorPbp: 'Inside the Cavern Gardens, Mirkwood mascot Thistle the White Hart leaps along the boards in front of Thranduil’s Cellar Grill!',
+      interiorColor: 'Roasted rosemary venison skewers paired with a goblet of vintage Dorwinion red cider — Thranduil insists on top-shelf concessions!'
+    }
   },
   minastirith: {
     id: 'minastirith',
@@ -147,7 +259,21 @@ export const ARENA_THEMES = {
     groundHex: 0x293529,
     waterHex: 0x1d4ed8,
     skyIntroPbp: 'From the gleaming seven-tiered walls beneath Mount Mindolluin, welcome to White Tower Citadel Coliseum in Minas Tirith!',
-    skyIntroColor: 'Soaring white marble Numenorean arches and the banners of the Stewards and Kings — the grandest cathedral of hockey in Gondor.'
+    skyIntroColor: 'Soaring white marble Numenorean arches and the banners of the Stewards and Kings — the grandest cathedral of hockey in Gondor.',
+    mascot: {
+      name: 'Pinnacle the White Eagle',
+      shortBadge: 'PINNACLE EAGLE',
+      kind: 'eagle',
+      furHex: 0xe2e8f0,
+      accentHex: 0xfbbf24
+    },
+    food: {
+      standLabel: 'CITADEL STEAK & PRETZEL',
+      signatureItem: 'Pelennor Garlic-Butter Steak Sandwiches & White-Tree Pretzels',
+      menuSub: 'GARLIC STEAK ROLLS • SALT PRETZELS',
+      interiorPbp: 'Inside the Citadel bowl, Minas Tirith mascot Pinnacle the White Eagle spreads his wings below Citadel Steak and Pretzel!',
+      interiorColor: 'Those Pelennor garlic-butter steak sandwiches and giant salted pretzels shaped like the White Tree of Gondor sell out every single night!'
+    }
   },
   osgiliath: {
     id: 'osgiliath',
@@ -163,7 +289,21 @@ export const ARENA_THEMES = {
     groundHex: 0x1e293b,
     waterHex: 0x0284c7,
     skyIntroPbp: 'Right on the banks of the Great River Anduin, welcome to the Dome of Stars Riverfront Arena in Osgiliath!',
-    skyIntroColor: 'Great stone bridge arches frame the upper concourse under a starry vaulted dome — electric atmosphere on the river tonight.'
+    skyIntroColor: 'Great stone bridge arches frame the upper concourse under a starry vaulted dome — electric atmosphere on the river tonight.',
+    mascot: {
+      name: 'Astor the Star-Hound',
+      shortBadge: 'ASTOR STAR-HOUND',
+      kind: 'hound',
+      furHex: 0x64748b,
+      accentHex: 0x60a5fa
+    },
+    food: {
+      standLabel: 'DOME OF STARS KITCHEN',
+      signatureItem: 'Crisp Anduin Peppered Trout Rolls & Ithilien Herb Fries',
+      menuSub: 'ANDUIN TROUT ROLLS • HERB FRIES',
+      interiorPbp: 'Down rinkside in Osgiliath, mascot Astor the Star-Hound leads the chant right in front of the Dome of Stars Kitchen!',
+      interiorColor: 'Fresh Anduin peppered river-trout rolls with crispy Ithilien rosemary-sage fries — easily the finest riverfront fare in Gondor!'
+    }
   },
   rohan: {
     id: 'rohan',
@@ -179,7 +319,21 @@ export const ARENA_THEMES = {
     groundHex: 0x263f1e,
     waterHex: 0x0369a1,
     skyIntroPbp: 'Atop the windswept green hill of Edoras, welcome to Meduseld Golden Hall Pavilion in Rohan!',
-    skyIntroColor: 'Thatched golden roof trusses and carved horse-lord pillars — when this Riddermark crowd stomps their boots, the whole timber hall shakes!'
+    skyIntroColor: 'Thatched golden roof trusses and carved horse-lord pillars — when this Riddermark crowd stomps their boots, the whole timber hall shakes!',
+    mascot: {
+      name: 'Thunderhoof the Golden Stallion',
+      shortBadge: 'THUNDERHOOF',
+      kind: 'stallion',
+      furHex: 0xf59e0b,
+      accentHex: 0x16a34a
+    },
+    food: {
+      standLabel: 'MEDUSELD ROAST HOUSE',
+      signatureItem: 'Westfold Smoked Brisket Trenchers & Golden Hall Honey-Ale',
+      menuSub: 'SMOKED BRISKET • HONEY-ALE',
+      interiorPbp: 'Inside the Golden Hall, Rohan mascot Thunderhoof the Stallion is stomping up a storm below the Meduseld Roast House!',
+      interiorColor: 'Thick-sliced Westfold smoked brisket served on sourdough trenchers with Golden Hall honey-ale — pure Riddermark comfort food!'
+    }
   },
   hobbiton: {
     id: 'hobbiton',
@@ -195,7 +349,21 @@ export const ARENA_THEMES = {
     groundHex: 0x22471d,
     waterHex: 0x0284c7,
     skyIntroPbp: 'Nestled among the lush green hills and round doors of the Westfarthing, welcome to Bywater Shire Barn Pavilion in Hobbiton!',
-    skyIntroColor: 'Warm oak rafters, festive lanterns, and round green suite doors — plus the finest intermission pies anywhere in the league!'
+    skyIntroColor: 'Warm oak rafters, festive lanterns, and round green suite doors — plus the finest intermission pies anywhere in the league!',
+    mascot: {
+      name: 'Barnaby the Bywater Hedgehog',
+      shortBadge: 'BARNABY HEDGEHOG',
+      kind: 'hedgehog',
+      furHex: 0x92400e,
+      accentHex: 0x4ade80
+    },
+    food: {
+      standLabel: 'GREEN DRAGON PANTRY',
+      signatureItem: 'Second-Breakfast Bacon & Cheddar Seed-Cakes with Hot Cider',
+      menuSub: 'BACON SEED-CAKES • APPLE CIDER',
+      interiorPbp: 'Look inside the Shire Barn — Hobbiton mascot Barnaby the Hedgehog is waving to the crowd beneath the Green Dragon Pantry!',
+      interiorColor: 'Hobbits treat every intermission like second dinner — warm bacon-and-cheddar seed-cakes with spiced Bywater cider are unbeatable!'
+    }
   },
   buckland: {
     id: 'buckland',
@@ -211,7 +379,21 @@ export const ARENA_THEMES = {
     groundHex: 0x1e3a1a,
     waterHex: 0x0369a1,
     skyIntroPbp: 'Just across the Brandywine River beside the Old Forest hedge, welcome to Brandyhall Riverbank Rink in Buckland!',
-    skyIntroColor: 'Tight sightlines right on top of the glass — the Bounders faithful pack those timber bleachers to the rafters.'
+    skyIntroColor: 'Tight sightlines right on top of the glass — the Bounders faithful pack those timber bleachers to the rafters.',
+    mascot: {
+      name: 'Ferryman Bucky the Otter',
+      shortBadge: 'BUCKY THE OTTER',
+      kind: 'otter',
+      furHex: 0x78350f,
+      accentHex: 0xfacc15
+    },
+    food: {
+      standLabel: 'BRANDYWINE MUSHROOM GRILL',
+      signatureItem: "Farmer Maggot's Butter-Fried Mushrooms & Buckland Cheddar Melts",
+      menuSub: 'FRIED MUSHROOMS • CHEDDAR MELTS',
+      interiorPbp: 'Inside Brandyhall Rink, Buckland mascot Ferryman Bucky the Otter is firing up the bleachers below the Brandywine Mushroom Grill!',
+      interiorColor: 'Farmer Maggot supplies the concourse personally — skillets of butter-fried mushrooms piled onto toasted Buckland cheddar melts!'
+    }
   },
   micheldelving: {
     id: 'micheldelving',
@@ -227,7 +409,21 @@ export const ARENA_THEMES = {
     groundHex: 0x2b3d22,
     waterHex: 0x0284c7,
     skyIntroPbp: 'From the chalk-white hills of the Shire capital, welcome to White Downs Mathom Coliseum in Michel Delving!',
-    skyIntroColor: 'Chalk-stone Shire arches and royal violet banners — always a lively crowd in the Mayor’s hometown building.'
+    skyIntroColor: 'Chalk-stone Shire arches and royal violet banners — always a lively crowd in the Mayor’s hometown building.',
+    mascot: {
+      name: 'Mayor Pips the Chalk-Downs Rabbit',
+      shortBadge: 'MAYOR PIPS RABBIT',
+      kind: 'rabbit',
+      furHex: 0xe2e8f0,
+      accentHex: 0xa855f7
+    },
+    food: {
+      standLabel: "MAYOR'S BANQUET PIES",
+      signatureItem: 'White Downs Double-Crust Steak & Ale Pot-Pies',
+      menuSub: 'DOUBLE-CRUST PIES • SHIRE CUSTARD',
+      interiorPbp: 'Checking inside Mathom Coliseum — mascot Mayor Pips the Rabbit tips his purple top-hat in front of Mayor’s Banquet Pies!',
+      interiorColor: 'Nobody leaves Michel Delving hungry — their flaky double-crust steak and ale pot-pies are practically a civic institution!'
+    }
   },
   breeland: {
     id: 'breeland',
@@ -243,7 +439,21 @@ export const ARENA_THEMES = {
     groundHex: 0x28331e,
     waterHex: 0x1e3a5f,
     skyIntroPbp: 'At the bustling crossroads of the Greenway and the Great East Road, welcome to Prancing Pony Crossroads Rink in Breeland!',
-    skyIntroColor: 'Men, Hobbits, Dwarves, and Rangers packed shoulder-to-shoulder under heavy tavern-timber rafters — rowdy Bree hockey weather!'
+    skyIntroColor: 'Men, Hobbits, Dwarves, and Rangers packed shoulder-to-shoulder under heavy tavern-timber rafters — rowdy Bree hockey weather!',
+    mascot: {
+      name: 'Bill the Prancing Pony',
+      shortBadge: 'BILL THE PONY',
+      kind: 'stallion',
+      furHex: 0x9a3412,
+      accentHex: 0xfbbf24
+    },
+    food: {
+      standLabel: 'PRANCING PONY CONCESSIONS',
+      signatureItem: "Barliman's Cheddar Ploughman's Loaf & Pint-Sized Blackberry Tarts",
+      menuSub: 'PLOUGHMAN LOAF • PONY PINTS',
+      interiorPbp: 'Inside Crossroads Rink, Breeland mascot Bill the Prancing Pony gets the crowd roaring beneath Prancing Pony Concessions!',
+      interiorColor: 'Barliman Butterbur runs the arena kitchen himself — warm cheddar ploughman’s loaves and yes, it comes in pints!'
+    }
   },
   dale: {
     id: 'dale',
@@ -259,7 +469,21 @@ export const ARENA_THEMES = {
     groundHex: 0x292d24,
     waterHex: 0x0369a1,
     skyIntroPbp: 'With the golden market bells ringing in the valley below Erebor, welcome to Royal Bell-Tower Ice Hall in Dale!',
-    skyIntroColor: 'Steep guildhall balconies and crimson royal banners — Dale’s rebuilt arena is a jewel of the North.'
+    skyIntroColor: 'Steep guildhall balconies and crimson royal banners — Dale’s rebuilt arena is a jewel of the North.',
+    mascot: {
+      name: 'Bells the Song-Thrush',
+      shortBadge: 'BELLS THE THRUSH',
+      kind: 'thrush',
+      furHex: 0x78350f,
+      accentHex: 0xef4444
+    },
+    food: {
+      standLabel: 'BELL-TOWER MARKET SWEETS',
+      signatureItem: 'Warm Honey-Spiced Cram Cakes & Roasted Toymaker Almonds',
+      menuSub: 'HONEY CRAM CAKES • ROAST ALMONDS',
+      interiorPbp: 'Inside the Ice Hall, Dale’s mascot Bells the Song-Thrush rings the rally bell right below Bell-Tower Market Sweets!',
+      interiorColor: 'The whole upper concourse smells like warm honey-spiced cram cakes and cinnamon-roasted almonds straight from Dale’s famous market!'
+    }
   },
   laketown: {
     id: 'laketown',
@@ -275,7 +499,21 @@ export const ARENA_THEMES = {
     groundHex: 0x13333d,
     waterHex: 0x0e7490,
     skyIntroPbp: 'Built on giant oak pilings right out over the misty waters of the Long Lake, welcome to Esgaroth Pier Gardens in Lake-Town!',
-    skyIntroColor: 'Ship-timber trusses and glowing oil lanterns swaying above the rink — there is no waterfront barn quite like Lake-Town!'
+    skyIntroColor: 'Ship-timber trusses and glowing oil lanterns swaying above the rink — there is no waterfront barn quite like Lake-Town!',
+    mascot: {
+      name: 'Barnacle the Long-Lake Walrus',
+      shortBadge: 'BARNACLE WALRUS',
+      kind: 'walrus',
+      furHex: 0x64748b,
+      accentHex: 0x14b8a6
+    },
+    food: {
+      standLabel: 'PIER 7 CHOWDER HOUSE',
+      signatureItem: 'Steaming Smoked Lake-Salmon Chowder in Sourdough Bread Bowls',
+      menuSub: 'SALMON CHOWDER • BREAD BOWLS',
+      interiorPbp: 'Look rinkside at Esgaroth Pier Gardens — mascot Barnacle the Long-Lake Walrus waves his flippers beneath Pier 7 Chowder House!',
+      interiorColor: 'On a chilly night over the Long Lake, nothing beats a steaming sourdough bread bowl of smoked Esgaroth salmon chowder!'
+    }
   }
 };
 

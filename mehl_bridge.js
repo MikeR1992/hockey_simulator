@@ -1045,11 +1045,35 @@ export function buildMEHLGameResult(state) {
     };
   });
 
-  // Compute Three Stars of the Game
+  // Compute Three Stars of the Game (Goalies anchored around .900 SV%: .900 good, .925+ great, < .900 mediocre/negative)
   const starCandidates = playerStats.map(ps => {
     let score = 0;
     if (ps.role === 'G') {
-      score = ps.saves * 1.6 - ps.goals_against * 1.4 + (ps.shutout ? 8 : 0) + (ps.side === winnerSide ? 3 : 0);
+      const sa = ps.shots_against || 0;
+      const svPct = sa > 0 ? ps.saves / sa : 0;
+      const won = ps.side === winnerSide;
+      const volScale = clamp(sa / 14, 0.45, 1.25);
+      if (sa <= 0) {
+        score = 0.5;
+      } else if (svPct >= 0.925) {
+        // Well above 90% (.925+ / shutout): Great to elite performance — contends strongly for 1st/2nd Star!
+        score =
+          6.0 +
+          (svPct - 0.925) * 135 * volScale +
+          (won ? 1.8 : 0.4) +
+          Math.min(2.2, ps.saves * 0.10) +
+          (ps.shutout && sa >= 5 ? 4.4 : 0);
+      } else if (svPct >= 0.900) {
+        // 90.0% to 92.4% (.900–.924): Good, solid night — earns respect without eclipsing multi-point/GWG skaters
+        score =
+          3.4 +
+          (svPct - 0.900) * 95 * volScale +
+          (won ? 1.3 : 0) +
+          Math.min(1.3, ps.saves * 0.06);
+      } else {
+        // Below 90% (< .900): Mediocre to negative performance — sub-.900 goalies never take Stars from skaters!
+        score = (svPct - 0.900) * 55 - ps.goals_against * 0.35;
+      }
     } else {
       score = ps.goals * 4.5 + ps.assists * 2.8 + ps.shots_taken * 0.35 + ps.hits * 0.4 + ps.takeaways * 0.35 + (ps.is_gwg ? 3.0 : 0);
     }
