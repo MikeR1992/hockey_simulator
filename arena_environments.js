@@ -76,6 +76,7 @@ function createGpuCrowdMesh(maxCount = 440) {
     uTime: { value: 0 },
     uCheerHome: { value: 0.14 },
     uCheerAway: { value: 0.14 },
+    uSeatArrival: { value: 0.0 },
     uSplash: { value: new THREE.Vector4(0, -999, 0, 0) } // xyz = impact world pos, w = intensity (0..1)
   };
   // Backwards-compatible alias
@@ -86,6 +87,7 @@ function createGpuCrowdMesh(maxCount = 440) {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uCheerHome = uniforms.uCheerHome;
     shader.uniforms.uCheerAway = uniforms.uCheerAway;
+    shader.uniforms.uSeatArrival = uniforms.uSeatArrival;
     shader.uniforms.uSplash = uniforms.uSplash;
 
     shader.vertexShader =
@@ -94,6 +96,7 @@ function createGpuCrowdMesh(maxCount = 440) {
       uniform float uTime;
       uniform float uCheerHome;
       uniform float uCheerAway;
+      uniform float uSeatArrival;
       uniform vec4 uSplash;
       varying float vLocalY;
       ` +
@@ -109,6 +112,20 @@ function createGpuCrowdMesh(maxCount = 440) {
         float activeMask = smoothstep(0.03, 0.10, myCheer);
         float phase = fid * 1.731 + uTime * (2.5 + myCheer * 5.3);
         float armMask = step(0.64, abs(position.z));
+
+        // Pre-Game Intro: ~40% of spectators walk down the concourse stairs & shuffle along their row to take their seats!
+        if (uSeatArrival > 0.004 && mod(fid, 5.0) >= 2.9) {
+          float stagger = fract(fid * 0.273) * 0.44;
+          float walkRem = clamp((uSeatArrival - stagger) / max(0.2, 1.0 - stagger), 0.0, 1.0);
+          if (walkRem > 0.002) {
+            float downStairs = clamp((walkRem - 0.36) / 0.64, 0.0, 1.0);
+            float rowShuffle = clamp(walkRem / 0.36, 0.0, 1.0);
+            float aisleDir = mod(fid, 2.0) < 0.5 ? -1.0 : 1.0;
+            transformed.x -= downStairs * 9.2;
+            transformed.y += downStairs * 4.0 + abs(sin(uTime * 8.4 + fid * 2.1)) * 0.42 * smoothstep(0.0, 0.08, walkRem);
+            transformed.z += aisleDir * rowShuffle * 6.8;
+          }
+        }
 
         // Crowd Splash Reaction when a skater gets hurled over the glass into the stands!
         vec3 instWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
@@ -984,6 +1001,71 @@ function buildExteriorSkyDiorama(theme, homePalette, homeCrestTex) {
     }
   }
 
+  // 4. REGIONAL FAN ARRIVAL DROP-OFF ZONE ALONG THE FRONT STADIUM PLAZA!
+  // Shows how supporters arrive at the game (waterfront ferries/skiffs, Dwarven rail trams,
+  // Elven lantern bridges, or Shire/Rohan/Gondor wooden wagons & carriages).
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.78, metalness: 0.06 });
+  const darkIronMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.55 });
+  const canopyMat = new THREE.MeshStandardMaterial({
+    color: (homePalette && homePalette.secondary !== undefined) ? homePalette.secondary : theme.accentHex,
+    roughness: 0.52,
+    metalness: 0.14
+  });
+
+  // Sidewalk feeder promenades connecting left/right arrival zones (`x = 34..166`) into the grand plaza (`x = 54..146`)
+  addBox(staticPart, 148, 0.46, 36, 100, -0.22, 196, stoneMat);
+
+  if (id === 'laketown' || id === 'lindon' || id === 'osgiliath' || id === 'dale') {
+    // Harbor Arrival Basin + Twin Lantern Piers + Regional Ferries/Swan-Skiffs!
+    const canal = new THREE.Mesh(new THREE.PlaneGeometry(250, 74), waterMat);
+    canal.rotation.x = -Math.PI / 2;
+    canal.position.set(100, -0.18, 256);
+    staticPart.add(canal);
+    for (const px of [68, 132]) {
+      addBox(staticPart, 14, 1.4, 42, px, 0.35, 236, woodMat);
+      addCyl(staticPart, 0.45, 0.55, 6.2, px - 5.5, 3.4, 248, woodMat, 8);
+      addBox(staticPart, 1.4, 1.4, 1.4, px - 5.5, 6.8, 248, glowMat);
+    }
+    const hullMat = id === 'lindon' ? snowMat : woodMat;
+    for (const [bx, bz, yaw] of [[52, 246, 0.14], [84, 250, -0.08], [116, 249, 0.09], [148, 245, -0.15]]) {
+      addBox(staticPart, 8.2, 2.4, 20.0, bx, 0.9, bz, hullMat, 0, yaw, 0);
+      addBox(staticPart, 5.4, 3.2, 8.6, bx, 3.2, bz + 1.2, canopyMat, 0, yaw, 0);
+      addBox(staticPart, 1.3, 1.3, 1.3, bx, 3.8, bz - 7.8, glowMat);
+    }
+  } else if (id === 'moria' || id === 'erebor' || id === 'thorinshall' || id === 'ironhills') {
+    // Twin Dwarven Iron-Rail Tramways & Stone Arch Platforms unloading along the plaza!
+    for (const sideX of [36, 164]) {
+      addBox(staticPart, 10.5, 0.6, 86, sideX, 0.05, 196, darkIronMat);
+      addBox(staticPart, 16, 14, 14, sideX, 7.0, 234, stoneMat);
+      addBox(staticPart, 9, 9, 2.0, sideX, 4.8, 226.8, glowMat);
+      for (const cz of [178, 202]) {
+        addBox(staticPart, 7.6, 4.6, 15.5, sideX, 2.9, cz, darkIronMat);
+        addBox(staticPart, 8.0, 1.2, 16.0, sideX, 5.5, cz, roofMat);
+        addBox(staticPart, 1.4, 1.4, 1.4, sideX > 100 ? sideX - 4.0 : sideX + 4.0, 4.2, cz, glowMat);
+      }
+    }
+  } else if (id === 'lothlorien' || id === 'rivendell' || id === 'mirkwood') {
+    // Lantern-Lit Elven Footbridges & Silver Arrival Pavilions flanking the promenade!
+    for (const sideX of [38, 162]) {
+      addBox(staticPart, 24, 1.4, 14, sideX, 1.2, 196, stoneMat);
+      addCyl(staticPart, 9.5, 10.5, 4.2, sideX, 11.5, 196, canopyMat, 8);
+      for (const [cx, cz] of [[-7, -5], [7, -5], [-7, 5], [7, 5]]) {
+        addCyl(staticPart, 0.55, 0.65, 9.5, sideX + cx, 5.2, 196 + cz, stoneMat, 8);
+      }
+      addBox(staticPart, 2.2, 2.2, 2.2, sideX, 8.8, 196, glowMat);
+    }
+  } else {
+    // Rohan / Minas Tirith / Bree / Shire Wooden Wagons & Covered Carriages parked along the plaza!
+    for (const [wx, wz, wyaw] of [[38, 178, 0.18], [36, 208, 0.06], [162, 180, -0.16], [164, 210, -0.08]]) {
+      addBox(staticPart, 6.8, 2.4, 13.5, wx, 2.2, wz, woodMat, 0, wyaw, 0);
+      addCyl(staticPart, 3.4, 3.4, 12.6, wx, 4.2, wz, canopyMat, 10, Math.PI / 2, 0, wyaw);
+      for (const [ox, oz] of [[-3.5, -4.4], [3.5, -4.4], [-3.5, 4.4], [3.5, 4.4]]) {
+        addCyl(staticPart, 1.6, 1.6, 0.55, wx + ox, 1.6, wz + oz, darkIronMat, 10, 0, wyaw, Math.PI / 2);
+      }
+      addBox(staticPart, 1.2, 1.2, 1.2, wx > 100 ? wx - 3.6 : wx + 3.6, 4.0, wz - 5.5, glowMat);
+    }
+  }
+
   mergeStaticLeafMeshes(staticPart);
   staticPart.traverse(o => {
     if (o.isMesh) {
@@ -991,6 +1073,50 @@ function buildExteriorSkyDiorama(theme, homePalette, homeCrestTex) {
       o.receiveShadow = false;
     }
   });
+
+  // 5. ANIMATED EXTERIOR ARRIVAL CROWD (1 single InstancedMesh — 112 supporters streaming into the gates!)
+  const extCount = 112;
+  const extGeo = buildSingleFanGeometry();
+  const extMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const extCrowd = new THREE.InstancedMesh(extGeo, extMat, extCount);
+  extCrowd.castShadow = false;
+  extCrowd.receiveShadow = false;
+  extCrowd.frustumCulled = false;
+
+  const gateXs = [76, 92, 108, 124];
+  const extSpecs = [];
+  for (let i = 0; i < extCount; i++) {
+    const gateX = gateXs[i % gateXs.length] + (((i * 13) % 7) - 3) * 0.75;
+    const streamKind = i % 5; // 0,1,2 = main plaza approach; 3 = left drop-off; 4 = right drop-off
+    let startX;
+    let startZ;
+    if (streamKind === 3) {
+      startX = 38 + (i % 7) * 2.6;
+      startZ = 182 + ((i * 11) % 34);
+    } else if (streamKind === 4) {
+      startX = 162 - (i % 7) * 2.6;
+      startZ = 182 + ((i * 11) % 34);
+    } else {
+      startX = 58 + ((i * 19 + 7) % 84);
+      startZ = 244 + (i % 6) * 3.5;
+    }
+    const rMod = (i * 7 + 5) % 11;
+    const hScale = rMod < 2 ? 0.76 : (rMod < 5 ? 0.90 : (rMod > 8 ? 1.10 : 1.0));
+    const wScale = rMod >= 2 && rMod < 5 ? 1.18 : 1.0;
+    extSpecs.push({
+      startX,
+      startZ,
+      gateX,
+      gateZ: 138.8,
+      phaseOffset: (i * 0.6180339) % 1.0,
+      speed: 0.068 + (i % 5) * 0.009,
+      bobPhase: i * 1.91,
+      hScale,
+      wScale
+    });
+  }
+  root.add(extCrowd);
+  root.userData.arrivalCrowd = { mesh: extCrowd, specs: extSpecs, time: 0 };
 
   // Illuminated Home Team Crest Marquee above the Grand Stadium Entrance!
   if (homeCrestTex) {
@@ -1025,6 +1151,8 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
   let splashMaxTimer = 1.0;
   let mascotRig = null;
   let mascotPhase = 0;
+  let exteriorDiorama = null;
+  const extDummy = new THREE.Object3D();
 
   function recolorCrowd(homePalette, awayPalette) {
     const cHome1 = new THREE.Color(homePalette ? homePalette.skater : 0x2563eb);
@@ -1062,6 +1190,49 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       crowd.mesh.instanceColor.needsUpdate = true;
     }
     crowd.fanTeamAttr.needsUpdate = true;
+
+    if (exteriorDiorama && exteriorDiorama.userData && exteriorDiorama.userData.arrivalCrowd) {
+      const ac = exteriorDiorama.userData.arrivalCrowd;
+      for (let i = 0; i < ac.specs.length; i++) {
+        const h = (i * 41 + 9) % 100;
+        const col = h < 56 ? cHome1 : (h < 82 ? cHome2 : (h < 94 ? cAway : cNeutralA));
+        ac.mesh.setColorAt(i, col);
+      }
+      if (ac.mesh.instanceColor) {
+        ac.mesh.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+
+  function updateExteriorArrivalCrowd(dt) {
+    if (!exteriorDiorama || !exteriorDiorama.userData || !exteriorDiorama.userData.arrivalCrowd) return;
+    const ac = exteriorDiorama.userData.arrivalCrowd;
+    ac.time += dt;
+    const specs = ac.specs;
+    for (let i = 0; i < specs.length; i++) {
+      const sp = specs[i];
+      const u = (sp.phaseOffset + ac.time * sp.speed) % 1.0;
+      // Smooth curved path from regional arrival dock/wagon/tram onto the main plaza and through the gates!
+      const turnBlend = clamp(u / 0.42, 0, 1);
+      const midX = lerp(sp.startX, sp.gateX, turnBlend * 0.72 + u * 0.28);
+      const posZ = lerp(sp.startZ, sp.gateZ, u);
+      const nextU = Math.min(1.0, u + 0.02);
+      const nextTurn = clamp(nextU / 0.42, 0, 1);
+      const nextX = lerp(sp.startX, sp.gateX, nextTurn * 0.72 + nextU * 0.28);
+      const nextZ = lerp(sp.startZ, sp.gateZ, nextU);
+      const yaw = Math.atan2(nextZ - posZ, nextX - midX);
+      const stride = ac.time * 8.4 + sp.bobPhase;
+      const bobY = Math.abs(Math.sin(stride)) * 0.42;
+      // Gently shrink into the glowing portal in the final 6% so fans appear to step indoors!
+      const portalFade = u > 0.94 ? clamp((1.0 - u) / 0.06, 0.05, 1.0) : 1.0;
+
+      extDummy.position.set(midX, bobY, posZ);
+      extDummy.rotation.set(0, -yaw, Math.sin(stride) * 0.06);
+      extDummy.scale.set(1.08 * portalFade, sp.hScale * 1.12 * portalFade, sp.wScale * 1.08 * portalFade);
+      extDummy.updateMatrix();
+      ac.mesh.setMatrixAt(i, extDummy.matrix);
+    }
+    ac.mesh.instanceMatrix.needsUpdate = true;
   }
 
   function update(state, dt, qualityPreset = 'high') {
@@ -1086,9 +1257,11 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       indoorMount.add(mascotRig.root);
 
       exteriorMount.clear();
-      exteriorMount.add(buildExteriorSkyDiorama(theme, homePal, crestTex));
+      exteriorDiorama = buildExteriorSkyDiorama(theme, homePal, crestTex);
+      exteriorMount.add(exteriorDiorama);
 
       recolorCrowd(homePal, awayPal);
+      updateExteriorArrivalCrowd(0);
       if (scene.background && scene.background.isColor) {
         scene.background.setHex(theme.skyTopHex);
       }
@@ -1109,8 +1282,15 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       scene.fog.far = isSky ? 720 : 420;
     }
 
-    // Animate GPU Crowd Excitement BY TEAM ALLEGIANCE so fans ONLY cheer when THEIR team scores!
+    if (isSky && !state.paused) {
+      updateExteriorArrivalCrowd(dt);
+    }
+
+    // Animate GPU Crowd Excitement BY TEAM ALLEGIANCE + Pre-Game Intro Walk-In to Seats!
     crowd.uniforms.uTime.value += dt;
+    crowd.uniforms.uSeatArrival.value = state.isPreGame
+      ? clamp(state.pregameArrivalProgress ?? 0.0, 0.0, 1.0)
+      : 0.0;
     const isGoalPhase = state.phase === 'goal';
     const awayScored = isGoalPhase && (state.statusTeam ? isLeftSide(state.statusTeam) : Boolean(state.puck && state.puck.x > 100));
     const homeScored = isGoalPhase && !awayScored;

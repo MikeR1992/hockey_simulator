@@ -207,6 +207,7 @@
             <button data-view="orbit" class="view-btn">3D Free Cam</button>
             <button data-view="2d" class="view-btn">2D Classic</button>
           </div>
+          <button id="btnActionZoom" class="hidden" title="Toggle 3D Action Camera Zoom Level (Standard / Close)">Action Zoom: Standard</button>
           <div class="speed-group" title="Simulation Speed (1x = Real TV Broadcast Pace)">
             <button data-speed="0.5" class="speed-btn" title="0.5x Slow-Motion Replay">0.5x</button>
             <button data-speed="0.8" class="speed-btn" title="0.8x Relaxed TV Pace">0.8x</button>
@@ -1732,6 +1733,7 @@
     let renderer3d = null;
     try {
       renderer3d = new HockeyRenderer3D(threeMount);
+      window.__hsimDebug = { get renderer3d() { return renderer3d; }, get state() { return state; } };
     } catch (err) {
       console.warn('WebGL 3D initialization failed, falling back to 2D:', err);
       viewMode = '2d';
@@ -1959,12 +1961,29 @@
       }
     });
 
+    const btnActionZoom = document.getElementById('btnActionZoom');
+    function syncActionZoomButton() {
+      if (!btnActionZoom) return;
+      btnActionZoom.classList.toggle('hidden', viewMode !== 'action');
+      if (renderer3d && typeof renderer3d.getActionCamZoomLabel === 'function') {
+        btnActionZoom.textContent = renderer3d.getActionCamZoomLabel();
+      }
+    }
+    if (btnActionZoom) {
+      btnActionZoom.onclick = () => {
+        if (!renderer3d || typeof renderer3d.cycleActionCamZoom !== 'function') return;
+        renderer3d.cycleActionCamZoom();
+        syncActionZoomButton();
+      };
+    }
+
     document.querySelectorAll('.view-btn').forEach(btn => {
       btn.onclick = () => {
         const nextView = btn.dataset.view;
         if (nextView !== '2d' && !renderer3d) return;
         viewMode = nextView;
         document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b === btn));
+        syncActionZoomButton();
         if (viewMode === '2d') {
           threeMount.classList.add('hidden-view');
           camHintBadge.classList.add('hidden-view');
@@ -1979,6 +1998,7 @@
         }
       };
     });
+    syncActionZoomButton();
 
     document.getElementById('selectTeamLeft').addEventListener('change', e => {
       const chosen = e.target.value;

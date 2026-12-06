@@ -160,6 +160,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
                 <button data-view="orbit" class="view-btn">3D Free Cam</button>
                 <button data-view="2d" class="view-btn">2D Classic</button>
               </div>
+              <button id="btnActionZoom" class="hidden" title="Toggle 3D Action Camera Zoom Level (Standard / Close)">Action Zoom: Standard</button>
               <div class="speed-group" title="Simulation Speed (1x = Real TV Broadcast Pace)">
                 <button data-speed="0.5" class="speed-btn" title="0.5x Slow-Motion Replay">0.5x</button>
                 <button data-speed="0.8" class="speed-btn" title="0.8x Relaxed TV Pace">0.8x</button>
@@ -1183,12 +1184,28 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     e.target.textContent = state.paused ? 'Resume' : 'Pause';
     sfx.ensureContext();
   };
+  const btnActionZoom = $('btnActionZoom');
+  function syncActionZoomButton() {
+    if (!btnActionZoom) return;
+    btnActionZoom.classList.toggle('hidden', viewMode !== 'action');
+    if (renderer3d && typeof renderer3d.getActionCamZoomLabel === 'function') {
+      btnActionZoom.textContent = renderer3d.getActionCamZoomLabel();
+    }
+  }
+  if (btnActionZoom) {
+    btnActionZoom.onclick = () => {
+      if (!renderer3d || typeof renderer3d.cycleActionCamZoom !== 'function') return;
+      renderer3d.cycleActionCamZoom();
+      syncActionZoomButton();
+    };
+  }
   shadow.querySelectorAll('.view-btn').forEach(btn => {
     btn.onclick = () => {
       const nextView = btn.dataset.view;
       if (nextView !== '2d' && !renderer3d) return;
       viewMode = nextView;
       shadow.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b === btn));
+      syncActionZoomButton();
       if (viewMode === '2d') {
         threeMount.classList.add('hidden-view');
         camHintBadge.classList.add('hidden-view');
@@ -1203,6 +1220,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       }
     };
   });
+  syncActionZoomButton();
   shadow.querySelectorAll('.speed-btn').forEach(btn => {
     btn.onclick = () => {
       state.simSpeed = Number(btn.dataset.speed);

@@ -159,7 +159,14 @@ export class CutsceneController {
     if (event.kind === 'ice_argument' && event.playerA && event.playerB) {
       const pA = event.playerA;
       const pB = event.playerB;
+      const feudHeat = Number(event.feudHeat) || 0;
       this.cooldown = 24.0;
+      this._argIdx = (this._argIdx || 0) + 1;
+      const argTitles = [
+        `#${pA.num || ''} ${pA.name} & #${pB.num || ''} ${pB.name} jaw nose-to-nose as officials step in!`,
+        `Bad blood brewing! #${pA.num || ''} ${pA.name} and #${pB.num || ''} ${pB.name} lock horns after the whistle!`,
+        `Sparks fly in the crease — #${pA.num || ''} ${pA.name} & #${pB.num || ''} ${pB.name} have to be pried apart!`
+      ];
       this.activeScene = {
         kind: 'ice_argument',
         timer: 0,
@@ -169,26 +176,100 @@ export class CutsceneController {
         cy,
         playerAId: pA.id,
         playerBId: pB.id,
-        kicker: '🥊 POST-WHISTLE SCRUM • TEMPEST ON THE ICE',
-        title: `#${pA.num || ''} ${pA.name} & #${pB.num || ''} ${pB.name} jaw nose-to-nose as officials step in!`.trim()
+        kicker: feudHeat >= 32
+          ? '🔥 GROWING RIVALRY • BOILING POINT AFTER THE WHISTLE'
+          : '🥊 POST-WHISTLE SCRUM • TEMPEST ON THE ICE',
+        title: argTitles[this._argIdx % argTitles.length].trim()
       };
       if (
         this.commentary &&
         typeof this.commentary.isBusy === 'function' &&
         !this.commentary.isBusy()
       ) {
+        const argExchanges = feudHeat >= 30
+          ? [
+              [
+                {
+                  speaker: 'pbp',
+                  text: `Here we go again — ${pA.name} and ${pB.name} have been going at each other all game and they're nose-to-nose after the whistle!`,
+                  delayAfter: 170
+                },
+                {
+                  speaker: 'color',
+                  text: `That rivalry is reaching a boiling point! Every shift these two share the ice, they're hunting each other.`
+                }
+              ],
+              [
+                {
+                  speaker: 'pbp',
+                  text: `More bad blood between ${pA.name} and ${pB.name} — shoving right in front of the officials!`,
+                  delayAfter: 170
+                },
+                {
+                  speaker: 'color',
+                  text: `Neither one is backing down an inch. Keep an eye on those two the rest of the way!`
+                }
+              ],
+              [
+                {
+                  speaker: 'pbp',
+                  text: `${pA.name} and ${pB.name} tangle up yet again at the whistle as both refs wedge between them!`,
+                  delayAfter: 170
+                },
+                {
+                  speaker: 'color',
+                  text: `They've been trading hits and slashes for periods now — there is zero love lost there.`
+                }
+              ]
+            ]
+          : [
+              [
+                {
+                  speaker: 'pbp',
+                  text: `Tempers flaring after the whistle — ${pA.name} and ${pB.name} are right in each other's faces!`,
+                  delayAfter: 180
+                },
+                {
+                  speaker: 'color',
+                  text: `Both officials skate right in to separate them before the gloves come off!`
+                }
+              ],
+              [
+                {
+                  speaker: 'pbp',
+                  text: `A little extra curricular pushing and shoving between ${pA.name} and ${pB.name} after the play stops!`,
+                  delayAfter: 175
+                },
+                {
+                  speaker: 'color',
+                  text: `Just letting each other know nobody gets a free inch near the crease tonight.`
+                }
+              ],
+              [
+                {
+                  speaker: 'pbp',
+                  text: `Words exchanged at close range — ${pA.name} and ${pB.name} give each other an earful at the whistle!`,
+                  delayAfter: 175
+                },
+                {
+                  speaker: 'color',
+                  text: `That's how personal feuds get started — remember those two numbers on the next shift!`
+                }
+              ],
+              [
+                {
+                  speaker: 'pbp',
+                  text: `Collar-grabbing in traffic! ${pA.name} takes exception to ${pB.name} and the stripes step right in!`,
+                  delayAfter: 175
+                },
+                {
+                  speaker: 'color',
+                  text: `Physical, chippy hockey — you can feel the temperature rising out there.`
+                }
+              ]
+            ];
         this.commentary.enqueueExchange(
-          [
-            {
-              speaker: 'pbp',
-              text: `Tempers flaring after the whistle — ${pA.name} and ${pB.name} are right in each other's faces!`,
-              delayAfter: 180
-            },
-            {
-              speaker: 'color',
-              text: `Both officials skate right in to separate them before the gloves come off!`
-            }
-          ],
+          argExchanges[this._argIdx % argExchanges.length],
           2,
           false
         );
@@ -200,7 +281,17 @@ export class CutsceneController {
     if (event.kind === 'frustrated_play' && event.player) {
       const fp = event.player;
       const reason = event.reason || 'So close to cashing in!';
+      const cleanReason = reason.toLowerCase().replace(/!$/, '');
       this.cooldown = 26.0;
+      this._frustIdx = (this._frustIdx || 0) + 1;
+
+      const hudVerbs = [
+        `#${fp.num || ''} ${fp.name} looks to the rafters in disbelief — ${reason}`,
+        `#${fp.num || ''} ${fp.name} slams the blade on the ice — ${reason}`,
+        `#${fp.num || ''} ${fp.name} shakes their head after coming up empty — ${reason}`,
+        `#${fp.num || ''} ${fp.name} can't believe that didn't go — ${reason}`
+      ];
+
       this.activeScene = {
         kind: 'frustrated_play',
         timer: 0,
@@ -210,18 +301,44 @@ export class CutsceneController {
         cy,
         playerId: fp.id,
         kicker: '😤 FRUSTRATION ON THE ICE • REACTION CAM',
-        title: `#${fp.num || ''} ${fp.name} slams the stick — ${reason}`.trim()
+        title: hudVerbs[this._frustIdx % hudVerbs.length].trim()
       };
       if (
         this.commentary &&
         typeof this.commentary.isBusy === 'function' &&
         !this.commentary.isBusy()
       ) {
+        const isIron = /iron|post|crossbar|clang/i.test(reason);
+        const isRobbed = /robbed|save|glove|pad|stonewall|denied/i.test(reason);
+        const generalLines = [
+          `Oh, ${fp.name} is staring straight up at the rafters after that one — ${cleanReason}, and they cannot believe it stayed out!`,
+          `You can read the body language on ${fp.name} from up here — ${cleanReason}, and they know that was a golden look!`,
+          `A two-handed whack against the ice from ${fp.name}! ${reason} Just millimeters away from lighting the lamp.`,
+          `${fp.name} shakes their head all the way back up ice — ${cleanReason}, and opportunities that clean don't come around often.`,
+          `Pure agony on the reaction cam for ${fp.name} — ${cleanReason}, and they're letting that stick hear all about it!`,
+          `${fp.name} had the opening they wanted — ${cleanReason}, and you can see how badly they want that shot back.`,
+          `Frustration boiling over for ${fp.name} after ${cleanReason} — slapping the ice and barking at nobody in particular!`,
+          `Look at ${fp.name} tilt the helmet skyward — ${cleanReason}! Sometimes this game is a game of fractions of an inch.`
+        ];
+        const ironLines = [
+          `${fp.name} is still staring at the goalpost in disbelief — ${cleanReason}, half an inch inward and we're celebrating!`,
+          `Nothing hurts a shooter more than hearing solid iron! ${fp.name} slams the ice knowing they had the goalie beat clean.`
+        ];
+        const robbedLines = [
+          `${fp.name} gives the ice a frustrated chop after ${cleanReason} — did everything right except beat the goaltender!`,
+          `${fp.name} just stares into the crease shaking their head — ${cleanReason}, absolute larceny in net!`
+        ];
+        const pool = isIron
+          ? ironLines.concat(generalLines)
+          : isRobbed
+            ? robbedLines.concat(generalLines)
+            : generalLines;
+        const chosen = pool[this._frustIdx % pool.length];
         this.commentary.enqueueExchange(
           [
             {
-              speaker: 'color',
-              text: `Look at the frustration from ${fp.name} — ${reason.toLowerCase().replace(/!$/, '')}, and the stick pays the price!`
+              speaker: this._frustIdx % 3 === 0 ? 'pbp' : 'color',
+              text: chosen
             }
           ],
           1,

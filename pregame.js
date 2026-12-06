@@ -802,6 +802,7 @@ export class PreGameShowController {
       isPreGame: true,
       isExteriorSkyShot: ch.kind === 'arena_skyview',
       isMascotSpotlight: ch.kind === 'arena_interior',
+      pregameArrivalProgress: clamp(1.0 - Math.max(0, this.elapsed - 6.0) / 24.0, 0, 1),
       phase: isLineups ? 'faceoff' : 'pregame',
       statusText: ch.kind === 'arena_skyview' ? 'LIVE SKY-CAM' : (ch.kind === 'arena_interior' ? 'INSIDE THE ARENA' : 'PRE-GAME WARMUPS'),
       showOverlay: false, // Clean TV broadcast picture during Pre-Game Show
@@ -820,31 +821,31 @@ export class PreGameShowController {
     const cutKey = `pregame_${this.cutSeq}_${ch.kind}${secondHalfShots ? '_home' : ''}`;
 
     if (ch.kind === 'arena_skyview') {
-      // Chapter 1: TV Helicopter Sky-Cam sweeping high outside the regional Middle-earth stadium!
-      const orbitAng = lerp(-0.52, 0.48, prog);
-      const radius = lerp(248, 208, prog);
+      // Chapter 1: TV Helicopter Sky-Cam sweeping from stadium roof down toward the bustling fan arrival plaza & gates!
+      const orbitAng = lerp(-0.46, 0.38, prog);
+      const radius = lerp(226, 172, prog);
       const camX = 100 + Math.sin(orbitAng) * radius;
-      const camZ = 52 + Math.cos(orbitAng) * radius;
-      const camY = lerp(118, 82, prog);
+      const camZ = 66 + Math.cos(orbitAng) * radius;
+      const camY = lerp(96, 48, prog);
       return {
         cutKey,
         pos: { x: camX, y: camY, z: camZ },
-        look: { x: 100, y: lerp(28, 22, prog), z: 54 },
+        look: { x: 100, y: lerp(23, 12, prog), z: lerp(82, 134, prog) },
         lerpSpeed: 3.2
       };
     }
 
     if (ch.kind === 'arena_interior') {
-      // Chapter 2: Inside-the-Arena Fan & Concourse Cam framing the 3D Home Mascot & Illuminated Food Stand!
+      // Chapter 2: Inside-the-Arena Fan, Aisle Walk-In & Concourse Cam framing the 3D Home Mascot & Food Stand!
       return {
         cutKey,
         pos: {
-          x: lerp(146.5, 162.5, prog),
-          y: lerp(11.4, 9.6, prog),
-          z: lerp(13.0, 5.5, prog)
+          x: lerp(142.0, 162.5, prog),
+          y: lerp(12.2, 9.8, prog),
+          z: lerp(16.5, 6.0, prog)
         },
         look: {
-          x: 155.0,
+          x: 154.0,
           y: lerp(9.4, 10.2, prog),
           z: -23.0
         },
@@ -853,7 +854,7 @@ export class PreGameShowController {
     }
 
     if (ch.kind === 'wide') {
-      // Chapter 3: Sweeping indoor arena crane shot gliding over center ice watching both teams warm up
+      // Chapter 3: Sweeping indoor arena crane shot gliding over center ice watching fans file to seats & both teams warm up
       const camX = lerp(78, 122, prog);
       const camY = lerp(35, 25, prog);
       const camZ = lerp(114, 90, prog);
@@ -974,10 +975,10 @@ export class PreGameShowController {
     const aRec = (ctx.teamRecords && ctx.teamRecords[awayId]) || null;
     const hRec = (ctx.teamRecords && ctx.teamRecords[homeId]) || null;
 
-    // Chapter 1: Aerial Sky-Cam Outside the Home Stadium & Region!
+    // Chapter 1: Aerial Sky-Cam Outside the Home Stadium & Fan Arrival Plaza!
     const chSky = this._buildSkyViewChapter(state, awayId, homeId, awayName, homeName);
 
-    // Chapter 2: Inside-the-Arena Home Mascot & Signature Concourse Food Spotlight!
+    // Chapter 2: Inside-the-Arena Home Mascot, Fans Filing to Seats & Signature Concourse Food!
     const chInterior = this._buildArenaInteriorChapter(state, homeId, homeName);
 
     // Chapter 3: Wide Indoor Warmups & Matchup Tale of the Tape
@@ -1001,18 +1002,31 @@ export class PreGameShowController {
 
   _buildSkyViewChapter(state, awayId, homeId, awayName, homeName) {
     const theme = getArenaTheme(homeId);
+    const waterIds = new Set(['laketown', 'lindon', 'osgiliath', 'dale']);
+    const dwarfIds = new Set(['moria', 'erebor', 'thorinshall', 'ironhills']);
+    const elfIds = new Set(['lothlorien', 'rivendell', 'mirkwood']);
+    let arrivalTail;
+    if (waterIds.has(theme.id)) {
+      arrivalTail = 'Look down on the lantern-lit piers — ferries and skiffs are docking as thousands of fans stream across the plaza into the gates!';
+    } else if (dwarfIds.has(theme.id)) {
+      arrivalTail = 'Look at the mountain tramways unloading along the stone plaza as waves of supporters march through the torch-lit gates!';
+    } else if (elfIds.has(theme.id)) {
+      arrivalTail = 'Supporters are streaming across the lantern bridges and pouring through the grand entrance gates right on cue!';
+    } else {
+      arrivalTail = 'Wagons and carriages are lined up along the torch-lit plaza as crowds of fans stream right through the front gates!';
+    }
     return {
       kind: 'arena_skyview',
       focusSide: 'right',
-      chapterLabel: 'CHAPTER 1/8 • ARENA SKY-CAM',
-      minDuration: 9.4,
+      chapterLabel: 'CHAPTER 1/8 • ARENA SKY-CAM & FAN ARRIVALS',
+      minDuration: 9.8,
       turns: [
         { speaker: 'pbp', text: theme.skyIntroPbp, delayAfter: 220 },
-        { speaker: 'color', text: theme.skyIntroColor, delayAfter: 260 }
+        { speaker: 'color', text: `${arrivalTail} ${theme.skyIntroColor}`, delayAfter: 260 }
       ],
       card: {
         type: 'arena_skyview',
-        kicker: 'LIVE AERIAL SKY-CAM • STADIUM EXTERIOR',
+        kicker: 'LIVE AERIAL SKY-CAM • FANS ARRIVING AT STADIUM GATES',
         homeId,
         arenaName: theme.arenaName,
         region: theme.region,
@@ -1028,14 +1042,14 @@ export class PreGameShowController {
     const standLabel = (theme.food && theme.food.standLabel) || 'Arena Concessions';
     const sigFood = (theme.food && theme.food.signatureItem) || 'Local Arena Fare';
     const pbpLine = (theme.food && theme.food.interiorPbp) ||
-      `Stepping inside ${theme.arenaName}, ${homeName} mascot ${mascotName} has this home crowd buzzing!`;
+      `Stepping inside ${theme.arenaName}, fans are filing down the aisles to their seats as ${homeName} mascot ${mascotName} gets this crowd buzzing!`;
     const colorLine = (theme.food && theme.food.interiorColor) ||
-      `And fans are lined up along the upper concourse for ${sigFood} before the opening puck drop!`;
+      `And plenty of supporters are grabbing ${sigFood} on the concourse before settling into their rows!`;
 
     return {
       kind: 'arena_interior',
       focusSide: 'right',
-      chapterLabel: 'CHAPTER 2/8 • MASCOT & ARENA FARE',
+      chapterLabel: 'CHAPTER 2/8 • FANS TO SEATS, MASCOT & FARE',
       minDuration: 9.8,
       turns: [
         { speaker: 'pbp', text: pbpLine, delayAfter: 220 },
@@ -1043,7 +1057,7 @@ export class PreGameShowController {
       ],
       card: {
         type: 'arena_interior',
-        kicker: `INSIDE ${theme.arenaName.toUpperCase()}`,
+        kicker: `INSIDE ${theme.arenaName.toUpperCase()} • FANS HEADING TO SEATS`,
         homeId,
         mascotName,
         standLabel,

@@ -1057,6 +1057,145 @@ function applyCylindricalTorsoUVs(geom) {
   return cloned;
 }
 
+const _goaliePadTexCache = new Map();
+
+function hexToRgb01(hex) {
+  const n = typeof hex === 'number' ? hex : parseInt(String(hex || '#ffffff').replace('#', ''), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function rgb01ToHex(r, g, b) {
+  const ri = clamp(Math.round(r * 255), 0, 255);
+  const gi = clamp(Math.round(g * 255), 0, 255);
+  const bi = clamp(Math.round(b * 255), 0, 255);
+  return (ri << 16) | (gi << 8) | bi;
+}
+
+function rgbDist01(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function mixHex(hexA, hexB, t) {
+  const a = hexToRgb01(hexA);
+  const b = hexToRgb01(hexB);
+  return rgb01ToHex(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t));
+}
+
+/**
+ * Picks rich team-colored / secondary-colored goalie pad colors that look authentic
+ * while guaranteeing clear contrast against BOTH the white ice AND the goalie's sweater!
+ */
+function resolveGoaliePadColors(palette) {
+  const pri = palette.skater ?? 0x2563eb;
+  const sec = palette.secondary !== undefined ? palette.secondary : 0xfacc15;
+  const trm = palette.trim !== undefined ? palette.trim : 0xe2e8f0;
+
+  const priRgb = hexToRgb01(pri);
+  const secRgb = hexToRgb01(sec);
+  const trmRgb = hexToRgb01(trm);
+  const priLum = 0.299 * priRgb[0] + 0.587 * priRgb[1] + 0.114 * priRgb[2];
+  const secLum = 0.299 * secRgb[0] + 0.587 * secRgb[1] + 0.114 * secRgb[2];
+  const trmLum = 0.299 * trmRgb[0] + 0.587 * trmRgb[1] + 0.114 * trmRgb[2];
+
+  // Candidate 1: secondary color if not stark white and distinct from sweater
+  let padMain = sec;
+  const secDistinct = rgbDist01(secRgb, priRgb) >= 0.24 && secLum < 0.88 && !(priLum < 0.22 && secLum < 0.16);
+  const trmDistinct = rgbDist01(trmRgb, priRgb) >= 0.24 && trmLum < 0.88 && !(priLum < 0.22 && trmLum < 0.16);
+
+  if (secDistinct) {
+    padMain = secLum < 0.18 && priLum < 0.35
+      ? mixHex(sec, 0xd6b47c, 0.38)
+      : (secLum < 0.48 && priLum < 0.35 ? mixHex(sec, 0xf8fafc, 0.22) : sec);
+  } else if (trmDistinct) {
+    padMain = trm;
+  } else if (priLum > 0.62) {
+    // Light sweater (e.g. Minas Tirith white/stone, Rivendell cyan, Lothlórien gold):
+    // use a rich dark slate/secondary tone tinted with the team color so pads pop crisply!
+    padMain = secLum < 0.65 ? mixHex(sec, 0x1e293b, 0.35) : mixHex(pri, 0x1e293b, 0.68);
+  } else {
+    // Dark/saturated sweater where secondary was white or too close to primary:
+    // blend team color with warm vintage buckskin/gold/ivory so pads aren't plain white yet contrast sharply!
+    padMain = secLum >= 0.88 ? mixHex(pri, 0xe8dcc4, 0.66) : mixHex(sec, 0xe2c792, 0.52);
+  }
+
+  const mainRgb = hexToRgb01(padMain);
+  const padAccent = rgbDist01(mainRgb, priRgb) >= 0.24 ? pri : (rgbDist01(mainRgb, trmRgb) >= 0.24 ? trm : 0x0f172a);
+  const padTrim = rgbDist01(mainRgb, trmRgb) >= 0.18 ? trm : 0xf8fafc;
+  return { padMain, padAccent, padTrim };
+}
+
+function applyPlanarPadUVs(geom) {
+  if (!geom || !geom.attributes || !geom.attributes.position) return geom;
+  const cloned = geom.clone();
+  cloned.computeBoundingBox();
+  const bb = cloned.boundingBox;
+  const minY = bb ? bb.min.y : -1;
+  const minZ = bb ? bb.min.z : -0.6;
+  const spanY = Math.max(0.05, (bb ? bb.max.y : 1) - minY);
+  const spanZ = Math.max(0.05, (bb ? bb.max.z : 0.6) - minZ);
+  const pos = cloned.attributes.position;
+  const uvArr = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uvArr[i * 2] = clamp((pos.getZ(i) - minZ) / spanZ, 0, 1);
+    uvArr[i * 2 + 1] = clamp((pos.getY(i) - minY) / spanY, 0, 1);
+  }
+  cloned.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  return cloned;
+}
+
+function getGoaliePadTexture(palette) {
+  if (typeof document === 'undefined') return null;
+  const { padMain, padAccent, padTrim } = resolveGoaliePadColors(palette);
+  const key = `${padMain}|${padAccent}|${padTrim}`;
+  if (_goaliePadTexCache.has(key)) return _goaliePadTexCache.get(key);
+
+  const hexCss = h => `#${h.toString(16).padStart(6, '0')}`;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+
+  // Rich team-secondary pad base
+  ctx.fillStyle = hexCss(padMain);
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Pro outer-roll vertical accent bar + inner trim pin-stripe
+  ctx.fillStyle = hexCss(padAccent);
+  ctx.fillRect(0, 0, 44, 256);
+  ctx.fillRect(212, 0, 44, 256);
+  ctx.fillStyle = hexCss(padTrim);
+  ctx.fillRect(44, 0, 10, 256);
+  ctx.fillRect(202, 0, 10, 256);
+
+  // Diagonal pro goalie chevron graphic across upper & lower shin!
+  const drawDiagBand = (y0, h, col) => {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(44, y0);
+    ctx.lineTo(212, y0 + 28);
+    ctx.lineTo(212, y0 + 28 + h);
+    ctx.lineTo(44, y0 + h);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawDiagBand(54, 28, hexCss(padAccent));
+  drawDiagBand(82, 9, hexCss(padTrim));
+  drawDiagBand(164, 26, hexCss(padAccent));
+  drawDiagBand(155, 9, hexCss(padTrim));
+
+  // Subtle horizontal knee-roll stitch lines for padded 3D depth
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  for (const sy of [42, 118, 198]) {
+    ctx.fillRect(0, sy, 256, 4);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _goaliePadTexCache.set(key, tex);
+  return tex;
+}
+
 function getModelSignature(player, hasCustomLoaded = false) {
   const b = player.build || {};
   const colorKey = player.teamId || player.team || 'blue';
@@ -1149,12 +1288,20 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
   let torsoMesh = null;
   const sleeveMeshes = [];
   const sockMeshes = [];
+  const goaliePadMeshes = [];
+  const goalieAccentMeshes = [];
+  const staleGoalieStickParts = [];
+  const goalieGearCols = player.isGoalie ? resolveGoaliePadColors(palette) : null;
 
   modelRoot.traverse(obj => {
     if (obj.name === 'CaptainBadge') {
       obj.visible = Boolean(player.isCaptain);
       obj.position.set(0.775, 0.84, 0.88);
       obj.scale.set(0.60, 0.60, 0.60);
+    }
+    if (player.isGoalie && (obj.name === 'GoaliePaddle' || obj.name === 'GoalieStickBlade')) {
+      staleGoalieStickParts.push(obj);
+      return;
     }
     if (!obj.isMesh) return;
     if (obj.name === 'TorsoJersey' || obj.name === 'GoalieTorso') {
@@ -1168,6 +1315,28 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       sleeveMeshes.push(obj);
     } else if (obj.name === 'ShinSockLeft' || obj.name === 'ShinSockRight') {
       sockMeshes.push(obj);
+    } else if (
+      player.isGoalie &&
+      (obj.name === 'LegPadLeft' ||
+        obj.name === 'LegPadRight' ||
+        obj.name === 'ThighPadFaceLeft' ||
+        obj.name === 'ThighPadFaceRight' ||
+        obj.name === 'BlockerBoard' ||
+        obj.name === 'TrapperGlove')
+    ) {
+      goaliePadMeshes.push(obj);
+    } else if (
+      player.isGoalie &&
+      (obj.name === 'LegPadStripeLeft' ||
+        obj.name === 'LegPadStripeRight' ||
+        obj.name === 'KneeBlockLeft' ||
+        obj.name === 'KneeBlockRight' ||
+        obj.name === 'LegPadBootLeft' ||
+        obj.name === 'LegPadBootRight' ||
+        obj.name === 'TrapperPocket' ||
+        obj.name === 'BlockerStripe')
+    ) {
+      goalieAccentMeshes.push(obj);
     }
 
     obj.castShadow = !TINY_DETAIL_RE.test(obj.name || '');
@@ -1185,6 +1354,8 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
         cloned.color.setHex(secondaryHex);
       } else if (mName.includes('jerseyprimary') || mName === 'jersey') {
         cloned.color.setHex(primaryHex);
+      } else if (mName.includes('goaliepadprimary') && goalieGearCols) {
+        cloned.color.setHex(goalieGearCols.padMain);
       } else if (mName.includes('goaliemaskteam')) {
         cloned.color.setHex(palette.skater);
       } else if (mName.includes('helmetprimary') || mName === 'helmet') {
@@ -1204,6 +1375,115 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       obj.material = recolorMat(obj.material);
     }
   });
+
+  // Remove crooked baked goalie stick parts from BlockerArmPivot and attach a properly aligned
+  // ice-planted GoalieStickPivot (blade flat on ice across five-hole, paddle rising to blocker hand!)
+  if (player.isGoalie && goalieGearCols) {
+    for (const part of staleGoalieStickParts) {
+      if (part.parent) part.parent.remove(part);
+    }
+    const prevStick = modelRoot.getObjectByName('GoalieStickPivot');
+    if (prevStick && prevStick.parent) prevStick.parent.remove(prevStick);
+
+    const padTex = getGoaliePadTexture(palette);
+    if (padTex && goaliePadMeshes.length > 0) {
+      const padGraphicMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: padTex,
+        roughness: 0.36,
+        metalness: 0.08
+      });
+      for (const gpm of goaliePadMeshes) {
+        gpm.geometry = applyPlanarPadUVs(gpm.geometry);
+        gpm.material = padGraphicMat;
+      }
+    }
+    if (goalieAccentMeshes.length > 0) {
+      const padAccentMat = new THREE.MeshStandardMaterial({
+        color: goalieGearCols.padAccent,
+        roughness: 0.38,
+        metalness: 0.10
+      });
+      for (const gam of goalieAccentMeshes) {
+        gam.material = padAccentMat;
+      }
+    }
+
+    // Build dedicated GoalieStickPivot anchored at the heel on the ice (x = +1.76 forward, z = +0.40 right of five-hole)
+    const stickPiv = new THREE.Group();
+    stickPiv.name = 'GoalieStickPivot';
+    stickPiv.position.set(1.76, -0.04, 0.40);
+
+    const paddleMat = new THREE.MeshStandardMaterial({
+      color: goalieGearCols.padMain,
+      roughness: 0.36,
+      metalness: 0.08
+    });
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: goalieGearCols.padAccent,
+      roughness: 0.38,
+      metalness: 0.10
+    });
+    const carbonMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.30,
+      metalness: 0.35
+    });
+    const tapeMat = new THREE.MeshStandardMaterial({
+      color: goalieGearCols.padTrim,
+      roughness: 0.78,
+      metalness: 0.02
+    });
+
+    // 1. Flat-on-the-ice Goalie Blade pointing forward (+X) & across the five-hole toward glove side (-Z)!
+    const bladeLen = 1.72;
+    const bladeYaw = 1.12; // ~64 deg around +Y -> extends (+0.75 forward, -1.55 across five-hole!)
+    const bladeGeo = new THREE.BoxGeometry(bladeLen, 0.40, 0.15);
+    const bladeMesh = new THREE.Mesh(bladeGeo, tapeMat);
+    bladeMesh.position.set(
+      Math.cos(bladeYaw) * (bladeLen * 0.48),
+      0.21,
+      -Math.sin(bladeYaw) * (bladeLen * 0.48)
+    );
+    bladeMesh.rotation.y = bladeYaw;
+    bladeMesh.castShadow = true;
+    stickPiv.add(bladeMesh);
+
+    // 2. Wide Pro Goalie Paddle rising smoothly from the heel (0, 0.22, 0) up into the Blocker hand (-0.68, 2.74, +1.56)!
+    const pStart = new THREE.Vector3(0.0, 0.22, 0.0);
+    const pHand = new THREE.Vector3(-0.68, 2.74, 1.56);
+    const pVec = new THREE.Vector3().subVectors(pHand, pStart);
+    const pLen = pVec.length();
+    const pQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), pVec.clone().normalize());
+
+    const paddleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, pLen, 0.42), paddleMat);
+    paddleMesh.position.copy(pStart).addScaledVector(pVec, 0.5);
+    paddleMesh.quaternion.copy(pQuat);
+    paddleMesh.castShadow = true;
+    stickPiv.add(paddleMesh);
+
+    const paddleStripe = new THREE.Mesh(new THREE.BoxGeometry(0.20, pLen * 0.34, 0.44), stripeMat);
+    paddleStripe.position.copy(pStart).addScaledVector(pVec, 0.56);
+    paddleStripe.quaternion.copy(pQuat);
+    stickPiv.add(paddleStripe);
+
+    // 3. Upper Composite Shaft & Tape Knob extending above the Blocker hand!
+    const sTop = new THREE.Vector3(-1.04, 4.08, 2.38);
+    const sVec = new THREE.Vector3().subVectors(sTop, pHand);
+    const sLen = sVec.length();
+    const sQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), sVec.clone().normalize());
+    const shaftMesh = new THREE.Mesh(new THREE.BoxGeometry(0.13, sLen, 0.14), carbonMat);
+    shaftMesh.position.copy(pHand).addScaledVector(sVec, 0.5);
+    shaftMesh.quaternion.copy(sQuat);
+    stickPiv.add(shaftMesh);
+
+    const knobMesh = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.18, 0.22), tapeMat);
+    knobMesh.position.copy(sTop);
+    knobMesh.quaternion.copy(sQuat);
+    stickPiv.add(knobMesh);
+
+    modelRoot.add(stickPiv);
+  }
 
   // Apply custom sleeve striping & wrist cuffs onto both arms!
   const sleeveTex = getSleevePatternTexture(palette);
@@ -2044,6 +2324,7 @@ export class HockeyRenderer3D {
       armL: instance.getObjectByName('ArmLeftPivot'),
       armR: instance.getObjectByName('ArmRightPivot'),
       stick: instance.getObjectByName('StickPivot'),
+      goalieStick: instance.getObjectByName('GoalieStickPivot'),
       padL: instance.getObjectByName('PadLeftPivot'),
       padR: instance.getObjectByName('PadRightPivot'),
       kneeL: instance.getObjectByName('KneeLeftPivot'),
@@ -2087,6 +2368,7 @@ export class HockeyRenderer3D {
     if (n.armL) mergeStaticLeafMeshes(n.armL);
     if (n.armR) mergeStaticLeafMeshes(n.armR, new Set(['StickPivot']));
     if (n.stick) mergeStaticLeafMeshes(n.stick);
+    if (n.goalieStick) mergeStaticLeafMeshes(n.goalieStick);
     if (n.padL) mergeStaticLeafMeshes(n.padL, new Set(['KneeLeftPivot']));
     if (n.kneeL) mergeStaticLeafMeshes(n.kneeL);
     if (n.padR) mergeStaticLeafMeshes(n.padR, new Set(['KneeRightPivot']));
@@ -2230,6 +2512,37 @@ export class HockeyRenderer3D {
     }
   }
 
+  getActionCamZoom() {
+    if (!this.actionCamZoom) {
+      try {
+        const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('hsim_action_zoom') : null;
+        this.actionCamZoom = saved === 'close' ? 'close' : 'standard';
+      } catch (_) {
+        this.actionCamZoom = 'standard';
+      }
+    }
+    return this.actionCamZoom;
+  }
+
+  setActionCamZoom(level) {
+    this.actionCamZoom = level === 'close' ? 'close' : 'standard';
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('hsim_action_zoom', this.actionCamZoom);
+      }
+    } catch (_) {}
+    return this.actionCamZoom;
+  }
+
+  cycleActionCamZoom() {
+    const next = this.getActionCamZoom() === 'close' ? 'standard' : 'close';
+    return this.setActionCamZoom(next);
+  }
+
+  getActionCamZoomLabel() {
+    return this.getActionCamZoom() === 'close' ? 'Action Zoom: Close' : 'Action Zoom: Standard';
+  }
+
   resize() {
     if (!this.container) return;
     const rect = this.container.getBoundingClientRect();
@@ -2300,24 +2613,48 @@ export class HockeyRenderer3D {
     actor.root.visible = true;
 
     const liftY = p.brawlLiftY || 0;
+    const isLeftGoalie = p.isGoalie && isLeftSide(p.team);
+    const isRightGoalie = p.isGoalie && !isLeftSide(p.team);
+    const puckPastGoalieBody =
+      p.isGoalie &&
+      ((isLeftGoalie && state.puck.x <= p.x + 0.8) || (isRightGoalie && state.puck.x >= p.x - 0.8));
+    const goalieConceded =
+      p.isGoalie &&
+      state.phase === 'goal' &&
+      ((isLeftGoalie && state.puck.x < 100) || (isRightGoalie && state.puck.x > 100));
+
+    // Goalies never spin around backward when a shot beats them or during goal celebrations!
+    let effectiveFacing = p.facing;
+    if (p.isGoalie) {
+      const fwd = isLeftGoalie ? 0 : Math.PI;
+      if (goalieConceded || state.phase === 'goal') {
+        effectiveFacing = fwd;
+      } else {
+        let diff = effectiveFacing - fwd;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        effectiveFacing = fwd + clamp(diff, -Math.PI * 0.40, Math.PI * 0.40);
+      }
+    }
+
     if (inSinBin) {
       actor.root.position.set(p.x, 1.55, p.y);
-      actor.root.rotation.y = -p.facing;
+      actor.root.rotation.y = -effectiveFacing;
     } else if (isZapped) {
       const jx = (Math.random() - 0.5) * 0.16;
       const jz = (Math.random() - 0.5) * 0.16;
       actor.root.position.set(p.x + jx, liftY, p.y + jz);
-      actor.root.rotation.y = -p.facing;
+      actor.root.rotation.y = -effectiveFacing;
     } else {
       actor.root.position.set(p.x, liftY, p.y);
-      actor.root.rotation.y = -p.facing;
+      actor.root.rotation.y = -effectiveFacing;
     }
 
     // Banking into high-speed turns
-    let angDiff = p.facing - actor.prevFacing;
+    let angDiff = effectiveFacing - actor.prevFacing;
     while (angDiff > Math.PI) angDiff -= Math.PI * 2;
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
-    actor.prevFacing = p.facing;
+    actor.prevFacing = effectiveFacing;
     const angVel = simDt > 1e-4 ? angDiff / simDt : 0;
     const targetBank = (p.isGoalie || p.knockdownTimer > 0 || inSinBin || isZapped) ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
     actor.smoothBank = lerp(actor.smoothBank, targetBank, clamp(dt * 10, 0, 1));
@@ -2331,13 +2668,25 @@ export class HockeyRenderer3D {
       n.captainBadge.visible = Boolean(p.isCaptain);
     }
 
-    // Head tracking toward puck (unless immobilized by lightning!)
+    // Head tracking toward puck (unless immobilized by lightning or goalie was beaten behind!)
     if (n.head && !(p.knockdownTimer > 0) && !isZapped) {
-      const toPuckAng = Math.atan2(state.puck.y - p.y, state.puck.x - p.x);
-      let headYaw = -(toPuckAng - p.facing);
-      while (headYaw > Math.PI) headYaw -= Math.PI * 2;
-      while (headYaw < -Math.PI) headYaw += Math.PI * 2;
-      n.head.rotation.y = lerp(n.head.rotation.y, clamp(headYaw, -0.62, 0.62), clamp(dt * 8, 0, 1));
+      if (goalieConceded) {
+        n.head.rotation.y = lerp(n.head.rotation.y, 0, clamp(dt * 8, 0, 1));
+        n.head.rotation.z = lerp(n.head.rotation.z || 0, -0.24, clamp(dt * 8, 0, 1));
+      } else if (puckPastGoalieBody && !p.postHugMode) {
+        n.head.rotation.y = lerp(n.head.rotation.y, 0, clamp(dt * 8, 0, 1));
+        n.head.rotation.z = lerp(n.head.rotation.z || 0, 0, clamp(dt * 8, 0, 1));
+      } else {
+        const toPuckAng = Math.atan2(state.puck.y - p.y, state.puck.x - p.x);
+        let headYaw = -(toPuckAng - effectiveFacing);
+        while (headYaw > Math.PI) headYaw -= Math.PI * 2;
+        while (headYaw < -Math.PI) headYaw += Math.PI * 2;
+        const maxHead = p.isGoalie ? 0.48 : 0.62;
+        n.head.rotation.y = lerp(n.head.rotation.y, clamp(headYaw, -maxHead, maxHead), clamp(dt * 8, 0, 1));
+        if (p.isGoalie) {
+          n.head.rotation.z = lerp(n.head.rotation.z || 0, 0, clamp(dt * 8, 0, 1));
+        }
+      }
     }
 
     // Update crackling electric arcs around zapped player!
@@ -2364,8 +2713,9 @@ export class HockeyRenderer3D {
     if (p.isGoalie) {
       // 2-Segment Modern Goalie Rig:
       //  - Standing Ready Stance: Athletic goalie crouch with bent knees & lowered hips
-      //  - Modern Butterfly: Knees drop together while lower leg pads flare horizontal outward (+Z / -Z) to seal the bottom of the net
-      //  - Desperation Saves: Full diving sprawl, dramatic Hasek two-pad stack, and full-split windmill robbery!
+      //  - Post-Hug Stances (`stand` & `rvh`): Upright pipe-lean OR Butterfly Reverse-VH post integration!
+      //  - Modern Butterfly: Knees drop together while lower leg pads flare horizontal outward (+Z / -Z)
+      //  - Desperation Saves: Full diving sprawl, dramatic two-pad stack, and full-split windmill robbery!
       const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
       const shotIncoming = state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 26;
       const activeSave = (p.saveTimer > 0 && p.saveType) ? p.saveType : (shotIncoming ? 'butterfly' : null);
@@ -2389,7 +2739,71 @@ export class HockeyRenderer3D {
       let wantGlove = 0.20;
       let wantBlocker = 0.15;
 
-      if (activeSave === 'butterfly') {
+      if (goalieConceded) {
+        // Dejected forward slump when beaten on a goal (never turns around into the net!)
+        wantDrop = 0.62;
+        wantHipPitch = -0.24;
+        wantGlove = -0.12;
+        wantBlocker = -0.10;
+      } else if (!activeSave && p.postHugMode === 'stand') {
+        // Stand-Up Post Hug: Lead leg vertical flush against the goalpost, upper glove/blocker tucked high against pipe!
+        const leadLeft = isLeftGoalie ? (p.postHugSide < 0) : (p.postHugSide > 0);
+        wantDrop = 0.14;
+        wantHipPitch = -0.04;
+        wantYaw = leadLeft ? 0.22 : -0.22;
+        if (leadLeft) {
+          wantThighPitchL = 0.18;
+          wantThighRollL = 0.04;
+          wantKneeBendL = -0.20;
+          wantKneeFlareL = 0.06;
+          wantThighPitchR = 0.54;
+          wantThighRollR = -0.24;
+          wantKneeBendR = -0.82;
+          wantKneeFlareR = 0.14;
+          wantGlove = 0.62;
+          wantBlocker = 0.16;
+        } else {
+          wantThighPitchR = 0.18;
+          wantThighRollR = -0.04;
+          wantKneeBendR = -0.20;
+          wantKneeFlareR = -0.06;
+          wantThighPitchL = 0.54;
+          wantThighRollL = 0.24;
+          wantKneeBendL = -0.82;
+          wantKneeFlareL = -0.14;
+          wantBlocker = 0.56;
+          wantGlove = 0.22;
+        }
+      } else if (!activeSave && p.postHugMode === 'rvh') {
+        // Butterfly RVH (Reverse-VH) Post Hug: Lead pad dropped horizontal flush into post, back skate coiled to push!
+        const leadLeft = isLeftGoalie ? (p.postHugSide < 0) : (p.postHugSide > 0);
+        wantDrop = 1.18;
+        wantHipPitch = 0.04;
+        wantYaw = leadLeft ? 0.24 : -0.24;
+        if (leadLeft) {
+          wantThighPitchL = 0.08;
+          wantThighRollL = 0.06;
+          wantKneeBendL = 0.0;
+          wantKneeFlareL = 1.48; // Left lower pad horizontal sealing bottom of post!
+          wantThighPitchR = 0.42;
+          wantThighRollR = -0.54;
+          wantKneeBendR = -0.58;
+          wantKneeFlareR = -0.42;
+          wantGlove = 0.64;
+          wantBlocker = 0.28;
+        } else {
+          wantThighPitchR = 0.08;
+          wantThighRollR = -0.06;
+          wantKneeBendR = 0.0;
+          wantKneeFlareR = -1.48; // Right lower pad horizontal sealing bottom of post!
+          wantThighPitchL = 0.42;
+          wantThighRollL = 0.54;
+          wantKneeBendL = -0.58;
+          wantKneeFlareL = 0.42;
+          wantBlocker = 0.58;
+          wantGlove = 0.34;
+        }
+      } else if (activeSave === 'butterfly') {
         // Modern Butterfly: knees drop onto the ice while BOTH lower leg pads flare HORIZONTAL outward!
         const slidePush = clamp(speed / 15, 0, 1) * Math.sin(performance.now() * 0.015) * 0.10;
         wantDrop = 1.34;
@@ -2548,6 +2962,18 @@ export class HockeyRenderer3D {
       }
       if (n.glove) n.glove.rotation.z = actor.saveGlove;
       if (n.blocker) n.blocker.rotation.z = actor.saveBlocker;
+      if (n.goalieStick) {
+        // Keep goalie stick blade planted flat on the ice across the five-hole while paddle tracks crouch/butterfly!
+        const crouchDelta = actor.saveDrop - 0.35;
+        n.goalieStick.position.set(
+          p.postHugMode ? 1.55 : 1.76,
+          -0.04,
+          p.postHugMode ? 0.25 : 0.40
+        );
+        n.goalieStick.rotation.x = -crouchDelta * 0.24;
+        n.goalieStick.rotation.y = p.postHugMode ? 0.18 : 0.0;
+        n.goalieStick.rotation.z = crouchDelta * 0.08 - (actor.saveBlocker - 0.15) * 0.15;
+      }
       actor.slapRing.visible = false;
     } else {
       // Shorter skaters (Hobbits & Gimli) pump shorter, quicker strides than 6'4" Aragorn!
@@ -3159,17 +3585,27 @@ export class HockeyRenderer3D {
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);
     } else if (this.cameraMode === 'action') {
-      // Dynamic ice-side / corner broadcast rush camera
-      const sideX = puck.x < 100 ? clamp(puck.x + 52, 65, 145) : clamp(puck.x - 52, 55, 135);
-      const desiredPos = new THREE.Vector3(sideX, 34, 114);
-      const desiredLook = new THREE.Vector3(clamp(puck.x, 22, 178), 2.2, clamp(puck.y, 18, 82));
+      // Dynamic ice-side / corner broadcast rush camera (Standard vs Close zoom)
+      const isCloseZoom = this.getActionCamZoom() === 'close';
+      let desiredPos;
+      let desiredLook;
+      if (isCloseZoom) {
+        const sideOff = 32;
+        const sideX = puck.x < 100 ? clamp(puck.x + sideOff, 38, 155) : clamp(puck.x - sideOff, 45, 162);
+        desiredPos = new THREE.Vector3(sideX, 20.5, clamp(puck.y + 40, 68, 108));
+        desiredLook = new THREE.Vector3(clamp(puck.x, 14, 186), 2.5, clamp(puck.y, 12, 88));
+      } else {
+        const sideX = puck.x < 100 ? clamp(puck.x + 52, 65, 145) : clamp(puck.x - 52, 55, 135);
+        desiredPos = new THREE.Vector3(sideX, 34, 114);
+        desiredLook = new THREE.Vector3(clamp(puck.x, 22, 178), 2.2, clamp(puck.y, 18, 82));
+      }
 
       if (justExitedCut) {
         this.camera.position.copy(desiredPos);
         this.camTarget.copy(desiredLook);
       } else {
-        this.camera.position.lerp(desiredPos, clamp(dt * 2.4, 0, 1));
-        this.camTarget.lerp(desiredLook, clamp(dt * 4.2, 0, 1));
+        this.camera.position.lerp(desiredPos, clamp(dt * (isCloseZoom ? 3.1 : 2.4), 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * (isCloseZoom ? 5.0 : 4.2), 0, 1));
       }
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);

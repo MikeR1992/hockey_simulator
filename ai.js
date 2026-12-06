@@ -597,6 +597,183 @@ export function resolvePlayerTraits(spec = {}) {
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 
+// ============================================================================
+// Lore-Authentic Temperament Profiles & Growing Player-vs-Player Feud System
+// ============================================================================
+// Ensures shameful 10-minute Major attacks are ONLY instigated by believable
+// characters (ruthless Orcs/brutes, sneaky schemers like Wormtongue/Sméagol/Alfrid,
+// or fiery proud warriors like Éomer, Thorin, Dáin & Boromir when tempers boil over) —
+// NEVER by serene/honorable heroes like Elrond, Aragorn, Faramir, Arwen, or Samwise!
+export const PLAYER_TEMPERAMENTS = {
+  // Noble / Serene / Honorable (0.0 weight — never instigate shameful 10:00 cheap shots!)
+  elrond:         { weight: 0.0, archetype: 'noble', mode: 'none' },
+  arwen:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  celeborn:       { weight: 0.0, archetype: 'noble', mode: 'none' },
+  galadriel:      { weight: 0.0, archetype: 'noble', mode: 'none' },
+  celebrian:      { weight: 0.0, archetype: 'noble', mode: 'none' },
+  cirdan:         { weight: 0.0, archetype: 'noble', mode: 'none' },
+  glorfindel:     { weight: 0.0, archetype: 'noble', mode: 'none' },
+  lindir:         { weight: 0.0, archetype: 'noble', mode: 'none' },
+  rumil:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  haldir:         { weight: 0.0, archetype: 'noble', mode: 'none' },
+  legolas:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  aragorn:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  faramir:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  elendil:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  anarion:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  imrahil:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  bard:           { weight: 0.0, archetype: 'noble', mode: 'none' },
+  madril:         { weight: 0.0, archetype: 'noble', mode: 'none' },
+  mablung:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  irolas:         { weight: 0.0, archetype: 'noble', mode: 'none' },
+  beregrond:      { weight: 0.0, archetype: 'noble', mode: 'none' },
+  theoden:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  gamling:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  hama:           { weight: 0.0, archetype: 'noble', mode: 'none' },
+  eowyn:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  balin:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  bofur:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  ori:            { weight: 0.0, archetype: 'noble', mode: 'none' },
+  oin:            { weight: 0.0, archetype: 'noble', mode: 'none' },
+  bombur:         { weight: 0.0, archetype: 'noble', mode: 'none' },
+  fili:           { weight: 0.0, archetype: 'noble', mode: 'none' },
+  frodo:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  frodobaggins:   { weight: 0.0, archetype: 'noble', mode: 'none' },
+  sam:            { weight: 0.0, archetype: 'noble', mode: 'none' },
+  samwise:        { weight: 0.0, archetype: 'noble', mode: 'none' },
+  samgamgee:      { weight: 0.0, archetype: 'noble', mode: 'none' },
+  bilbo:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  merry:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  merrybrandybuck:{ weight: 0.0, archetype: 'noble', mode: 'none' },
+  pippin:         { weight: 0.0, archetype: 'noble', mode: 'none' },
+  pippintook:     { weight: 0.0, archetype: 'noble', mode: 'none' },
+  rosie:          { weight: 0.0, archetype: 'noble', mode: 'none' },
+  rosiecotton:    { weight: 0.0, archetype: 'noble', mode: 'none' },
+
+  // Fiery / Proud / Hot-Blooded Warriors (snap believably when rivalries & physical battles heat up!)
+  eomer:            { weight: 1.45, archetype: 'fiery', mode: 'power' },
+  thorin:           { weight: 1.45, archetype: 'fiery', mode: 'power' },
+  thorinoakenshield:{ weight: 1.45, archetype: 'fiery', mode: 'power' },
+  dain:             { weight: 1.40, archetype: 'fiery', mode: 'power' },
+  dainii:           { weight: 1.40, archetype: 'fiery', mode: 'power' },
+  dainironfoot:     { weight: 1.40, archetype: 'fiery', mode: 'power' },
+  dwalin:           { weight: 1.45, archetype: 'fiery', mode: 'power' },
+  boromir:          { weight: 1.25, archetype: 'fiery', mode: 'power' },
+  gimli:            { weight: 1.15, archetype: 'fiery', mode: 'power' },
+  gloin:            { weight: 1.05, archetype: 'fiery', mode: 'power' },
+  bifur:            { weight: 1.25, archetype: 'fiery', mode: 'power' },
+  duriniv:          { weight: 0.95, archetype: 'fiery', mode: 'power' },
+  dori:             { weight: 0.80, archetype: 'fiery', mode: 'power' },
+  grimbold:         { weight: 1.00, archetype: 'fiery', mode: 'power' },
+  isildur:          { weight: 1.00, archetype: 'fiery', mode: 'power' },
+  denethor:         { weight: 1.15, archetype: 'fiery', mode: 'sneaky' },
+  thranduil:        { weight: 0.90, archetype: 'fiery', mode: 'sneaky' },
+  tauriel:          { weight: 0.65, archetype: 'fiery', mode: 'sneaky' },
+  kili:             { weight: 0.70, archetype: 'fiery', mode: 'sneaky' },
+  theodred:         { weight: 0.75, archetype: 'fiery', mode: 'power' },
+  celebrimbor:      { weight: 0.35, archetype: 'fiery', mode: 'sneaky' },
+
+  // Sneaky / Conniving Schemers & Opportunists (high propensity for sneaky cheap shots!)
+  wormtongue:       { weight: 2.45, archetype: 'sneaky', mode: 'sneaky' },
+  alfrid:           { weight: 2.25, archetype: 'sneaky', mode: 'sneaky' },
+  smeagol:          { weight: 2.35, archetype: 'sneaky', mode: 'sneaky' },
+  deagol:           { weight: 1.65, archetype: 'sneaky', mode: 'sneaky' },
+  billferney:       { weight: 2.15, archetype: 'sneaky', mode: 'sneaky' },
+  billferny:        { weight: 2.15, archetype: 'sneaky', mode: 'sneaky' },
+  nori:             { weight: 1.55, archetype: 'sneaky', mode: 'sneaky' },
+  grishnakh:        { weight: 2.40, archetype: 'sneaky', mode: 'sneaky' },
+  snaga:            { weight: 2.25, archetype: 'sneaky', mode: 'sneaky' },
+
+  // Ruthless Orcs, Uruk-hai & Heavyweight Brutes (high propensity for shameful power brawls!)
+  azog:             { weight: 2.60, archetype: 'brute', mode: 'power' },
+  bolg:             { weight: 2.45, archetype: 'brute', mode: 'power' },
+  lurtz:            { weight: 2.55, archetype: 'brute', mode: 'power' },
+  ugluk:            { weight: 2.40, archetype: 'brute', mode: 'power' },
+  torchorc:         { weight: 2.40, archetype: 'brute', mode: 'power' },
+  gorbag:           { weight: 2.30, archetype: 'brute', mode: 'sneaky' },
+  shagrat:          { weight: 2.30, archetype: 'brute', mode: 'power' },
+  gothmog:          { weight: 2.15, archetype: 'brute', mode: 'power' },
+  mouthofsauron:    { weight: 2.30, archetype: 'brute', mode: 'sneaky' }
+};
+
+export function getPlayerAggressionProfile(p) {
+  if (!p) return { weight: 0.5, archetype: 'balanced', mode: 'auto' };
+  const rawId = String(p.player_id || p.id || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const rawName = String(p.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const preset = PLAYER_TEMPERAMENTS[rawId] || PLAYER_TEMPERAMENTS[rawName];
+  if (preset) return preset;
+
+  const race = String(p.race || 'man').toLowerCase();
+  const style = String(p.style || 'balanced').toLowerCase();
+  if (race === 'orc') {
+    return {
+      weight: 2.25,
+      archetype: style === 'elusive' ? 'sneaky' : 'brute',
+      mode: style === 'elusive' ? 'sneaky' : 'power'
+    };
+  }
+  if (race === 'elf' && style !== 'aggressive' && style !== 'grinder') {
+    return { weight: 0.0, archetype: 'noble', mode: 'none' };
+  }
+  if (style === 'aggressive' || style === 'grinder') {
+    return { weight: 1.20, archetype: 'fiery', mode: 'power' };
+  }
+  if (style === 'elusive') {
+    return { weight: race === 'hobbit' ? 0.30 : 0.75, archetype: 'sneaky', mode: 'sneaky' };
+  }
+  return { weight: 0.25, archetype: 'balanced', mode: 'auto' };
+}
+
+function makeFeudKey(idA, idB) {
+  return idA < idB ? `${idA}::${idB}` : `${idB}::${idA}`;
+}
+
+export function getPairFeud(state, pA, pB) {
+  if (!state || !pA || !pB || !pA.id || !pB.id || pA.id === pB.id) {
+    return { heat: 0, hitsBy: {}, stealsBy: {}, scrums: 0, lastReason: null, lastAggressorId: null };
+  }
+  if (!state.feuds) state.feuds = {};
+  const key = makeFeudKey(pA.id, pB.id);
+  return state.feuds[key] || { heat: 0, hitsBy: {}, stealsBy: {}, scrums: 0, lastReason: null, lastAggressorId: null };
+}
+
+export function addPlayerFeudHeat(state, actorA, actorB, delta, meta = {}) {
+  if (!state || !actorA || !actorB || !actorA.id || !actorB.id || actorA.id === actorB.id) return null;
+  if (actorA.team === actorB.team) return null;
+  if (!state.feuds) state.feuds = {};
+  const key = makeFeudKey(actorA.id, actorB.id);
+  if (!state.feuds[key]) {
+    state.feuds[key] = {
+      heat: 0,
+      hitsBy: {},
+      stealsBy: {},
+      scrums: 0,
+      lastReason: null,
+      lastAggressorId: null,
+      lastAggressorName: null,
+      lastVictimName: null
+    };
+  }
+  const f = state.feuds[key];
+  f.heat = clamp((f.heat || 0) + delta, 0, 100);
+  if (meta.kind === 'big_hit') {
+    f.hitsBy[actorA.id] = (f.hitsBy[actorA.id] || 0) + 1;
+    f.lastAggressorId = actorA.id;
+    f.lastAggressorName = actorA.name;
+    f.lastVictimName = actorB.name;
+    f.lastReason = 'big_hit';
+  } else if (meta.kind === 'puck_strip') {
+    f.stealsBy[actorA.id] = (f.stealsBy[actorA.id] || 0) + 1;
+    f.lastReason = f.lastReason || 'puck_strip';
+  } else if (meta.kind === 'whistle_argument') {
+    f.scrums = (f.scrums || 0) + 1;
+    f.lastReason = 'whistle_argument';
+  } else if (meta.kind) {
+    f.lastReason = f.lastReason || meta.kind;
+  }
+  return f;
+}
+
 // Bespoke zero-sum skill offsets `[speed, strength, shotPower, shotAccuracy, puckControl, checking]`
 // for all Middle-earth skaters, normalized mathematically so the 6 attributes ALWAYS average out to `overall`!
 export const PLAYER_SKILL_DELTAS = {
@@ -1599,7 +1776,7 @@ function findBestOpenOffensiveSpot(candidates, self, carrier, teammates, opponen
  * (even a Forward if the Defenseman is caught out of position!) immediately locks onto
  * the puck carrier to stop the high-danger scoring chance, while teammates rotate!
  */
-function assignManToManDefense(defenders, attackers, priorityCarrier = null) {
+function assignManToManDefense(defenders, attackers, priorityCarrier = null, state = null) {
   if (!defenders.length || !attackers.length) return [];
 
   let remDef = [...defenders];
@@ -1612,7 +1789,8 @@ function assignManToManDefense(defenders, attackers, priorityCarrier = null) {
     let closestDef = pool[0];
     let bestD = Infinity;
     for (const d of pool) {
-      const dist = Math.hypot(d.x - priorityCarrier.x, d.y - priorityCarrier.y);
+      const feudBonus = state ? Math.min(10, getPairFeud(state, d, priorityCarrier).heat * 0.16) : 0;
+      const dist = Math.hypot(d.x - priorityCarrier.x, d.y - priorityCarrier.y) - feudBonus;
       if (dist < bestD) {
         bestD = dist;
         closestDef = d;
@@ -1662,7 +1840,9 @@ function assignManToManDefense(defenders, attackers, priorityCarrier = null) {
       const def = remDef[i];
       const atk = remAtk[perm[i]] || remAtk[0];
       if (def && atk) {
-        cost += Math.hypot(def.x - atk.x, def.y - atk.y);
+        const fHeat = state ? getPairFeud(state, def, atk).heat : 0;
+        const feudPull = fHeat >= 20 ? Math.min(26, fHeat * 0.42) : 0;
+        cost += Math.hypot(def.x - atk.x, def.y - atk.y) - feudPull;
       }
     }
     if (cost < bestCost) {
@@ -1737,25 +1917,47 @@ function resolveStableTopHalf(ent, deadband = 3.8) {
 
 export function updateGoalieAI(g, state, onWhistle) {
   const puck = state.puck;
+  const isLeft = isLeftSide(g.team);
   const homeX = getOwnGoalX(g.team);
-  const puckBehindMyNet = isLeftSide(g.team) ? puck.x < homeX - 0.5 : puck.x > homeX + 0.5;
+  const forwardBase = isLeft ? 0 : Math.PI;
+  const puckBehindMyNet = isLeft ? puck.x < homeX - 0.35 : puck.x > homeX + 0.35;
 
-  if (puckBehindMyNet) {
-    const postOffsetX = isLeftSide(g.team) ? 1.45 : -1.45;
+  const relAngleFromGoal = isLeft
+    ? Math.atan2(puck.y - 50, puck.x - homeX)
+    : Math.atan2(puck.y - 50, homeX - puck.x);
+  const sharpCornerAngle =
+    !puckBehindMyNet &&
+    !puck.isShot &&
+    Math.abs(puck.x - homeX) < 30.0 &&
+    Math.abs(puck.y - 50) > 16.0 &&
+    Math.abs(relAngleFromGoal) > Math.PI * 0.38;
+
+  if ((puckBehindMyNet || sharpCornerAngle) && state.phase !== 'goal') {
     const puckTop = resolveStableTopHalf(puck, 3.0);
-    const nearPostY = puckTop ? RINK.GOAL_Y_MIN + 1.5 : RINK.GOAL_Y_MAX - 1.5;
-    g.targetX = homeX + postOffsetX;
-    g.targetY = lerp(50, nearPostY, clamp(Math.abs(puck.y - 50) / 14, 0.35, 1.0));
-    g.facing = isLeftSide(g.team) ? 0 : Math.PI;
-  } else {
-    const angle = Math.atan2(puck.y - 50, puck.x - homeX);
-    const maxAngle = Math.PI * 0.44;
+    const postY = puckTop ? RINK.GOAL_Y_MIN + 1.12 : RINK.GOAL_Y_MAX - 1.12;
+    const postOffsetX = isLeft ? 0.98 : -0.98;
+    const distToPost = Math.hypot(puck.x - homeX, puck.y - postY);
+    const centeredBehind = puckBehindMyNet && Math.abs(puck.y - 50) < 3.2;
 
-    let clampedAngle = angle;
-    if (isLeftSide(g.team)) {
+    g.targetX = homeX + postOffsetX;
+    g.targetY = centeredBehind ? lerp(50, postY, 0.72) : postY;
+    // RVH (Butterfly post-hug) when carrier/puck is tight to the cage/post; Stand-up post lean when deeper in corner!
+    g.postHugMode = distToPost < 21.5 ? 'rvh' : 'stand';
+    g.postHugSide = puckTop ? -1 : 1;
+    // Slightly angle chest toward the active post without ever turning backward toward the net!
+    const postYaw = (puckTop ? -1 : 1) * (isLeft ? 0.28 : -0.28);
+    g.facing = forwardBase + postYaw;
+  } else {
+    g.postHugMode = null;
+    g.postHugSide = 0;
+
+    const maxAngle = Math.PI * 0.44;
+    let clampedAngle;
+    if (isLeft) {
+      const angle = Math.atan2(puck.y - 50, Math.max(0.5, puck.x - homeX));
       clampedAngle = clamp(angle, -maxAngle, maxAngle);
     } else {
-      let rel = Math.atan2(puck.y - 50, homeX - puck.x);
+      let rel = Math.atan2(puck.y - 50, Math.max(0.5, homeX - puck.x));
       rel = clamp(rel, -maxAngle, maxAngle);
       clampedAngle = Math.PI - rel;
     }
@@ -1781,10 +1983,21 @@ export function updateGoalieAI(g, state, onWhistle) {
       RINK.GOAL_Y_MIN + 1.4,
       RINK.GOAL_Y_MAX - 1.4
     );
-    g.facing = Math.atan2(puck.y - g.y, puck.x - g.x);
+
+    // Goalies NEVER turn around backward to track a puck once it gets past them!
+    const puckPastGoalie = isLeft ? puck.x <= g.x + 0.8 : puck.x >= g.x - 0.8;
+    if (state.phase === 'goal' || puckPastGoalie) {
+      g.facing = forwardBase;
+    } else if (isLeft) {
+      g.facing = clamp(Math.atan2(puck.y - g.y, Math.max(1.2, puck.x - g.x)), -Math.PI * 0.38, Math.PI * 0.38);
+    } else {
+      const rel = clamp(Math.atan2(puck.y - g.y, Math.max(1.2, g.x - puck.x)), -Math.PI * 0.38, Math.PI * 0.38);
+      g.facing = Math.PI - rel;
+    }
   }
 
   if (puck.owner === g) {
+    g.postHugMode = null;
     if (!g.saveTimer || g.saveTimer <= 0) {
       g.aiTag = 'COVER PUCK';
     }
@@ -1793,8 +2006,16 @@ export function updateGoalieAI(g, state, onWhistle) {
       onWhistle(g);
     }
   } else if (!g.saveTimer || g.saveTimer <= 0) {
-    g.aiTag = puckBehindMyNet ? 'POST SEAL' : 'TRACKING';
-    g.aiDetail = puckBehindMyNet ? 'Hugging post vs behind-the-net play' : 'Square to puck at top of crease';
+    if (g.postHugMode === 'rvh') {
+      g.aiTag = 'RVH POST HUG';
+      g.aiDetail = 'Butterfly RVH sealing short-side post & jam';
+    } else if (g.postHugMode === 'stand') {
+      g.aiTag = 'POST HUG';
+      g.aiDetail = 'Stand-up post lean sealing near pipe';
+    } else {
+      g.aiTag = 'TRACKING';
+      g.aiDetail = 'Square to puck at top of crease';
+    }
   }
 }
 
@@ -2429,10 +2650,12 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         (modePref === 'auto' && ownerInOurDefZone && state.activeDefenseScheme[team] === 'zone');
 
       if (useZone && skaters.length >= 2) {
-        // Closest skater (forward OR defenseman!) always pressures/defends the closing puck carrier!
-        const sortedByCarrier = [...skaters].sort(
-          (a, b) => Math.hypot(a.x - owner.x, a.y - owner.y) - Math.hypot(b.x - owner.x, b.y - owner.y)
-        );
+        // Closest skater (forward OR defenseman, weighted by feud heat!) pressures/defends the closing puck carrier!
+        const sortedByCarrier = [...skaters].sort((a, b) => {
+          const fA = getPairFeud(state, a, owner).heat >= 24 ? 6.0 : 0;
+          const fB = getPairFeud(state, b, owner).heat >= 24 ? 6.0 : 0;
+          return (Math.hypot(a.x - owner.x, a.y - owner.y) - fA) - (Math.hypot(b.x - owner.x, b.y - owner.y) - fB);
+        });
         const presser = sortedByCarrier[0];
         const remaining = sortedByCarrier.slice(1);
         const lowAnchor = remaining.find(s => s.role === 'D' || s.style === 'grinder') || remaining[0];
@@ -2440,6 +2663,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
         if (presser && !(presser.knockdownTimer > 0)) {
           presser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
+          const pressFeud = getPairFeud(state, presser, owner).heat;
           if (carrierBehindOurNet) {
             presser.targetX = ownGoalX + attackDir * 4.5;
             presser.targetY = ownerTop ? 37.8 : 62.2;
@@ -2447,10 +2671,15 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             presser.aiDetail = `Containing ${owner.name} at the post (Zone)`;
           } else {
             const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
-            presser.targetX = owner.x + Math.cos(angToOwnNet) * 4.6;
-            presser.targetY = owner.y + Math.sin(angToOwnNet) * 4.6;
-            presser.aiTag = presser.role !== 'D' && ownerDistToOurNet < 48 ? 'BACKCHECK!' : 'ZONE PRESS';
-            presser.aiDetail = `Closest skater closing on ${owner.name} (Zone)`;
+            const pressGap = pressFeud >= 26 ? 3.5 : 4.6;
+            presser.targetX = owner.x + Math.cos(angToOwnNet) * pressGap;
+            presser.targetY = owner.y + Math.sin(angToOwnNet) * pressGap;
+            presser.aiTag = pressFeud >= 30
+              ? 'HUNT RIVAL!'
+              : (presser.role !== 'D' && ownerDistToOurNet < 48 ? 'BACKCHECK!' : 'ZONE PRESS');
+            presser.aiDetail = pressFeud >= 30
+              ? `Targeting rival ${owner.name} (Heat ${Math.round(pressFeud)})!`
+              : `Closest skater closing on ${owner.name} (Zone)`;
           }
         }
 
@@ -2472,18 +2701,21 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           highWing.aiDetail = 'Guarding high circle & point lane (Zone)';
         }
       } else {
-        // Man-to-Man Defense with Closest-Skater High-Danger Backcheck Override!
+        // Man-to-Man Defense with Closest-Skater High-Danger Backcheck + Rivalry Targeting!
         const pairings = assignManToManDefense(
           skaters,
           opponents.length > 0 ? opponents : [owner],
-          isHighDangerCarrier ? owner : null
+          isHighDangerCarrier ? owner : null,
+          state
         );
 
         for (const { defender, attacker, emergencyBackcheck } of pairings) {
           if (!defender || defender.knockdownTimer > 0) continue;
           defender.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           const dStyle = defender.style || 'balanced';
-          const isBrawler = dStyle === 'grinder' || dStyle === 'aggressive';
+          const feudHeat = attacker ? getPairFeud(state, defender, attacker).heat : 0;
+          const heatedRival = feudHeat >= 24;
+          const isBrawler = dStyle === 'grinder' || dStyle === 'aggressive' || heatedRival;
 
           if (attacker && attacker.id === owner.id) {
             if (carrierBehindOurNet) {
@@ -2498,9 +2730,9 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             const defGoalSide = isLeftSide(team) ? defender.x < owner.x - 2 : defender.x > owner.x + 2;
             const carrierSpeed = Math.hypot(owner.vx, owner.vy);
             const chkSkill = (defender.skills && defender.skills.checking) || defender.ratings.defense || 80;
-            const checkDist = isBrawler ? 20.5 : 16.5;
-            const minSpd = isBrawler ? 16.5 : 20.5;
-            const minDef = isBrawler ? 74 : 78;
+            const checkDist = (isBrawler ? 20.5 : 16.5) + (heatedRival ? 4.5 : 0);
+            const minSpd = (isBrawler ? 16.5 : 20.5) - (heatedRival ? 3.5 : 0);
+            const minDef = (isBrawler ? 74 : 78) - (heatedRival ? 8 : 0);
             const inCheckWindow =
               defGoalSide &&
               dToCarrier < checkDist &&
@@ -2510,27 +2742,35 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             if (inCheckWindow) {
               defender.targetX = owner.x + owner.vx * 0.12;
               defender.targetY = owner.y + owner.vy * 0.12;
-              defender.aiTag = 'LINE UP HIT';
-              defender.aiDetail = `Stepping up to check ${owner.name}`;
+              defender.aiTag = heatedRival ? 'HUNT RIVAL!' : 'LINE UP HIT';
+              defender.aiDetail = heatedRival
+                ? `Lining up grudge check on rival ${owner.name}!`
+                : `Stepping up to check ${owner.name}`;
             } else {
-              const gap = dStyle === 'aggressive' ? 4.0 : 4.6;
+              const gap = heatedRival ? 3.4 : (dStyle === 'aggressive' ? 4.0 : 4.6);
               defender.targetX = owner.x + Math.cos(angToOwnNet) * gap;
               defender.targetY = owner.y + Math.sin(angToOwnNet) * gap;
-              defender.aiTag = emergencyBackcheck && ownerDistToOurNet < 65 ? 'BACKCHECK!' : 'PRESSURE';
-              defender.aiDetail = emergencyBackcheck
-                ? `Closest skater picking up ${owner.name} on high-danger rush!`
-                : `Angling puck carrier ${owner.name} (Man)`;
+              defender.aiTag = heatedRival
+                ? 'HOUND RIVAL!'
+                : (emergencyBackcheck && ownerDistToOurNet < 65 ? 'BACKCHECK!' : 'PRESSURE');
+              defender.aiDetail = heatedRival
+                ? `Hounding rival ${owner.name} relentlessly!`
+                : (emergencyBackcheck
+                  ? `Closest skater picking up ${owner.name} on high-danger rush!`
+                  : `Angling puck carrier ${owner.name} (Man)`);
             }
           } else if (attacker) {
             const anchorX = ownGoalX + attackDir * 15.5;
-            const tightness = dStyle === 'aggressive' ? 0.78 : (dStyle === 'playmaker' ? 0.66 : 0.72);
+            const tightness = heatedRival ? 0.86 : (dStyle === 'aggressive' ? 0.78 : (dStyle === 'playmaker' ? 0.66 : 0.72));
             const rawX = lerp(anchorX, attacker.x, tightness);
-            const rawY = lerp(50, attacker.y, 0.78);
+            const rawY = lerp(50, attacker.y, heatedRival ? 0.86 : 0.78);
             const spaced = adjustTargetForOpenIce(rawX, rawY, defender, skaters, lightningStatues, 12, 20);
             defender.targetX = spaced.x;
             defender.targetY = spaced.y;
-            defender.aiTag = `MARK ${attacker.name}`;
-            defender.aiDetail = `Covering ${attacker.name} goal-side (Man)`;
+            defender.aiTag = heatedRival ? `SHADOW ${attacker.name}` : `MARK ${attacker.name}`;
+            defender.aiDetail = heatedRival
+              ? `Shadowing rival ${attacker.name} tight!`
+              : `Covering ${attacker.name} goal-side (Man)`;
           }
         }
       }
