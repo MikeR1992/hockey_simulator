@@ -1,0 +1,784 @@
+// ============================================================================
+// arena_environments.js — Themed Middle-earth Indoor Hockey Arenas,
+//                         1-Draw-Call GPU Instanced Crowd & Sky-Cam Exterior
+// ============================================================================
+// Performance architecture (60 FPS locked on desktop & mobile):
+//   1. Indoor Themed Bowl (`indoorGroup`): Built once per home franchise and
+//      collapsed via `mergeStaticLeafMeshes` into ~3 static draw calls total.
+//   2. 3D Stadium Audience (`crowdMesh`): ~420 fans rendered in ONE single
+//      `THREE.InstancedMesh` (1 draw call, zero shadows) animated 100% on the
+//      GPU via vertex shader uniforms (`uTime`, `uCheer`, `uSplash`) — 0 ms CPU loop!
+//   3. Sky-View Exterior (`exteriorGroup`): Visible ONLY during Pre-Game Chapter 1
+//      aerial helicopter shot (`state.isExteriorSkyShot === true`), adding zero
+//      triangles and zero draw calls during live gameplay.
+
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RINK, TEAM_PALETTES, clamp, lerp } from './ai.js';
+import { mergeStaticLeafMeshes } from './character_customizer.js';
+import { getArenaTheme } from './arena_lore.js';
+
+function makeRoundedRinkRingShape(inset) {
+  const x0 = 0 + inset;
+  const x1 = RINK.W - inset;
+  const y0 = 0 + inset;
+  const y1 = RINK.H - inset;
+  const r = Math.max(2, RINK.CORNER_R - inset);
+
+  const shape = new THREE.Shape();
+  shape.moveTo(x0 + r, y0);
+  shape.lineTo(x1 - r, y0);
+  shape.absarc(x1 - r, y0 + r, r, -Math.PI / 2, 0, false);
+  shape.lineTo(x1, y1 - r);
+  shape.absarc(x1 - r, y1 - r, r, 0, Math.PI / 2, false);
+  shape.lineTo(x0 + r, y1);
+  shape.absarc(x0 + r, y1 - r, r, Math.PI / 2, Math.PI, false);
+  shape.lineTo(x0, y0 + r);
+  shape.absarc(x0 + r, y0 + r, r, Math.PI, Math.PI * 1.5, false);
+  return shape;
+}
+
+function buildSingleFanGeometry() {
+  // Clean 3-part low-poly spectator (~36 tris total) baked into 1 BufferGeometry:
+  //   y in [0.0..2.10]  : Sweater torso (tinted by instanceColor)
+  //   y in [2.12..2.98] : Face/head (warm skin blend in shader)
+  //   y in [2.98..3.32] : Team beanie/cap/hood (tinted by instanceColor)
+  //   abs(z) > 0.62     : Left/Right cheering arms (wave upward in GPU vertex shader!)
+  const torso = new THREE.BoxGeometry(1.15, 2.10, 1.38);
+  torso.translate(0, 1.05, 0);
+
+  const head = new THREE.BoxGeometry(0.88, 0.86, 0.88);
+  head.translate(0.05, 2.55, 0);
+
+  const cap = new THREE.BoxGeometry(0.94, 0.34, 0.94);
+  cap.translate(0.03, 3.14, 0);
+
+  const armL = new THREE.BoxGeometry(0.46, 1.35, 0.44);
+  armL.rotateZ(-0.22);
+  armL.translate(0.16, 2.18, -0.92);
+
+  const armR = new THREE.BoxGeometry(0.46, 1.35, 0.44);
+  armR.rotateZ(-0.22);
+  armR.translate(0.16, 2.18, 0.92);
+
+  const merged = mergeGeometries([torso, head, cap, armL, armR], false);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+function createGpuCrowdMesh(maxCount = 440) {
+  const geo = buildSingleFanGeometry();
+  const uniforms = {
+    uTime: { value: 0 },
+    uCheer: { value: 0.15 },
+    uSplash: { value: new THREE.Vector4(0, -999, 0, 0) } // xyz = impact world pos, w = intensity (0..1)
+  };
+
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uCheer = uniforms.uCheer;
+    shader.uniforms.uSplash = uniforms.uSplash;
+
+    shader.vertexShader =
+      `
+      uniform float uTime;
+      uniform float uCheer;
+      uniform vec4 uSplash;
+      varying float vLocalY;
+      ` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `
+        #include <begin_vertex>
+        vLocalY = position.y;
+        float fid = float(gl_InstanceID);
+        float phase = fid * 1.731 + uTime * (2.6 + uCheer * 5.2);
+        float armMask = step(0.64, abs(position.z));
+
+        // Crowd Splash Reaction when a skater gets hurled over the glass into the stands!
+        vec3 instWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float splashDist = length(instWorld.xz - uSplash.xz);
+        float splashNear = uSplash.w * smoothstep(24.0, 2.5, splashDist);
+
+        float hop = max(0.0, sin(phase)) * (0.10 + uCheer * 0.68 + splashNear * 2.15);
+        transformed.y += hop;
+
+        // Wave cheering arms high on goals, hits, and brawls!
+        if (armMask > 0.5 && position.y > 1.55) {
+          float wave = (0.18 + uCheer * 0.95 + splashNear * 1.35) * (0.55 + 0.45 * sin(phase * 1.4 + position.z * 2.0));
+          transformed.y += wave;
+          transformed.x += wave * 0.28;
+        }
+        // Scatter radially away from a flying player landing in the seats!
+        if (splashNear > 0.01) {
+          transformed.x -= splashNear * 1.85;
+          transformed.z += sin(fid * 3.1) * splashNear * 1.65;
+        }
+        `
+      );
+
+    shader.fragmentShader =
+      `
+      varying float vLocalY;
+      ` +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `
+        #include <color_fragment>
+        if (vLocalY > 2.13 && vLocalY < 2.97) {
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.72, 0.58), 0.86);
+        }
+        `
+      );
+  };
+
+  const mesh = new THREE.InstancedMesh(geo, mat, maxCount);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+
+  // Populate seat positions around all 4 sides of the arena bowl
+  const seats = [];
+  // 1. Far Bowl (4 tiers behind coaches' benches — primary TV broadcast backdrop!)
+  for (let row = 0; row < 4; row++) {
+    const z = -17.2 - row * 7.2;
+    const y = 3.55 + row * 3.35;
+    for (let x = -8; x <= 208; x += 5.1) {
+      // Leave narrow aisles for arena stairs
+      if (Math.abs(x - 45) < 2.2 || Math.abs(x - 100) < 2.2 || Math.abs(x - 155) < 2.2) continue;
+      seats.push({ x: x + (row % 2) * 1.4, y, z });
+    }
+  }
+  // 2. Left & Right End-Zone Grandstands (4 tiers behind each goal net)
+  for (const side of [-1, 1]) {
+    for (let row = 0; row < 4; row++) {
+      const x = side < 0 ? (-17.2 - row * 7.2) : (217.2 + row * 7.2);
+      const y = 3.55 + row * 3.35;
+      for (let z = 0; z <= 100; z += 5.8) {
+        if (Math.abs(z - 50) < 2.4) continue;
+        seats.push({ x, y, z: z + (row % 2) * 1.3 });
+      }
+    }
+  }
+  // 3. Near Lower Bowl (2 low tiers so Broadcast Cam sightlines stay 100% unobstructed)
+  for (let row = 0; row < 2; row++) {
+    const z = 117.0 + row * 6.8;
+    const y = 3.3 + row * 2.9;
+    for (let x = 8; x <= 192; x += 6.6) {
+      seats.push({ x: x + (row % 2) * 1.8, y, z });
+    }
+  }
+
+  const dummy = new THREE.Object3D();
+  const usedCount = Math.min(maxCount, seats.length);
+  for (let i = 0; i < usedCount; i++) {
+    const s = seats[i];
+    dummy.position.set(s.x, s.y, s.z);
+    const yaw = Math.atan2(50 - s.z, 100 - s.x);
+    dummy.rotation.set(0, -yaw, 0);
+    // Subtle racial height variety (Hobbits, Dwarves, Men, Elves in the Middle-earth crowd!)
+    const rMod = (i * 7 + 3) % 11;
+    const hScale = rMod < 2 ? 0.74 : (rMod < 5 ? 0.88 : (rMod > 8 ? 1.08 : 0.98));
+    const wScale = rMod >= 2 && rMod < 5 ? 1.16 : 0.98;
+    dummy.scale.set(1.0, hScale, wScale);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  }
+  mesh.count = usedCount;
+  mesh.instanceMatrix.needsUpdate = true;
+
+  return { mesh, uniforms, maxSeats: usedCount };
+}
+
+function addBox(parent, sx, sy, sz, x, y, z, mat, rx = 0, ry = 0, rz = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+  m.position.set(x, y, z);
+  if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+  parent.add(m);
+  return m;
+}
+
+function addCyl(parent, rTop, rBot, h, x, y, z, mat, segs = 12, rx = 0, ry = 0, rz = 0) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, segs), mat);
+  m.position.set(x, y, z);
+  if (rx || ry || rz) m.rotation.set(rx, ry, rz);
+  parent.add(m);
+  return m;
+}
+
+/**
+ * Builds the indoor hockey stadium bowl, upper concourse, rafters, banners, and
+ * home-team regional architecture (pillars of Moria, Mallorn trees of Lothlórien,
+ * Meduseld timber hall of Rohan, Gondor marble arches, Shire barn trusses, etc.).
+ */
+function buildThemedIndoorBowl(theme, homePalette) {
+  const group = new THREE.Group();
+
+  const wallMat = new THREE.MeshStandardMaterial({ color: theme.wallHex, roughness: 0.86, metalness: 0.06 });
+  const tierMat = new THREE.MeshStandardMaterial({ color: 0x131e33, roughness: 0.82, metalness: 0.05 });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: theme.pillarHex, roughness: 0.62, metalness: 0.14 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: theme.accentHex, roughness: 0.36, metalness: 0.48 });
+  const homeMat = new THREE.MeshStandardMaterial({
+    color: homePalette ? homePalette.skater : theme.accentHex,
+    roughness: 0.48,
+    metalness: 0.12
+  });
+  const secMat = new THREE.MeshStandardMaterial({
+    color: (homePalette && homePalette.secondary !== undefined) ? homePalette.secondary : theme.accentHex,
+    roughness: 0.45,
+    metalness: 0.22
+  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: theme.glowHex, toneMapped: false });
+
+  // 1. 4-Tier Stadium Seating Bowl (Near side capped at 2 low tiers so Broadcast Cam never clips!)
+  for (let t = 0; t < 3; t++) {
+    const inset = -14 - t * 7.4;
+    const outer = makeRoundedRinkRingShape(inset - 6.8);
+    const inner = makeRoundedRinkRingShape(inset);
+    outer.holes.push(inner);
+    const h = t < 2 ? (3.3 + t * 3.1) : 6.6; // Keep near-side outer lip low
+    const geo = new THREE.ExtrudeGeometry(outer, { depth: h, bevelEnabled: false, curveSegments: 22 });
+    geo.rotateX(Math.PI / 2);
+    geo.translate(0, h, 0);
+    group.add(new THREE.Mesh(geo, tierMat));
+  }
+  // Elevated Concourse Promenade along Far Side & Both Ends (frames the crowd cleanly at y=10.6!)
+  addBox(group, 256, 10.6, 8.2, 100, 5.3, -38.8, tierMat);
+  addBox(group, 8.2, 10.6, 136, -38.8, 5.3, 50, tierMat);
+  addBox(group, 8.2, 10.6, 136, 238.8, 5.3, 50, tierMat);
+
+  // Enclosed Indoor Concourse Backdrop Walls (Far + Left End + Right End)
+  addBox(group, 316, 56, 4.5, 100, 28, -46.5, wallMat);
+  addBox(group, 4.5, 56, 178, -46.5, 28, 38, wallMat);
+  addBox(group, 4.5, 56, 178, 246.5, 28, 38, wallMat);
+  // Concourse balcony fascia ribbon in Home Team primary & secondary colors (right at y=10.8 in Broadcast Cam!)
+  addBox(group, 296, 1.3, 1.2, 100, 10.8, -35.2, homeMat);
+  addBox(group, 296, 0.55, 1.3, 100, 11.7, -35.1, secMat);
+  addBox(group, 1.2, 1.3, 156, -35.2, 10.8, 42, homeMat);
+  addBox(group, 1.2, 1.3, 156, 235.2, 10.8, 42, homeMat);
+
+  // Hanging Championship / Franchise Banners along the Rafters & Concourse Gallery
+  const bannerXs = [36, 78, 122, 164];
+  for (const bx of bannerXs) {
+    addBox(group, 6.8, 7.6, 0.45, bx, 18.8, -42.8, homeMat);
+    addBox(group, 7.4, 0.9, 0.55, bx, 22.8, -42.7, accentMat);
+    addBox(group, 5.4, 0.9, 0.52, bx, 15.2, -42.7, secMat);
+  }
+
+  // High Overhead Indoor Stadium Roof Trusses (positioned over z <= 68 so Broadcast Cam at z=152 has clear view)
+  for (const rx of [-10, 34, 78, 122, 166, 210]) {
+    addBox(group, 2.2, 2.6, 124, rx, 60.0, 14, pillarMat);
+  }
+  addBox(group, 296, 2.8, 2.6, 100, 60.5, -42.5, pillarMat);
+  addBox(group, 296, 2.2, 2.2, 100, 60.5, 18.0, pillarMat);
+
+  // 2. REGIONAL ARCHITECTURAL SIGNATURE GALLERY (Framed at y=11..24 for Broadcast Cam + rising to y=58 for Replays!)
+  const arch = theme.arch;
+  const farPillarXs = [-18, 18, 58, 100, 142, 182, 218];
+  const endPillarZs = [-10, 26, 62, 96];
+
+  if (arch === 'dwarven_pillars' || arch === 'dwarven_forge') {
+    // Monumental Carved Khazad-dûm / Erebor Octagonal Stone Pillars + Geometric Dwarven Arches + Braziers!
+    for (const px of farPillarXs) {
+      addBox(group, 7.2, 3.4, 7.2, px, 12.2, -37.2, pillarMat);
+      addCyl(group, 2.85, 3.15, 44.0, px, 35.5, -37.2, pillarMat, 8);
+      // Carved mithril / gold Dwarven rune bands right in Broadcast sightline (y=14.8 & y=19.8) + upper shaft!
+      addCyl(group, 3.25, 3.25, 1.05, px, 14.8, -37.2, accentMat, 8);
+      addCyl(group, 3.18, 3.18, 1.05, px, 19.8, -37.2, accentMat, 8);
+      addCyl(group, 3.08, 3.08, 1.15, px, 36.0, -37.2, accentMat, 8);
+      // Lower gallery carved Dwarven corbel arch ribs (visible in 3D Broadcast!) + high vault capital
+      addCyl(group, 4.4, 3.0, 2.6, px, 21.6, -37.2, pillarMat, 8);
+      addBox(group, 12.5, 1.65, 2.2, px - 6.0, 21.8, -37.2, pillarMat, 0, 0, 0.34);
+      addBox(group, 12.5, 1.65, 2.2, px + 6.0, 21.8, -37.2, pillarMat, 0, 0, -0.34);
+      addCyl(group, 5.0, 2.9, 4.4, px, 56.2, -37.2, pillarMat, 8);
+      // Blazing Dwarven forge/crystal brazier mounted on pillar front at y=15.6!
+      addCyl(group, 1.55, 0.85, 1.5, px, 15.0, -33.4, accentMat, 8);
+      addBox(group, 1.75, 1.45, 1.75, px, 16.2, -33.4, glowMat, 0, 0.78, 0);
+    }
+    for (const side of [-1, 1]) {
+      const ex = side < 0 ? -37.2 : 237.2;
+      for (const pz of endPillarZs) {
+        addBox(group, 6.4, 3.2, 6.4, ex, 12.0, pz, pillarMat);
+        addCyl(group, 2.65, 2.95, 44.0, ex, 35.0, pz, pillarMat, 8);
+        addCyl(group, 3.05, 3.05, 1.05, ex, 16.5, pz, accentMat, 8);
+        addCyl(group, 3.00, 3.00, 1.05, ex, 24.5, pz, accentMat, 8);
+        addCyl(group, 4.4, 2.8, 3.2, ex, 29.0, pz, pillarMat, 8);
+        addBox(group, 1.55, 1.35, 1.55, ex + (side < 0 ? 3.2 : -3.2), 16.0, pz, glowMat, 0, 0.78, 0);
+      }
+    }
+    if (arch === 'dwarven_forge') {
+      // Giant Ceremonial Dwarven Anvil & Glowing Molten Troughs on Center Concourse (y=13..18)!
+      addBox(group, 12.5, 3.6, 4.4, 100, 13.8, -35.5, accentMat);
+      addBox(group, 17.0, 2.6, 4.8, 100, 16.8, -35.5, pillarMat);
+      addBox(group, 110.0, 1.0, 0.9, 100, 12.6, -42.5, glowMat);
+    }
+  } else if (arch === 'woodland_canopy') {
+    // Colossal Living Mallorn / Mirkwood Tree Trunks + Lower Broadcast Canopy Boughs & Elven Starlight Lanterns!
+    const foliageMat = new THREE.MeshStandardMaterial({
+      color: theme.id === 'lothlorien' ? 0xd97706 : 0x166534,
+      roughness: 0.68
+    });
+    for (const px of farPillarXs) {
+      addCyl(group, 2.1, 3.3, 45.0, px, 33.5, -37.0, pillarMat, 10);
+      // Lower gallery sweeping Mallorn branches + lush golden/emerald canopy boughs right at y=19..23!
+      addCyl(group, 0.75, 1.35, 14.5, px - 5.8, 18.8, -36.8, pillarMat, 8, 0, 0, 0.66);
+      addCyl(group, 0.75, 1.35, 14.5, px + 5.8, 18.8, -36.8, pillarMat, 8, 0, 0, -0.66);
+      addBox(group, 17.5, 3.2, 7.5, px, 21.4, -35.8, foliageMat);
+      // Glowing Elven starlight lantern suspended under each canopy bough at y=16.4!
+      addBox(group, 1.25, 1.85, 1.25, px, 16.4, -32.8, glowMat);
+      // High rafter canopy crown for ice-level cameras
+      addBox(group, 16.5, 3.8, 9.5, px, 56.5, -37.5, foliageMat);
+    }
+    // Curved Elven talan walkway railing linking the Mallorn trunks
+    addBox(group, 236, 0.9, 1.2, 100, 14.8, -36.2, accentMat);
+    for (const side of [-1, 1]) {
+      const ex = side < 0 ? -37.0 : 237.0;
+      for (const pz of endPillarZs) {
+        addCyl(group, 1.9, 2.9, 45.0, ex, 33.5, pz, pillarMat, 10);
+        addBox(group, 7.5, 3.2, 14.5, ex, 22.0, pz, foliageMat);
+        addBox(group, 1.2, 1.7, 1.2, ex + (side < 0 ? 3.2 : -3.2), 16.8, pz, glowMat);
+      }
+    }
+  } else if (arch === 'elven_sanctuary') {
+    // Graceful Slender Marble Elven Colonnades, Pointed Arches & Shimmering Indoor Waterfalls!
+    const waterRibbonMat = new THREE.MeshBasicMaterial({
+      color: theme.id === 'rivendell' ? 0x38bdf8 : 0x60a5fa,
+      transparent: true,
+      opacity: 0.62,
+      toneMapped: false
+    });
+    for (const px of farPillarXs) {
+      addCyl(group, 1.55, 1.85, 45.0, px, 34.0, -37.2, pillarMat, 14);
+      addCyl(group, 1.98, 1.98, 0.95, px, 15.2, -37.2, accentMat, 14);
+      addCyl(group, 1.98, 1.98, 0.95, px, 20.5, -37.2, accentMat, 14);
+      // Graceful Elven pointed arch ribs framed at y=20.8!
+      addBox(group, 12.0, 1.05, 1.4, px - 5.6, 20.8, -37.2, accentMat, 0, 0, 0.38);
+      addBox(group, 12.0, 1.05, 1.4, px + 5.6, 20.8, -37.2, accentMat, 0, 0, -0.38);
+      addBox(group, 1.15, 1.85, 1.15, px, 16.2, -34.2, glowMat);
+    }
+    // Four shimmering Rivendell / Lindon indoor waterfalls cascading right behind the upper bowl (y=11..24)!
+    for (const wx of [0, 38, 162, 200]) {
+      const wf = new THREE.Mesh(new THREE.BoxGeometry(9.5, 13.5, 0.7), waterRibbonMat);
+      wf.position.set(wx, 17.6, -41.5);
+      group.add(wf);
+      addBox(group, 11.5, 1.2, 2.2, wx, 11.4, -41.2, accentMat);
+    }
+    for (const side of [-1, 1]) {
+      const ex = side < 0 ? -37.2 : 237.2;
+      for (const pz of endPillarZs) {
+        addCyl(group, 1.5, 1.8, 45.0, ex, 34.0, pz, pillarMat, 14);
+        addCyl(group, 1.9, 1.9, 0.9, ex, 18.0, pz, accentMat, 14);
+      }
+    }
+  } else if (arch === 'gondor_citadel') {
+    // White-Marble Numenorean Citadel Towers, Vaulted Arches & Gondor Prow!
+    for (const px of farPillarXs) {
+      addBox(group, 4.6, 45.0, 4.6, px, 34.0, -37.2, pillarMat);
+      addBox(group, 5.2, 1.1, 5.2, px, 16.0, -37.2, accentMat);
+      addBox(group, 12.0, 1.5, 2.0, px - 5.6, 20.8, -37.2, pillarMat, 0, 0, 0.30);
+      addBox(group, 12.0, 1.5, 2.0, px + 5.6, 20.8, -37.2, pillarMat, 0, 0, -0.30);
+      addCyl(group, 2.6, 0.45, 5.5, px, 23.2, -35.0, accentMat, 8); // Lower gallery citadel pinnacle!
+      addBox(group, 1.35, 1.35, 1.35, px, 15.2, -34.2, glowMat);
+    }
+    // Iconic Gondor White City Prow / Bridge Archway at Center Concourse (x=100, y=16..23)
+    addBox(group, 22.0, 3.6, 3.2, 100, 19.5, -35.2, accentMat);
+    addBox(group, 3.0, 8.0, 3.0, 100, 20.5, -34.2, pillarMat);
+    for (const side of [-1, 1]) {
+      const ex = side < 0 ? -37.2 : 237.2;
+      for (const pz of endPillarZs) {
+        addBox(group, 4.2, 45.0, 4.2, ex, 34.0, pz, pillarMat);
+        addCyl(group, 2.4, 0.4, 5.2, ex, 24.5, pz, accentMat, 8);
+      }
+    }
+  } else if (arch === 'rohan_meadhall') {
+    // Golden Hall of Meduseld: Heavy Carved Timber Pillars, Golden Gables & Rohan Sun-Shields!
+    for (const px of farPillarXs) {
+      addBox(group, 3.8, 44.0, 3.8, px, 33.5, -37.0, pillarMat);
+      addBox(group, 4.5, 1.2, 4.5, px, 14.5, -37.0, accentMat);
+      // Golden Mead-hall diagonal roof gables + round Rohan sun-shield right at y=16.8!
+      addBox(group, 12.5, 1.65, 1.8, px - 5.6, 20.8, -37.0, accentMat, 0, 0, 0.40);
+      addBox(group, 12.5, 1.65, 1.8, px + 5.6, 20.8, -37.0, accentMat, 0, 0, -0.40);
+      addCyl(group, 2.35, 2.35, 0.75, px, 17.0, -34.6, accentMat, 14, Math.PI / 2, 0, 0);
+      addBox(group, 1.25, 1.5, 1.25, px, 13.6, -34.4, glowMat);
+    }
+    for (const side of [-1, 1]) {
+      const ex = side < 0 ? -37.0 : 237.0;
+      for (const pz of endPillarZs) {
+        addBox(group, 3.6, 44.0, 3.6, ex, 33.5, pz, pillarMat);
+        addCyl(group, 2.2, 2.2, 0.75, ex, 18.0, pz, accentMat, 14, 0, 0, Math.PI / 2);
+      }
+    }
+  } else {
+    // 'shire_pavilion' & 'laketown_guildhall': Cozy Timber Barn-Trusses, Round Hobbit Suite Doors / Pier Lanterns!
+    const isShire = arch === 'shire_pavilion';
+    const doorMat = new THREE.MeshStandardMaterial({
+      color: isShire ? 0x22c55e : 0xd97706,
+      roughness: 0.50
+    });
+    for (const px of farPillarXs) {
+      addBox(group, 3.4, 43.0, 3.4, px, 33.0, -37.0, pillarMat);
+      addBox(group, 12.0, 1.45, 1.6, px - 5.5, 20.4, -37.0, pillarMat, 0, 0, 0.34);
+      addBox(group, 12.0, 1.45, 1.6, px + 5.5, 20.4, -37.0, pillarMat, 0, 0, -0.34);
+      addBox(group, 1.35, 1.65, 1.35, px, 15.2, -34.2, glowMat);
+    }
+    // Round Hobbit Luxury Box Doors (Shire) or Guildhall Arch Windows (Dale/Lake-Town) right at y=15.8!
+    for (const dx of [0, 38, 79, 121, 162, 200]) {
+      addCyl(group, 3.2, 3.2, 0.9, dx, 15.8, -43.2, accentMat, 18, Math.PI / 2, 0, 0);
+      addCyl(group, 2.55, 2.55, 1.1, dx, 15.8, -43.0, doorMat, 18, Math.PI / 2, 0, 0);
+      if (isShire) {
+        // Iconic brass doorknob right in the middle of the round green door!
+        addBox(group, 0.65, 0.65, 0.65, dx, 15.8, -42.2, glowMat);
+      }
+    }
+    for (const side of [-1, 1]) {
+      const ex = side < 0 ? -37.0 : 237.0;
+      for (const pz of endPillarZs) {
+        addBox(group, 3.4, 43.0, 3.4, ex, 33.0, pz, pillarMat);
+        addBox(group, 1.3, 1.5, 1.3, ex + (side < 0 ? 2.6 : -2.6), 16.0, pz, glowMat);
+      }
+    }
+  }
+
+  // Collapse the entire multi-hundred-piece indoor stadium into ~3 static draw calls!
+  mergeStaticLeafMeshes(group);
+  group.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    }
+  });
+  return group;
+}
+
+/**
+ * Builds the TV Helicopter Sky-View Exterior Stadium & Regional Middle-earth Landscape!
+ * Visible ONLY during Pre-Game Chapter 1 (`state.isExteriorSkyShot === true`).
+ */
+function buildExteriorSkyDiorama(theme, homePalette, homeCrestTex) {
+  const root = new THREE.Group();
+  const staticPart = new THREE.Group();
+  root.add(staticPart);
+
+  const groundMat = new THREE.MeshStandardMaterial({ color: theme.groundHex, roughness: 0.92, metalness: 0.02 });
+  const stoneMat = new THREE.MeshStandardMaterial({ color: theme.pillarHex, roughness: 0.68, metalness: 0.12 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: theme.wallHex, roughness: 0.75, metalness: 0.08 });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: homePalette ? homePalette.skater : theme.accentHex,
+    roughness: 0.46,
+    metalness: 0.22
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: theme.accentHex, roughness: 0.34, metalness: 0.48 });
+  const snowMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.70, metalness: 0.04 });
+  const waterMat = new THREE.MeshStandardMaterial({ color: theme.waterHex, roughness: 0.18, metalness: 0.35 });
+  const glowMat = new THREE.MeshBasicMaterial({ color: theme.glowHex, toneMapped: false });
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.16,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false
+  });
+
+  // 1. Wide Regional Terrain Base (960 x 960 around rink center (100, 0, 50))
+  const terrain = new THREE.Mesh(new THREE.PlaneGeometry(1100, 1100), groundMat);
+  terrain.rotation.x = -Math.PI / 2;
+  terrain.position.set(100, -0.6, 50);
+  staticPart.add(terrain);
+
+  // Illuminated Plazas & Torch-Lit Walkways Leading to the Stadium Gates
+  addBox(staticPart, 92, 0.5, 190, 100, -0.25, 165, stoneMat);
+  for (const lz of [118, 146, 174, 202]) {
+    for (const lx of [64, 136]) {
+      addCyl(staticPart, 0.6, 0.8, 8.0, lx, 4.0, lz, stoneMat, 8);
+      addBox(staticPart, 1.8, 1.8, 1.8, lx, 8.5, lz, glowMat);
+    }
+  }
+
+  // 2. THE GRAND EXTERIOR HOCKEY STADIUM BUILDING (Centered over (100, 0, 50))
+  // Outer Oval/Octagonal Colonnade Facade + Gabled/Domed Roof + Glowing Concourse Windows
+  addBox(staticPart, 246, 30, 146, 100, 15.0, 50, wallMat);
+  addBox(staticPart, 256, 3.2, 156, 100, 31.0, 50, trimMat);
+
+  // Exterior perimeter architectural colonnade columns & warm glowing concourse windows
+  for (let x = -12; x <= 212; x += 28) {
+    for (const zSide of [-24, 124]) {
+      addCyl(staticPart, 2.4, 2.8, 30, x, 15.0, zSide, stoneMat, 10);
+      if (x < 200) {
+        addBox(staticPart, 12.0, 9.5, 1.2, x + 14, 16.5, zSide + (zSide > 50 ? 0.6 : -0.6), glowMat);
+      }
+    }
+  }
+  for (let z = -6; z <= 106; z += 28) {
+    for (const xSide of [-24, 224]) {
+      addCyl(staticPart, 2.4, 2.8, 30, xSide, 15.0, z, stoneMat, 10);
+    }
+  }
+
+  // Grand Front Entrance Portico facing +Z (camera side)
+  addBox(staticPart, 68, 26, 20, 100, 13.0, 128, stoneMat);
+  addBox(staticPart, 74, 10, 22, 100, 30.0, 128, roofMat, 0, 0, 0);
+  for (const gx of [76, 92, 108, 124]) {
+    addBox(staticPart, 7.5, 16.0, 2.0, gx, 8.5, 138.2, glowMat);
+  }
+
+  // Stadium Roof Crown (Tailored to Regional Architecture!)
+  if (theme.arch === 'rohan_meadhall' || theme.arch === 'shire_pavilion' || theme.arch === 'laketown_guildhall') {
+    // Steep Iconic Timber/Golden Gabled Barn-Roof + Ridge Spire!
+    const roofPrism = new THREE.CylinderGeometry(78, 78, 244, 3);
+    roofPrism.rotateZ(Math.PI / 2);
+    roofPrism.rotateX(Math.PI); // Triangle ridge pointing +Y!
+    const rm = new THREE.Mesh(roofPrism, roofMat);
+    rm.scale.set(1.0, 0.36, 1.02);
+    rm.position.set(100, 41.5, 50);
+    staticPart.add(rm);
+    addBox(staticPart, 250, 2.8, 3.2, 100, 55.2, 50, trimMat);
+  } else if (theme.arch === 'gondor_citadel' || theme.arch === 'elven_sanctuary' || theme.arch === 'woodland_canopy') {
+    // Soaring Starlight Vaulted Stadium Dome + Ocular Skylight Ring!
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(76, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.48), roofMat);
+    dome.scale.set(1.56, 0.42, 0.96);
+    dome.position.set(100, 31.0, 50);
+    staticPart.add(dome);
+    addCyl(staticPart, 26, 28, 3.5, 100, 61.5, 50, trimMat, 20);
+    addCyl(staticPart, 22, 22, 4.0, 100, 62.0, 50, glowMat, 20);
+  } else {
+    // Monumental Stepped Dwarven Citadel Fortress Roof + Corner Brazier Towers!
+    addBox(staticPart, 218, 11, 122, 100, 37.5, 50, stoneMat);
+    addBox(staticPart, 182, 9, 94, 100, 47.0, 50, roofMat);
+    addBox(staticPart, 186, 2.2, 98, 100, 52.0, 50, trimMat);
+    for (const [tx, tz] of [[-18, -18], [218, -18], [-18, 118], [218, 118]]) {
+      addBox(staticPart, 18, 48, 18, tx, 24.0, tz, stoneMat);
+      addBox(staticPart, 10, 5.5, 10, tx, 50.0, tz, glowMat);
+    }
+  }
+
+  // 4 Skyward Stadium Searchlight Beams shining into the night sky!
+  for (const [bx, bz, rx, rz] of [[-22, -20, 0.14, -0.12], [222, -20, 0.14, 0.12], [-22, 120, -0.14, -0.12], [222, 120, -0.14, 0.12]]) {
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(14, 1.8, 130, 12, 1, true), beamMat);
+    cone.position.set(bx, 88, bz);
+    cone.rotation.set(rx, 0, rz);
+    root.add(cone);
+  }
+
+  // 3. REGIONAL MIDDLE-EARTH LANDSCAPE SURROUNDINGS
+  const id = theme.id;
+  if (id === 'moria' || id === 'erebor' || id === 'thorinshall' || id === 'ironhills') {
+    // Towering Snow-Capped Mountain Peaks cradling the Dwarven Stadium + Mirrormere / River Running!
+    const peaks = [
+      [-140, -140, 145, 175], [-30, -185, 165, 220], [100, -210, 195, 260],
+      [235, -180, 160, 210], [335, -125, 140, 170], [-195, 30, 130, 150], [385, 40, 135, 155]
+    ];
+    for (const [mx, mz, r, h] of peaks) {
+      addCyl(staticPart, 4, r, h, mx, h * 0.48, mz, stoneMat, 7);
+      if (id !== 'ironhills') {
+        addCyl(staticPart, 3, r * 0.40, h * 0.40, mx, h * 0.78, mz, snowMat, 7);
+      }
+    }
+    const lake = new THREE.Mesh(new THREE.CircleGeometry(95, 24), waterMat);
+    lake.rotation.x = -Math.PI / 2;
+    lake.position.set(255, -0.35, 210);
+    staticPart.add(lake);
+  } else if (id === 'laketown' || id === 'lindon' || id === 'osgiliath' || id === 'dale') {
+    // Shimmering Long Lake / Gulf of Lune / River Anduin Waters + Wooden Piers or Stone Bridges!
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(1050, 420), waterMat);
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(100, -0.32, id === 'laketown' ? 50 : -145);
+    staticPart.add(water);
+    if (id === 'laketown') {
+      // Stadium sits on a massive wooden Long-Lake Island Deck with lantern docks!
+      addBox(staticPart, 310, 3.5, 220, 100, -1.2, 55, stoneMat);
+      for (const px of [-30, 100, 230]) {
+        addBox(staticPart, 16, 2.5, 160, px, 0.2, 220, stoneMat);
+      }
+    } else {
+      // Great Stone Bridge spanning the river behind the arena!
+      addBox(staticPart, 380, 14, 24, 100, 6.5, -110, stoneMat);
+    }
+  } else if (id === 'lothlorien' || id === 'mirkwood' || id === 'rivendell') {
+    // Surrounding Woodland / Canyon Cliffs & Golden or Emerald Forest Ring!
+    const leafMat = new THREE.MeshStandardMaterial({
+      color: id === 'lothlorien' ? 0xeab308 : (id === 'rivendell' ? 0x15803d : 0x14532d),
+      roughness: 0.78
+    });
+    for (let i = 0; i < 38; i++) {
+      const ang = (i / 38) * Math.PI * 2;
+      const dist = 195 + (i % 4) * 38;
+      const tx = 100 + Math.cos(ang) * dist * 1.15;
+      const tz = 50 + Math.sin(ang) * dist * 0.92;
+      if (tz > 95 && Math.abs(tx - 100) < 62) continue; // Keep front approach plaza clear
+      const th = 34 + (i % 3) * 14;
+      addCyl(staticPart, 3.2, 5.2, th, tx, th * 0.5, tz, stoneMat, 7);
+      addCyl(staticPart, 3.0, 24 + (i % 3) * 6, 32, tx, th + 8, tz, leafMat, 8);
+    }
+    if (id === 'rivendell') {
+      addCyl(staticPart, 18, 120, 165, -135, 80, -135, stoneMat, 8);
+      addCyl(staticPart, 18, 120, 165, 335, 80, -135, stoneMat, 8);
+    }
+  } else if (id === 'minastirith' || id === 'rohan') {
+    // Tiered Citadel Ring Walls / Rolling Green Hills of Edoras!
+    const hillMat = new THREE.MeshStandardMaterial({
+      color: id === 'rohan' ? 0x2f4f24 : 0xcbd5e1,
+      roughness: 0.82
+    });
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const hx = 100 + Math.cos(ang) * 255;
+      const hz = 50 + Math.sin(ang) * 215;
+      addCyl(staticPart, 38, 92, id === 'rohan' ? 28 : 52, hx, id === 'rohan' ? 12 : 24, hz, hillMat, 10);
+    }
+    if (id === 'minastirith') {
+      // Iconic Jutting White Prow of Minas Tirith behind the Citadel Coliseum!
+      addBox(staticPart, 32, 96, 150, 100, 48, -130, hillMat);
+    }
+  } else {
+    // Shire / Buckland / Michel Delving / Breeland: Rolling Emerald Hobbit Hills & Round Doors!
+    const shireHillMat = new THREE.MeshStandardMaterial({ color: 0x225420, roughness: 0.88 });
+    const roundDoorMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.5 });
+    const hillCoords = [
+      [-115, -95, 78, 32], [25, -145, 88, 36], [185, -140, 84, 34],
+      [315, -85, 76, 30], [-145, 95, 72, 28], [335, 105, 74, 29]
+    ];
+    for (const [hx, hz, rad, hh] of hillCoords) {
+      const mound = new THREE.Mesh(new THREE.SphereGeometry(rad, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), shireHillMat);
+      mound.scale.set(1.15, hh / rad, 0.95);
+      mound.position.set(hx, -1, hz);
+      staticPart.add(mound);
+      addCyl(staticPart, 5.2, 5.2, 1.4, hx, 6.5, hz + rad * 0.72, roundDoorMat, 14, Math.PI / 2, 0, 0);
+      addBox(staticPart, 2.2, 2.2, 2.2, hx + 9, 6.5, hz + rad * 0.74, glowMat);
+    }
+  }
+
+  mergeStaticLeafMeshes(staticPart);
+  staticPart.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    }
+  });
+
+  // Illuminated Home Team Crest Marquee above the Grand Stadium Entrance!
+  if (homeCrestTex) {
+    const marquee = new THREE.Mesh(
+      new THREE.PlaneGeometry(22, 22),
+      new THREE.MeshBasicMaterial({ map: homeCrestTex, transparent: true, toneMapped: false })
+    );
+    marquee.position.set(100, 32.5, 139.6);
+    root.add(marquee);
+  }
+
+  return root;
+}
+
+export function createArenaEnvironmentController(scene, getLogoTextureFn) {
+  const rootGroup = new THREE.Group();
+  rootGroup.name = 'ThemedArenaEnvironment';
+  scene.add(rootGroup);
+
+  const indoorMount = new THREE.Group();
+  const exteriorMount = new THREE.Group();
+  exteriorMount.visible = false;
+  rootGroup.add(indoorMount, exteriorMount);
+
+  const crowd = createGpuCrowdMesh(440);
+  indoorMount.add(crowd.mesh);
+
+  let builtSig = '';
+  let cheerLevel = 0.14;
+  let splashTimer = 0;
+  let splashMaxTimer = 1.0;
+
+  function recolorCrowd(homePalette, awayPalette) {
+    const cHome1 = new THREE.Color(homePalette ? homePalette.skater : 0x2563eb);
+    const cHome2 = new THREE.Color(
+      homePalette && homePalette.secondary !== undefined ? homePalette.secondary : 0xfacc15
+    );
+    const cAway = new THREE.Color(awayPalette ? awayPalette.skater : 0xdc2626);
+    const cNeutralA = new THREE.Color(0x334155);
+    const cNeutralB = new THREE.Color(0x475569);
+
+    for (let i = 0; i < crowd.maxSeats; i++) {
+      const h = (i * 37 + 11) % 100;
+      let col;
+      if (h < 46) col = cHome1;
+      else if (h < 68) col = cHome2;
+      else if (h < 82) col = cAway;
+      else if (h < 91) col = cNeutralA;
+      else col = cNeutralB;
+      crowd.mesh.setColorAt(i, col);
+    }
+    if (crowd.mesh.instanceColor) {
+      crowd.mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  function update(state, dt, qualityPreset = 'high') {
+    if (!state) return;
+    const homeTeamId = (state.matchup && state.matchup.right) || 'minastirith';
+    const awayTeamId = (state.matchup && state.matchup.left) || 'osgiliath';
+    const homePal = TEAM_PALETTES[homeTeamId] || TEAM_PALETTES.red;
+    const awayPal = TEAM_PALETTES[awayTeamId] || TEAM_PALETTES.blue;
+    const theme = getArenaTheme(homeTeamId);
+
+    const sig = `${theme.id}|${homeTeamId}|${homePal ? homePal.hex : ''}|${awayTeamId}|${awayPal ? awayPal.hex : ''}`;
+    if (builtSig !== sig) {
+      builtSig = sig;
+      // Clear previous static indoor bowl (preserve `crowd.mesh`)
+      for (let i = indoorMount.children.length - 1; i >= 0; i--) {
+        const ch = indoorMount.children[i];
+        if (ch !== crowd.mesh) indoorMount.remove(ch);
+      }
+      indoorMount.add(buildThemedIndoorBowl(theme, homePal));
+
+      exteriorMount.clear();
+      const crestTex = typeof getLogoTextureFn === 'function' ? getLogoTextureFn(homeTeamId) : null;
+      exteriorMount.add(buildExteriorSkyDiorama(theme, homePal, crestTex));
+
+      recolorCrowd(homePal, awayPal);
+      if (scene.background && scene.background.isColor) {
+        scene.background.setHex(theme.skyTopHex);
+      }
+      if (scene.fog) {
+        scene.fog.color.setHex(theme.skyTopHex);
+      }
+    }
+
+    // Scale active instanced fan count slightly on Low/Performance preset
+    crowd.mesh.count = qualityPreset === 'performance' ? Math.min(220, crowd.maxSeats) : crowd.maxSeats;
+
+    // Toggle Sky-Cam Exterior vs Indoor Bowl (0 extra triangles during live play!)
+    const isSky = Boolean(state.isExteriorSkyShot);
+    exteriorMount.visible = isSky;
+    indoorMount.visible = !isSky;
+    if (scene.fog) {
+      scene.fog.near = isSky ? 260 : 185;
+      scene.fog.far = isSky ? 720 : 420;
+    }
+
+    // Animate GPU Crowd Excitement & Over-the-Glass Splash!
+    crowd.uniforms.uTime.value += dt;
+    const targetCheer =
+      state.phase === 'goal' ? 1.0 :
+      (state.crowdExcitement !== undefined ? state.crowdExcitement : (state.isPreGame ? 0.28 : 0.16));
+    cheerLevel = lerp(cheerLevel, targetCheer, clamp(dt * 4.5, 0, 1));
+    crowd.uniforms.uCheer.value = cheerLevel;
+
+    if (state.crowdSplash) {
+      crowd.uniforms.uSplash.value.set(
+        state.crowdSplash.x,
+        state.crowdSplash.y || 5.0,
+        state.crowdSplash.z,
+        clamp(state.crowdSplash.intensity ?? 1.0, 0, 1.35)
+      );
+      splashTimer = 0.2;
+      splashMaxTimer = 0.2;
+    } else if (splashTimer > 0) {
+      splashTimer = Math.max(0, splashTimer - dt);
+      crowd.uniforms.uSplash.value.w = splashTimer / splashMaxTimer;
+    } else {
+      crowd.uniforms.uSplash.value.w = 0;
+    }
+  }
+
+  return { update, rootGroup, indoorMount, exteriorMount, crowd };
+}

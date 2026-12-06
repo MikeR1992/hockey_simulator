@@ -20,7 +20,7 @@ const SPEAKER_META = {
 // Iconic Middle-earth scouting & lore notes for Level-2 booth conversations
 const CHARACTER_SPOTLIGHTS = {
   legolas: [
-    'Watch Legolas drift into that weak-side circle with his left-handed release, Halbarad.',
+    'Watch Legolas drift into that weak-side circle with his left-handed release.',
     'Give the Woodland Realm sniper even a sliver of daylight inside the post and he will pick the top corner clean.'
   ],
   gimli: [
@@ -96,10 +96,505 @@ const CHARACTER_SPOTLIGHTS = {
     'Low, wide, impossible to knock off the puck, and he lives for net-front chaos.'
   ],
   torchorc: [
-    'You cannot miss Torch Orc charging down the ice under that tall iron White Hand helm, Bilbo.',
+    'You cannot miss Torch Orc charging down the ice under that tall round White Hand helm.',
     'Skating full-tilt with a blazing torch and zero regard for his own safety — pure Isengard chaos!'
   ]
 };
+
+function normRelKey(raw) {
+  const s = String(raw || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const aliases = {
+    frodobaggins: 'frodo',
+    samwise: 'sam',
+    samgamgee: 'sam',
+    merrybrandybuck: 'merry',
+    pippintook: 'pippin',
+    rosiecotton: 'rosie',
+    dainironfoot: 'dainii',
+    thorinoakenshield: 'thorin',
+    billferny: 'billferney',
+    witchkingofangmar: 'witchking',
+    khamultheeasterling: 'khamul',
+    gaffergamgee: 'gaffer'
+  };
+  return aliases[s] || s;
+}
+
+// Canonical Middle-earth Relationships (Marriages, Royal Heirs, Parents/Children, Siblings, Fellowship & Feuds!)
+const MIDDLE_EARTH_RELATIONSHIPS = [
+  {
+    a: 'faramir', b: 'eowyn',
+    same: [
+      'Faramir and Eowyn skating on the same unit tonight — husband and wife of Ithilien running give-and-gos!',
+      'Married off the ice and lethal together on it — the Steward of Gondor and the White Lady of Rohan read each other effortlessly.'
+    ],
+    opp: [
+      'Look at that matchup — Faramir squaring off directly against his wife Eowyn tonight!',
+      'Bragging rights at home in Ithilien are on the line every time those two battle for a loose puck in the slot.'
+    ]
+  },
+  {
+    a: 'aragorn', b: 'elendil',
+    same: [
+      'History on skates — Aragorn skating side by side with his forefather Elendil!',
+      'Aragorn is Elendil’s direct heir across thirty-nine generations, and seeing both royal blades on the same shift is extraordinary.'
+    ],
+    opp: [
+      'What a surreal generational clash — Aragorn is Elendil’s heir, and tonight he has to skate right past the founder of his own royal bloodline!',
+      'Thirty-nine generations of Chieftains and Kings separate Elendil and Aragorn, and neither one is yielding an inch of center ice!'
+    ]
+  },
+  {
+    a: 'aragorn', b: 'isildur',
+    same: [
+      'Aragorn and his ancestor Isildur sharing the ice on the same Gondorian rush!',
+      'Isildur’s heir skating alongside Isildur himself — two generations of Narsil and Andúril firepower.'
+    ],
+    opp: [
+      'Aragorn going head-to-head against Isildur — the heir of Gondor testing himself directly against his own forefather!',
+      'Aragorn spent his whole life redeeming Isildur’s legacy, and tonight he is trying to pick Isildur’s pocket at the blue line!'
+    ]
+  },
+  {
+    a: 'aragorn', b: 'arwen',
+    same: [
+      'Aragorn and Arwen out there together — King Elessar and the Evenstar of Rivendell!',
+      'Married after the War of the Ring, and their chemistry moving the puck through the neutral zone is pure poetry.'
+    ],
+    opp: [
+      'Aragorn facing his wife Arwen on opposite sides of the red line tonight!',
+      'Even King Elessar has to be careful reaching in on Arwen — she will dangle right around him with that left-handed stick!'
+    ]
+  },
+  {
+    a: 'sam', b: 'rosie',
+    same: [
+      'Samwise Gamgee in the crease with his wife Rosie Cotton skating up front!',
+      'Pride of Hobbiton right there — Rosie leads the rush while Samwise locks down the net for the family!'
+    ],
+    opp: [
+      'Look who is crashing the crease — Rosie Cotton firing shots right on her husband Samwise Gamgee!',
+      'Quiet dinner back at Bag End tonight if Samwise robs Rosie with the glove hand!'
+    ]
+  },
+  {
+    a: 'elendil', b: 'anarion',
+    same: [
+      'Father and son of Westernesse — High King Elendil and Anárion paired up on the same roster!',
+      'They founded the realms in exile together, and their two-man cycle along the boards is rock solid.'
+    ],
+    opp: [
+      'Father against son out there as Elendil locks horns with Anárion!',
+      'Family pride of Númenor on full display in every corner battle.'
+    ]
+  },
+  {
+    a: 'elendil', b: 'isildur',
+    same: [
+      'Elendil and his eldest son Isildur skating together — towering Númenórean reach across the middle!',
+      'Father and son bring serious size and heavy sticks to every shift.'
+    ],
+    opp: [
+      'High King Elendil squaring off against his eldest son Isildur!',
+      'Heavy-hitting family rivalry — neither father nor son backs down in front of the crease.'
+    ]
+  },
+  {
+    a: 'isildur', b: 'anarion',
+    same: [
+      'Brothers Isildur and Anárion reunited — just like the twin thrones of Gondor!',
+      'Co-rulers of the South-kingdom moving the puck seamlessly from wing to center.'
+    ],
+    opp: [
+      'Brother against brother as Isildur and Anárion collide in the neutral zone!',
+      'Nobody knows your tendencies better than your own brother.'
+    ]
+  },
+  {
+    a: 'boromir', b: 'faramir',
+    same: [
+      'Brothers of Minas Tirith together — Boromir brings the heavy body checks while Faramir threads the passes!',
+      'For all their father’s favoritism, Boromir and Faramir always had immense loyalty to one another.'
+    ],
+    opp: [
+      'Sibling showdown between Boromir and his younger brother Faramir!',
+      'Boromir wants to overpower the slot with pure strength, while Faramir uses patience and angles to counter him.'
+    ]
+  },
+  {
+    a: 'denethor', b: 'boromir',
+    same: [
+      'Steward Denethor skating alongside his prized eldest son Boromir!',
+      'You know Denethor will look to feed Boromir on every single rush.'
+    ],
+    opp: [
+      'Steward Denethor facing his own son Boromir across center ice!',
+      'Even Denethor has to brace himself when Boromir comes thundering down the wing.'
+    ]
+  },
+  {
+    a: 'denethor', b: 'faramir',
+    same: [
+      'Denethor and his younger son Faramir sharing the ice — complicated family dynamics in Minas Tirith!',
+      'Faramir just keeps making smart, unselfish plays every shift regardless.'
+    ],
+    opp: [
+      'Faramir going head-to-head against his father Denethor tonight!',
+      'Talk about extra motivation — Faramir would love nothing more than wiring one top shelf with his father watching.'
+    ]
+  },
+  {
+    a: 'theoden', b: 'theodred',
+    same: [
+      'King Théoden and his son Théodred united — royal pride of Edoras!',
+      'Théodred guards the crease while his father leads the rush up ice.'
+    ],
+    opp: [
+      'King Théoden firing shots on his own son Théodred in the opposing net!',
+      'Emotional Riddermark family duel every time Théoden enters the slot.'
+    ]
+  },
+  {
+    a: 'theoden', b: 'eomer',
+    same: [
+      'King Théoden and his nephew and heir Éomer charging up the ice together!',
+      'Two generations of Kings of the Mark — pure Rohirrim speed and grit.'
+    ],
+    opp: [
+      'King Théoden matched up against his nephew Éomer across the dot!',
+      'Théoden raised Éomer like a son in Meduseld, and neither one yields a millimeter along the boards.'
+    ]
+  },
+  {
+    a: 'theoden', b: 'eowyn',
+    same: [
+      'Uncle and niece together as King Théoden skates beside Éowyn!',
+      'She rode to Pelennor to protect him, and tonight they are hunting goals together.'
+    ],
+    opp: [
+      'Éowyn skating right against her uncle King Théoden!',
+      'Fast edges from the Shieldmaiden testing the veteran King of Rohan.'
+    ]
+  },
+  {
+    a: 'eomer', b: 'eowyn',
+    same: [
+      'Brother and sister of the House of Eorl — Éomer and Éowyn flying down the wings!',
+      'Raised side by side in Edoras, and they attack the offensive zone at breakneck pace.'
+    ],
+    opp: [
+      'Sibling rivalry on skates — Éomer going stride for stride against his sister Éowyn!',
+      'Éomer brings the heavy shoulder check, while Éowyn counters with lightning-quick edgework.'
+    ]
+  },
+  {
+    a: 'thranduil', b: 'legolas',
+    same: [
+      'Father and son of Mirkwood — Elvenking Thranduil and Prince Legolas together!',
+      'Two lethal left-handed Woodland Realm snipers picking corners on the same shift.'
+    ],
+    opp: [
+      'Prince Legolas facing his own father, Elvenking Thranduil!',
+      'Both left-handed, both deadly accurate — an incredible Woodland Realm family shootout.'
+    ]
+  },
+  {
+    a: 'legolas', b: 'gimli',
+    same: [
+      'Legolas and Gimli reunited! The legendary Elf-and-Dwarf duo is keeping a live tally out there!',
+      'Lightning Elven snipes paired with bruising Dwarven net-front screens — absolute perfection.'
+    ],
+    opp: [
+      'Best friends turned rivals tonight — Legolas and Gimli going head to head!',
+      'You know Gimli is reminding Legolas that forty-three beat forty-two at Helm’s Deep every time they bump in the slot!'
+    ]
+  },
+  {
+    a: 'gloin', b: 'gimli',
+    same: [
+      'Father and son Dwarves — Glóin minding the net behind his son Gimli!',
+      'Proud Erebor bloodline holding down both ends of the rink.'
+    ],
+    opp: [
+      'Gimli firing slapshots right at his own father Glóin in the crease!',
+      'Glóin taught Gimli everything about Dwarven grit, and he is not letting his son score cheap ones tonight!'
+    ]
+  },
+  {
+    a: 'kili', b: 'tauriel',
+    same: [
+      'Look at Kili and Tauriel teaming up on the rush — the Erebor sharpshooter and the Mirkwood captain!',
+      'Undeniable chemistry between those two — quick give-and-go passes right through the neutral zone.'
+    ],
+    opp: [
+      'Kili and Tauriel on opposite benches tonight — star-crossed rivals across the blue line!',
+      'Both love to attack with pace and hunt the upper corners.'
+    ]
+  },
+  {
+    a: 'thorin', b: 'kili',
+    same: [
+      'Thorin Oakenshield skating with his nephew Kili — royal pride of Durin’s Folk!',
+      'Thorin clears the traffic in front while Kili hunts the top corner.'
+    ],
+    opp: [
+      'Young Kili going up against his uncle Thorin Oakenshield!',
+      'Youthful speed from Kili testing the iron stubbornness of his uncle Thorin.'
+    ]
+  },
+  {
+    a: 'thorin', b: 'fili',
+    same: [
+      'Thorin Oakenshield backed up in net by his eldest nephew and heir, Fili!',
+      'House of Durin locked in from crease to center ice.'
+    ],
+    opp: [
+      'Thorin Oakenshield winding up against his own nephew Fili in goal!',
+      'Fili knows his uncle’s release by heart — no easy daylight there.'
+    ]
+  },
+  {
+    a: 'kili', b: 'fili',
+    same: [
+      'Brothers Kili and Fili together — inseparable nephews of Thorin!',
+      'Fili anchors the crease while Kili leads the breakout.'
+    ],
+    opp: [
+      'Brother versus brother — Kili ripping wrist shots right at his older brother Fili in net!',
+      'Countless hours of backyard Erebor shinny led right up to this matchup!'
+    ]
+  },
+  {
+    a: 'thorin', b: 'dainii',
+    same: [
+      'Royal Dwarf cousins Thorin Oakenshield and Dáin Ironfoot on the same side — good luck moving either one!',
+      'Erebor and the Iron Hills united in pure Dwarven muscle.'
+    ],
+    opp: [
+      'Royal cousins colliding — Thorin Oakenshield against Dáin Ironfoot!',
+      'Like two granite boulders crashing at center ice every shift!'
+    ]
+  },
+  {
+    a: 'balin', b: 'dwalin',
+    same: [
+      'Brothers Balin and Dwalin together — sons of Fundin who have watched each other’s backs for centuries!',
+      'Balin supplies the calm veteran reads while Dwalin flattens everything in sight.'
+    ],
+    opp: [
+      'Dwarf brothers Balin and Dwalin squaring off on opposite defenses!',
+      'Crafty stick-work from Balin against the raw bone-crushing power of his brother Dwalin.'
+    ]
+  },
+  {
+    a: 'azog', b: 'thorin',
+    same: [
+      'Talk about the strangest bedfellows imaginable — sworn blood-enemies Azog and Thorin Oakenshield on the same line!',
+      'After Azanulbizar you never thought you would see it, yet here they are terrorizing opponents together!'
+    ],
+    opp: [
+      'Bitter blood-feud on the ice — Thorin Oakenshield against Azog the Defiler!',
+      'From the gates of Moria to Ravenhill, there is no fiercer personal grudge in Middle-earth!'
+    ]
+  },
+  {
+    a: 'azog', b: 'balin',
+    same: [
+      'Only in this league do you see Balin, Lord of Moria, sharing a blue line with Azog the Defiler!',
+      'Uneasy locker room in Khazad-dûm, though Balin keeps it strictly professional on the breakout!'
+    ],
+    opp: [
+      'Balin facing Azog — deep Dwarven memory and Moria pride on every shift!',
+      'Balin uses smart positioning to angle off the giant Gundabad warlord.'
+    ]
+  },
+  {
+    a: 'azog', b: 'bolg',
+    same: [
+      'Father and son Gundabad terrors — Azog and his spawn Bolg skating together!',
+      'Terrifying size and nastiness when both of them forecheck at once.'
+    ],
+    opp: [
+      'Azog colliding with his own son Bolg at center ice!',
+      'Pure Orcish mayhem — neither one pulls up on a body check, even against family!'
+    ]
+  },
+  {
+    a: 'bilbo', b: 'frodo',
+    same: [
+      'Uncle and heir of Bag End — Bilbo Baggins and Frodo Baggins darting out there together!',
+      'Two generations of Ring-bearers turning defensemen inside out with Shire quickness.'
+    ],
+    opp: [
+      'Bag End family bragging rights — Frodo Baggins matching strides against his uncle Bilbo Baggins!',
+      'Both tiny, elusive, and almost impossible to pin along the boards.'
+    ]
+  },
+  {
+    a: 'frodo', b: 'sam',
+    same: [
+      'Frodo Baggins in front of Samwise Gamgee — the heart and soul of the Shire reunited!',
+      'They carried the burden to Mount Doom together, and Samwise still refuses to let anything get past him!'
+    ],
+    opp: [
+      'How strange is this — Frodo Baggins trying to score on his faithful friend Samwise Gamgee!',
+      'Even against Mister Frodo, Samwise stands tall at the top of the paint!'
+    ]
+  },
+  {
+    a: 'merry', b: 'pippin',
+    same: [
+      'Inseparable Shire cousins Merry Brandybuck and Pippin Took on the same squad!',
+      'From Bucklebury Ferry to Isengard, those two cousins bring non-stop energy.'
+    ],
+    opp: [
+      'Cousins Merry Brandybuck and Pippin Took squaring off tonight!',
+      'Pippin sneaking into the slot to test his cousin Merry between the pipes!'
+    ]
+  },
+  {
+    a: 'smeagol', b: 'deagol',
+    same: [
+      'Cousins Sméagol and Déagol on the same defensive pair — hopefully sharing the puck goes better than sharing birthday presents!',
+      'Scrappy river-folk energy out there along the boards.'
+    ],
+    opp: [
+      'Uh-oh — cousins Sméagol and Déagol chasing the same black puck!',
+      'Keep both referees alert after what happened back at the Gladden Fields!'
+    ]
+  },
+  {
+    a: 'elrond', b: 'arwen',
+    same: [
+      'Father and daughter of Rivendell — Lord Elrond and Arwen moving the puck with effortless Elven poise!',
+      'Three thousand years of Imladris chemistry on display.'
+    ],
+    opp: [
+      'Lord Elrond defending the rush against his own daughter Arwen!',
+      'Silk-smooth skating from both — father against daughter in open space.'
+    ]
+  },
+  {
+    a: 'elrond', b: 'aragorn',
+    same: [
+      'Lord Elrond and his foster-son and son-in-law Aragorn working together!',
+      'Raised in Rivendell and wedded to Arwen — total trust between those two.'
+    ],
+    opp: [
+      'Aragorn attacking the zone defended by his father-in-law, Lord Elrond!',
+      'Elrond set high standards before handing over the sceptre and his daughter’s hand — and he is still testing Aragorn tonight!'
+    ]
+  },
+  {
+    a: 'saruman', b: 'wormtongue',
+    coachPair: true,
+    lines: [
+      'Look at Gríma Wormtongue skating right past Coach Saruman’s bench!',
+      'Old master and scheming servant of Orthanc — Saruman knows every sneaky trick in Wormtongue’s book.'
+    ]
+  },
+  {
+    a: 'saruman', b: 'lurtz',
+    coachPair: true,
+    lines: [
+      'Lurtz skating out there with his creator Saruman watching from behind the bench!',
+      'Bred in the caverns of Isengard under the White Hand — Lurtz plays with extra snarl whenever Saruman is in the building.'
+    ]
+  },
+  {
+    a: 'galadriel', b: 'arwen',
+    coachPair: true,
+    lines: [
+      'Special family connection behind the glass — Coach Galadriel guiding her own granddaughter Arwen!',
+      'Generations of Elven royalty connecting bench and ice.'
+    ]
+  },
+  {
+    a: 'galadriel', b: 'celeborn',
+    coachPair: true,
+    lines: [
+      'Lord Celeborn in the crease while his wife Lady Galadriel coaches across the rink!',
+      'Ages of Lothlórien wisdom — neither one gives away anything cheap.'
+    ]
+  },
+  {
+    a: 'gaffer', b: 'sam',
+    coachPair: true,
+    lines: [
+      'Coach Gaffer Gamgee watching his son Samwise mind the net tonight!',
+      'Old Hamfast Gamgee taught Sam everything about hard honest work back on Bagshot Row.'
+    ]
+  },
+  {
+    a: 'sauron', b: 'celebrimbor',
+    coachPair: true,
+    lines: [
+      'Talk about frosty history — Celebrimbor of Eregion skating right past Coach Sauron behind the bench!',
+      'After the forging of the Rings of Power, there is zero love lost between those two!'
+    ]
+  },
+  {
+    a: 'gorbag', b: 'shagrat',
+    same: [
+      'Gorbag and Shagrat on the same club — let us hope the Morgul and Cirith Ungol captains do not brawl over a mithril sweater!',
+      'Mean, physical edge from both Orc veterans.'
+    ],
+    opp: [
+      'Old Cirith Ungol rivalry renewed — Gorbag firing pucks right at Shagrat!',
+      'Those two Orc captains never needed an excuse to start swinging at each other!'
+    ]
+  }
+];
+
+export function findRelationshipTopics(state, usedTopics = new Set()) {
+  if (!state || !Array.isArray(state.players)) return [];
+  const results = [];
+  const byNorm = new Map();
+  for (const p of state.players) {
+    const k = normRelKey(p.player_id || p.name);
+    if (k) byNorm.set(k, p);
+  }
+  const leftCoachKey = normRelKey(state.teamCoaches && state.teamCoaches.left);
+  const rightCoachKey = normRelKey(state.teamCoaches && state.teamCoaches.right);
+
+  for (const rel of MIDDLE_EARTH_RELATIONSHIPS) {
+    const tid = `rel_${rel.a}_${rel.b}`;
+    if (usedTopics.has(tid)) continue;
+
+    if (rel.coachPair && rel.lines) {
+      const coachPresent = leftCoachKey === rel.a || rightCoachKey === rel.a || leftCoachKey === rel.b || rightCoachKey === rel.b;
+      const skaterKey = (leftCoachKey === rel.a || rightCoachKey === rel.a) ? rel.b : rel.a;
+      if (coachPresent && byNorm.has(skaterKey)) {
+        results.push({
+          id: tid,
+          weight: 12,
+          turns: [
+            { speaker: 'pbp', text: rel.lines[0], delayAfter: 240 },
+            { speaker: 'color', text: rel.lines[1] }
+          ]
+        });
+      }
+      continue;
+    }
+
+    const pA = byNorm.get(rel.a);
+    const pB = byNorm.get(rel.b);
+    if (!pA || !pB) continue;
+    const sameTeam = pA.team === pB.team;
+    const pairLines = sameTeam ? rel.same : rel.opp;
+    if (pairLines && pairLines.length >= 2) {
+      results.push({
+        id: tid,
+        weight: 13,
+        turns: [
+          { speaker: 'pbp', text: pairLines[0], delayAfter: 240 },
+          { speaker: 'color', text: pairLines[1] }
+        ]
+      });
+    }
+  }
+  return results;
+}
 
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 
@@ -309,8 +804,14 @@ export class CommentaryDirector {
       .replace(/\b(\d+)-(\d+)\b/g, '$1 and $2');
   }
 
-  _prepareSpeechText(rawText) {
+  _stripPartnerVocative(rawText) {
     return String(rawText || '')
+      .replace(/,\s*(?:Halbarad|Bilbo)(?=[.!?,;—\s]|$)/gi, '')
+      .replace(/\b(?:Halbarad|Bilbo),\s+/gi, '');
+  }
+
+  _prepareSpeechText(rawText) {
+    return this._stripPartnerVocative(rawText)
       // Convert W-L-OTL records like "2-1-1" -> "2, 1, and 1" (never "dash"!)
       .replace(/\b(\d+)-(\d+)-(\d+)\b/g, '$1, $2, and $3')
       // Convert 2-number scores/series like "4-2" -> "4 to 2" (while preserving hyphenated words like "three-on-two")
@@ -331,6 +832,7 @@ export class CommentaryDirector {
       return;
     }
 
+    const cleanText = this._stripPartnerVocative(turn.text);
     const meta = SPEAKER_META[turn.speaker] || SPEAKER_META.pbp;
     this.timeSinceAnySpeech = 0;
     if (this.onSubtitle) {
@@ -339,7 +841,7 @@ export class CommentaryDirector {
         name: meta.name,
         badge: meta.badge,
         color: meta.color,
-        text: turn.text
+        text: cleanText
       });
     }
 
@@ -603,7 +1105,7 @@ export class CommentaryDirector {
       introPbp = `${away} at ${home} — ${state.gameMeta.seriesBanner}!`;
     }
 
-    let introColor = `Great to be with you, Halbarad — fast ice ahead.`;
+    let introColor = `Great to be with you — fast ice ahead tonight.`;
     if (aRec && hRec && (aRec.gp > 0 || hRec.gp > 0)) {
       const aSpoken = this.formatRecordForSpeech(aRec.record);
       const hSpoken = this.formatRecordForSpeech(hRec.record);
@@ -645,6 +1147,7 @@ export class CommentaryDirector {
     const scorerObj = state.players.find(p => p.id === ev.scorer.id || p.name === scorerName);
     const playerGoalsTonight = scorerObj && scorerObj.gameStats ? scorerObj.gameStats.goals : 1;
     const style = (scorerObj && scorerObj.style) || 'balanced';
+    const goalElev = (state.puck && typeof state.puck.lastGoalElevation === 'number') ? state.puck.lastGoalElevation : 0;
 
     const goalWords = { 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six', 7: 'Seven', 8: 'Eight' };
     const goalWordLower = { 3: 'three', 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight' };
@@ -658,6 +1161,10 @@ export class CommentaryDirector {
       pbpLine = `SCORES! ${scorerName} completes the hat trick! ${shortScore}`;
     } else if (playerGoalsTonight >= 4) {
       pbpLine = `SCORES! ${scorerName} has ${gWordLow} goals tonight! ${shortScore}`;
+    } else if (goalElev >= 3.42) {
+      pbpLine = `BAR DOWN! ${scorerName} roofs it! ${shortScore}`;
+    } else if (goalElev >= 2.75) {
+      pbpLine = `TOP SHELF! ${scorerName} picks the upper corner! ${shortScore}`;
     } else {
       pbpLine = `${pick(['SCORES!', 'GOAL!'])} ${scorerName}! ${shortScore}`;
     }
@@ -673,6 +1180,11 @@ export class CommentaryDirector {
       colorLine = `Three goals tonight — ${scorerName} has the hat trick!`;
     } else if (playerGoalsTonight >= 4) {
       colorLine = `${gWord} goals tonight for ${scorerName} — an unbelievable performance!`;
+    } else if (goalElev >= 2.85) {
+      colorLine = pick([
+        `Picked that top corner clean where the goalie had zero chance.`,
+        `Postage-stamp snipe right under the bar by ${scorerName}!`
+      ]);
     } else if (ev.assists && ev.assists.length > 0) {
       const primary = ev.assists[0].name;
       colorLine = pick([
@@ -703,7 +1215,7 @@ export class CommentaryDirector {
   }
 
   /**
-   * Dedicated 2-announcer commentary for penalties (Wizard Lightning, Delayed Call & Sin Bin)!
+   * Dedicated 2-announcer commentary for penalties (Major Brawls, Wizard Lightning, Delayed Call & Sin Bin)!
    */
   onPenalty(state, info) {
     if (this.mode === 'off' || !info || !info.offender) return;
@@ -712,6 +1224,43 @@ export class CommentaryDirector {
     const callLower = String(info.callName || 'roughing').toLowerCase();
     const oppSide = isLeftSide(info.offender.team) ? 'right' : 'left';
     const ppTeam = (state.teamNames && state.teamNames[oppSide]) || 'the opposing club';
+
+    if (info.stage === 'major_brawl') {
+      const victimName = (info.victim && info.victim.name) || 'the opponent';
+      const moveId = (info.moveSpec && info.moveSpec.id) || 'stick_bonk_behind';
+      this.pbpExciteCooldown = 5.5;
+      this.banterCooldown = Math.max(this.banterCooldown, 14.0);
+
+      let pbpBrawl;
+      if (moveId === 'glass_yeet') {
+        pbpBrawl = `OH MY GOODNESS! ${offenderName} picks up ${victimName} and throws them right over the glass into the crowd!`;
+      } else if (moveId === 'helicopter_slam') {
+        pbpBrawl = `COMPLETE PANDEMONIUM! ${offenderName} spins ${victimName} overhead like a helicopter and slams them to the ice!`;
+      } else if (moveId === 'haymaker_uppercut') {
+        pbpBrawl = `GLOVES ARE OFF! ${offenderName} launches ${victimName} sky-high with a massive uppercut!`;
+      } else if (moveId === 'stick_bonk_behind') {
+        pbpBrawl = `WHAT A CHEAP SHOT! ${offenderName} sneaks up behind ${victimName} with a two-handed stick chop — timber!`;
+      } else if (moveId === 'can_opener_flip') {
+        pbpBrawl = `UNBELIEVABLE! ${offenderName} hooks the skates from behind and flips ${victimName} heels over head!`;
+      } else {
+        pbpBrawl = `PURE MAYHEM! ${offenderName} leaps onto ${victimName}'s shoulders and pounds on the helmet!`;
+      }
+
+      const colorBrawl = info.refType === 'wizard'
+        ? `Both benches lose their minds! Wizard Referee ${refName} blasts ${offenderName} with a ten-minute major lightning spell, though ${victimName} looks badly rattled out there!`
+        : `Both teams swarm in furious! That is an automatic ten-minute major on ${offenderName}, and ${victimName} is visibly shaken up with reduced speed for this power play!`;
+
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpBrawl, delayAfter: 200 },
+          { speaker: 'color', text: colorBrawl }
+        ],
+        2,
+        false,
+        { queueAfterBanter: true }
+      );
+      return;
+    }
 
     if (info.stage === 'lightning') {
       this.pbpExciteCooldown = 4.2;
@@ -729,7 +1278,7 @@ export class CommentaryDirector {
           {
             speaker: 'color',
             text: pick([
-              `${offenderName} cannot move a muscle out there, Halbarad — ${ppTeam} goes to a three-on-two power play!`,
+              `${offenderName} cannot move a muscle out there — ${ppTeam} goes to a three-on-two power play!`,
               `Frozen solid right on the ice! Huge five-minute power play chance for ${ppTeam}.`
             ])
           }
@@ -774,7 +1323,7 @@ export class CommentaryDirector {
             speaker: 'color',
             text: pick([
               `${offenderName} is furious with that call, slamming the stick — ${ppTeam} gets a huge three-on-two power play!`,
-              `${offenderName} is barking at the officials all the way to the box, Halbarad. Big power play ahead for ${ppTeam}!`
+              `${offenderName} is barking at the officials all the way to the box. Big power play ahead for ${ppTeam}!`
             ])
           }
         ],
@@ -1050,6 +1599,12 @@ export class CommentaryDirector {
     const skaters = state.players.filter(p => !p.isGoalie);
     const goalies = state.players.filter(p => p.isGoalie);
 
+    // 0. Canonical Middle-earth Player & Coach Relationships (Marriages, Royal Heirs, Siblings & Feuds!)
+    const relTopics = findRelationshipTopics(state, this.usedTopics);
+    for (const rt of relTopics) {
+      candidates.push(rt);
+    }
+
     // 1. Individual Player Season Storylines from MEHL `roster.csv`!
     if (ctx.playerSeasonStats) {
       for (const p of skaters) {
@@ -1063,7 +1618,7 @@ export class CommentaryDirector {
             id: tid,
             weight: 10,
             turns: [
-              { speaker: 'pbp', text: `${p.name} entered tonight with ${st.goals} goals and ${st.points} points already this season, Bilbo.`, delayAfter: 250 },
+              { speaker: 'pbp', text: `${p.name} entered tonight with ${st.goals} goals and ${st.points} points already this season.`, delayAfter: 250 },
               { speaker: 'color', text: `Playing with total confidence right now — every time ${p.name} touches the puck in the offensive zone, defenders back right off.` }
             ]
           });
@@ -1073,7 +1628,7 @@ export class CommentaryDirector {
             weight: 9,
             turns: [
               { speaker: 'pbp', text: `Hard to believe ${p.name} came into tonight still looking for goal number one despite ${st.shots} shots on net.`, delayAfter: 250 },
-              { speaker: 'color', text: `Getting the chances is what matters, Halbarad. With that kind of volume, the floodgates are bound to open.` }
+              { speaker: 'color', text: `Getting the chances is what matters. With that kind of volume, the floodgates are bound to open.` }
             ]
           });
         } else if (st.assists >= 4) {
@@ -1097,7 +1652,7 @@ export class CommentaryDirector {
         weight: 8,
         turns: [
           { speaker: 'pbp', text: `Checking around the league leaderboard — ${top.name} paces the M. E. H. L. right now with ${top.points} points and ${top.goals} goals.`, delayAfter: 260 },
-          { speaker: 'color', text: `The scoring pace across Middle-earth this season has been sensational, Halbarad. Every point in the standings already feels huge.` }
+          { speaker: 'color', text: `The scoring pace across Middle-earth this season has been sensational. Every point in the standings already feels huge.` }
         ]
       });
     }
@@ -1138,7 +1693,7 @@ export class CommentaryDirector {
         id: 'handedness_read',
         weight: 7,
         turns: [
-          { speaker: 'pbp', text: `Watch how ${lp.name} sets up on that left-handed stick when working the flank, Bilbo.`, delayAfter: 250 },
+          { speaker: 'pbp', text: `Watch how ${lp.name} sets up on that left-handed stick when working the flank.`, delayAfter: 250 },
           { speaker: 'color', text: `Having that blade turned toward the middle of the rink opens up one-timer angles the goalie has to respect right away.` }
         ]
       });
@@ -1154,7 +1709,7 @@ export class CommentaryDirector {
         weight: 8,
         turns: [
           { speaker: 'pbp', text: `Notice ${zTeam} dropping into a compact one-two zone look in their own end.`, delayAfter: 250 },
-          { speaker: 'color', text: `Smart adjustment, Halbarad. Instead of chasing behind the net, they are protecting both slot seams and forcing perimeter shots.` }
+          { speaker: 'color', text: `Smart adjustment. Instead of chasing behind the net, they are protecting both slot seams and forcing perimeter shots.` }
         ]
       });
     }
@@ -1205,7 +1760,7 @@ export class CommentaryDirector {
         weight: 6,
         turns: [
           { speaker: 'pbp', text: `Both benches are animated across the ice — ${state.teamCoaches.left} and ${state.teamCoaches.right} barking out adjustments.`, delayAfter: 250 },
-          { speaker: 'color', text: `A chess match within the game, Halbarad — trying to get the right style matchups out there in open three-on-three space.` }
+          { speaker: 'color', text: `A chess match within the game — trying to get the right style matchups out there in open three-on-three space.` }
         ]
       });
     }

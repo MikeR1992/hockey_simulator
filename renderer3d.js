@@ -23,6 +23,7 @@ import {
   createRefereeController,
   mergeStaticLeafMeshes
 } from './character_customizer.js';
+import { createArenaEnvironmentController } from './arena_environments.js';
 
 const _SHARED_UNIT_PLANE_XZ = (() => {
   const g = new THREE.PlaneGeometry(1, 1);
@@ -1114,6 +1115,10 @@ export class HockeyRenderer3D {
   }
 
   _buildArenaAndRink() {
+    this.indoorRinkGroup = new THREE.Group();
+    this.indoorRinkGroup.name = 'IndoorRinkSheetAndBoards';
+    this.scene.add(this.indoorRinkGroup);
+
     // Dark arena floor surrounding the ice sheet
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(520, 360),
@@ -1121,23 +1126,10 @@ export class HockeyRenderer3D {
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(100, -0.15, 50);
-    this.scene.add(floor);
+    this.indoorRinkGroup.add(floor);
 
-    // Tiered stadium seating silhouette blocks around arena bowl (merged into 1 draw call!)
-    const tierGroup = new THREE.Group();
-    const tierMat = new THREE.MeshStandardMaterial({ color: 0x111c33, roughness: 0.85 });
-    for (let t = 0; t < 3; t++) {
-      const inset = -14 - t * 9;
-      const outer = makeRoundedRinkShape(inset - 7);
-      const inner = makeRoundedRinkShape(inset);
-      outer.holes.push(inner);
-      const tierGeo = new THREE.ExtrudeGeometry(outer, { depth: 3.5 + t * 3.2, bevelEnabled: false, curveSegments: 24 });
-      tierGeo.rotateX(Math.PI / 2);
-      tierGeo.translate(0, 3.5 + t * 3.2, 0);
-      tierGroup.add(new THREE.Mesh(tierGeo, tierMat));
-    }
-    mergeStaticLeafMeshes(tierGroup);
-    this.scene.add(tierGroup);
+    // Home-Team Regional Indoor Arena Bowl + 1-Draw-Call GPU Instanced Audience + Sky-Cam Exterior!
+    this.arenaEnv = createArenaEnvironmentController(this.scene, tid => this._getLogoTexture(tid));
 
     // Ice Sheet clipped to exact rounded rink perimeter
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -1177,7 +1169,7 @@ export class HockeyRenderer3D {
     });
     const iceMesh = new THREE.Mesh(iceGeo, iceMat);
     iceMesh.receiveShadow = true;
-    this.scene.add(iceMesh);
+    this.indoorRinkGroup.add(iceMesh);
 
     // Active Faceoff Spot Highlight Ring
     const foRingGeo = new THREE.RingGeometry(3.5, 4.5, 36);
@@ -1187,10 +1179,10 @@ export class HockeyRenderer3D {
       new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
     );
     this.faceoffRing.position.set(100, 0.04, 50);
-    this.scene.add(this.faceoffRing);
+    this.indoorRinkGroup.add(this.faceoffRing);
 
     // 3D Rounded Dasher Boards, Kickplate, Cap & Tempered Glass
-    this.scene.add(buildHollowWallGroup());
+    this.indoorRinkGroup.add(buildHollowWallGroup());
 
     // Goal Nets at exact physics coordinates + grounded analytical ice shadow pad
     const makeGoalAnchor = (gx, rotY) => {
@@ -1210,12 +1202,12 @@ export class HockeyRenderer3D {
     const leftAnchor = makeGoalAnchor(RINK.GOAL_LEFT_X, 0);       // opening faces +X
     const rightAnchor = makeGoalAnchor(RINK.GOAL_RIGHT_X, Math.PI); // opening faces -X
 
-    this.scene.add(leftAnchor, rightAnchor);
+    this.indoorRinkGroup.add(leftAnchor, rightAnchor);
     this.goalNetAnchors = [leftAnchor, rightAnchor];
 
     // Far-side Coaches' Benches + Dual Center-Ice Penalty Boxes, plus 3D Striped / Wizard Referee!
-    this.coachesBench = createCoachesBenchController(this.scene, maxAniso);
-    this.refereeActor = createRefereeController(this.scene, maxAniso);
+    this.coachesBench = createCoachesBenchController(this.indoorRinkGroup, maxAniso);
+    this.refereeActor = createRefereeController(this.indoorRinkGroup, maxAniso);
     this._buildLightningEffects();
   }
 
@@ -1916,16 +1908,25 @@ export class HockeyRenderer3D {
     const inSinBin = p.penaltyState === 'box' && p.penaltyClock > 0;
     const isZapped = p.penaltyState === 'lightning' && p.penaltyClock > 0;
 
+    if (state.isExteriorSkyShot) {
+      actor.root.visible = false;
+      if (actor.iceShadow) actor.iceShadow.visible = false;
+      if (actor.iceLabel) actor.iceLabel.mesh.visible = false;
+      return;
+    }
+    actor.root.visible = true;
+
+    const liftY = p.brawlLiftY || 0;
     if (inSinBin) {
       actor.root.position.set(p.x, 1.55, p.y);
       actor.root.rotation.y = -p.facing;
     } else if (isZapped) {
       const jx = (Math.random() - 0.5) * 0.16;
       const jz = (Math.random() - 0.5) * 0.16;
-      actor.root.position.set(p.x + jx, 0, p.y + jz);
+      actor.root.position.set(p.x + jx, liftY, p.y + jz);
       actor.root.rotation.y = -p.facing;
     } else {
-      actor.root.position.set(p.x, 0, p.y);
+      actor.root.position.set(p.x, liftY, p.y);
       actor.root.rotation.y = -p.facing;
     }
 
@@ -2170,14 +2171,20 @@ export class HockeyRenderer3D {
       const hScale = ((p.build && p.build.heightFt) || 6.0) / 6.0;
       const cadenceMult = clamp(1.0 / Math.pow(hScale, 0.55), 0.92, 1.50);
 
-      // Knockdown onto the ice when flattened by a big body check!
+      // Knockdown onto the ice when flattened by a big body check (or Major Brawl pitch/roll)!
       const isKnockedDown = p.knockdownTimer > 0;
       const kdTarget = isKnockedDown ? (p.knockdownTimer > 0.32 ? 1.32 : (p.knockdownTimer / 0.32) * 1.32) : 0;
       actor.knockdownTilt = lerp(actor.knockdownTilt, kdTarget, clamp(dt * 14, 0, 1));
 
-      actor.VisualMount.rotation.x = actor.smoothBank;
-      actor.VisualMount.rotation.z = actor.knockdownTilt;
-      actor.VisualMount.position.y = actor.knockdownTilt > 0.05 ? Math.sin(actor.knockdownTilt) * 0.95 * hScale : 0;
+      const brawlPitch = p.brawlPitch || 0;
+      const brawlRoll = p.brawlRoll || 0;
+      const effRoll = Math.abs(brawlRoll) > 0.01 ? brawlRoll : actor.knockdownTilt;
+      actor.VisualMount.rotation.x = actor.smoothBank + brawlRoll;
+      actor.VisualMount.rotation.z = Math.abs(brawlPitch) > 0.01 ? -brawlPitch : actor.knockdownTilt;
+      actor.VisualMount.position.y =
+        (effRoll > 0.05 || Math.abs(brawlPitch) > 0.25) && !(p.brawlLiftY > 0.5)
+          ? Math.max(Math.sin(Math.abs(effRoll)), Math.sin(Math.abs(brawlPitch))) * 0.95 * hScale
+          : 0;
 
       const strideRatio = isKnockedDown ? 0 : clamp(speed / 36, 0, 1);
       if (speed > 1.2 && !isKnockedDown && !(p.slapWindupTimer > 0)) {
@@ -2217,12 +2224,11 @@ export class HockeyRenderer3D {
       // Stick animation: Slapshot high backswing -> explosive follow-through -> wrist shot / poke-check
       let targetSwing = 0;
       if (isWindingSlap) {
-        // Pull right arm & stick way back behind the shoulder to load up the slapshot!
         targetSwing = -0.35 - slapCharge * 1.18;
       } else if (p.slapFollowTimer > 0) {
         targetSwing = 1.12;
-      } else if (p.pickupCooldown > 0.22 && (p.aiTag === 'SHOOT!' || p.aiTag.startsWith('PASS'))) {
-        targetSwing = 0.78;
+      } else if (p.pickupCooldown > 0.22 && (p.aiTag === 'SHOOT!' || p.aiTag === 'TOP CORNER!' || p.aiTag.startsWith('PASS'))) {
+        targetSwing = 0.92;
       } else if (p.checkCooldown > 1.05) {
         targetSwing = 0.54;
       }
@@ -2241,7 +2247,7 @@ export class HockeyRenderer3D {
         n.head.rotation.z = 0;
       }
 
-      // Broadcast Reaction Cutscene Emotes (Penalty Anger, Post-Whistle Argument, Bad-Play Frustration!)
+      // Broadcast Reaction & Major Comedic Brawl Cutscene Emotes!
       if (p.cutsceneEmote) {
         const ct = p.cutsceneTimer || 0;
         const ph = p.cutscenePhase || 0;
@@ -2254,11 +2260,8 @@ export class HockeyRenderer3D {
             n.head.rotation.y = Math.sin(ct * 14.0) * 0.34;
             n.head.rotation.z = -0.10;
           }
-          if (n.armL) {
-            n.armL.rotation.z = 1.25 + Math.sin(ct * 12.0) * 0.38;
-          }
+          if (n.armL) n.armL.rotation.z = 1.25 + Math.sin(ct * 12.0) * 0.38;
           if (n.armR) {
-            // Raise stick high then slam hard onto the ice at t ~ 1.15s!
             const slamWave = ct < 0.95
               ? -1.25 * clamp(ct / 0.95, 0, 1)
               : (ct < 1.25 ? lerp(-1.25, 0.92, (ct - 0.95) / 0.30) : 0.42 + Math.sin(ct * 11.0) * 0.32);
@@ -2277,9 +2280,7 @@ export class HockeyRenderer3D {
           if (n.armL) n.armL.rotation.z = 0.98 + shove * 0.38;
           if (n.armR) n.armR.rotation.z = 0.72 - shove * 0.30;
         } else if (p.cutsceneEmote === 'frustrated') {
-          if (n.hip) {
-            n.hip.rotation.z = ct < 0.95 ? 0.18 : -0.26;
-          }
+          if (n.hip) n.hip.rotation.z = ct < 0.95 ? 0.18 : -0.26;
           if (n.head) {
             n.head.rotation.z = ct < 1.0 ? 0.46 : -0.24;
             n.head.rotation.y = Math.sin(ct * 10.5) * 0.28;
@@ -2290,6 +2291,50 @@ export class HockeyRenderer3D {
               ? -1.18 * clamp(ct / 0.95, 0, 1)
               : (ct < 1.22 ? lerp(-1.18, 0.95, (ct - 0.95) / 0.27) : 0.35 + Math.sin(ct * 8.0) * 0.18);
           }
+        } else if (p.cutsceneEmote === 'overhead_heave') {
+          if (n.hip) n.hip.rotation.z = 0.14;
+          if (n.armL) n.armL.rotation.z = 2.65;
+          if (n.armR) n.armR.rotation.z = 2.65;
+        } else if (p.cutsceneEmote === 'flail_air') {
+          if (n.armL) n.armL.rotation.z = 1.9 + Math.sin(ct * 24) * 0.75;
+          if (n.armR) n.armR.rotation.z = 1.9 - Math.sin(ct * 24) * 0.75;
+          if (n.legL) n.legL.rotation.z = Math.sin(ct * 22) * 0.75;
+          if (n.legR) n.legR.rotation.z = -Math.sin(ct * 22) * 0.75;
+        } else if (p.cutsceneEmote === 'gloat_flex') {
+          if (n.hip) n.hip.rotation.z = 0.12;
+          if (n.armL) n.armL.rotation.z = 2.15 + Math.sin(ct * 10) * 0.22;
+          if (n.armR) n.armR.rotation.z = 2.15 - Math.sin(ct * 10) * 0.22;
+        } else if (p.cutsceneEmote === 'lumberjack_windup') {
+          if (n.hip) n.hip.rotation.z = 0.22;
+          if (n.armL) n.armL.rotation.z = 2.45;
+          if (n.armR) n.armR.rotation.z = -1.65; // Stick raised way overhead like a woodcutter's axe!
+        } else if (p.cutsceneEmote === 'lumberjack_chop') {
+          if (n.hip) n.hip.rotation.z = -0.36;
+          if (n.armL) n.armL.rotation.z = 0.85;
+          if (n.armR) n.armR.rotation.z = 1.28;  // Full two-handed chop follow-through!
+        } else if (p.cutsceneEmote === 'haymaker_windup') {
+          if (n.hip) n.hip.rotation.y = 0.55;
+          if (n.armL) n.armL.rotation.z = 1.15;
+          if (n.armR) n.armR.rotation.z = -1.45;
+        } else if (p.cutsceneEmote === 'can_opener_yank') {
+          if (n.hip) n.hip.rotation.z = -0.35;
+          if (n.armR) n.armR.rotation.z = 0.95 + Math.sin(ct * 16) * 0.25;
+        } else if (p.cutsceneEmote === 'helmet_drum') {
+          if (n.armL) n.armL.rotation.z = 1.45 + Math.sin(ct * 28) * 0.62;
+          if (n.armR) n.armR.rotation.z = 1.45 - Math.sin(ct * 28) * 0.62;
+        } else if (p.cutsceneEmote === 'sneaky_shrug') {
+          if (n.head) n.head.rotation.y = Math.sin(ct * 9) * 0.32;
+          if (n.armL) n.armL.rotation.z = 1.35;
+          if (n.armR) n.armR.rotation.z = 1.15;
+        } else if (p.cutsceneEmote === 'team_outrage') {
+          if (n.hip) n.hip.rotation.z = -0.14 + Math.sin(ct * 12 + ph) * 0.08;
+          if (n.head) n.head.rotation.y = Math.sin(ct * 11 + ph) * 0.28;
+          if (n.armL) n.armL.rotation.z = 1.85 + Math.sin(ct * 13 + ph) * 0.55;
+          if (n.armR) n.armR.rotation.z = 1.45 - Math.sin(ct * 11 + ph) * 0.48;
+        } else if (p.cutsceneEmote === 'dazed_flat') {
+          if (n.head) n.head.rotation.y = Math.sin(ct * 9) * 0.35;
+          if (n.armL) n.armL.rotation.z = 0.55;
+          if (n.armR) n.armR.rotation.z = 0.45;
         }
       }
 
@@ -2307,8 +2352,8 @@ export class HockeyRenderer3D {
 
     // Soft directional stadium ice shadow beneath skates (hidden when sitting off-ice in Penalty Box!)
     if (actor.iceShadow) {
-      actor.iceShadow.visible = !inSinBin;
-      if (!inSinBin) {
+      actor.iceShadow.visible = !inSinBin && p.y >= 0 && p.y <= 100;
+      if (actor.iceShadow.visible) {
         const b = p.build || {};
         const hs = (b.heightFt || 6.0) / 6.0;
         const ws = Math.sqrt(b.widthScale || 1.0);
@@ -2328,9 +2373,10 @@ export class HockeyRenderer3D {
     actor.possRing.visible = !inSinBin && hasPuck && !(p.slapWindupTimer > 0);
 
     const lbl = actor.iceLabel;
-    lbl.mesh.visible = !inSinBin;
-    if (inSinBin) return;
+    lbl.mesh.visible = !inSinBin && p.y >= -2 && p.y <= 102;
+    if (!lbl.mesh.visible) return;
 
+    const isRattled = (p.rattledTimer || 0) > 0;
     const numPrefix = p.num !== undefined && p.num !== null ? `#${p.num} ` : '';
     const dispName = `${numPrefix}${p.name}${p.isCaptain ? ' (C)' : ''}`;
     let tagStr = '';
@@ -2339,10 +2385,15 @@ export class HockeyRenderer3D {
       const mm = Math.floor(rem / 60);
       const ss = String(rem % 60).padStart(2, '0');
       tagStr = `⚡ ZAPPED! (${mm}:${ss})`;
+    } else if (isRattled) {
+      const rem = Math.max(0, Math.ceil(p.rattledTimer || 0));
+      const mm = Math.floor(rem / 60);
+      const ss = String(rem % 60).padStart(2, '0');
+      tagStr = `💫 RATTLED (${mm}:${ss})`;
     } else if (state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0)) {
       tagStr = p.aiTag;
     }
-    const cacheKey = `${dispName}|${tagStr}|${isZapped ? 1 : 0}`;
+    const cacheKey = `${dispName}|${tagStr}|${isZapped ? 1 : (isRattled ? 2 : 0)}`;
 
     const labelX = p.isGoalie
       ? (isLeftSide(p.team) ? p.x + 2.5 : p.x - 2.5)
@@ -2365,9 +2416,9 @@ export class HockeyRenderer3D {
       ctx.font = '800 42px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       ctx.fillText(dispName, canvas.width / 2, 50);
 
-      // Optional AI state tag or electric zapped timer underneath name on ice
+      // Optional AI state tag, electric zapped timer, or rattled status underneath name on ice
       if (tagStr) {
-        ctx.fillStyle = isZapped ? '#0369a1' : 'rgba(0, 0, 0, 0.68)';
+        ctx.fillStyle = isZapped ? '#0369a1' : (isRattled ? '#b45309' : 'rgba(0, 0, 0, 0.68)');
         ctx.font = '800 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
         ctx.fillText(tagStr, canvas.width / 2, 102);
       }
@@ -2376,10 +2427,20 @@ export class HockeyRenderer3D {
   }
 
   _updatePuckAndBeacons(state, dt) {
-    const puck = state.puck;
+    if (state.isExteriorSkyShot) {
+      this.puckAnchor.visible = false;
+      this.puckShadowDisc.visible = false;
+      this.trailRibbonMesh.visible = false;
+      if (this.extraWarmupPuck) this.extraWarmupPuck.visible = false;
+      return;
+    }
+    this.puckAnchor.visible = true;
+    this.puckShadowDisc.visible = true;
 
-    // Use real 3D physical `puck.z` elevation when active (Physics Shot Mode & Pre-Game Shooting Drills),
-    // falling back to smooth arc in Classic mode if z === 0!
+    const puck = state.puck;
+    // Scale 4.0 ft physics crossbar height -> 5.4 Three.js 3D crossbar height (1.32x) so top-corner snipes visually roof right under the bar!
+    const PUCK_Z_TO_3D = 1.32;
+
     if (puck.isShot && !this.prevPuckShot) {
       const targetGoalX = isLeftSide(puck.shotTeam) ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
       this.shotOriginDist = Math.max(14, Math.hypot(targetGoalX - puck.x, 50 - puck.y));
@@ -2389,14 +2450,14 @@ export class HockeyRenderer3D {
     if (puck.owner) {
       this.puckElevation = 0;
     } else if (typeof puck.z === 'number' && (state.shotModel !== 'classic' || state.isPreGame || puck.z > 0.01)) {
-      this.puckElevation = clamp(puck.z, 0, 5.8);
+      this.puckElevation = clamp(puck.z * PUCK_Z_TO_3D, 0, 7.6);
     } else {
       let targetY = 0;
       if (puck.isShot) {
         const targetGoalX = isLeftSide(puck.shotTeam) ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
         const remDist = Math.hypot(targetGoalX - puck.x, 50 - puck.y);
         const progress = clamp(1 - remDist / this.shotOriginDist, 0, 1);
-        const peakH = puck.isSlapshot ? 3.35 : 2.65;
+        const peakH = puck.isSlapshot ? 4.3 : 3.5;
         targetY = Math.sin(Math.min(1, progress * 1.15) * Math.PI * 0.82) * peakH;
       }
       this.puckElevation = lerp(this.puckElevation, targetY, clamp(dt * 16, 0, 1));
@@ -2409,16 +2470,21 @@ export class HockeyRenderer3D {
     }
 
     this.puckShadowDisc.position.set(puck.x, 0.03, puck.y);
-    const shadowScale = clamp(1 - this.puckElevation * 0.1, 0.55, 1.0);
+    const shadowScale = clamp(1 - this.puckElevation * 0.09, 0.50, 1.0);
     this.puckShadowDisc.scale.setScalar(shadowScale);
 
     // Update 3D tapered grey comet ribbon trail so the solid black puck is easy to see at any speed!
     const rawTrail = puck.trail || [];
     const pts = [];
     for (let i = 0; i < rawTrail.length; i++) {
-      pts.push(rawTrail[i]);
+      const rt = rawTrail[i];
+      pts.push({
+        x: rt.x,
+        y: rt.y,
+        z3d: typeof rt.z === 'number' ? clamp(rt.z * PUCK_Z_TO_3D, 0, 7.6) : undefined
+      });
     }
-    pts.push({ x: puck.x, y: puck.y, z: this.puckElevation });
+    pts.push({ x: puck.x, y: puck.y, z3d: this.puckElevation });
 
     if (pts.length >= 2 && puckSpeed > 7) {
       const posAttr = this.trailRibbonGeo.attributes.position;
@@ -2442,8 +2508,8 @@ export class HockeyRenderer3D {
         const prev = pts[startIdx + Math.max(0, i - 1)];
         const next = pts[startIdx + Math.min(count - 1, i + 1)];
         const frac = i / Math.max(1, count - 1);
-        const yH = typeof cur.z === 'number'
-          ? 0.14 + cur.z
+        const yH = typeof cur.z3d === 'number'
+          ? 0.14 + cur.z3d
           : 0.14 + this.puckElevation * Math.pow(frac, 1.35);
 
         let tx = next.x - prev.x;
@@ -2477,7 +2543,7 @@ export class HockeyRenderer3D {
         this.extraWarmupPuck.visible = true;
         this.extraWarmupPuck.position.set(
           state.extraWarmupPuck.x,
-          0.15 + (state.extraWarmupPuck.z || 0),
+          0.15 + (state.extraWarmupPuck.z || 0) * PUCK_Z_TO_3D,
           state.extraWarmupPuck.y
         );
       } else {
@@ -2731,20 +2797,32 @@ export class HockeyRenderer3D {
     this._simTime = (this._simTime || 0) + simDt;
     this._updateCenterIceLogo(state);
 
+    const isSky = Boolean(state.isExteriorSkyShot);
+    if (this.indoorRinkGroup) {
+      this.indoorRinkGroup.visible = !isSky;
+    }
+    if (this.arenaEnv) {
+      this.arenaEnv.update(state, dt, this.qualityPreset);
+    }
+
     for (const p of state.players) {
       const actor = this._ensureActor(p);
       this._animateActor(actor, state, dt, simDt);
     }
 
-    if (this.coachesBench) {
+    if (!isSky && this.coachesBench) {
       this.coachesBench.update(state, simDt);
     }
-    if (this.refereeActor) {
+    if (!isSky && this.refereeActor) {
       this.refereeActor.update(state, simDt);
     }
     this._updateLightningEffects(state);
     this._updatePuckAndBeacons(state, dt);
-    this._updateAIOverlay3D(state);
+    if (isSky) {
+      this.overlayGroup.visible = false;
+    } else {
+      this._updateAIOverlay3D(state);
+    }
     this._updateCamera(state, dt);
 
     this.renderer.render(this.scene, this.camera);

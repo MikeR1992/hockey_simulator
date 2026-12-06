@@ -12,6 +12,7 @@
 // stays at 20:00 until warmups complete or the user clicks "Skip to Puck Drop".
 
 import { RINK, PLAYER_STYLE_LABELS, clamp, lerp } from './ai.js';
+import { getArenaTheme } from './arena_lore.js';
 
 function lerpAngle(a, b, t) {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -44,6 +45,24 @@ function escHtml(val) {
 export function renderPreGameCardHtml(card, getCrestUrl) {
   if (!card) return '';
   const crest = tid => (typeof getCrestUrl === 'function' ? escHtml(getCrestUrl(tid)) : '');
+
+  if (card.type === 'arena_skyview') {
+    return `
+      <div class="pg-kicker-row">
+        <span>🚁 ${escHtml(card.kicker)}</span>
+        <span style="color:#38bdf8">SELLOUT CAPACITY • ${escHtml(card.capacity)}</span>
+      </div>
+      <div class="pg-spotlight-wrap">
+        <div class="pg-player-id">
+          <img class="pg-crest" src="${crest(card.homeId)}" alt="" />
+          <div>
+            <div style="font-weight:900; font-size:1.02rem; letter-spacing:0.01em; color:#fde68a">${escHtml(card.arenaName)}</div>
+            <div style="font-size:0.76rem; color:#cbd5e1">${escHtml(card.region)} &bull; <strong>${escHtml(card.matchupLine)}</strong></div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   if (card.type === 'matchup') {
     const a = card.away;
@@ -507,7 +526,7 @@ export class PreGameShowController {
         const slap = ((drill.carrierIdx + Math.floor(drill.t)) % 2) === 0;
         const spd = slap ? 112 : 94;
         const flightT = d / spd;
-        const targetZ = 0.65 + (Math.abs(Math.sin(drill.t * 2.9)) * 2.45);
+        const targetZ = 1.15 + Math.abs(Math.sin(drill.t * 2.9)) * 2.62;
         const vz = (targetZ - 0.16) / flightT + 0.5 * 20.0 * flightT;
 
         carrier.facing = Math.atan2(dy, dx);
@@ -763,8 +782,9 @@ export class PreGameShowController {
     return {
       ...state,
       isPreGame: true,
+      isExteriorSkyShot: ch.kind === 'arena_skyview',
       phase: isLineups ? 'faceoff' : 'pregame',
-      statusText: 'PRE-GAME WARMUPS',
+      statusText: ch.kind === 'arena_skyview' ? 'LIVE SKY-CAM' : 'PRE-GAME WARMUPS',
       showOverlay: false, // Clean TV broadcast picture during Pre-Game Show
       players: clonedPlayers,
       selectedId: ch.spotlightPlayer ? ch.spotlightPlayer.id : state.selectedId,
@@ -780,8 +800,23 @@ export class PreGameShowController {
     const secondHalfShots = ch.kind === 'shooting_drills' && prog >= 0.50;
     const cutKey = `pregame_${this.cutSeq}_${ch.kind}${secondHalfShots ? '_home' : ''}`;
 
+    if (ch.kind === 'arena_skyview') {
+      // Chapter 1: TV Helicopter Sky-Cam sweeping high outside the regional Middle-earth stadium!
+      const orbitAng = lerp(-0.52, 0.48, prog);
+      const radius = lerp(248, 208, prog);
+      const camX = 100 + Math.sin(orbitAng) * radius;
+      const camZ = 52 + Math.cos(orbitAng) * radius;
+      const camY = lerp(118, 82, prog);
+      return {
+        cutKey,
+        pos: { x: camX, y: camY, z: camZ },
+        look: { x: 100, y: lerp(28, 22, prog), z: 54 },
+        lerpSpeed: 3.2
+      };
+    }
+
     if (ch.kind === 'wide') {
-      // Chapter 1: Sweeping arena crane shot gliding over center ice watching both teams warm up
+      // Chapter 2: Sweeping indoor arena crane shot gliding over center ice watching both teams warm up
       const camX = lerp(78, 122, prog);
       const camY = lerp(35, 25, prog);
       const camZ = lerp(114, 90, prog);
@@ -794,7 +829,7 @@ export class PreGameShowController {
     }
 
     if (ch.kind === 'coaches') {
-      // Chapter 2: Low rinkside pan from Away Coach (x=76, z=-5) across to Home Coach (x=124, z=-5)
+      // Chapter 3: Low rinkside pan from Away Coach (x=76, z=-5) across to Home Coach (x=124, z=-5)
       const pan = prog < 0.38 ? 0 : (prog > 0.72 ? 1 : (prog - 0.38) / 0.34);
       const ease = pan * pan * (3 - 2 * pan);
       const focusBenchX = lerp(76, 124, ease);
@@ -807,7 +842,7 @@ export class PreGameShowController {
     }
 
     if (ch.kind === 'shooting_drills') {
-      // Chapter 5: Over-the-slot Shooting Gallery Cam watching skaters rip practice shots on both goalies!
+      // Chapter 6: Over-the-slot Shooting Gallery Cam watching skaters rip practice shots on both goalies!
       const side = secondHalfShots ? 'right' : 'left';
       const goalX = side === 'left' ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
       const dir = side === 'left' ? 1 : -1;
@@ -829,7 +864,6 @@ export class PreGameShowController {
       const dir = side === 'left' ? 1 : -1;
 
       if (target && target.isGoalie) {
-        // Tight Goalie Crease Warmup Cam — diagonal front view watching warmup saves!
         const sway = Math.sin(this.chapterTimer * 0.55) * 6.5;
         return {
           cutKey,
@@ -848,7 +882,6 @@ export class PreGameShowController {
       }
 
       if (target) {
-        // On-Ice Skater Tracking Cam — follows featured skater wheeling & shooting toward the net!
         const camX = clamp(target.x + dir * 22, 24, 176);
         const camZ = clamp(target.y + 24, 22, 84);
         return {
@@ -864,7 +897,7 @@ export class PreGameShowController {
       }
     }
 
-    // Chapter 6: Skate-in to Center Ice rising smoothly toward Broadcast framing
+    // Chapter 7: Skate-in to Center Ice rising smoothly toward Broadcast framing
     const rise = prog * prog * (3 - 2 * prog);
     return {
       cutKey,
@@ -889,7 +922,7 @@ export class PreGameShowController {
   }
 
   // ==========================================================================
-  // Storyline & Statistics Builder (6 Chapters, ~62-78s, Good & Bad Evaluations!)
+  // Storyline & Statistics Builder (7 Chapters: Sky-Cam + Warmups + Spotlights!)
   // ==========================================================================
 
   _buildBroadcastChapters(state) {
@@ -904,33 +937,49 @@ export class PreGameShowController {
     const aRec = (ctx.teamRecords && ctx.teamRecords[awayId]) || null;
     const hRec = (ctx.teamRecords && ctx.teamRecords[homeId]) || null;
 
-    // ------------------------------------------------------------------------
-    // Chapter 1: Wide Warmups & Matchup Tale of the Tape
-    // ------------------------------------------------------------------------
+    // Chapter 1: Aerial Sky-Cam Outside the Home Stadium & Region!
+    const chSky = this._buildSkyViewChapter(state, awayId, homeId, awayName, homeName);
+
+    // Chapter 2: Wide Indoor Warmups & Matchup Tale of the Tape
     const ch1 = this._buildMatchupChapter(state, awayId, homeId, awayName, homeName, aRec, hRec);
 
-    // ------------------------------------------------------------------------
-    // Chapter 2: Behind the Benches (Away Coach & Home Coach)
-    // ------------------------------------------------------------------------
+    // Chapter 3: Behind the Benches (Away Coach & Home Coach)
     const ch2 = this._buildCoachesChapter(state, awayName, homeName, awayCoach, homeCoach, aRec, hRec);
 
-    // ------------------------------------------------------------------------
-    // Chapter 3 & 4: Away Spotlight + Home Spotlight (Player or Goalie, Good or Bad!)
-    // ------------------------------------------------------------------------
+    // Chapter 4 & 5: Away Spotlight + Home Spotlight
     const awayPick = this._pickTeamSpotlight(state, 'left', null);
     const homePick = this._pickTeamSpotlight(state, 'right', awayPick);
 
-    // ------------------------------------------------------------------------
-    // Chapter 5: Shooting Gallery & Crease Practice Drills (Both Ends!)
-    // ------------------------------------------------------------------------
+    // Chapter 6: Shooting Gallery & Crease Practice Drills
     const ch5 = this._buildShootingDrillsChapter(state, awayId, homeId, awayName, homeName);
 
-    // ------------------------------------------------------------------------
-    // Chapter 6: Starting Lineups, Two-Official Crew & Skate-In to Center Ice
-    // ------------------------------------------------------------------------
+    // Chapter 7: Starting Lineups, Two-Official Crew & Skate-In to Center Ice
     const ch6 = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
 
-    return [ch1, ch2, awayPick, homePick, ch5, ch6];
+    return [chSky, ch1, ch2, awayPick, homePick, ch5, ch6];
+  }
+
+  _buildSkyViewChapter(state, awayId, homeId, awayName, homeName) {
+    const theme = getArenaTheme(homeId);
+    return {
+      kind: 'arena_skyview',
+      focusSide: 'right',
+      chapterLabel: 'CHAPTER 1/7 • ARENA SKY-CAM',
+      minDuration: 9.8,
+      turns: [
+        { speaker: 'pbp', text: theme.skyIntroPbp, delayAfter: 220 },
+        { speaker: 'color', text: theme.skyIntroColor, delayAfter: 260 }
+      ],
+      card: {
+        type: 'arena_skyview',
+        kicker: 'LIVE AERIAL SKY-CAM • STADIUM EXTERIOR',
+        homeId,
+        arenaName: theme.arenaName,
+        region: theme.region,
+        capacity: theme.capacity,
+        matchupLine: `${awayName} at ${homeName}`
+      }
+    };
   }
 
   _teamSummaryMetrics(state, side, teamId, rec) {
@@ -995,36 +1044,36 @@ export class PreGameShowController {
     let colorText;
 
     if (state.gameMeta && state.gameMeta.isPlayoff && state.gameMeta.seriesBanner) {
-      pbpText = `Welcome inside the arena as warmups get underway — ${awayName} visiting ${homeName}, ${state.gameMeta.seriesBanner}!`;
-      colorText = `Playoff intensity is already buzzing through the glass, Halbarad. Every loose puck in warmups has extra snap tonight.`;
+      pbpText = `Heading inside the bowl as warmups get underway — ${awayName} visiting ${homeName}, ${state.gameMeta.seriesBanner}!`;
+      colorText = `Playoff intensity is already buzzing through the glass. Every loose puck in warmups has extra snap tonight.`;
     } else if (aSum.hasRecord && hSum.hasRecord) {
       const aSpoken = this._formatSpokenRecord(aRec.record);
       const hSpoken = this._formatSpokenRecord(hRec.record);
-      pbpText = `Welcome to pre-game warmups! ${awayName} comes in at ${aSpoken}, taking on ${homeName} at ${hSpoken}.`;
+      pbpText = `Down at ice level for warmups — ${awayName} comes in at ${aSpoken}, taking on ${homeName} at ${hSpoken}.`;
       if (aSum.tone === 'bad' && hSum.tone === 'good') {
-        colorText = `Contrast in fortunes right now, Halbarad. ${homeName} is rolling, while ${awayName} has been bleeding ${aSum.gaPg} goals a game and badly needs to tighten up.`;
+        colorText = `Contrast in fortunes right now. ${homeName} is rolling, while ${awayName} has been bleeding ${aSum.gaPg} goals a game and badly needs to tighten up.`;
       } else if (hSum.tone === 'bad' && aSum.tone === 'good') {
         colorText = `${awayName} enters red-hot, whereas ${homeName} is allowing ${hSum.gaPg} goals a night on home ice and desperately needs a response.`;
       } else if (aSum.tone === 'bad' && hSum.tone === 'bad') {
-        colorText = `Both clubs have had defensive headaches early on, Halbarad — expect an urgent, high-event battle from the opening drop.`;
+        colorText = `Both clubs have had defensive headaches early on — expect an urgent, high-event battle from the opening drop.`;
       } else {
-        colorText = `Two quality lineups finishing up their half-ice drills, Halbarad — pace through the neutral zone will be electric tonight.`;
+        colorText = `Two quality lineups finishing up their half-ice drills — pace through the neutral zone will be electric tonight.`;
       }
     } else {
-      pbpText = `Welcome inside the arena for pre-game warmups as ${awayName} prepares to battle ${homeName}!`;
+      pbpText = `Down inside the arena bowl for warmups as ${awayName} prepares to battle ${homeName}!`;
       if (Math.abs(aSum.avgOvr - hSum.avgOvr) >= 5) {
         const fav = aSum.avgOvr > hSum.avgOvr ? awayName : homeName;
         const dog = aSum.avgOvr > hSum.avgOvr ? homeName : awayName;
         colorText = `On paper ${fav} holds the talent edge at ${Math.max(aSum.avgOvr, hSum.avgOvr)} overall, so ${dog} will need relentless structure and goaltending tonight.`;
       } else {
-        colorText = `Both clubs look crisp moving the puck in warmups, Halbarad — three-on-three space leaves nowhere to hide out there.`;
+        colorText = `Both clubs look crisp moving the puck in warmups — three-on-three space leaves nowhere to hide out there.`;
       }
     }
 
     return {
       kind: 'wide',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 1/6 • ARENA WARMUPS',
+      chapterLabel: 'CHAPTER 2/7 • ARENA WARMUPS',
       minDuration: 10.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
@@ -1087,13 +1136,13 @@ export class PreGameShowController {
     } else if (hSum.hasRecord && hSum.gd >= 4) {
       colorText = `${homeCoach} has ${homeName} firing on all cylinders at plus ${hSum.gd} — huge tactical test for ${awayCoach} tonight.`;
     } else {
-      colorText = `Two very different coaching personalities behind the glass, Halbarad — watch how quickly they toggle between man coverage and zone protection.`;
+      colorText = `Two very different coaching personalities behind the glass — watch how quickly they toggle between man coverage and zone protection.`;
     }
 
     return {
       kind: 'coaches',
       focusSide: 'right',
-      chapterLabel: 'CHAPTER 2/6 • BEHIND THE BENCHES',
+      chapterLabel: 'CHAPTER 3/7 • BEHIND THE BENCHES',
       minDuration: 10.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
@@ -1174,13 +1223,13 @@ export class PreGameShowController {
             tone = 'good';
             badge = `LOCKED IN • ${svStr} SV%`;
             pbpText = `In the ${teamName} crease, ${p.name} has been dialed in ${scopePhrase} with a ${svStr} save percentage and ${gaa.toFixed(2)} goals against average.`;
-            colorText = `Look how calm ${p.name} looks tracking warmup shots right into the breadbasket, Halbarad. Shooters will have to earn every inch tonight.`;
+            colorText = `Look how calm ${p.name} looks tracking warmup shots right into the breadbasket. Shooters will have to earn every inch tonight.`;
           } else if (svPct > 0 && (svPct <= 0.785 || gaa >= 4.5)) {
             score = 13.0;
             tone = 'bad';
             badge = `TOUGH STRETCH • ${svStr} SV%`;
             pbpText = `Between the pipes for ${teamName}, ${p.name} is looking to rebound ${scopePhrase} after posting a ${svStr} save percentage and ${gaa.toFixed(2)} goals against.`;
-            colorText = `Too many leaky rebounds have found the back of the net lately, Halbarad. ${p.name} needs a couple clean early stops tonight to settle the nerves.`;
+            colorText = `Too many leaky rebounds have found the back of the net lately. ${p.name} needs a couple clean early stops tonight to settle the nerves.`;
           } else {
             score = 7.5;
             tone = 'neutral';
@@ -1201,13 +1250,13 @@ export class PreGameShowController {
             tone = 'good';
             badge = `ELITE NETMINDER • ${ovr} OVR`;
             pbpText = `Focusing on the ${teamName} crease — ${p.name} checks in at ${ovr} overall as teammates test the corners in warmups.`;
-            colorText = `Quick glove hand and textbook angles, Halbarad. Beating ${p.name} clean from distance rarely works.`;
+            colorText = `Quick glove hand and textbook angles. Beating ${p.name} clean from distance rarely works.`;
           } else if (ovr <= 81) {
             score = 9.8;
             tone = 'bad';
             badge = `TESTED IN NET • ${ovr} OVR`;
             pbpText = `All eyes on ${p.name} in the ${teamName} net tonight — rated ${ovr} overall and facing heavy firepower.`;
-            colorText = `Opposing shooters will test ${p.name} early and often from the slot, Halbarad. Defenders have to clear the porch in front.`;
+            colorText = `Opposing shooters will test ${p.name} early and often from the slot. Defenders have to clear the porch in front.`;
           } else {
             score = 6.8;
             pbpText = `${p.name} takes warmup shots in the ${teamName} crease at ${ovr} overall.`;
@@ -1255,25 +1304,25 @@ export class PreGameShowController {
             tone = 'good';
             badge = `ON FIRE • ${activeSt.points} PTS IN ${activeSt.gp} GP`;
             pbpText = `Watch ${p.name} wheeling for ${teamName} — ${pl(activeSt.goals, 'goal', 'goals')} and ${pl(activeSt.points, 'point', 'points')} in ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}!`;
-            colorText = `Everything ${p.name} touches is turning into offense right now, Halbarad. Even in warmups that release is jumping off the blade.`;
+            colorText = `Everything ${p.name} touches is turning into offense right now. Even in warmups that release is jumping off the blade.`;
           } else if (activeSt.goals === 0 && (activeSt.shots >= 5 || (p.overall || 84) >= 84)) {
             score = 12.8;
             tone = 'bad';
             badge = `COLD STREAK • 0G ON ${activeSt.shots} SOG`;
             pbpText = `Keep an eye on ${p.name} for ${teamName} — still searching for a goal ${scopePhrase} despite ${pl(activeSt.shots, 'shot', 'shots')} on net.`;
-            colorText = `Gripping the stick a little tight lately, Halbarad. ${teamName} really needs ${p.name} to crash the slot and cash in a dirty rebound tonight.`;
+            colorText = `Gripping the stick a little tight lately. ${teamName} really needs ${p.name} to crash the slot and cash in a dirty rebound tonight.`;
           } else if (activeSt.shots >= 14 && shPct < 0.09) {
             score = 12.2;
             tone = 'bad';
             badge = `SNAKEBITTEN • ${fmtPct(shPct)} SH%`;
             pbpText = `${p.name} has fired ${pl(activeSt.shots, 'shot', 'shots')} ${scopePhrase} for ${teamName}, converting just ${fmtPct(shPct)} for ${pl(activeSt.goals, 'goal', 'goals')}.`;
-            colorText = `Generating plenty of looks, Halbarad, just fighting the puck around the iron. Let us see if warmups dial that accuracy back in.`;
+            colorText = `Generating plenty of looks, just fighting the puck around the iron. Let us see if warmups dial that accuracy back in.`;
           } else if (activeSt.points === 0 && activeSt.gp >= 1) {
             score = 11.4;
             tone = 'bad';
             badge = `HELD SCORELESS • 0 PTS`;
             pbpText = `${p.name} enters tonight still looking to get on the scoresheet for ${teamName} after going pointless through ${pl(activeSt.gp, 'game', 'games')}.`;
-            colorText = `Quiet start so far, Halbarad — skating with extra jump in warmups trying to spark something early.`;
+            colorText = `Quiet start so far — skating with extra jump in warmups trying to spark something early.`;
           } else {
             score = 8.4;
             tone = ptsPg >= 1.5 ? 'good' : 'neutral';
@@ -1300,11 +1349,11 @@ export class PreGameShowController {
             tone = 'bad';
             badge = `UNDERDOG • ${ovr} OVR`;
             pbpText = `Interesting matchup test for ${teamName}'s ${p.name}, rated ${ovr} overall entering tonight's action.`;
-            colorText = `Giving up some raw firepower on paper, Halbarad — ${p.name} cannot afford turnovers at the blue line and has to win shifts with hustle.`;
+            colorText = `Giving up some raw firepower on paper — ${p.name} cannot afford turnovers at the blue line and has to win shifts with hustle.`;
           } else {
             score = 7.8;
             pbpText = `Watching ${p.name} loosen up for ${teamName} — a ${ovr} overall ${styleLbl.toLowerCase()} shooting ${p.hand === 'L' ? 'left' : 'right'}.`;
-            colorText = `Crisp edges through the warmup cones, Halbarad. Look for ${p.name} to hunt open ice off the rush.`;
+            colorText = `Crisp edges through the warmup cones. Look for ${p.name} to hunt open ice off the rush.`;
           }
         }
 
@@ -1326,7 +1375,7 @@ export class PreGameShowController {
 
     candidates.sort((a, b) => (b.score + Math.random() * 1.6) - (a.score + Math.random() * 1.6));
     const chosen = candidates[0];
-    const chNum = side === 'left' ? 3 : 4;
+    const chNum = side === 'left' ? 4 : 5;
     const sideTitle = side === 'left' ? 'AWAY WARMUP SPOTLIGHT' : 'HOME WARMUP SPOTLIGHT';
     const roleLabel = chosen.player.isGoalie
       ? `#${chosen.player.num || 1} Goalie`
@@ -1336,7 +1385,7 @@ export class PreGameShowController {
       kind: 'spotlight',
       focusSide: side,
       spotlightPlayer: chosen.player,
-      chapterLabel: `CHAPTER ${chNum}/6 • ${sideTitle}`,
+      chapterLabel: `CHAPTER ${chNum}/7 • ${sideTitle}`,
       minDuration: 11.2,
       turns: [
         { speaker: 'pbp', text: chosen.pbpText, delayAfter: 220 },
@@ -1379,12 +1428,12 @@ export class PreGameShowController {
     const hAcc = (hGun && hGun.skills && hGun.skills.shotAccuracy) || (hGun && hGun.overall) || 85;
 
     const pbpText = `Look at the shooting gallery in final warmups — ${aGun ? aGun.name : awayName} and ${hGun ? hGun.name : homeName} hammering practice shots on ${awayGoalie ? awayGoalie.name : 'the away goalie'} and ${homeGoalie ? homeGoalie.name : 'the home goalie'}!`;
-    const colorText = `Watch the elevation on those warmup releases, Halbarad — shooters testing high glove and bar-down corners while both goalies dial in their lateral push.`;
+    const colorText = `Watch the elevation on those warmup releases — shooters testing high glove and bar-down corners while both goalies dial in their lateral push.`;
 
     return {
       kind: 'shooting_drills',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 5/6 • SHOOTING GALLERY DRILLS',
+      chapterLabel: 'CHAPTER 6/7 • SHOOTING GALLERY DRILLS',
       minDuration: 11.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
@@ -1422,7 +1471,7 @@ export class PreGameShowController {
         .join(' • ');
 
     const refs = Array.isArray(state.referees) && state.referees.length >= 2 ? state.referees : null;
-    let colorLine = `Sticks down at the center dot, Halbarad — let us drop the puck!`;
+    let colorLine = `Sticks down at the center dot — let us drop the puck!`;
     if (refs) {
       if (refs[0].type === 'wizard') {
         colorLine = `Watch your discipline tonight — Wizard Referees ${refs[0].name} and ${refs[1].name} have their staffs ready to call penalties with lightning!`;
@@ -1434,7 +1483,7 @@ export class PreGameShowController {
     return {
       kind: 'lineups',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 6/6 • STARTING LINEUPS',
+      chapterLabel: 'CHAPTER 7/7 • STARTING LINEUPS',
       minDuration: 8.8,
       turns: [
         { speaker: 'pbp', text: `Warmups are complete — ${awayName} and ${homeName} gliding to center ice for the opening faceoff!`, delayAfter: 200 },

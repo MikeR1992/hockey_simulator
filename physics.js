@@ -14,6 +14,7 @@ import {
   isPlayerPenalized,
   resolvePlayerSkills,
   syncRatingsFromSkills,
+  getEffectiveSkill,
   pointToSegmentDist
 } from './ai.js';
 
@@ -21,8 +22,9 @@ import {
 // across the 200-ft rink, crisp trackable passes & shots) while keeping 100% identical game stats & balance.
 export const LIVE_BROADCAST_PACE = 0.75;
 
-// 5:00 minor penalty on the accelerated game clock (300 game-clock seconds = 15s sim / 20s live at clockRate 20)
+// 5:00 minor penalty & 10:00 major brawl penalty on the accelerated game clock
 export const PENALTY_GAME_CLOCK_SECONDS = 300;
+export const MAJOR_PENALTY_GAME_CLOCK_SECONDS = 600;
 
 const STANDARD_REFEREE_BY_RACE = {
   man: [
@@ -250,21 +252,25 @@ export function releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog) {
     }
   }
 
-  // 2. Check if scoringSide had a man-advantage Power Play and release the opponent's minor penalty!
+  // 2. Check if scoringSide had a man-advantage Power Play and release the opponent's minor penalty
+  //    (10:00 Major Brawl penalties NEVER end early on a power-play goal!)
   const scoringActive = state.players.filter(p => p.team === scoringSide && !p.isGoalie && !isPlayerPenalized(p)).length;
-  const defendingPenalized = state.players.filter(p => p.team !== scoringSide && !p.isGoalie && isPlayerPenalized(p));
+  const defendingReleasableMinors = state.players.filter(
+    p => p.team !== scoringSide && !p.isGoalie && isPlayerPenalized(p) && !p.penaltyIsMajor
+  );
   const defendingActive = state.players.filter(p => p.team !== scoringSide && !p.isGoalie && !isPlayerPenalized(p)).length;
 
-  if (defendingPenalized.length > 0 && scoringActive > defendingActive) {
+  if (defendingReleasableMinors.length > 0 && scoringActive > defendingActive) {
     // Release earliest-expiring penalized defender
-    defendingPenalized.sort((a, b) => (a.penaltyClock || 0) - (b.penaltyClock || 0));
-    const released = defendingPenalized[0];
+    defendingReleasableMinors.sort((a, b) => (a.penaltyClock || 0) - (b.penaltyClock || 0));
+    const released = defendingReleasableMinors[0];
     const wasLightning = released.penaltyState === 'lightning';
     if (released.penaltyState === 'box') {
       released.x = isLeftSide(released.team) ? 94.0 : 106.0;
       released.y = 4.2;
     }
     released.penaltyState = null;
+    released.penaltyIsMajor = false;
     released.penaltyClock = 0;
     released.penaltyCall = null;
     released.aiTag = 'RELEASED';
@@ -498,6 +504,253 @@ export function callMinorPenalty(offender, callName, state, onLog) {
   }
 }
 
+/**
+ * Picks a hilarious, strength-aware cartoonish attack for a Major Brawl!
+ * Strong bruisers overpower opponents (over-the-glass toss, airplane helicopter slam, sky uppercut),
+ * while smaller / weaker / crafty skaters pull off sneaky slapstick ambushes (two-handed lumberjack
+ * stick whack from behind, can-opener somersault flip, or flying backpack helmet drum-solo!).
+ */
+export function selectComedicBrawlMove(attacker, victim) {
+  const atkStr = (attacker.skills && attacker.skills.strength) || 82;
+  const atkChk = (attacker.skills && attacker.skills.checking) || 82;
+  const vicStr = (victim.skills && victim.skills.strength) || 82;
+  const vicChk = (victim.skills && victim.skills.checking) || 82;
+  const atkMass = (attacker.build && attacker.build.mass) || 1.0;
+  const vicMass = (victim.build && victim.build.mass) || 1.0;
+
+  const atkPower = (atkStr * 0.62 + atkChk * 0.38) * Math.pow(atkMass, 0.55);
+  const vicPower = (vicStr * 0.62 + vicChk * 0.38) * Math.pow(vicMass, 0.55);
+  const race = String(attacker.race || 'man').toLowerCase();
+  const isSneakyUnderdog =
+    atkPower < vicPower - 3.5 ||
+    atkStr < 80 ||
+    race === 'hobbit' ||
+    attacker.style === 'elusive';
+
+  if (isSneakyUnderdog) {
+    const sneakyMoves = [
+      {
+        id: 'stick_bonk_behind',
+        category: 'sneaky',
+        callName: 'Two-Handed Lumberjack Slashing Major',
+        shortCall: 'Sneaky Stick-Whack From Behind',
+        logVerb: `sneaks up behind ${victim.name} and wallops them two-handed with the stick — TIMBER!! ${victim.name} topples flat onto the ice!`
+      },
+      {
+        id: 'can_opener_flip',
+        category: 'sneaky',
+        callName: 'Slew-Foot & Can-Opener Major',
+        shortCall: 'Sneaky Can-Opener Flip',
+        logVerb: `hooks the stick blade right between ${victim.name}'s skates and yanks — launching ${victim.name} heels-over-head in a full cartoon flip!`
+      },
+      {
+        id: 'backpack_drum_solo',
+        category: 'sneaky',
+        callName: 'Jumping Roughing Major',
+        shortCall: 'Flying Backpack Helmet-Bonk',
+        logVerb: `leaps onto ${victim.name}'s shoulders like a feral backpack and drums both gloves on their helmet until ${victim.name} crashes down dizzy!`
+      }
+    ];
+    return sneakyMoves[Math.floor(Math.random() * sneakyMoves.length)];
+  }
+
+  const powerMoves = [
+    {
+      id: 'glass_yeet',
+      category: 'power',
+      callName: 'Throwing Opponent Into the Stands Major',
+      shortCall: 'Over-the-Glass Crowd Toss',
+      logVerb: `grabs ${victim.name} by the sweater, hoists them overhead, and HURLS them clean over the glass right into the arena audience!!`
+    },
+    {
+      id: 'helicopter_slam',
+      category: 'power',
+      callName: 'Airplane-Spin Body-Slam Major',
+      shortCall: 'Helicopter Spin Body-Slam',
+      logVerb: `lifts ${victim.name} horizontally overhead, spins like a runaway helicopter rotor, and pancake-slams them onto the ice!`
+    },
+    {
+      id: 'haymaker_uppercut',
+      category: 'power',
+      callName: 'Heavyweight Brawl Major',
+      shortCall: 'Sky-High Uppercut',
+      logVerb: `drops the gloves and uncorks a cartoon wind-up uppercut that launches ${victim.name} ten feet into the air in a full backflip!`
+    }
+  ];
+  return powerMoves[Math.floor(Math.random() * powerMoves.length)];
+}
+
+/**
+ * Triggers an outrageous Major Brawl (~1x per game on average):
+ *   - 10:00 Major Penalty (`MAJOR_PENALTY_GAME_CLOCK_SECONDS = 600s`, 10 PIM) on `attacker`
+ *   - Temporary stat reduction (`rattledTimer = 600s`, ~24% skill penalty) on `victim` for the length of that penalty
+ *   - Dramatic 3D Cutscene + Referees & Full-Team Outrage + Booth Commentary!
+ */
+export function triggerMajorBrawl(attacker, victim, originKind, state, onLog) {
+  if (!attacker || !victim || attacker.isGoalie || victim.isGoalie) return false;
+  if (isPlayerPenalized(attacker) || isPlayerPenalized(victim)) return false;
+  if (state.delayedPenalty) return false;
+  if (state.players.some(p => p.team === attacker.team && isPlayerPenalized(p))) return false;
+
+  ensureMatchReferee(state);
+  let ref = state.referee;
+  if (Array.isArray(state.referees) && state.referees.length >= 2) {
+    const d0 = Math.hypot((state.referees[0].x || 74) - attacker.x, (state.referees[0].y || 5.6) - attacker.y);
+    const d1 = Math.hypot((state.referees[1].x || 126) - attacker.x, (state.referees[1].y || 5.6) - attacker.y);
+    ref = d1 < d0 ? state.referees[1] : state.referees[0];
+    state.referee = ref;
+  }
+
+  const moveSpec = selectComedicBrawlMove(attacker, victim);
+  state.brawlCooldown = 62.0; // Prevents back-to-back brawls while preserving ~1.0x/game Poisson average
+  state.penaltyCooldown = 22.0;
+  state.majorBrawlCount = (state.majorBrawlCount || 0) + 1;
+
+  const brawlX = clamp((attacker.x + victim.x) * 0.5, 28, 172);
+  // Stage over-the-glass toss closer to the far boards so victim visibly sails over the glass into the cheering crowd!
+  const brawlY = moveSpec.id === 'glass_yeet'
+    ? 14.5
+    : clamp((attacker.y + victim.y) * 0.5, 20, 80);
+
+  // Stop play immediately for the chaos!
+  if (state.puck.owner) state.puck.owner = null;
+  state.puck.vx *= 0.15;
+  state.puck.vy *= 0.15;
+  state.puck.isShot = false;
+  state.puck.isSlapshot = false;
+
+  // Apply temporary stat reduction to the victim for the exact 10:00 penalty duration!
+  victim.rattledTimer = MAJOR_PENALTY_GAME_CLOCK_SECONDS;
+  victim.rattledTotalTimer = MAJOR_PENALTY_GAME_CLOCK_SECONDS;
+  victim.rattledBy = attacker.name;
+  victim.rattledOffenderId = attacker.id;
+  victim.knockdownTimer = 1.6;
+  victim.pickupCooldown = 1.5;
+  victim.slapWindupTimer = 0;
+  victim.x = clamp(brawlX + (isLeftSide(victim.team) ? -3.5 : 3.5), 22, 178);
+  victim.y = clamp(brawlY + 2.0, 12, 88);
+  victim.vx = 0;
+  victim.vy = 0;
+  victim.aiTag = '💫 RATTLED!';
+  victim.aiDetail = `Shaken up by ${attacker.name} (-24% stats during 10:00 major)!`;
+
+  // Assess 10:00 Major Penalty to offending skater (Wizard Lightning OR Sin Bin!)
+  if (ref.type === 'wizard') {
+    ref.castTimer = 2.0;
+    ref.facing = Math.atan2(brawlY - ref.y, brawlX - ref.x);
+    const fx = clamp(brawlX, 22, 178);
+    const fy = clamp(brawlY, 15, 85);
+    attacker.penaltyState = 'lightning';
+    attacker.penaltyIsMajor = true;
+    attacker.penaltyClock = MAJOR_PENALTY_GAME_CLOCK_SECONDS;
+    attacker.penaltyTotalClock = MAJOR_PENALTY_GAME_CLOCK_SECONDS;
+    attacker.penaltyCall = moveSpec.shortCall;
+    attacker.freezeX = fx;
+    attacker.freezeY = fy;
+    attacker.x = fx;
+    attacker.y = fy;
+    attacker.targetX = fx;
+    attacker.targetY = fy;
+    attacker.vx = 0;
+    attacker.vy = 0;
+    attacker.knockdownTimer = 0;
+    attacker.slapWindupTimer = 0;
+    attacker.aiTag = '⚡ 10:00 ZAPPED!';
+    attacker.aiDetail = `10:00 Major Lightning Penalty — ${moveSpec.shortCall}!`;
+
+    state.lightningBolt = {
+      fromX: ref.x,
+      fromY: ref.y,
+      x: fx,
+      y: fy,
+      targetId: attacker.id,
+      timer: 1.55,
+      maxTimer: 1.55
+    };
+    if (state.sfx && state.sfx.lightningStrike) state.sfx.lightningStrike();
+  } else {
+    const boxX = isLeftSide(attacker.team) ? 94.0 : 106.0;
+    attacker.penaltyState = 'box';
+    attacker.penaltyIsMajor = true;
+    attacker.penaltyClock = MAJOR_PENALTY_GAME_CLOCK_SECONDS;
+    attacker.penaltyTotalClock = MAJOR_PENALTY_GAME_CLOCK_SECONDS;
+    attacker.penaltyCall = moveSpec.shortCall;
+    attacker.knockdownTimer = 0;
+    attacker.slapWindupTimer = 0;
+    attacker.x = boxX;
+    attacker.y = -3.8;
+    attacker.targetX = boxX;
+    attacker.targetY = -3.8;
+    attacker.vx = 0;
+    attacker.vy = 0;
+    attacker.facing = Math.PI * 0.5;
+    attacker.aiTag = '🟥 10:00 MAJOR';
+    attacker.aiDetail = `10:00 Major in Penalty Box — ${moveSpec.shortCall}!`;
+  }
+
+  const gs = ensurePlayerGameStats(attacker);
+  gs.pim += 10;
+  gs.penalties += 1;
+  gs.hits = (gs.hits || 0) + 1;
+  if (!state.stats.pim) state.stats.pim = { left: 0, right: 0 };
+  if (typeof state.stats.pim[attacker.team] === 'number') {
+    state.stats.pim[attacker.team] += 10;
+  }
+
+  const topSide = brawlY <= 50;
+  const dot = isLeftSide(attacker.team)
+    ? (topSide ? FACEOFF_DOTS.leftTop : FACEOFF_DOTS.leftBot)
+    : (topSide ? FACEOFF_DOTS.rightTop : FACEOFF_DOTS.rightBot);
+  state.nextFaceoffDot = dot;
+  state.phase = 'whistle';
+  state.phaseTimer = 1.05;
+
+  if (state.sfx) {
+    if (state.sfx.bodyCheck) state.sfx.bodyCheck(48, true);
+    if (state.sfx.whistle) state.sfx.whistle();
+  }
+
+  if (onLog) {
+    const penEnforcement = ref.type === 'wizard'
+      ? `Wizard Ref ${ref.name} blasts ${attacker.name} with a 10:00 MAJOR LIGHTNING BOLT`
+      : `Ref ${ref.name} throws ${attacker.name} into the box for a 10:00 MAJOR`;
+    onLog(
+      `🥊 MAJOR MAYHEM!! ${attacker.name} ${moveSpec.logVerb} ${penEnforcement} (${moveSpec.shortCall}) — ${victim.name} is shaken up with reduced stats during the penalty!`,
+      attacker.team,
+      true
+    );
+  }
+
+  if (typeof state._onPenaltyHook === 'function') {
+    state._onPenaltyHook({
+      stage: 'major_brawl',
+      refType: ref.type,
+      referee: ref,
+      offender: attacker,
+      victim,
+      moveSpec,
+      originKind,
+      callName: moveSpec.shortCall
+    });
+  }
+  if (typeof state._onCutsceneHook === 'function') {
+    state._onCutsceneHook({
+      kind: 'major_brawl',
+      attacker,
+      victim,
+      referee: ref,
+      refType: ref.type,
+      moveSpec,
+      originKind,
+      callName: moveSpec.shortCall,
+      iceX: brawlX,
+      iceY: brawlY
+    });
+  }
+
+  return true;
+}
+
 export function assignPuckTo(player, state, onLog = null) {
   const puck = state.puck;
   const prevPasser = puck.lastPasserId;
@@ -728,6 +981,9 @@ export function stepSimulation(state, dt, callbacks) {
   if ((state.penaltyCooldown || 0) > 0 && state.phase === 'play') {
     state.penaltyCooldown = Math.max(0, state.penaltyCooldown - dt);
   }
+  if ((state.brawlCooldown || 0) > 0 && state.phase === 'play') {
+    state.brawlCooldown = Math.max(0, state.brawlCooldown - dt);
+  }
 
   if (state.phase === 'final') {
     return;
@@ -769,14 +1025,30 @@ export function stepSimulation(state, dt, callbacks) {
     if (state.sfx && state.sfx.whistle) state.sfx.whistle();
     onLog(`Whistle! ${goalie.name} holds onto the puck — faceoff at ${dot.name}.`, goalie.team);
 
+    const attNearCrease = state.players.find(
+      pl => pl.team !== goalie.team && !pl.isGoalie && !isPlayerPenalized(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 18
+    );
+    const defNearCrease = state.players.find(
+      pl => pl.team === goalie.team && !pl.isGoalie && !isPlayerPenalized(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 22
+    );
+
+    // Occasional post-whistle scrum escalates into a full-blown cartoonish 10:00 Major Brawl!
+    if (
+      attNearCrease &&
+      defNearCrease &&
+      (state.brawlCooldown || 0) <= 0 &&
+      Math.random() < (state.lastHeavyHit ? 0.14 : 0.08)
+    ) {
+      state.lastHeavyHit = null;
+      const instigator = Math.random() < 0.52 ? defNearCrease : attNearCrease;
+      const target = instigator === defNearCrease ? attNearCrease : defNearCrease;
+      if (triggerMajorBrawl(instigator, target, 'scrum_escalation', state, onLog)) {
+        return;
+      }
+    }
+
     // Trigger post-whistle on-ice argument/scrum OR bad-play frustration cutscene!
     if (typeof state._onCutsceneHook === 'function') {
-      const attNearCrease = state.players.find(
-        pl => pl.team !== goalie.team && !pl.isGoalie && !isPlayerPenalized(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 18
-      );
-      const defNearCrease = state.players.find(
-        pl => pl.team === goalie.team && !pl.isGoalie && !isPlayerPenalized(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 22
-      );
       if (attNearCrease && defNearCrease && (state.lastHeavyHit || Math.random() < 0.36)) {
         state.lastHeavyHit = null;
         state._onCutsceneHook({
@@ -829,7 +1101,7 @@ export function stepSimulation(state, dt, callbacks) {
       const rightActive = state.players.filter(p => !isLeftSide(p.team) && !p.isGoalie && !isPlayerPenalized(p));
 
       const lC = leftActive.find(p => p.role === 'C') || leftActive[0] || state.players.find(p => isLeftSide(p.team) && !p.isGoalie);
-      const rC = rightActive.find(p => p.role === 'C') || rightActive[0] || state.players.find(p => !isLeftSide(p.team) && !p.isGoalie);
+      const rC = rightActive.find(p => !isLeftSide(p.team) && p.role === 'C') || rightActive[0] || state.players.find(p => !isLeftSide(p.team) && !p.isGoalie);
 
       const lWeight = ((lC && (lC.ratings.iq + lC.ratings.defense)) || 160) * 0.75 + Math.random() * 115;
       const rWeight = ((rC && (rC.ratings.iq + rC.ratings.defense)) || 160) * 0.75 + Math.random() * 115;
@@ -944,16 +1216,35 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   const clockRate = state.clockRate || 1;
-  // Tick active minor penalties along with the accelerated game clock (or ~18s sim-time in 1x sandbox)
+  // Tick active penalties AND temporary victim rattled timers in exact lockstep!
   const effPenaltyRate = Math.max(clockRate, 16.5);
   for (const p of state.players) {
+    if ((p.rattledTimer || 0) > 0) {
+      p.rattledTimer = Math.max(0, p.rattledTimer - dt * effPenaltyRate);
+      if (p.rattledTimer <= 0) {
+        p.rattledBy = null;
+        p.rattledOffenderId = null;
+        onLog(`${p.name} shakes off the cobwebs from that cheap shot and is back to 100%!`, p.team);
+      }
+    }
     if (isPlayerPenalized(p)) {
       p.penaltyClock = Math.max(0, p.penaltyClock - dt * effPenaltyRate);
       if (p.penaltyClock <= 0) {
         const wasBox = p.penaltyState === 'box';
+        const endedMajor = Boolean(p.penaltyIsMajor);
         p.penaltyState = null;
+        p.penaltyIsMajor = false;
         p.penaltyCall = null;
         p.pickupCooldown = 0.35;
+        if (endedMajor) {
+          for (const other of state.players) {
+            if (other.rattledOffenderId === p.id && (other.rattledTimer || 0) > 0) {
+              other.rattledTimer = 0;
+              other.rattledBy = null;
+              other.rattledOffenderId = null;
+            }
+          }
+        }
         if (wasBox) {
           p.x = isLeftSide(p.team) ? 94.0 : 106.0;
           p.y = 4.5;
@@ -1177,10 +1468,11 @@ export function stepSimulation(state, dt, callbacks) {
       }
     } else {
       const windupGlide = p.slapWindupTimer > 0 ? 0.78 : (state.puck.owner === p ? 0.96 : 1.0);
-      const spdSkill = (p.skills && p.skills.speed) || p.ratings.skating || 84;
+      const spdSkill = getEffectiveSkill(p, 'speed', p.ratings.skating || 84);
       const spdNorm = clamp((spdSkill - 60) / 39, 0.0, 1.0);
-      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide;
-      const accel = lerp(5.6, 7.1, spdNorm) * (p.style === 'elusive' ? 1.10 : 1.0);
+      const rattledDrag = (p.rattledTimer || 0) > 0 ? 0.89 : 1.0;
+      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag;
+      const accel = lerp(5.6, 7.1, spdNorm) * (p.style === 'elusive' ? 1.10 : 1.0) * rattledDrag;
       const arriveFactor = dist < 5.5 ? dist / 5.5 : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
       const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
@@ -1220,14 +1512,46 @@ export function stepSimulation(state, dt, callbacks) {
     collideSkaterWithGoalExterior(p);
   }
 
+  // Occasional Unexpected Open-Ice Ambush / Escalated Clash (~1.0 total Major Brawls per game on average!)
+  if (
+    state.phase === 'play' &&
+    (state.brawlCooldown || 0) <= 0 &&
+    !state.delayedPenalty &&
+    Math.random() < 0.0029 * dt
+  ) {
+    const activeSkaters = state.players.filter(
+      pl => !pl.isGoalie && !isPlayerPenalized(pl) && !(pl.knockdownTimer > 0)
+    );
+    const closePairs = [];
+    for (let i = 0; i < activeSkaters.length; i++) {
+      for (let j = i + 1; j < activeSkaters.length; j++) {
+        const a = activeSkaters[i];
+        const b = activeSkaters[j];
+        if (a.team === b.team) continue;
+        if (Math.hypot(a.x - b.x, a.y - b.y) <= 13.5) {
+          closePairs.push([a, b]);
+        }
+      }
+    }
+    if (closePairs.length > 0) {
+      const [p1, p2] = closePairs[Math.floor(Math.random() * closePairs.length)];
+      const p1Agg = (p1.style === 'aggressive' || p1.style === 'grinder') ? 0.62 : 0.50;
+      const instigator = Math.random() < p1Agg ? p1 : p2;
+      const target = instigator === p1 ? p2 : p1;
+      if (triggerMajorBrawl(instigator, target, 'ambush_attack', state, onLog)) {
+        return;
+      }
+    }
+  }
+
   let carrier = state.puck.owner;
   if (carrier && !carrier.isGoalie && !(carrier.knockdownTimer > 0) && !isPlayerPenalized(carrier)) {
     const defenders = state.players.filter(
       p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerPenalized(p)
     );
 
-    const carPck = (carrier.skills && carrier.skills.puckControl) || carrier.ratings.passing || 84;
-    const carStr = (carrier.skills && carrier.skills.strength) || 84;
+    const carPck = getEffectiveSkill(carrier, 'puckControl', carrier.ratings.passing || 84);
+    const carStr = getEffectiveSkill(carrier, 'strength', 84);
 
     for (const def of defenders) {
       const dx = carrier.x - def.x;
@@ -1237,8 +1561,8 @@ export function stepSimulation(state, dt, callbacks) {
       const carrierStyle = carrier.style || 'balanced';
       const isGrinder = defStyle === 'grinder';
       const isAggro = defStyle === 'aggressive';
-      const defChk = (def.skills && def.skills.checking) || def.ratings.defense || 82;
-      const defStr = (def.skills && def.skills.strength) || 82;
+      const defChk = getEffectiveSkill(def, 'checking', def.ratings.defense || 82);
+      const defStr = getEffectiveSkill(def, 'strength', 82);
 
       // 1. BODY CONTACT & SKATING-INTO-DEFENDER TURNOVER CHECK
       if (d <= carrier.r + def.r + 0.65 && d > 0.01) {
@@ -1566,8 +1890,9 @@ export function stepSimulation(state, dt, callbacks) {
 
     // 3D Vertical Puck Physics (z, vz, gravity & ice settle)
     if ((puck.z || 0) > 0 || (puck.vz || 0) !== 0) {
+      const gravZ = puck.isShot ? 14.0 : 24.0;
       puck.z = (puck.z || 0) + (puck.vz || 0) * subDt;
-      puck.vz = (puck.vz || 0) - 24.0 * subDt;
+      puck.vz = (puck.vz || 0) - gravZ * subDt;
       if (puck.z <= 0) {
         puck.z = 0;
         puck.vz = Math.abs(puck.vz) > 3.5 ? -puck.vz * 0.24 : 0;
@@ -1609,6 +1934,17 @@ export function stepSimulation(state, dt, callbacks) {
           puck.vx = -puck.vx * 0.54;
           puck.vz = Math.abs(puck.vz || 0) * 0.35 + 4.5;
           return false;
+        }
+      }
+
+      puck.lastGoalElevation = pz;
+      if (usePhysicsShots && pz >= 2.75) {
+        const shooter = findAttackerForShot(scoringSide);
+        const cornerSide = puck.y < 50 ? 'top-left' : 'top-right';
+        if (pz >= 3.45) {
+          onLog(`BAR DOWN!! ${shooter ? shooter.name : 'Shooter'} roofs it right under the crossbar into the ${cornerSide} corner!`, scoringSide, true);
+        } else {
+          onLog(`TOP SHELF!! ${shooter ? shooter.name : 'Shooter'} picks the ${cornerSide} corner clean!`, scoringSide, true);
         }
       }
 
@@ -1941,6 +2277,7 @@ export function stepSimulation(state, dt, callbacks) {
   puck.trail.push({
     x: puck.x,
     y: puck.y,
+    z: puck.z || 0,
     speed: finalSpeed,
     isShot: Boolean(puck.isShot),
     isSlapshot: Boolean(puck.isSlapshot)

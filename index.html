@@ -1530,11 +1530,16 @@
         } else if (activePen.length > 0) {
           const ap = activePen[0];
           const isZap = ap.penaltyState === 'lightning';
+          const rattledPl = state.players.find(pl => (pl.rattledTimer || 0) > 0);
+          const prefix = ap.penaltyIsMajor
+            ? (isZap ? '⚡🟥 MAJOR ZAP' : '🟥 MAJOR SIN BIN')
+            : (isZap ? '⚡ ZAPPED' : '🟨 SIN BIN');
+          const rattledSuffix = rattledPl ? ` • 💫 ${rattledPl.name} Rattled` : '';
           penEl.classList.remove('hidden');
           penEl.classList.toggle('wizard-zap', isZap);
           setTextIfChanged(
             'penaltyBanner',
-            `${isZap ? '⚡ ZAPPED' : '🟨 SIN BIN'}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})`
+            `${prefix}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})${rattledSuffix}`
           );
         } else {
           penEl.classList.add('hidden');
@@ -1617,6 +1622,7 @@
       appMode = 'menu';
       state.paused = true;
       pregame.cancel(true);
+      cutscenes.cancel();
       replay.reset();
       commentary.stopAll(true);
       document.getElementById('boxScoreModal').classList.add('hidden');
@@ -1629,6 +1635,7 @@
       activeGameConfig = null;
       state.gameMeta = {};
       pregame.cancel(true);
+      cutscenes.cancel();
       replay.reset();
       document.getElementById('boxScoreModal').classList.add('hidden');
       applyModeVisibility();
@@ -1664,6 +1671,7 @@
       state.gameRules = config.rules;
       state.teamCoaches = { left: config.away.coach || '', right: config.home.coach || '' };
       pregame.cancel(true);
+      cutscenes.cancel();
       replay.reset();
       document.getElementById('boxScoreModal').classList.add('hidden');
       applyModeVisibility();
@@ -1698,6 +1706,7 @@
 
     function applyNewTeamMatchupInTest(newLeftKey, newRightKey) {
       pregame.cancel(true);
+      cutscenes.cancel();
       replay.reset();
       buildMatchupPlayers(newLeftKey, newRightKey);
       resetAllStatsAndClock(300, 1);

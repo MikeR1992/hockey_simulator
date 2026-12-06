@@ -1098,11 +1098,16 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       } else if (activePen.length > 0) {
         const ap = activePen[0];
         const isZap = ap.penaltyState === 'lightning';
+        const rattledPl = state.players.find(pl => (pl.rattledTimer || 0) > 0);
+        const prefix = ap.penaltyIsMajor
+          ? (isZap ? '⚡🟥 MAJOR ZAP' : '🟥 MAJOR SIN BIN')
+          : (isZap ? '⚡ ZAPPED' : '🟨 SIN BIN');
+        const rattledSuffix = rattledPl ? ` • 💫 ${rattledPl.name} Rattled` : '';
         penEl.classList.remove('hidden');
         penEl.classList.toggle('wizard-zap', isZap);
         setText(
           'penaltyBanner',
-          `${isZap ? '⚡ ZAPPED' : '🟨 SIN BIN'}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})`
+          `${prefix}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})${rattledSuffix}`
         );
       } else {
         penEl.classList.add('hidden');

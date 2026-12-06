@@ -765,6 +765,20 @@ export function syncRatingsFromSkills(p) {
   }
 }
 
+/**
+ * Returns a player's live effective skill, applying a ~24% temporary reduction
+ * whenever `player.rattledTimer > 0` (after getting clobbered in a 10:00 Major Brawl!).
+ */
+export function getEffectiveSkill(p, skillName, fallback = 84) {
+  const raw = (p && p.skills && typeof p.skills[skillName] === 'number')
+    ? p.skills[skillName]
+    : fallback;
+  if (p && (p.rattledTimer || 0) > 0) {
+    return clamp(Math.round(raw * 0.76), 38, 99);
+  }
+  return raw;
+}
+
 // Permanent, lore-authentic sweater numbers for all 68 Middle-earth players (never change across seasons or slots!)
 export const PLAYER_JERSEY_NUMBERS = {
   // Fellowship & Rangers
@@ -1187,17 +1201,68 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const style = shooter.style || 'balanced';
   const hand = shooter.hand || 'R';
 
+  // Individual skill-based shot accuracy & shot power (reduced temporarily if rattled by a Major Brawl!)
+  const accSkill = getEffectiveSkill(shooter, 'shotAccuracy', shooter.ratings.shooting || 84);
+  const pwrSkill = getEffectiveSkill(shooter, 'shotPower', shooter.ratings.shooting || 84);
+  const pckSkill = getEffectiveSkill(shooter, 'puckControl', shooter.ratings.passing || 84);
+  const accAbility = clamp((accSkill - 45) / 54, 0.08, 1.0);
+  const pwrAbility = clamp(pwrSkill / 100, 0.45, 1.0);
+
+  // Decide shot elevation & corner intent BEFORE picking Y so top-corner snipes tuck tight inside the post!
+  const isSharpShooter = style === 'sniper' || accSkill >= 88;
+  const zRoll = Math.random();
+  let pickingTopCorner = false;
+  let baseAimZ;
+  if (shotVariant === 'deke') {
+    if (zRoll < 0.34) {
+      baseAimZ = 0.22 + Math.random() * 0.42; // Silky five-hole / low pad slip
+    } else if (zRoll < 0.72) {
+      pickingTopCorner = true;
+      baseAimZ = 2.65 + Math.random() * 1.05; // Roofed over sprawling pad!
+    } else {
+      baseAimZ = 1.35 + Math.random() * 1.15;
+    }
+  } else if (shotVariant === 'across') {
+    if (zRoll < 0.52) {
+      pickingTopCorner = true;
+      baseAimZ = 2.75 + Math.random() * 0.98;
+    } else {
+      baseAimZ = 1.35 + Math.random() * 1.25;
+    }
+  } else if (isSharpShooter) {
+    if (zRoll < 0.62) {
+      pickingTopCorner = true;
+      baseAimZ = 2.92 + Math.random() * 0.90; // 2.92..3.82 ft — hunting bar-down & upper-90!
+    } else if (zRoll < 0.86) {
+      baseAimZ = 1.85 + Math.random() * 1.00;
+    } else {
+      baseAimZ = 0.24 + Math.random() * 0.65;
+    }
+  } else if (isSlapshot) {
+    if (zRoll < 0.44) {
+      pickingTopCorner = true;
+      baseAimZ = 2.75 + Math.random() * 1.05;
+    } else if (zRoll < 0.78) {
+      baseAimZ = 1.45 + Math.random() * 1.25;
+    } else {
+      baseAimZ = 0.28 + Math.random() * 0.85;
+    }
+  } else {
+    if (zRoll < 0.48) {
+      pickingTopCorner = true;
+      baseAimZ = 2.82 + Math.random() * 0.96; // Regular skaters also look upstairs regularly!
+    } else if (zRoll < 0.80) {
+      baseAimZ = 1.65 + Math.random() * 1.10;
+    } else {
+      baseAimZ = 0.24 + Math.random() * 0.68;
+    }
+  }
+
   const goalieY = oppGoalie ? oppGoalie.y : 50;
   const topSpace = goalieY - RINK.GOAL_Y_MIN;
   const botSpace = RINK.GOAL_Y_MAX - goalieY;
-  const postInset = style === 'sniper' ? 1.55 : 2.15;
+  const postInset = pickingTopCorner ? (isSharpShooter ? 1.32 : 1.68) : (style === 'sniper' ? 1.55 : 2.15);
   let aimY = topSpace > botSpace ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
-
-  // Individual skill-based shot accuracy & shot power!
-  const accSkill = (shooter.skills && shooter.skills.shotAccuracy) || shooter.ratings.shooting || 84;
-  const pwrSkill = (shooter.skills && shooter.skills.shotPower) || shooter.ratings.shooting || 84;
-  const accAbility = clamp((accSkill - 45) / 54, 0.08, 1.0);
-  const pwrAbility = clamp(pwrSkill / 100, 0.45, 1.0);
 
   // Check nearby defensive pressure & skating speed for realistic shot dispersion (missed nets!)
   let nearestDef = 999;
@@ -1228,27 +1293,19 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const variantSpd = shotVariant === 'deke' ? 0.84 : (shotVariant === 'across' ? 0.93 : 1.0);
   const shotSpeed = (isSlapshot ? 148.0 : 114.0) * pwrAbility * powerBoost * variantSpd;
 
-  // 3D Vertical Shot Elevation (0 ft = ice/five-hole, 4.0 ft = crossbar!)
-  let baseAimZ;
-  if (shotVariant === 'deke') {
-    baseAimZ = Math.random() < 0.35 ? 0.24 : (1.10 + Math.random() * 1.55);
-  } else if (shotVariant === 'across') {
-    baseAimZ = 1.30 + Math.random() * 1.85;
-  } else if (style === 'sniper') {
-    baseAimZ = Math.random() < 0.18 ? 0.26 : (2.35 + Math.random() * 1.52);
-  } else if (isSlapshot) {
-    baseAimZ = 0.95 + Math.random() * 2.85;
-  } else {
-    baseAimZ = Math.random() < 0.24 ? 0.26 : (1.55 + Math.random() * 2.20);
-  }
-  const baseSpreadZ = lerp(1.55, 0.52, accAbility);
-  const maxErrorZ = baseSpreadZ * clamp(distFactor * 0.92, 0.82, 1.35) * pressureMult * (isSlapshot ? 1.22 : 1.0);
-  const aimZ = Math.max(0.08, baseAimZ + (Math.random() - 0.44) * 2 * maxErrorZ);
+  const baseSpreadZ = lerp(1.38, 0.42, accAbility);
+  const maxErrorZ = baseSpreadZ * clamp(distFactor * 0.90, 0.80, 1.30) * pressureMult * (isSlapshot ? 1.18 : 1.0);
+  const aimZ = Math.max(0.10, baseAimZ + (Math.random() - 0.48) * 2 * maxErrorZ);
 
+  // Exact analytical flight time accounting for exponential air drag (`drag = 0.58^dt`, k = -ln(0.58) ≈ 0.5447)
+  // paired with aerodynamic shot gravity (14.0 ft/s²) so rising top-corner shots hit the net at exact `aimZ`!
   const distToLine = Math.max(6, Math.hypot(dx, dy));
-  const estFlightT = clamp((distToLine / Math.max(shotSpeed, 40)) * 1.19, 0.07, 1.25);
-  const launchZ = 0.18;
-  const launchVz = (aimZ - launchZ) / estFlightT + 0.5 * 24.0 * estFlightT;
+  const dragK = 0.5447;
+  const dragArg = clamp(1 - (dragK * distToLine) / Math.max(shotSpeed, 45), 0.22, 0.96);
+  const estFlightT = clamp(-Math.log(dragArg) / dragK, 0.06, 1.25);
+  const launchZ = 0.20;
+  const SHOT_GRAVITY_Z = 14.0;
+  const launchVz = (aimZ - launchZ) / estFlightT + 0.5 * SHOT_GRAVITY_Z * estFlightT;
 
   // Detect visual screen in front of opposing goalie (delays goalie reaction in Physics Mode!)
   let screenSeverity = 0;
@@ -1275,6 +1332,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.vz = launchVz;
   puck.aimY = aimY;
   puck.aimZ = aimZ;
+  puck.aimTopCorner = pickingTopCorner;
   puck.shotOriginX = puck.x;
   puck.shotOriginY = puck.y;
   puck.shotFlightAge = 0;
@@ -1284,7 +1342,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.isSlapshot = Boolean(isSlapshot);
   puck.shotVariant = shotVariant || null;
   puck.dekeQuality = shotVariant === 'deke'
-    ? 0.17 * clamp((((shooter.skills && shooter.skills.puckControl) || 84) - 60) / 38, 0.35, 1.15)
+    ? 0.17 * clamp((pckSkill - 60) / 38, 0.35, 1.15)
     : (shotVariant === 'across' ? 0.14 : 0);
   puck.shotTeam = shooter.team;
   puck.sogCountedForShot = false;
@@ -1304,10 +1362,14 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const mph = Math.round(shotSpeed * 0.72);
   shooter.aiTag = isSlapshot
     ? 'SLAPSHOT!'
-    : (shotVariant === 'deke' ? 'DEKE!' : (shotVariant === 'across' ? 'ACROSS CREASE!' : (style === 'sniper' ? 'SNIPE!' : 'SHOOT!')));
+    : (shotVariant === 'deke'
+        ? 'DEKE!'
+        : (shotVariant === 'across'
+            ? 'ACROSS CREASE!'
+            : (pickingTopCorner ? 'TOP CORNER!' : (style === 'sniper' ? 'SNIPE!' : 'SHOOT!'))));
   shooter.aiDetail = isSlapshot
     ? `Unleashes ${mph} mph slapshot!`
-    : `Fires ${hand}-hand ${shotVariant || 'shot'} (${mph} mph)`;
+    : `Fires ${hand}-hand ${pickingTopCorner ? 'top-shelf ' : ''}${shotVariant || 'shot'} (${mph} mph)`;
 
   if (state.sfx) state.sfx.shot(shotSpeed, Boolean(isSlapshot));
 
@@ -1315,18 +1377,18 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const isWrapShot = (shooter.recentWrapTimer || 0) > 0 && distFt <= 24;
   shooter.recentWrapTimer = 0;
   if (isSlapshot) {
-    onLog(`BOOM! ${shooter.name} winds up and blasts a ${mph} mph slapshot from ${distFt} ft!`, shooter.team, true);
+    onLog(`BOOM! ${shooter.name} winds up and blasts a ${mph} mph slapshot${pickingTopCorner ? ' upstairs' : ''} from ${distFt} ft!`, shooter.team, true);
   } else if (shotVariant === 'deke') {
-    onLog(`${shooter.name} fakes out the goalie and tucks a breakaway deke (${mph} mph)!`, shooter.team, true);
+    onLog(`${shooter.name} fakes out the goalie and ${pickingTopCorner ? 'roofs' : 'tucks'} a breakaway deke (${mph} mph)!`, shooter.team, true);
   } else if (shotVariant === 'across') {
-    onLog(`${shooter.name} cuts across the crease and snaps a lateral finish (${mph} mph)!`, shooter.team, true);
+    onLog(`${shooter.name} cuts across the crease and snaps a ${pickingTopCorner ? 'high ' : ''}lateral finish (${mph} mph)!`, shooter.team, true);
   } else if (isWrapShot) {
     shooter.aiTag = 'WRAPAROUND!';
     onLog(`${shooter.name} curls out from behind the net and tucks a wraparound shot (${mph} mph)!`, shooter.team, true);
   } else {
     const shotType = shooter.justReceivedTimer > 0
-      ? 'one-timer'
-      : (style === 'sniper' && distFt >= 24 ? 'corner-picking wrist shot' : 'wrist shot');
+      ? (pickingTopCorner ? 'rising one-timer' : 'one-timer')
+      : (pickingTopCorner ? 'top-corner wrist shot' : 'wrist shot');
     onLog(`${shooter.name} fires a ${shotType} (${mph} mph) from ${distFt} ft!`, shooter.team);
   }
 }
@@ -1352,7 +1414,7 @@ export function executePenaltyKillClear(clearer, state, onLog) {
   const dx = (oppGoalX + attackDir * 6.0) - clearer.x;
   const dy = bestCornerY - clearer.y;
   const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.08;
-  const pwrSkill = (clearer.skills && clearer.skills.shotPower) || clearer.ratings.shooting || 84;
+  const pwrSkill = getEffectiveSkill(clearer, 'shotPower', clearer.ratings.shooting || 84);
   const clearSpeed = lerp(96.0, 118.0, clamp((pwrSkill - 55) / 44, 0, 1));
 
   const puck = state.puck;
@@ -1390,7 +1452,7 @@ export function executePass(passer, option, state, onLog) {
   const goalX = getOpponentGoalX(passer.team);
   const attackDir = getAttackDir(passer.team);
   const fromBehindNet = (goalX - passer.x) * attackDir < 2.2 && Math.abs(passer.x - goalX) < 13;
-  const pckSkill = (passer.skills && passer.skills.puckControl) || passer.ratings.passing || 84;
+  const pckSkill = getEffectiveSkill(passer, 'puckControl', passer.ratings.passing || 84);
   const passAbility = clamp(pckSkill / 100, 0.25, 1.0);
   const passSpeed = 98.0 * passAbility;
   const flightTime = dist / passSpeed;
