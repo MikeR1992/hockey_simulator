@@ -18,7 +18,9 @@ import {
   pointToSegmentDist,
   getPlayerAggressionProfile,
   getPairFeud,
-  addPlayerFeudHeat
+  addPlayerFeudHeat,
+  resolveGoalCelebrationStyle,
+  resolveBeatenGoalieReaction
 } from './ai.js';
 
 // Calibrates 1x live visual playback to authentic TV hockey broadcast pace (~18–20.5 mph skating
@@ -288,6 +290,100 @@ export function releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog) {
   return false;
 }
 
+export function clearGoalCelebrationState(state) {
+  if (!state) return;
+  state.goalCelebration = null;
+  if (Array.isArray(state.players)) {
+    for (const p of state.players) {
+      p.celebRole = null;
+      p.celebStyle = null;
+      p.celebSlotIdx = 0;
+      p.concededReaction = null;
+    }
+  }
+}
+
+export function initGoalCelebrationState(state, scoringSide, explicitScorerId = null) {
+  if (!state || !Array.isArray(state.players)) return null;
+  const side = scoringSide || state.statusTeam || 'left';
+  const oppSide = isLeftSide(side) ? 'right' : 'left';
+  const scorers = state.players.filter(p => p.team === side && !p.isGoalie && !isPlayerPenalized(p));
+
+  let scorer = explicitScorerId ? state.players.find(p => p.id === explicitScorerId) : null;
+  if (!scorer && state.puck && Array.isArray(state.puck.assistChain) && state.puck.assistChain.length > 0) {
+    const lastId = state.puck.assistChain[state.puck.assistChain.length - 1];
+    const cand = state.players.find(p => p.id === lastId && p.team === side && !p.isGoalie);
+    if (cand) scorer = cand;
+  }
+  if (!scorer) {
+    const targetGoalX = isLeftSide(side) ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
+    scorers.sort((a, b) => Math.hypot(a.x - targetGoalX, a.y - 50) - Math.hypot(b.x - targetGoalX, b.y - 50));
+    scorer = scorers[0] || state.players.find(p => p.team === side && !p.isGoalie) || null;
+  }
+
+  const celebSpec = resolveGoalCelebrationStyle(scorer);
+  // Open-ice celebration spot out in front of the slot toward the near/far glass so teammates can huddle cleanly!
+  const celebX = isLeftSide(side)
+    ? clamp((scorer ? scorer.x : 165) - 14, 136, 166)
+    : clamp((scorer ? scorer.x : 35) + 14, 34, 64);
+  const celebY = scorer && scorer.y < 50 ? 33 : 67;
+
+  let mateSlot = 0;
+  let beatenGoalieReaction = null;
+  for (const p of state.players) {
+    p.celebRole = null;
+    p.celebStyle = null;
+    p.concededReaction = null;
+    if (isPlayerPenalized(p)) continue;
+
+    if (p.isGoalie) {
+      p.facing = isLeftSide(p.team) ? 0 : Math.PI;
+      p.postHugMode = null;
+      if (p.team !== side) {
+        const react = resolveBeatenGoalieReaction(p, state, side);
+        p.concededReaction = react.id;
+        p.aiTag = react.label;
+        p.aiDetail = react.detail;
+        beatenGoalieReaction = react;
+      } else {
+        p.aiTag = '🙌 GOAL!';
+        p.aiDetail = 'Pumping glove from the crease!';
+      }
+    } else if (scorer && p.id === scorer.id) {
+      p.celebRole = 'scorer';
+      p.celebStyle = celebSpec.id;
+      p.aiTag = `🎉 ${celebSpec.label}`;
+      p.aiDetail = `${p.name} celebrates the goal!`;
+    } else if (p.team === side) {
+      p.celebRole = 'teammate';
+      p.celebSlotIdx = mateSlot++;
+      p.aiTag = '🙌 HUDDLE!';
+      p.aiDetail = scorer ? `Skating in to celebrate with ${scorer.name}!` : 'Grouping up to celebrate!';
+    } else {
+      p.celebRole = 'opponent_dejected';
+      p.aiTag = '😞 CONCEDED';
+      p.aiDetail = 'Skating back to center ice';
+    }
+  }
+
+  state.coachUpsetSide = oppSide;
+  state.coachUpsetTimer = 4.6;
+  state.coachUpsetReason = 'goal';
+
+  state.goalCelebration = {
+    scoringSide: side,
+    scorerId: scorer ? scorer.id : null,
+    scorerName: scorer ? scorer.name : '',
+    celebStyle: celebSpec.id,
+    celebLabel: celebSpec.label,
+    celebX,
+    celebY,
+    goalieReaction: beatenGoalieReaction ? beatenGoalieReaction.id : 'disappointed_sky',
+    elapsed: 0
+  };
+  return state.goalCelebration;
+}
+
 function enforceDelayedPenaltyStoppage(state, onLog) {
   const dp = state.delayedPenalty;
   if (!dp) return false;
@@ -357,6 +453,10 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
       true
     );
   }
+  state.coachUpsetSide = offender.team;
+  state.coachUpsetTimer = 4.8;
+  state.coachUpsetReason = 'penalty';
+
   if (typeof state._onPenaltyHook === 'function') {
     state._onPenaltyHook({
       stage: 'box',
@@ -367,14 +467,24 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
     });
   }
   if (typeof state._onCutsceneHook === 'function') {
-    state._onCutsceneHook({
-      kind: 'penalty_anger',
-      offender,
-      referee: refObj,
-      callName: dp.callName,
-      iceX: clamp(preBoxX, 26, 174),
-      iceY: clamp(preBoxY, 16, 84)
-    });
+    if (Math.random() < 0.36) {
+      state._onCutsceneHook({
+        kind: 'coach_upset',
+        coachSide: offender.team,
+        reasonKind: 'penalty',
+        offender,
+        callName: dp.callName
+      });
+    } else {
+      state._onCutsceneHook({
+        kind: 'penalty_anger',
+        offender,
+        referee: refObj,
+        callName: dp.callName,
+        iceX: clamp(preBoxX, 26, 174),
+        iceY: clamp(preBoxY, 16, 84)
+      });
+    }
   }
   return true;
 }
@@ -444,6 +554,9 @@ export function callMinorPenalty(offender, callName, state, onLog) {
       timer: 1.05,
       maxTimer: 1.05
     };
+    state.coachUpsetSide = offender.team;
+    state.coachUpsetTimer = 4.6;
+    state.coachUpsetReason = 'penalty';
 
     const gs = ensurePlayerGameStats(offender);
     gs.pim += 5;
@@ -1090,6 +1203,13 @@ export function stepSimulation(state, dt, callbacks) {
   if ((state._mascotCooldown || 0) > 0 && state.phase !== 'final') {
     state._mascotCooldown = Math.max(0, state._mascotCooldown - dt);
   }
+  if ((state._vipCooldown || 0) > 0 && state.phase !== 'final') {
+    state._vipCooldown = Math.max(0, state._vipCooldown - dt);
+  }
+  if ((state.coachUpsetTimer || 0) > 0) {
+    state.coachUpsetTimer = Math.max(0, state.coachUpsetTimer - dt);
+    if (state.coachUpsetTimer <= 0) state.coachUpsetSide = null;
+  }
 
   if (state.phase === 'final') {
     return;
@@ -1156,7 +1276,7 @@ export function stepSimulation(state, dt, callbacks) {
       }
     }
 
-    // Trigger post-whistle on-ice argument/scrum OR bad-play frustration cutscene!
+    // Trigger post-whistle on-ice argument/scrum, bad-play frustration, VIP luxury suite visit, OR mascot routine!
     if (typeof state._onCutsceneHook === 'function') {
       if (attNearCrease && defNearCrease && (state.lastHeavyHit || scrumFeudHeat >= 28 || Math.random() < 0.34)) {
         state.lastHeavyHit = null;
@@ -1181,6 +1301,20 @@ export function stepSimulation(state, dt, callbacks) {
           iceX: clamp(fp.x, 22, 178),
           iceY: clamp(fp.y, 20, 80)
         });
+      } else if (
+        state.vipSuiteGuests &&
+        (state._vipSuiteShownCount || 0) < 1 &&
+        (state._vipCooldown || 0) <= 0 &&
+        Math.random() < 0.28
+      ) {
+        const didVip = state._onCutsceneHook({
+          kind: 'vip_suite_cam',
+          vipGuests: state.vipSuiteGuests
+        });
+        if (didVip !== false) {
+          state._vipSuiteShownCount = (state._vipSuiteShownCount || 0) + 1;
+          state._vipCooldown = 90.0;
+        }
       } else if (
         (state._mascotCutawayCount || 0) < 2 &&
         (state._mascotCooldown || 0) <= 0 &&
@@ -1223,6 +1357,9 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   if (state.phase === 'faceoff') {
+    if (state.goalCelebration) {
+      clearGoalCelebrationState(state);
+    }
     applyPenaltyFaceoffOverrides(state);
     updateRefereePosition(state, dt);
     state.phaseTimer -= dt;
@@ -1309,6 +1446,13 @@ export function stepSimulation(state, dt, callbacks) {
   if (state.phase === 'goal') {
     state.phaseTimer -= dt;
     updateRefereePosition(state, dt);
+
+    if (!state.goalCelebration) {
+      const inferredSide = state.statusTeam || (state.puck.x < 100 ? rightTeamKey : leftTeamKey);
+      initGoalCelebrationState(state, inferredSide, null);
+    }
+    const gc = state.goalCelebration;
+    if (gc) gc.elapsed = (gc.elapsed || 0) + dt;
 
     // 3D Physics-Based Post-Goal Puck Motion Inside the Cage (Twine Pillowing, Back-Pipe Kick, Gravity & Ice Bounce!)
     const pk = state.puck;
@@ -1421,21 +1565,87 @@ export function stepSimulation(state, dt, callbacks) {
       }
     }
 
-    const skaterGlide = Math.pow(0.22, dt);
+    // Animate Scorer Celebration Glide + Teammate Group Huddle + Beaten Goalie Crease Reaction!
+    const scorerPl = gc && gc.scorerId ? state.players.find(p => p.id === gc.scorerId) : null;
+    const skaterGlide = Math.pow(0.24, dt);
     for (const pl of state.players) {
       if (isPlayerPenalized(pl)) continue;
       if (pl.isGoalie) {
         pl.facing = isLeftSide(pl.team) ? 0 : Math.PI;
         pl.postHugMode = null;
+        if (pl.concededReaction === 'shake_it_off') {
+          // Composed goalie shakes off the goal and glides cleanly out to the top of the blue paint!
+          const resetX = isLeftSide(pl.team) ? (RINK.GOAL_LEFT_X + 5.8) : (RINK.GOAL_RIGHT_X - 5.8);
+          pl.vx = (resetX - pl.x) * 2.2;
+          pl.vy = (50 - pl.y) * 2.2;
+        } else {
+          pl.vx *= skaterGlide;
+          pl.vy *= skaterGlide;
+        }
+      } else if (pl.celebRole === 'scorer' && gc) {
+        const dx = gc.celebX - pl.x;
+        const dy = gc.celebY - pl.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 2.0) {
+          const spd = Math.min(18.5, dist * 2.4);
+          pl.vx = lerp(pl.vx, (dx / dist) * spd, clamp(dt * 4.5, 0, 1));
+          pl.vy = lerp(pl.vy, (dy / dist) * spd, clamp(dt * 4.5, 0, 1));
+          pl.facing = Math.atan2(pl.vy, pl.vx);
+        } else {
+          pl.vx *= skaterGlide;
+          pl.vy *= skaterGlide;
+          // Face toward camera / converging teammates so celebration pose reads clearly!
+          const faceFront = Math.PI * 0.5;
+          let diff = faceFront - pl.facing;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          pl.facing += diff * clamp(dt * 6.0, 0, 1);
+        }
+      } else if (pl.celebRole === 'teammate' && scorerPl) {
+        const slotIdx = pl.celebSlotIdx || 0;
+        const centerDir = scorerPl.x < 100 ? 1 : -1;
+        const ang = (centerDir > 0 ? 0 : Math.PI) + (slotIdx === 0 ? -0.58 : 0.58);
+        const hugX = clamp(scorerPl.x + Math.cos(ang) * 4.8, 22, 178);
+        const hugY = clamp(scorerPl.y + Math.sin(ang) * 4.8, 16, 84);
+        const dx = hugX - pl.x;
+        const dy = hugY - pl.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1.4) {
+          const spd = Math.min(32.5, 8.5 + dist * 2.8);
+          pl.vx = lerp(pl.vx, (dx / dist) * spd, clamp(dt * 6.2, 0, 1));
+          pl.vy = lerp(pl.vy, (dy / dist) * spd, clamp(dt * 6.2, 0, 1));
+        } else {
+          pl.vx *= 0.75;
+          pl.vy *= 0.75;
+        }
+        const toScorer = Math.atan2(scorerPl.y - pl.y, scorerPl.x - pl.x);
+        let diff = toScorer - pl.facing;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        pl.facing += diff * clamp(dt * 7.5, 0, 1);
+      } else if (pl.celebRole === 'opponent_dejected') {
+        // Drift slowly back toward neutral zone out of the celebration huddle's way
+        const retreatX = isLeftSide(pl.team) ? 78 : 122;
+        const dx = retreatX - pl.x;
+        const dy = (pl.role === 'F' ? 32 : 66) - pl.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        pl.vx = lerp(pl.vx, (dx / dist) * Math.min(9.5, dist), clamp(dt * 2.5, 0, 1));
+        pl.vy = lerp(pl.vy, (dy / dist) * Math.min(9.5, dist), clamp(dt * 2.5, 0, 1));
+        if (Math.hypot(pl.vx, pl.vy) > 1.2) {
+          pl.facing = Math.atan2(pl.vy, pl.vx);
+        }
+      } else {
+        pl.vx *= skaterGlide;
+        pl.vy *= skaterGlide;
       }
-      pl.vx *= skaterGlide;
-      pl.vy *= skaterGlide;
+
       pl.x += pl.vx * dt;
       pl.y += pl.vy * dt;
       constrainCircleToRink(pl, 0.2);
       collideSkaterWithGoalExterior(pl);
     }
     if (state.phaseTimer <= 0) {
+      clearGoalCelebrationState(state);
       if (state.pendingFinalAfterGoal) {
         state.pendingFinalAfterGoal = false;
         if (onGoalCelebrationEnd) {

@@ -1583,6 +1583,86 @@ export function buildCoachFigure(coachNameRaw, teamPrimaryHex = 0x3b82f6) {
     return { root, body, headPiv, armL, armR };
   }
 
+  // 18. TOM BOMBADIL — MERRY MASTER OF WOOD, WATER & HILL (Luxury Suite VIP!)
+  if (key.includes('bombadil') || key === 'tom') {
+    buildHumanoidCoach({ scale: 0.96, width: 1.14, robeHex: 0x0284c7, cloakHex: 0x1d4ed8, skinMat: skinRuddy });
+    const brBeard = getMat(0x5c3a21, 0.58, 0);
+    addFace(headPiv, skinRuddy, 0x1e3a8a, brBeard);
+    addDwarfLongBeard(headPiv, brBeard, null, false, true);
+    const hatTan = getMat(0xb45309, 0.65, 0);
+    addCone(headPiv, 1.58, 0.92, 0.18, 0, 1.14, 0, hatTan, 0, 0, -0.05, 18);
+    addCone(headPiv, 0.88, 0.42, 1.25, -0.06, 1.72, 0, hatTan, 0, 0, 0.12, 16);
+    addBox(headPiv, 0.14, 1.15, 0.28, -0.10, 2.25, 0.68, getMat(0x38bdf8, 0.3, 0), 0.25, 0, 0);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 19. GOLDBERRY — DAUGHTER OF THE RIVER (Luxury Suite VIP!)
+  if (key.includes('goldberry')) {
+    const skinElf = getMat(0xf8dac4, 0.44, 0);
+    buildHumanoidCoach({ scale: 0.98, width: 0.86, robeHex: 0x10b981, cloakHex: 0x047857, skinMat: skinElf });
+    const goldHair = getMat(0xfacc15, 0.36, 0.08);
+    addFace(headPiv, skinElf, 0x059669, goldHair);
+    addLongFlowingHair(headPiv, goldHair, 2.35, true);
+    addCirclet(headPiv, getMat(0xfef08a, 0.3, 0.2), 0.98);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 20. LOBELIA SACKVILLE-BAGGINS (Luxury Suite VIP!)
+  if (key.includes('lobelia')) {
+    buildHumanoidCoach({ scale: 0.72, width: 1.02, robeHex: 0x6b21a8, cloakHex: 0x4c1d95, skinMat: skinFair });
+    const bunHair = getMat(0x64748b, 0.55, 0);
+    addFace(headPiv, skinFair, 0x1e293b, bunHair);
+    addSphere(headPiv, 0.48, -0.45, 1.12, 0, bunHair);
+    addCone(armR, 0.09, 0.18, 2.8, 0.48, -0.55, 0.2, getMat(0x3b0764, 0.6, 0), 0, 0, -0.1, 8);
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 21. BARLIMAN BUTTERBUR / FARMER MAGGOT (Tavern & Shire VIPs with Frothy Ale Mugs!)
+  if (key.includes('butterbur') || key.includes('maggot')) {
+    const isMaggot = key.includes('maggot');
+    buildHumanoidCoach({
+      scale: isMaggot ? 0.75 : 1.0,
+      width: 1.24,
+      robeHex: isMaggot ? 0x4d7c0f : 0x7c2d12,
+      cloakHex: 0xfef3c7,
+      skinMat: skinRuddy
+    });
+    const whiskers = getMat(0x57534e, 0.6, 0);
+    addFace(headPiv, skinRuddy, 0x1e293b, whiskers);
+    addCollarHair(headPiv, whiskers);
+    addCone(armR, 0.28, 0.28, 0.65, 0.55, -1.15, 0.22, getMat(0x92400e, 0.6, 0.1), 0, 0, 0, 10);
+    addSphere(armR, 0.28, 0.55, -0.80, 0.22, getMat(0xffffff, 0.4, 0));
+    return { root, body, headPiv, armL, armR };
+  }
+
+  // 22. OFF-DUTY MEHL STAR PLAYERS IN LUXURY SUITES (Thorin, Gimli, Dwalin, Legolas, Elrond, Azog!)
+  if (key.includes('thorin') || key.includes('gimli') || key.includes('dwalin')) {
+    const isGimli = key.includes('gimli');
+    buildHumanoidCoach({ scale: 0.86, width: 1.28, robeHex: isGimli ? 0x7f1d1d : 0x1e3a8a, cloakHex: 0x1e293b, skinMat: skinRuddy });
+    const bCol = getMat(isGimli ? 0x9a3412 : 0x1e293b, 0.55, 0);
+    addFace(headPiv, skinRuddy, 0x1e293b, bCol);
+    addDwarfLongBeard(headPiv, bCol, gold, true, false);
+    if (key.includes('thorin')) addCirclet(headPiv, silver, 0.96);
+    return { root, body, headPiv, armL, armR };
+  }
+  if (key.includes('legolas') || key.includes('elrond')) {
+    const skinElf = getMat(0xf8dac4, 0.44, 0);
+    const isLeg = key.includes('legolas');
+    buildHumanoidCoach({ scale: 1.04, width: 0.88, robeHex: isLeg ? 0x166534 : 0x1e3a8a, cloakHex: 0x334155, skinMat: skinElf });
+    const hMat = getMat(isLeg ? 0xfde047 : 0x291d12, 0.4, 0);
+    addFace(headPiv, skinElf, 0x1d4ed8, hMat);
+    addPointedEars(headPiv, skinElf);
+    addLongFlowingHair(headPiv, hMat, 2.15, true);
+    if (!isLeg) addCirclet(headPiv, silver, 0.96);
+    return { root, body, headPiv, armL, armR };
+  }
+  if (key.includes('azog') || key.includes('bolg')) {
+    const orcSkin = getMat(0xcbd5e1, 0.58, 0);
+    buildHumanoidCoach({ scale: 1.12, width: 1.18, robeHex: 0x450a0a, cloakHex: 0x18181b, skinMat: orcSkin });
+    addFace(headPiv, orcSkin, 0xfbbf24, ironBlack);
+    return { root, body, headPiv, armL, armR };
+  }
+
   // Fallback generic Middle-earth Coach in team coat
   buildHumanoidCoach({ scale: 1.0, robeHex: teamPrimaryHex, cloakHex: 0x1e293b });
   addFace(headPiv, skinFair, 0x1e293b, getMat(0x475569, 0.5, 0));
@@ -1727,6 +1807,11 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
 
   function update(state, dt) {
     if (!state || !state.matchup) return;
+    if (state.isLockerRoomShot) {
+      benchRoot.visible = false;
+      return;
+    }
+    benchRoot.visible = true;
 
     // Update Penalty Box overhead sign dynamically when anyone is in the box or delayed penalty is active
     const boxPlayers = Array.isArray(state.players)
@@ -1764,7 +1849,18 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
       const teamName = (state.teamNames && state.teamNames[side]) || pal.label || teamKey;
       const rawCoach = (state.teamCoaches && state.teamCoaches[side]) || DEFAULT_TEAM_COACHES[teamKey] || 'Head Coach';
 
-      updateCoachBannerCanvas(slot.banner, rawCoach, teamName, pal.dotHex || pal.hex);
+      const isConcededGoal = state.phase === 'goal' && state.statusTeam && state.statusTeam !== side;
+      const isCoachUpset =
+        isConcededGoal ||
+        state.coachCutsceneSide === side ||
+        (state.coachUpsetSide === side && (state.coachUpsetTimer || 0) > 0);
+
+      updateCoachBannerCanvas(
+        slot.banner,
+        isCoachUpset ? `${rawCoach} (FUMING!)` : rawCoach,
+        teamName,
+        isCoachUpset ? '#ef4444' : (pal.dotHex || pal.hex)
+      );
 
       const sig = `${normalizeCharKey(rawCoach)}|${pal.skater}`;
       if (slot.sig !== sig) {
@@ -1782,9 +1878,12 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
         slot.animClock += dt;
         const t = slot.animClock;
         const puckX = state.puck ? state.puck.x : 100;
-        // Turn head gently to follow the puck left & right across the ice!
         const dx = clamp((puckX - slot.benchX) / 75, -0.62, 0.62);
         slot.rig.headPiv.rotation.y = -dx;
+        slot.rig.headPiv.rotation.x = 0;
+        slot.rig.headPiv.rotation.z = 0;
+        slot.rig.body.rotation.z = 0;
+        slot.rig.body.position.x = 0;
 
         const isCelebrating = state.phase === 'goal' && state.statusTeam === side;
         const isCoachSpotlight = state.pregameCoachFocus === 'both' || state.pregameCoachFocus === side;
@@ -1792,6 +1891,24 @@ export function createCoachesBenchController(scene, maxAnisotropy = 4) {
           slot.rig.body.position.y = Math.abs(Math.sin(t * 9.5)) * 0.65;
           slot.rig.armL.rotation.z = 2.15 + Math.sin(t * 12) * 0.25;
           slot.rig.armR.rotation.z = 2.15 - Math.sin(t * 12) * 0.25;
+        } else if (isCoachUpset) {
+          // Angry bench tantrum: stomping up and down, leaning forward over the boards, shaking head & flailing arms!
+          const tantrumMode = state.coachCutsceneStyle || (side === 'left' ? 'arm_flail' : 'bark_point');
+          slot.rig.body.position.y = Math.abs(Math.sin(t * 13.5)) * 0.42;
+          slot.rig.body.position.x = Math.sin(t * 7.5) * 0.45;
+          slot.rig.body.rotation.z = -0.14 + Math.sin(t * 11.0) * 0.08;
+          slot.rig.headPiv.rotation.y = Math.sin(t * 15.0) * 0.46;
+          slot.rig.headPiv.rotation.z = -0.12;
+          if (tantrumMode === 'facepalm') {
+            slot.rig.armL.rotation.z = 2.05;
+            slot.rig.armR.rotation.z = 0.65 + Math.sin(t * 13.0) * 0.55;
+          } else if (tantrumMode === 'bark_point') {
+            slot.rig.armL.rotation.z = 1.45 + Math.sin(t * 14.0) * 0.38;
+            slot.rig.armR.rotation.z = 1.85 - Math.cos(t * 14.0) * 0.45;
+          } else {
+            slot.rig.armL.rotation.z = 1.95 + Math.sin(t * 16.0) * 0.52;
+            slot.rig.armR.rotation.z = 1.95 - Math.sin(t * 16.0) * 0.52;
+          }
         } else if (isCoachSpotlight || state.isPreGame) {
           // Animated tactical gestures pointing across the rink during pre-game warmups!
           slot.rig.headPiv.rotation.y = Math.sin(t * 1.45) * 0.34;
@@ -1970,7 +2087,7 @@ export function createRefereeController(scene, maxAnisotropy = 4) {
         ? state.referees
         : (state && state.referee ? [state.referee] : []);
 
-    if (refs.length === 0 || (state && state.isPreGame && !state.showRefsInPreGame)) {
+    if (refs.length === 0 || (state && state.isLockerRoomShot) || (state && state.isPreGame && !state.showRefsInPreGame)) {
       refGroup.visible = false;
       return;
     }

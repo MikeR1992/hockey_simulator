@@ -774,6 +774,116 @@ export function addPlayerFeudHeat(state, actorA, actorB, delta, meta = {}) {
   return f;
 }
 
+const GOAL_CELEBRATION_BY_PLAYER = {
+  // Regal / Composed Salute (Noble Kings, Lords & Elven Captains)
+  aragorn: 'regal_salute', elrond: 'regal_salute', arwen: 'regal_salute', celeborn: 'regal_salute',
+  legolas: 'regal_salute', faramir: 'regal_salute', elendil: 'regal_salute', anarion: 'regal_salute',
+  imrahil: 'regal_salute', haldir: 'regal_salute', lindir: 'regal_salute', rumil: 'regal_salute',
+  bard: 'regal_salute', celebrimbor: 'regal_salute', balin: 'regal_salute',
+
+  // Mighty Two-Handed Overhead War-Roar (Proud Warriors & Dwarven Champions)
+  gimli: 'warrior_roar', thorin: 'warrior_roar', thorinoakenshield: 'warrior_roar',
+  dain: 'warrior_roar', dainii: 'warrior_roar', dainironfoot: 'warrior_roar',
+  dwalin: 'warrior_roar', gloin: 'warrior_roar', bifur: 'warrior_roar', duriniv: 'warrior_roar',
+  eomer: 'warrior_roar', boromir: 'warrior_roar', grimbold: 'warrior_roar', isildur: 'warrior_roar',
+  theodred: 'warrior_roar', eowyn: 'warrior_roar', tauriel: 'warrior_roar',
+
+  // Spirited Double-Skate Sky-Hop (Joyful Hobbits & Merry Companions)
+  frodo: 'joyful_hop', frodobaggins: 'joyful_hop', sam: 'joyful_hop', samwise: 'joyful_hop',
+  samgamgee: 'joyful_hop', merry: 'joyful_hop', merrybrandybuck: 'joyful_hop',
+  pippin: 'joyful_hop', pippintook: 'joyful_hop', bilbo: 'joyful_hop',
+  rosie: 'joyful_hop', rosiecotton: 'joyful_hop', bofur: 'joyful_hop',
+  ori: 'joyful_hop', oin: 'joyful_hop', bombur: 'joyful_hop', fili: 'joyful_hop', dori: 'joyful_hop',
+
+  // Flashy Stick-Guitar / Lute Strum (Showmen & Rogues)
+  thranduil: 'ice_guitar', kili: 'ice_guitar', alfrid: 'ice_guitar',
+  nori: 'ice_guitar', billferney: 'ice_guitar', billferny: 'ice_guitar',
+
+  // Cocky Crowd-Taunt Swagger (Ruthless Orcs & Conniving Schemers)
+  azog: 'villain_taunt', bolg: 'villain_taunt', lurtz: 'villain_taunt', ugluk: 'villain_taunt',
+  torchorc: 'villain_taunt', gorbag: 'villain_taunt', shagrat: 'villain_taunt', gothmog: 'villain_taunt',
+  grishnakh: 'villain_taunt', snaga: 'villain_taunt', wormtongue: 'villain_taunt',
+  smeagol: 'villain_taunt', deagol: 'villain_taunt', denethor: 'villain_taunt', mouthofsauron: 'villain_taunt'
+};
+
+const GOAL_CELEB_LABELS = {
+  regal_salute: 'ROYAL SALUTE!',
+  warrior_roar: 'WAR ROAR!',
+  joyful_hop: 'JOYFUL LEAP!',
+  ice_guitar: 'STICK LUTE!',
+  villain_taunt: 'CROWD TAUNT!',
+  knee_fist_pump: 'FIST PUMP!'
+};
+
+export function resolveGoalCelebrationStyle(player) {
+  if (!player) return { id: 'knee_fist_pump', label: 'FIST PUMP!' };
+  const rawId = String(player.player_id || player.id || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const rawName = String(player.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  let id = GOAL_CELEBRATION_BY_PLAYER[rawId] || GOAL_CELEBRATION_BY_PLAYER[rawName];
+  if (!id) {
+    const prof = getPlayerAggressionProfile(player);
+    const race = String(player.race || 'man').toLowerCase();
+    if (prof.archetype === 'brute' || prof.archetype === 'sneaky') id = 'villain_taunt';
+    else if (race === 'hobbit') id = 'joyful_hop';
+    else if (race === 'elf') id = 'regal_salute';
+    else if (race === 'dwarf' || prof.archetype === 'fiery') id = 'warrior_roar';
+    else id = 'knee_fist_pump';
+  }
+  return { id, label: GOAL_CELEB_LABELS[id] || 'CELEBRATING!' };
+}
+
+export function resolveBeatenGoalieReaction(goalie, state, scoringSide) {
+  if (!goalie) {
+    return { id: 'disappointed_sky', label: '😔 DISAPPOINTED', detail: 'Looks skyward after conceding' };
+  }
+  const prof = getPlayerAggressionProfile(goalie);
+  const mySide = goalie.team;
+  const oppSide = scoringSide || (isLeftSide(mySide) ? 'right' : 'left');
+  const myScore = (state && state.score && state.score[mySide]) || 0;
+  const oppScore = (state && state.score && state.score[oppSide]) || 0;
+  const deficit = Math.max(0, oppScore - myScore);
+  const ga = (goalie.gameStats && goalie.gameStats.goalsAgainst) || oppScore || 1;
+  const isOT = Boolean(state && state.isOvertime);
+
+  let wSlam = 0.22;
+  let wDistraught = 0.20;
+  let wDisappointed = 0.28;
+  let wShakeOff = 0.30;
+
+  if (prof.archetype === 'brute' || prof.archetype === 'fiery' || prof.archetype === 'sneaky') {
+    wSlam += 0.36;
+    wShakeOff -= 0.14;
+  } else if (prof.archetype === 'noble') {
+    wShakeOff += 0.24;
+    wSlam -= 0.14;
+  }
+
+  if (isOT) {
+    wDistraught += 0.65;
+    wShakeOff = 0.02;
+  } else if (deficit >= 3 || ga >= 4) {
+    wSlam += 0.20;
+    wDistraught += 0.25;
+    wShakeOff *= 0.45;
+  } else if (oppScore <= 1 && (state ? state.period || 1 : 1) === 1) {
+    wShakeOff += 0.25;
+  }
+
+  const options = [
+    { id: 'frustrated_slam',  w: Math.max(0.04, wSlam),         label: '😤 FRUSTRATED',     detail: 'Slams goalie stick in frustration!' },
+    { id: 'distraught_slump', w: Math.max(0.04, wDistraught),   label: '😩 DISTRAUGHT',     detail: 'Slumps forward on knees in disbelief!' },
+    { id: 'disappointed_sky', w: Math.max(0.06, wDisappointed), label: '😔 DISAPPOINTED',   detail: 'Tilts mask skyward in disappointment' },
+    { id: 'shake_it_off',     w: Math.max(0.02, wShakeOff),     label: '💪 SHAKING IT OFF', detail: 'Shakes off the goal & resets at top of crease' }
+  ];
+  const total = options.reduce((s, o) => s + o.w, 0);
+  let r = Math.random() * total;
+  for (const opt of options) {
+    r -= opt.w;
+    if (r <= 0) return opt;
+  }
+  return options[options.length - 1];
+}
+
 // Bespoke zero-sum skill offsets `[speed, strength, shotPower, shotAccuracy, puckControl, checking]`
 // for all Middle-earth skaters, normalized mathematically so the 6 attributes ALWAYS average out to `overall`!
 export const PLAYER_SKILL_DELTAS = {

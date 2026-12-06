@@ -2604,7 +2604,7 @@ export class HockeyRenderer3D {
     const inSinBin = p.penaltyState === 'box' && p.penaltyClock > 0;
     const isZapped = p.penaltyState === 'lightning' && p.penaltyClock > 0;
 
-    if (state.isExteriorSkyShot) {
+    if (state.isExteriorSkyShot || (state.isLockerRoomShot && p.team !== state.lockerRoomTeamSide)) {
       actor.root.visible = false;
       if (actor.iceShadow) actor.iceShadow.visible = false;
       if (actor.iceLabel) actor.iceLabel.mesh.visible = false;
@@ -2612,20 +2612,24 @@ export class HockeyRenderer3D {
     }
     actor.root.visible = true;
 
+    const animSec = performance.now() * 0.001;
     const liftY = p.brawlLiftY || 0;
     const isLeftGoalie = p.isGoalie && isLeftSide(p.team);
     const isRightGoalie = p.isGoalie && !isLeftSide(p.team);
     const puckPastGoalieBody =
       p.isGoalie &&
+      !state.isLockerRoomShot &&
       ((isLeftGoalie && state.puck.x <= p.x + 0.8) || (isRightGoalie && state.puck.x >= p.x - 0.8));
     const goalieConceded =
       p.isGoalie &&
-      state.phase === 'goal' &&
-      ((isLeftGoalie && state.puck.x < 100) || (isRightGoalie && state.puck.x > 100));
+      !state.isLockerRoomShot &&
+      (Boolean(p.concededReaction) ||
+        (state.phase === 'goal' &&
+          ((isLeftGoalie && state.puck.x < 100) || (isRightGoalie && state.puck.x > 100))));
 
     // Goalies never spin around backward when a shot beats them or during goal celebrations!
     let effectiveFacing = p.facing;
-    if (p.isGoalie) {
+    if (p.isGoalie && !state.isLockerRoomShot) {
       const fwd = isLeftGoalie ? 0 : Math.PI;
       if (goalieConceded || state.phase === 'goal') {
         effectiveFacing = fwd;
@@ -2637,10 +2641,10 @@ export class HockeyRenderer3D {
       }
     }
 
-    if (inSinBin) {
+    if (inSinBin && !state.isLockerRoomShot) {
       actor.root.position.set(p.x, 1.55, p.y);
       actor.root.rotation.y = -effectiveFacing;
-    } else if (isZapped) {
+    } else if (isZapped && !state.isLockerRoomShot) {
       const jx = (Math.random() - 0.5) * 0.16;
       const jz = (Math.random() - 0.5) * 0.16;
       actor.root.position.set(p.x + jx, liftY, p.y + jz);
@@ -2656,7 +2660,7 @@ export class HockeyRenderer3D {
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
     actor.prevFacing = effectiveFacing;
     const angVel = simDt > 1e-4 ? angDiff / simDt : 0;
-    const targetBank = (p.isGoalie || p.knockdownTimer > 0 || inSinBin || isZapped) ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
+    const targetBank = (p.isGoalie || p.knockdownTimer > 0 || inSinBin || isZapped || state.isLockerRoomShot) ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
     actor.smoothBank = lerp(actor.smoothBank, targetBank, clamp(dt * 10, 0, 1));
 
     if (actor.mixer && simDt > 0 && !isZapped && !inSinBin) {
@@ -2668,11 +2672,27 @@ export class HockeyRenderer3D {
       n.captainBadge.visible = Boolean(p.isCaptain);
     }
 
-    // Head tracking toward puck (unless immobilized by lightning or goalie was beaten behind!)
-    if (n.head && !(p.knockdownTimer > 0) && !isZapped) {
+    // Head tracking toward puck (unless immobilized by lightning, in locker room, or goalie was beaten behind!)
+    if (n.head && !(p.knockdownTimer > 0) && !isZapped && !state.isLockerRoomShot) {
       if (goalieConceded) {
-        n.head.rotation.y = lerp(n.head.rotation.y, 0, clamp(dt * 8, 0, 1));
-        n.head.rotation.z = lerp(n.head.rotation.z || 0, -0.24, clamp(dt * 8, 0, 1));
+        const reactKind = p.concededReaction || 'disappointed_sky';
+        let wantHeadY = 0;
+        let wantHeadZ = -0.24;
+        if (reactKind === 'frustrated_slam') {
+          wantHeadY = Math.sin(animSec * 13.0) * 0.34;
+          wantHeadZ = -0.18;
+        } else if (reactKind === 'distraught_slump') {
+          wantHeadY = Math.sin(animSec * 3.5) * 0.12;
+          wantHeadZ = -0.44;
+        } else if (reactKind === 'disappointed_sky') {
+          wantHeadY = 0;
+          wantHeadZ = 0.42; // Tilts mask skyward toward the rafters!
+        } else if (reactKind === 'shake_it_off') {
+          wantHeadY = Math.sin(animSec * 12.5) * 0.36; // Crisp side-to-side head shake!
+          wantHeadZ = 0.0;
+        }
+        n.head.rotation.y = lerp(n.head.rotation.y, wantHeadY, clamp(dt * 10, 0, 1));
+        n.head.rotation.z = lerp(n.head.rotation.z || 0, wantHeadZ, clamp(dt * 10, 0, 1));
       } else if (puckPastGoalieBody && !p.postHugMode) {
         n.head.rotation.y = lerp(n.head.rotation.y, 0, clamp(dt * 8, 0, 1));
         n.head.rotation.z = lerp(n.head.rotation.z || 0, 0, clamp(dt * 8, 0, 1));
@@ -2691,9 +2711,10 @@ export class HockeyRenderer3D {
 
     // Update crackling electric arcs around zapped player!
     if (actor.electricRing && actor.electricArcs) {
-      actor.electricRing.visible = isZapped;
-      actor.electricArcs.visible = isZapped;
-      if (isZapped) {
+      const showArcs = isZapped && !state.isLockerRoomShot;
+      actor.electricRing.visible = showArcs;
+      actor.electricArcs.visible = showArcs;
+      if (showArcs) {
         actor.electricRing.scale.setScalar(0.92 + 0.16 * Math.sin(performance.now() * 0.04));
         const pos = actor.electricArcs.geometry.attributes.position;
         const hMax = ((p.build && p.build.heightFt) || 6.0) * 0.92;
@@ -2711,19 +2732,15 @@ export class HockeyRenderer3D {
     }
 
     if (p.isGoalie) {
-      // 2-Segment Modern Goalie Rig:
-      //  - Standing Ready Stance: Athletic goalie crouch with bent knees & lowered hips
-      //  - Post-Hug Stances (`stand` & `rvh`): Upright pipe-lean OR Butterfly Reverse-VH post integration!
-      //  - Modern Butterfly: Knees drop together while lower leg pads flare horizontal outward (+Z / -Z)
-      //  - Desperation Saves: Full diving sprawl, dramatic two-pad stack, and full-split windmill robbery!
       const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
-      const shotIncoming = state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 26;
-      const activeSave = (p.saveTimer > 0 && p.saveType) ? p.saveType : (shotIncoming ? 'butterfly' : null);
+      const shotIncoming = !state.isLockerRoomShot && state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 26;
+      const activeSave = state.isLockerRoomShot
+        ? null
+        : ((p.saveTimer > 0 && p.saveType) ? p.saveType : (shotIncoming ? 'butterfly' : null));
       const side = p.saveSide || 1;
 
       const crouchSway = Math.sin(performance.now() * 0.006) * 0.025 + clamp(speed / 22, 0, 1) * 0.06;
 
-      // Default: Athletic Standing Crouch (always bent at hips & knees!)
       let wantDrop = 0.35 + crouchSway;
       let wantHipPitch = -0.10;
       let wantSprawl = 0;
@@ -2738,15 +2755,89 @@ export class HockeyRenderer3D {
       let wantKneeFlareR = 0.12;
       let wantGlove = 0.20;
       let wantBlocker = 0.15;
+      let stickSlamChop = 0;
 
-      if (goalieConceded) {
-        // Dejected forward slump when beaten on a goal (never turns around into the net!)
-        wantDrop = 0.62;
-        wantHipPitch = -0.24;
-        wantGlove = -0.12;
-        wantBlocker = -0.10;
+      if (state.isLockerRoomShot && p.lockerPose) {
+        if (p.lockerPose === 'postgame_victory') {
+          const hop = Math.abs(Math.sin(animSec * 8.5 + 1.2));
+          actor.root.position.y += hop * 0.72;
+          wantDrop = 0.14;
+          wantHipPitch = 0.08;
+          wantGlove = 1.58 + Math.sin(animSec * 12) * 0.25;
+          wantBlocker = 1.32 - Math.sin(animSec * 12) * 0.25;
+          if (n.head) {
+            n.head.rotation.y = Math.sin(animSec * 4.5) * 0.24;
+            n.head.rotation.z = 0.10;
+          }
+        } else if (p.lockerPose === 'postgame_defeat') {
+          wantDrop = 0.72;
+          wantHipPitch = -0.44;
+          wantGlove = -0.22;
+          wantBlocker = -0.20;
+          if (n.head) {
+            n.head.rotation.y = Math.sin(animSec * 4.2) * 0.26;
+            n.head.rotation.z = -0.38;
+          }
+        } else {
+          // Pre-Game Locker Room Focus
+          wantDrop = 0.44;
+          wantHipPitch = -0.12;
+          wantGlove = 0.24;
+          wantBlocker = 0.20 + Math.abs(Math.sin(animSec * 6.5)) * 0.18;
+          if (n.head) {
+            n.head.rotation.y = Math.sin(animSec * 1.8) * 0.16;
+            n.head.rotation.z = Math.sin(animSec * 4.6) * 0.10;
+          }
+        }
+      } else if (goalieConceded) {
+        // 4 Distinct Beaten Goalie Reactions (facing strictly forward out of the crease!)
+        const reactKind = p.concededReaction || 'disappointed_sky';
+        if (reactKind === 'frustrated_slam') {
+          // Goalie angrily chops goalie stick against the ice!
+          const slamWave = Math.sin(animSec * 10.5);
+          stickSlamChop = slamWave;
+          wantDrop = 0.42;
+          wantHipPitch = slamWave > 0 ? 0.08 : -0.32;
+          wantGlove = 0.48 + Math.sin(animSec * 9.0) * 0.25;
+          wantBlocker = slamWave > 0 ? 1.15 : -0.25;
+        } else if (reactKind === 'distraught_slump') {
+          // Drops onto both knees in butterfly, slumped deep toward the ice in agony!
+          wantDrop = 1.34;
+          wantHipPitch = -0.48;
+          wantThighPitchL = 0.08;
+          wantThighPitchR = 0.08;
+          wantThighRollL = 0.06;
+          wantThighRollR = -0.06;
+          wantKneeBendL = 0.0;
+          wantKneeBendR = 0.0;
+          wantKneeFlareL = 1.46;
+          wantKneeFlareR = -1.46;
+          wantGlove = -0.28;
+          wantBlocker = -0.24;
+        } else if (reactKind === 'shake_it_off') {
+          // Composed veteran reset: stands tall, taps glove once, shakes head & resets!
+          wantDrop = 0.16;
+          wantHipPitch = -0.02;
+          wantThighPitchL = 0.26;
+          wantThighPitchR = 0.26;
+          wantKneeBendL = -0.38;
+          wantKneeBendR = -0.38;
+          wantGlove = 0.36 + Math.sin(animSec * 7.5) * 0.18;
+          wantBlocker = 0.22;
+        } else {
+          // 'disappointed_sky': Sagging shoulders, looking up to the rafters in disbelief
+          wantDrop = 0.30;
+          wantHipPitch = 0.14;
+          wantGlove = -0.24;
+          wantBlocker = -0.22;
+        }
+      } else if (state.phase === 'goal' && !goalieConceded) {
+        // Scoring team's goalie pumps catching glove in celebration down at the other end!
+        wantDrop = 0.18;
+        wantHipPitch = 0.04;
+        wantGlove = 1.35 + Math.sin(animSec * 9.5) * 0.32;
+        wantBlocker = 0.35;
       } else if (!activeSave && p.postHugMode === 'stand') {
-        // Stand-Up Post Hug: Lead leg vertical flush against the goalpost, upper glove/blocker tucked high against pipe!
         const leadLeft = isLeftGoalie ? (p.postHugSide < 0) : (p.postHugSide > 0);
         wantDrop = 0.14;
         wantHipPitch = -0.04;
@@ -2775,7 +2866,6 @@ export class HockeyRenderer3D {
           wantGlove = 0.22;
         }
       } else if (!activeSave && p.postHugMode === 'rvh') {
-        // Butterfly RVH (Reverse-VH) Post Hug: Lead pad dropped horizontal flush into post, back skate coiled to push!
         const leadLeft = isLeftGoalie ? (p.postHugSide < 0) : (p.postHugSide > 0);
         wantDrop = 1.18;
         wantHipPitch = 0.04;
@@ -2784,7 +2874,7 @@ export class HockeyRenderer3D {
           wantThighPitchL = 0.08;
           wantThighRollL = 0.06;
           wantKneeBendL = 0.0;
-          wantKneeFlareL = 1.48; // Left lower pad horizontal sealing bottom of post!
+          wantKneeFlareL = 1.48;
           wantThighPitchR = 0.42;
           wantThighRollR = -0.54;
           wantKneeBendR = -0.58;
@@ -2795,7 +2885,7 @@ export class HockeyRenderer3D {
           wantThighPitchR = 0.08;
           wantThighRollR = -0.06;
           wantKneeBendR = 0.0;
-          wantKneeFlareR = -1.48; // Right lower pad horizontal sealing bottom of post!
+          wantKneeFlareR = -1.48;
           wantThighPitchL = 0.42;
           wantThighRollL = 0.54;
           wantKneeBendL = -0.58;
@@ -2804,7 +2894,6 @@ export class HockeyRenderer3D {
           wantGlove = 0.34;
         }
       } else if (activeSave === 'butterfly') {
-        // Modern Butterfly: knees drop onto the ice while BOTH lower leg pads flare HORIZONTAL outward!
         const slidePush = clamp(speed / 15, 0, 1) * Math.sin(performance.now() * 0.015) * 0.10;
         wantDrop = 1.34;
         wantHipPitch = 0.05;
@@ -2814,12 +2903,11 @@ export class HockeyRenderer3D {
         wantThighRollR = -0.06 + slidePush;
         wantKneeBendL = 0.0;
         wantKneeBendR = 0.0;
-        wantKneeFlareL = 1.48;   // Net roll ~ +1.54 rad (~88 deg): Left lower pad horizontal outward!
-        wantKneeFlareR = -1.48;  // Net roll ~ -1.54 rad (~-88 deg): Right lower pad horizontal outward!
+        wantKneeFlareL = 1.48;
+        wantKneeFlareR = -1.48;
         wantGlove = 0.38;
         wantBlocker = 0.22;
       } else if (activeSave === 'sprawl') {
-        // Desperation Move 1: Full-Stretch Diving Superman Extension across the crease!
         wantDrop = 1.44;
         wantHipPitch = -0.22;
         wantSprawl = side * 1.32;
@@ -2835,7 +2923,6 @@ export class HockeyRenderer3D {
         wantGlove = 1.58;
         wantBlocker = 1.22;
       } else if (activeSave === 'stack') {
-        // Desperation Move 2: Classic Dramatic Two-Pad Stack + Windmill Glove!
         wantDrop = 1.36;
         wantHipPitch = 0.08;
         wantSprawl = side * 1.46;
@@ -2851,7 +2938,6 @@ export class HockeyRenderer3D {
         wantGlove = 1.62;
         wantBlocker = 0.65;
       } else if (activeSave === 'windmill') {
-        // Desperation Move 3: Full 180-Degree Gymnastic Splits + Dramatic Overhead Windmill Snag!
         wantDrop = 1.48;
         wantHipPitch = 0.16;
         wantThighPitchL = 0.10;
@@ -2865,11 +2951,9 @@ export class HockeyRenderer3D {
         wantGlove = 1.68;
         wantBlocker = 0.85;
       } else if (activeSave === 'kick') {
-        // Half-Butterfly Kick Save: one leg drops into horizontal butterfly while kick leg fires straight out!
         wantDrop = 1.18;
         wantHipPitch = 0.04;
         if (side < 0) {
-          // Kick Left leg straight out; Right leg seals in horizontal butterfly
           wantThighPitchL = 0.22;
           wantThighRollL = 1.12;
           wantKneeBendL = 0.0;
@@ -2879,7 +2963,6 @@ export class HockeyRenderer3D {
           wantKneeBendR = -0.05;
           wantKneeFlareR = -1.66;
         } else {
-          // Kick Right leg straight out; Left leg seals in horizontal butterfly
           wantThighPitchL = 0.16;
           wantThighRollL = -0.16;
           wantKneeBendL = -0.05;
@@ -2891,7 +2974,6 @@ export class HockeyRenderer3D {
         }
         wantGlove = 0.55;
       } else if (activeSave === 'glove') {
-        // Deep crouched half-butterfly + flashing glove snag!
         wantDrop = 0.74;
         wantHipPitch = -0.04;
         wantThighPitchL = 0.56;
@@ -2904,7 +2986,6 @@ export class HockeyRenderer3D {
         wantKneeFlareR = -0.68;
         wantGlove = 1.28;
       } else if (activeSave === 'blocker') {
-        // Deep crouched half-butterfly + blocker punch deflection!
         wantDrop = 0.70;
         wantHipPitch = -0.04;
         wantThighPitchL = 0.56;
@@ -2963,25 +3044,28 @@ export class HockeyRenderer3D {
       if (n.glove) n.glove.rotation.z = actor.saveGlove;
       if (n.blocker) n.blocker.rotation.z = actor.saveBlocker;
       if (n.goalieStick) {
-        // Keep goalie stick blade planted flat on the ice across the five-hole while paddle tracks crouch/butterfly!
         const crouchDelta = actor.saveDrop - 0.35;
-        n.goalieStick.position.set(
-          p.postHugMode ? 1.55 : 1.76,
-          -0.04,
-          p.postHugMode ? 0.25 : 0.40
-        );
-        n.goalieStick.rotation.x = -crouchDelta * 0.24;
-        n.goalieStick.rotation.y = p.postHugMode ? 0.18 : 0.0;
-        n.goalieStick.rotation.z = crouchDelta * 0.08 - (actor.saveBlocker - 0.15) * 0.15;
+        if (stickSlamChop !== 0) {
+          const lift = Math.max(0, stickSlamChop);
+          n.goalieStick.position.set(1.76, -0.04 + lift * 1.35, 0.40);
+          n.goalieStick.rotation.set(0, 0, -lift * 0.72);
+        } else {
+          n.goalieStick.position.set(
+            p.postHugMode ? 1.55 : 1.76,
+            -0.04,
+            p.postHugMode ? 0.25 : 0.40
+          );
+          n.goalieStick.rotation.x = -crouchDelta * 0.24;
+          n.goalieStick.rotation.y = p.postHugMode ? 0.18 : 0.0;
+          n.goalieStick.rotation.z = crouchDelta * 0.08 - (actor.saveBlocker - 0.15) * 0.15;
+        }
       }
       actor.slapRing.visible = false;
     } else {
-      // Shorter skaters (Hobbits & Gimli) pump shorter, quicker strides than 6'4" Aragorn!
       const hScale = ((p.build && p.build.heightFt) || 6.0) / 6.0;
       const cadenceMult = clamp(1.0 / Math.pow(hScale, 0.55), 0.92, 1.50);
 
-      // Knockdown onto the ice when flattened by a big body check (or Major Brawl pitch/roll)!
-      const isKnockedDown = p.knockdownTimer > 0;
+      const isKnockedDown = p.knockdownTimer > 0 && !state.isLockerRoomShot;
       const kdTarget = isKnockedDown ? (p.knockdownTimer > 0.32 ? 1.32 : (p.knockdownTimer / 0.32) * 1.32) : 0;
       actor.knockdownTilt = lerp(actor.knockdownTilt, kdTarget, clamp(dt * 14, 0, 1));
 
@@ -3030,7 +3114,6 @@ export class HockeyRenderer3D {
         n.armL.rotation.z = isCheckingLunge ? 0.65 : (-swing * 0.55);
       }
 
-      // Stick animation: Slapshot high backswing -> explosive follow-through -> wrist shot / poke-check
       let targetSwing = 0;
       if (isWindingSlap) {
         targetSwing = -0.35 - slapCharge * 1.18;
@@ -3054,6 +3137,134 @@ export class HockeyRenderer3D {
       if (n.head) {
         n.head.rotation.y = 0;
         n.head.rotation.z = 0;
+      }
+
+      // 1. Pre-Game & Post-Game Locker Room Skater Poses!
+      if (state.isLockerRoomShot && p.lockerPose) {
+        const ph = (p.num || 7) * 0.7;
+        if (p.lockerPose === 'postgame_victory') {
+          const hop = Math.abs(Math.sin(animSec * 9.2 + ph));
+          actor.root.position.y += hop * 0.88;
+          if (n.hip) n.hip.rotation.z = 0.14;
+          if (n.head) {
+            n.head.rotation.y = Math.sin(animSec * 5.5 + ph) * 0.28;
+            n.head.rotation.z = 0.14;
+          }
+          if (n.armL) n.armL.rotation.z = 2.25 + Math.sin(animSec * 12.0 + ph) * 0.30;
+          if (n.armR) n.armR.rotation.z = -1.55 + Math.cos(animSec * 12.0 + ph) * 0.26;
+        } else if (p.lockerPose === 'postgame_defeat') {
+          if (n.hip) {
+            n.hip.position.y = actor.baseHipY - 0.52;
+            n.hip.rotation.z = -0.38;
+          }
+          if (n.legL) n.legL.rotation.z = 0.52;
+          if (n.legR) n.legR.rotation.z = 0.52;
+          if (n.head) {
+            n.head.rotation.z = -0.36;
+            n.head.rotation.y = Math.sin(animSec * 5.2 + ph) * 0.26;
+          }
+          if (p.role === 'F') {
+            // Forward angrily whacks stick in the losing room!
+            const chop = Math.sin(animSec * 9.5);
+            if (n.armL) n.armL.rotation.z = 0.65;
+            if (n.armR) n.armR.rotation.z = chop > 0 ? -0.95 : 0.82;
+          } else {
+            if (n.armL) n.armL.rotation.z = 1.45; // Head in hands!
+            if (n.armR) n.armR.rotation.z = 0.32;
+          }
+        } else {
+          // 'pregame_focus': Seated on dressing bench nodding & tapping sticks to Coach's pep talk!
+          if (n.hip) {
+            n.hip.position.y = actor.baseHipY - 0.42;
+            n.hip.rotation.z = -0.14;
+          }
+          if (n.legL) n.legL.rotation.z = 0.44;
+          if (n.legR) n.legR.rotation.z = 0.44;
+          if (n.head) {
+            n.head.rotation.z = Math.sin(animSec * 4.8 + ph) * 0.11;
+            n.head.rotation.y = Math.sin(animSec * 2.1 + ph) * 0.16;
+          }
+          if (n.armL) n.armL.rotation.z = 0.35;
+          if (n.armR) n.armR.rotation.z = 0.24 + Math.abs(Math.sin(animSec * 7.5 + ph)) * 0.26;
+        }
+      }
+      // 2. Personality-Matched Goal Celebrations & Teammate Huddle!
+      else if (p.celebRole && !p.cutsceneEmote) {
+        const gt = animSec;
+        if (p.celebRole === 'scorer') {
+          const cs = p.celebStyle || 'knee_fist_pump';
+          if (cs === 'regal_salute') {
+            const kneel = speed < 7.0 ? 1.0 : 0.35;
+            if (n.hip) {
+              n.hip.position.y = actor.baseHipY - 0.54 * kneel;
+              n.hip.rotation.z = 0.10;
+            }
+            if (kneel > 0.6) {
+              if (n.legL) n.legL.rotation.z = 0.72;
+              if (n.legR) n.legR.rotation.z = -0.68;
+            }
+            if (n.head) n.head.rotation.z = 0.14;
+            if (n.armL) n.armL.rotation.z = 2.08 + Math.sin(gt * 5.2) * 0.14;
+            if (n.armR) n.armR.rotation.z = -1.52;
+          } else if (cs === 'warrior_roar') {
+            actor.root.position.y += Math.abs(Math.sin(gt * 8.6)) * 0.68;
+            if (n.hip) n.hip.rotation.z = 0.18;
+            if (n.head) {
+              n.head.rotation.z = 0.22;
+              n.head.rotation.y = Math.sin(gt * 7.0) * 0.22;
+            }
+            if (n.armL) n.armL.rotation.z = 2.40 + Math.sin(gt * 11.5) * 0.22;
+            if (n.armR) n.armR.rotation.z = -1.68 - Math.sin(gt * 11.5) * 0.22;
+          } else if (cs === 'joyful_hop') {
+            const hop = Math.abs(Math.sin(gt * 10.6));
+            actor.root.position.y += hop * 1.15;
+            if (n.legL) n.legL.rotation.z = hop * 0.45;
+            if (n.legR) n.legR.rotation.z = hop * 0.45;
+            if (n.head) n.head.rotation.z = 0.16;
+            if (n.armL) n.armL.rotation.z = 2.35 + Math.sin(gt * 14.0) * 0.34;
+            if (n.armR) n.armR.rotation.z = -1.55 + Math.cos(gt * 14.0) * 0.30;
+          } else if (cs === 'ice_guitar') {
+            if (n.hip) {
+              n.hip.rotation.z = 0.14;
+              n.hip.rotation.y = Math.sin(gt * 6.5) * 0.28;
+            }
+            if (n.legL) n.legL.rotation.x = -0.22;
+            if (n.legR) n.legR.rotation.x = 0.22;
+            if (n.head) n.head.rotation.z = Math.sin(gt * 12.0) * 0.20;
+            if (n.armR) n.armR.rotation.z = 0.58;
+            if (n.stick) n.stick.rotation.y = 0.72;
+            if (n.armL) n.armL.rotation.z = 1.12 + Math.sin(gt * 24.0) * 0.46;
+          } else if (cs === 'villain_taunt') {
+            if (n.hip) {
+              n.hip.rotation.z = 0.20;
+              n.hip.rotation.y = Math.sin(gt * 5.2) * 0.34;
+            }
+            if (n.head) n.head.rotation.y = Math.sin(gt * 5.2) * 0.28;
+            if (n.armL) n.armL.rotation.z = 1.92; // Glove cupped to ear ("Can't hear you!")
+            if (n.armR) n.armR.rotation.z = -1.20 + Math.sin(gt * 9.5) * 0.32;
+          } else {
+            // 'knee_fist_pump'
+            const kneel = speed < 7.5 ? 1.0 : 0.4;
+            if (n.hip) n.hip.position.y = actor.baseHipY - 0.58 * kneel;
+            if (kneel > 0.6) {
+              if (n.legL) n.legL.rotation.z = 0.76;
+              if (n.legR) n.legR.rotation.z = -0.72;
+            }
+            if (n.armL) n.armL.rotation.z = 1.32 + Math.abs(Math.sin(gt * 9.5)) * 1.15;
+            if (n.armR) n.armR.rotation.z = -1.32;
+          }
+        } else if (p.celebRole === 'teammate') {
+          const ph = (p.celebSlotIdx || 0) * 1.65;
+          actor.root.position.y += Math.abs(Math.sin(gt * 8.8 + ph)) * 0.48;
+          if (n.hip) n.hip.rotation.z = 0.08;
+          if (n.armL) n.armL.rotation.z = 2.12 + Math.sin(gt * 10.5 + ph) * 0.26;
+          if (n.armR) n.armR.rotation.z = -1.36 + Math.cos(gt * 10.5 + ph) * 0.22;
+        } else if (p.celebRole === 'opponent_dejected') {
+          if (n.hip) n.hip.rotation.z = -0.24;
+          if (n.head) n.head.rotation.z = -0.30;
+          if (n.armL) n.armL.rotation.z = 0.12;
+          if (n.armR) n.armR.rotation.z = 0.15;
+        }
       }
 
       // Broadcast Reaction & Major Comedic Brawl Cutscene Emotes!
@@ -3116,11 +3327,11 @@ export class HockeyRenderer3D {
         } else if (p.cutsceneEmote === 'lumberjack_windup') {
           if (n.hip) n.hip.rotation.z = 0.22;
           if (n.armL) n.armL.rotation.z = 2.45;
-          if (n.armR) n.armR.rotation.z = -1.65; // Stick raised way overhead like a woodcutter's axe!
+          if (n.armR) n.armR.rotation.z = -1.65;
         } else if (p.cutsceneEmote === 'lumberjack_chop') {
           if (n.hip) n.hip.rotation.z = -0.36;
           if (n.armL) n.armL.rotation.z = 0.85;
-          if (n.armR) n.armR.rotation.z = 1.28;  // Full two-handed chop follow-through!
+          if (n.armR) n.armR.rotation.z = 1.28;
         } else if (p.cutsceneEmote === 'haymaker_windup') {
           if (n.hip) n.hip.rotation.y = 0.55;
           if (n.armL) n.armL.rotation.z = 1.15;
@@ -3147,21 +3358,21 @@ export class HockeyRenderer3D {
         }
       }
 
-      if (isZapped) {
+      if (isZapped && !state.isLockerRoomShot) {
         if (n.armL) n.armL.rotation.z = 0.88 + Math.sin(performance.now() * 0.05) * 0.14;
         if (n.armR) n.armR.rotation.z = -0.58 - Math.cos(performance.now() * 0.05) * 0.14;
       }
 
-      actor.slapRing.visible = isWindingSlap;
+      actor.slapRing.visible = isWindingSlap && !state.isLockerRoomShot;
       if (isWindingSlap) {
         actor.slapRing.scale.setScalar(0.85 + slapCharge * 0.35);
         actor.slapRing.material.color.setHex(slapCharge > 0.65 ? 0xef4444 : 0xf97316);
       }
     }
 
-    // Soft directional stadium ice shadow beneath skates (hidden when sitting off-ice in Penalty Box!)
+    // Soft directional stadium ice shadow beneath skates (hidden when sitting off-ice in Penalty Box or Locker Room!)
     if (actor.iceShadow) {
-      actor.iceShadow.visible = !inSinBin && p.y >= 0 && p.y <= 100;
+      actor.iceShadow.visible = !inSinBin && !state.isLockerRoomShot && p.y >= 0 && p.y <= 100;
       if (actor.iceShadow.visible) {
         const b = p.build || {};
         const hs = (b.heightFt || 6.0) / 6.0;
@@ -3178,11 +3389,11 @@ export class HockeyRenderer3D {
     }
 
     // Rings & Ice-level Nameplate underneath skates
-    actor.selRing.visible = !inSinBin && p.id === state.selectedId;
-    actor.possRing.visible = !inSinBin && hasPuck && !(p.slapWindupTimer > 0);
+    actor.selRing.visible = !inSinBin && !state.isLockerRoomShot && p.id === state.selectedId;
+    actor.possRing.visible = !inSinBin && !state.isLockerRoomShot && hasPuck && !(p.slapWindupTimer > 0);
 
     const lbl = actor.iceLabel;
-    lbl.mesh.visible = !inSinBin && p.y >= -2 && p.y <= 102;
+    lbl.mesh.visible = !inSinBin && !state.isLockerRoomShot && p.y >= -2 && p.y <= 102;
     if (!lbl.mesh.visible) return;
 
     const isRattled = (p.rattledTimer || 0) > 0;
@@ -3236,10 +3447,11 @@ export class HockeyRenderer3D {
   }
 
   _updatePuckAndBeacons(state, dt) {
-    if (state.isExteriorSkyShot) {
+    if (state.isExteriorSkyShot || state.isLockerRoomShot) {
       this.puckAnchor.visible = false;
       this.puckShadowDisc.visible = false;
       this.trailRibbonMesh.visible = false;
+      this.faceoffRing.visible = false;
       if (this.extraWarmupPuck) this.extraWarmupPuck.visible = false;
       return;
     }
@@ -3568,6 +3780,25 @@ export class HockeyRenderer3D {
       return;
     }
 
+    // Live Goal Celebration, Teammate Huddle & Beaten Goalie Reaction Zoom!
+    if (state.phase === 'goal' && state.goalCelebration) {
+      const gc = state.goalCelebration;
+      const cx = clamp(gc.spotX ?? gc.celebX ?? puck.x ?? 100, 32, 168);
+      const cz = clamp(gc.spotY ?? gc.celebY ?? puck.y ?? 50, 24, 76);
+      const sideBias = gc.scoringSide === 'left' ? -10 : 10;
+      const desiredPos = new THREE.Vector3(
+        clamp(cx + sideBias, 28, 172),
+        22.5,
+        clamp(cz + 42, 72, 114)
+      );
+      const desiredLook = new THREE.Vector3(cx, 3.2, cz);
+      this.camera.position.lerp(desiredPos, clamp(dt * 3.4, 0, 1));
+      this.camTarget.lerp(desiredLook, clamp(dt * 5.2, 0, 1));
+      this.camera.lookAt(this.camTarget);
+      this.controls.target.copy(this.camTarget);
+      return;
+    }
+
     if (this.cameraMode === 'broadcast') {
       // Smooth NHL TV broadcast camera tracking horizontal flow
       const focusX = clamp(100 + (puck.x - 100) * 0.38, 66, 134);
@@ -3617,8 +3848,9 @@ export class HockeyRenderer3D {
     this._updateCenterIceLogo(state);
 
     const isSky = Boolean(state.isExteriorSkyShot);
+    const isLocker = Boolean(state.isLockerRoomShot);
     if (this.indoorRinkGroup) {
-      this.indoorRinkGroup.visible = !isSky;
+      this.indoorRinkGroup.visible = !isSky && !isLocker;
     }
     if (this.arenaEnv) {
       this.arenaEnv.update(state, dt, this.qualityPreset);
@@ -3629,15 +3861,15 @@ export class HockeyRenderer3D {
       this._animateActor(actor, state, dt, simDt);
     }
 
-    if (!isSky && this.coachesBench) {
+    if (!isSky && !isLocker && this.coachesBench) {
       this.coachesBench.update(state, simDt);
     }
-    if (!isSky && this.refereeActor) {
+    if (!isSky && !isLocker && this.refereeActor) {
       this.refereeActor.update(state, simDt);
     }
     this._updateLightningEffects(state);
     this._updatePuckAndBeacons(state, dt);
-    if (isSky) {
+    if (isSky || isLocker) {
       this.overlayGroup.visible = false;
     } else {
       this._updateAIOverlay3D(state);

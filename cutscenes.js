@@ -13,7 +13,7 @@
 // Zero gameplay/RNG mutation: produces a pure visual `renderState` clone while holding `simDt = 0`.
 
 import { clamp, lerp } from './ai.js';
-import { getArenaTheme } from './arena_lore.js';
+import { getArenaTheme, pickMatchVipSuiteGuests } from './arena_lore.js';
 
 export class CutsceneController {
   /**
@@ -65,15 +65,19 @@ export class CutsceneController {
 
   cancel() {
     if (!this.activeScene) return;
+    const cb = this.activeScene.onFinish;
     this.activeScene = null;
     if (this.onHudChange) this.onHudChange(null);
+    if (typeof cb === 'function') cb();
   }
 
   skip() {
     if (!this.activeScene) return;
+    const cb = this.activeScene.onFinish;
     this.activeScene = null;
     this.cooldown = Math.max(this.cooldown, 8.0);
     if (this.onHudChange) this.onHudChange(null);
+    if (typeof cb === 'function') cb();
   }
 
   tickCooldown(dt) {
@@ -87,6 +91,66 @@ export class CutsceneController {
    */
   trigger(state, event) {
     if (!this.enabled || !state || !event) return false;
+
+    // Post-Game Locker Room Aftermath (Winning Celebration + Losing Frustration!)
+    if (event.kind === 'postgame_locker') {
+      this.cutSeq++;
+      const lScore = (state.score && state.score.left) || 0;
+      const rScore = (state.score && state.score.right) || 0;
+      const winSide = lScore >= rScore ? 'left' : 'right';
+      const loseSide = winSide === 'left' ? 'right' : 'left';
+      const winName = (state.teamNames && state.teamNames[winSide]) || 'Winners';
+      const loseName = (state.teamNames && state.teamNames[loseSide]) || 'Opponents';
+      const winCoach = (state.teamCoaches && state.teamCoaches[winSide]) || 'Head Coach';
+      const loseCoach = (state.teamCoaches && state.teamCoaches[loseSide]) || 'Head Coach';
+      const scoreLine = `${Math.max(lScore, rScore)}-${Math.min(lScore, rScore)}`;
+
+      this.activeScene = {
+        kind: 'postgame_locker',
+        timer: 0,
+        duration: 6.8,
+        winSide,
+        loseSide,
+        winName,
+        loseName,
+        winCoach,
+        loseCoach,
+        scoreLine,
+        onFinish: typeof event.onFinish === 'function' ? event.onFinish : null,
+        kicker: `🏆 POST-GAME LOCKER ROOM AFTERMATH • ${scoreLine} FINAL`,
+        title: `Inside ${winName}'s jubilant victory celebration — and ${loseName}'s frustrated dressing room!`
+      };
+      if (this.commentary && typeof this.commentary.enqueueExchange === 'function') {
+        this._postIdx = (this._postIdx || 0) + 1;
+        const postLines = [
+          [
+            {
+              speaker: 'pbp',
+              text: `Look inside the ${winName} dressing room — pure jubilation around Coach ${winCoach} after sealing a ${scoreLine} victory!`,
+              delayAfter: 200
+            },
+            {
+              speaker: 'color',
+              text: `And down the hall in the ${loseName} locker room, total frustration and heavy shoulders as Coach ${loseCoach}'s club lets this one slip away.`
+            }
+          ],
+          [
+            {
+              speaker: 'pbp',
+              text: `Sticks in the air inside the ${winName} locker room — listen to that victory roar after closing it out ${scoreLine}!`,
+              delayAfter: 200
+            },
+            {
+              speaker: 'color',
+              text: `Meanwhile across the corridor, ${loseName} players are staring at the floor in disbelief — you can feel the sting of that defeat.`
+            }
+          ]
+        ];
+        this.commentary.enqueueExchange(postLines[this._postIdx % postLines.length], 2, false);
+      }
+      this._emitHud();
+      return true;
+    }
 
     // Major Brawls override any minor cutscene or cooldown!
     if (event.kind === 'major_brawl' && event.attacker && event.victim) {
@@ -126,13 +190,139 @@ export class CutsceneController {
     // Never interrupt Wizard minor lightning penalties!
     if (event.kind === 'penalty_anger') {
       if (event.referee && event.referee.type === 'wizard') return false;
-    } else if (this.cooldown > 0) {
+    } else if (this.cooldown > 0 && event.kind !== 'coach_upset') {
+      return false;
+    } else if (event.kind === 'coach_upset' && this.cooldown > 6.0) {
       return false;
     }
 
     this.cutSeq++;
     const cx = clamp(event.iceX ?? 100, 22, 178);
     const cy = clamp(event.iceY ?? 50, 18, 82);
+
+    // Opposing Coach Fuming on the Bench (after conceding a goal or taking a bad penalty!)
+    if (event.kind === 'coach_upset') {
+      const side = event.coachSide === 'right' ? 'right' : 'left';
+      const teamName = (state.teamNames && state.teamNames[side]) || 'Club';
+      const coachName = (state.teamCoaches && state.teamCoaches[side]) || 'Head Coach';
+      const styles = ['arm_flail', 'bark_point', 'facepalm'];
+      this._coachIdx = (this._coachIdx || 0) + 1;
+      const tantrumStyle = styles[this._coachIdx % styles.length];
+      const reasonKind = event.reasonKind || 'goal';
+      const offName = event.offender ? event.offender.name : '';
+      const callName = event.callName || 'Roughing';
+
+      const kicker = reasonKind === 'penalty'
+        ? `🤬 BENCH REACTION CAM • UNDISCIPLINED ${String(callName).toUpperCase()}`
+        : `🤬 BENCH REACTION CAM • ${teamName.toUpperCase()} BENCH`;
+      const title = reasonKind === 'penalty'
+        ? `${teamName} Coach ${coachName} is livid behind the bench after ${offName || 'his skater'}'s ${callName} penalty!`
+        : `${teamName} Coach ${coachName} boils over behind the bench after giving up that goal!`;
+
+      this.cooldown = 22.0;
+      this.activeScene = {
+        kind: 'coach_upset',
+        coachSide: side,
+        tantrumStyle,
+        reasonKind,
+        timer: 0,
+        duration: 2.85,
+        kicker,
+        title
+      };
+      if (
+        this.commentary &&
+        typeof this.commentary.isBusy === 'function' &&
+        !this.commentary.isBusy()
+      ) {
+        const coachLines = reasonKind === 'penalty'
+          ? [
+              [
+                {
+                  speaker: 'pbp',
+                  text: `Look at Coach ${coachName} on the ${teamName} bench — absolutely livid over ${offName ? `${offName}'s` : 'that'} ${callName} penalty!`,
+                  delayAfter: 170
+                },
+                {
+                  speaker: 'color',
+                  text: `Coaches hate undisciplined penalties in three-on-three space, and ${coachName} is letting the whole bench hear it!`
+                }
+              ],
+              [
+                {
+                  speaker: 'pbp',
+                  text: `Steam coming off the ${teamName} bench — Coach ${coachName} is barking up a storm after that whistle!`,
+                  delayAfter: 170
+                },
+                {
+                  speaker: 'color',
+                  text: `You cannot hand over free power-play ice like that and expect ${coachName} to stay quiet.`
+                }
+              ]
+            ]
+          : [
+              [
+                {
+                  speaker: 'pbp',
+                  text: `Camera catches Coach ${coachName} behind the ${teamName} bench — visibly upset after watching that puck end up in their net!`,
+                  delayAfter: 170
+                },
+                {
+                  speaker: 'color',
+                  text: `Missed defensive assignments right in front of your own crease will drive any coach up a wall!`
+                }
+              ],
+              [
+                {
+                  speaker: 'pbp',
+                  text: `Oh, Coach ${coachName} is reading the riot act on the ${teamName} bench after conceding that goal!`,
+                  delayAfter: 170
+                },
+                {
+                  speaker: 'color',
+                  text: `Demanding sharper coverage immediately — ${coachName} wants a response on this very next shift.`
+                }
+              ]
+            ];
+        this.commentary.enqueueExchange(coachLines[this._coachIdx % coachLines.length], 1, false);
+      }
+      this._emitHud();
+      return true;
+    }
+
+    // Upper-Deck Royal Luxury Suite Cam (Special Middle-earth VIPs or Off-Duty Stars Watching!)
+    if (event.kind === 'vip_suite_cam') {
+      if (!state.vipSuiteGuests) {
+        state.vipSuiteGuests = pickMatchVipSuiteGuests(state);
+      }
+      const vip = state.vipSuiteGuests;
+      if (!vip) return false;
+      state._vipSuiteShownCount = (state._vipSuiteShownCount || 0) + 1;
+      this.cooldown = 48.0;
+      this.activeScene = {
+        kind: 'vip_suite_cam',
+        timer: 0,
+        duration: 3.65,
+        kicker: `👑 ROYAL LUXURY SUITE • ${vip.badge}`,
+        title: `${vip.title} spotted watching tonight's action from the upper-deck luxury box!`
+      };
+      if (
+        this.commentary &&
+        typeof this.commentary.isBusy === 'function' &&
+        !this.commentary.isBusy()
+      ) {
+        this.commentary.enqueueExchange(
+          [
+            { speaker: 'pbp', text: vip.pbp, delayAfter: 185 },
+            { speaker: 'color', text: vip.color }
+          ],
+          1,
+          true
+        );
+      }
+      this._emitHud();
+      return true;
+    }
 
     if (event.kind === 'penalty_anger' && event.offender) {
       const off = event.offender;
@@ -423,11 +613,23 @@ export class CutsceneController {
       this.onHudChange(null);
       return;
     }
+    const sc = this.activeScene;
+    let kicker = sc.kicker;
+    let title = sc.title;
+    if (sc.kind === 'postgame_locker') {
+      const isDefeatHalf = sc.timer >= sc.duration * 0.5;
+      kicker = isDefeatHalf
+        ? `😤 POST-GAME AFTERMATH • ${String(sc.loseName).toUpperCase()} LOCKER ROOM`
+        : `🏆 POST-GAME AFTERMATH • ${String(sc.winName).toUpperCase()} VICTORY ROOM`;
+      title = isDefeatHalf
+        ? `Frustration & heavy shoulders in the ${sc.loseName} dressing room after falling ${sc.scoreLine}.`
+        : `Pure jubilation! ${sc.winName} players celebrate their ${sc.scoreLine} victory with Coach ${sc.winCoach}!`;
+    }
     this.onHudChange({
-      kind: this.activeScene.kind,
-      kicker: this.activeScene.kicker,
-      title: this.activeScene.title,
-      progress: clamp(this.activeScene.timer / Math.max(0.1, this.activeScene.duration), 0, 1)
+      kind: sc.kind,
+      kicker,
+      title,
+      progress: clamp(sc.timer / Math.max(0.1, sc.duration), 0, 1)
     });
   }
 
@@ -441,11 +643,13 @@ export class CutsceneController {
     }
 
     const sc = this.activeScene;
-    if (!state.paused) {
+    if (!state.paused || sc.kind === 'postgame_locker') {
       sc.timer += rawDt;
       if (sc.timer >= sc.duration) {
+        const cb = sc.onFinish;
         this.activeScene = null;
         if (this.onHudChange) this.onHudChange(null);
+        if (typeof cb === 'function') cb();
         return null;
       }
 
@@ -484,7 +688,10 @@ export class CutsceneController {
   _buildCutsceneRenderState(state, sc) {
     const t = sc.timer;
     const prog = clamp(t / Math.max(0.1, sc.duration), 0, 1);
-    const cutKey = `cutscene_${this.cutSeq}_${sc.kind}_${t >= 2.95 && sc.kind === 'major_brawl' ? 'react' : 'act'}`;
+    const subTag = (sc.kind === 'major_brawl' && t >= 2.95)
+      ? 'react'
+      : ((sc.kind === 'postgame_locker' && t >= sc.duration * 0.5) ? 'lose' : 'act');
+    const cutKey = `cutscene_${this.cutSeq}_${sc.kind}_${subTag}`;
 
     let clonedPlayers = state.players;
     let clonedRefs = Array.isArray(state.referees) ? state.referees.map(r => ({ ...r })) : [];
@@ -994,13 +1201,112 @@ export class CutsceneController {
         look: { x: 155.0, y: 8.8, z: -15.5 },
         lerpSpeed: 6.5
       };
+    } else if (sc.kind === 'coach_upset') {
+      const side = sc.coachSide === 'right' ? 'right' : 'left';
+      const benchX = side === 'left' ? 76.0 : 124.0;
+      const panDir = side === 'left' ? 1 : -1;
+      // Nudge referees away from the bench sightline so Coach & red (FUMING!) sign are 100% unobstructed!
+      clonedRefs = clonedRefs.map((r, idx) => ({
+        ...r,
+        x: side === 'left' ? 132 + idx * 14 : 68 - idx * 14,
+        y: 18.0
+      }));
+      cutsceneCamera = {
+        cutKey,
+        pos: {
+          x: benchX + panDir * lerp(9.5, 3.2, prog),
+          y: lerp(9.8, 8.9, prog),
+          z: lerp(22.5, 17.5, prog)
+        },
+        look: { x: benchX, y: 7.8, z: -4.2 },
+        lerpSpeed: 7.5
+      };
+    } else if (sc.kind === 'vip_suite_cam') {
+      crowdExcitement = 0.72;
+      cutsceneCamera = {
+        cutKey,
+        pos: {
+          x: lerp(93.5, 106.5, prog),
+          y: lerp(20.6, 19.6, prog),
+          z: lerp(-8.5, -13.2, prog)
+        },
+        look: { x: 100.0, y: 19.5, z: -36.0 },
+        lerpSpeed: 5.8
+      };
+    } else if (sc.kind === 'postgame_locker') {
+      const isDefeatHalf = t >= sc.duration * 0.5;
+      const activeSide = isDefeatHalf ? sc.loseSide : sc.winSide;
+      const subProg = isDefeatHalf
+        ? clamp((t - sc.duration * 0.5) / (sc.duration * 0.5), 0, 1)
+        : clamp(t / (sc.duration * 0.5), 0, 1);
+
+      const victorySpots = [
+        [93.2, 48.2],
+        [97.4, 51.6],
+        [102.6, 51.6],
+        [106.8, 48.2]
+      ];
+      const defeatSpots = [
+        [90.2, 48.5],
+        [94.2, 51.2],
+        [105.8, 51.2],
+        [109.8, 48.5]
+      ];
+      let slotIdx = 0;
+      clonedPlayers = state.players.map(p => {
+        if (p.team !== activeSide) {
+          return { ...p, penaltyState: null, vx: 0, vy: 0 };
+        }
+        const idx = slotIdx++;
+        const spot = (isDefeatHalf ? defeatSpots : victorySpots)[idx % 4];
+        const faceTargetZ = isDefeatHalf ? 56.5 : 58.0;
+        return {
+          ...p,
+          penaltyState: null,
+          penaltyClock: 0,
+          x: spot[0],
+          y: spot[1],
+          vx: 0,
+          vy: 0,
+          facing: Math.atan2(faceTargetZ - spot[1], 100 - spot[0]),
+          lockerPose: isDefeatHalf ? 'postgame_defeat' : 'postgame_victory',
+          lockerIdx: idx,
+          lockerTimer: t,
+          aiTag: isDefeatHalf ? 'DEJECTED' : 'VICTORY!'
+        };
+      });
+
+      cutsceneCamera = {
+        cutKey,
+        pos: {
+          x: isDefeatHalf ? lerp(104.5, 95.5, subProg) : lerp(94.5, 105.5, subProg),
+          y: isDefeatHalf ? lerp(7.8, 7.1, subProg) : lerp(7.6, 6.8, subProg),
+          z: isDefeatHalf ? lerp(65.2, 62.5, subProg) : lerp(63.5, 59.5, subProg)
+        },
+        look: {
+          x: 100,
+          y: isDefeatHalf ? 4.8 : 4.6,
+          z: isDefeatHalf ? 43.5 : 44.0
+        },
+        lerpSpeed: 6.5
+      };
     }
 
     const isMascotCut = sc.kind === 'arena_mascot' || sc.kind === 'arena_mascot_food';
+    const isCoachCut = sc.kind === 'coach_upset';
+    const isLockerCut = sc.kind === 'postgame_locker';
+    const isDefeatHalf = isLockerCut && t >= sc.duration * 0.5;
+
     return {
       ...state,
       isCutscene: true,
       isMascotSpotlight: isMascotCut,
+      isVipSuiteSpotlight: sc.kind === 'vip_suite_cam',
+      isLockerRoomShot: isLockerCut,
+      lockerRoomTeamSide: isLockerCut ? (isDefeatHalf ? sc.loseSide : sc.winSide) : null,
+      lockerRoomMood: isLockerCut ? (isDefeatHalf ? 'defeat' : 'victory') : null,
+      coachCutsceneSide: isCoachCut ? sc.coachSide : null,
+      coachCutsceneStyle: isCoachCut ? sc.tantrumStyle : null,
       mascotRoutine: isMascotCut ? (sc.routine || 'tshirt_cannon') : null,
       mascotRoutineProgress: isMascotCut ? prog : 0,
       showOverlay: false,

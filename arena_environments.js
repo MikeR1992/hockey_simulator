@@ -15,8 +15,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RINK, TEAM_PALETTES, clamp, lerp, isLeftSide } from './ai.js';
-import { mergeStaticLeafMeshes } from './character_customizer.js';
-import { getArenaTheme } from './arena_lore.js';
+import { mergeStaticLeafMeshes, buildCoachFigure, normalizeCharKey } from './character_customizer.js';
+import { getArenaTheme, pickMatchVipSuiteGuests } from './arena_lore.js';
+export { pickMatchVipSuiteGuests };
 
 function makeRoundedRinkRingShape(inset) {
   const x0 = 0 + inset;
@@ -309,7 +310,7 @@ function buildThemedIndoorBowl(theme, homePalette) {
 
   // 2. REGIONAL ARCHITECTURAL SIGNATURE GALLERY (Framed at y=11..24 for Broadcast Cam + rising to y=58 for Replays!)
   const arch = theme.arch;
-  const farPillarXs = [-18, 18, 58, 100, 142, 182, 218];
+  const farPillarXs = [-18, 18, 58, 86, 114, 142, 182, 218];
   const endPillarZs = [-10, 26, 62, 96];
 
   if (arch === 'dwarven_pillars' || arch === 'dwarven_forge') {
@@ -415,9 +416,9 @@ function buildThemedIndoorBowl(theme, homePalette) {
       addCyl(group, 2.6, 0.45, 5.5, px, 23.2, -35.0, accentMat, 8); // Lower gallery citadel pinnacle!
       addBox(group, 1.35, 1.35, 1.35, px, 15.2, -34.2, glowMat);
     }
-    // Iconic Gondor White City Prow / Bridge Archway at Center Concourse (x=100, y=16..23)
-    addBox(group, 22.0, 3.6, 3.2, 100, 19.5, -35.2, accentMat);
-    addBox(group, 3.0, 8.0, 3.0, 100, 20.5, -34.2, pillarMat);
+    // Iconic Gondor White City Prow crowning above the Center-Ice Royal Luxury Suite (x=100, y=28..33)
+    addBox(group, 22.0, 2.8, 3.2, 100, 28.2, -35.2, accentMat);
+    addBox(group, 3.0, 6.5, 3.0, 100, 30.2, -34.2, pillarMat);
     for (const side of [-1, 1]) {
       const ex = side < 0 ? -37.2 : 237.2;
       for (const pz of endPillarZs) {
@@ -1131,6 +1132,273 @@ function buildExteriorSkyDiorama(theme, homePalette, homeCrestTex) {
   return root;
 }
 
+function buildVipLuxurySuite(theme, homePalette, vipSpec) {
+  const root = new THREE.Group();
+  root.position.set(100, 13.6, -36.6);
+
+  const staticBox = new THREE.Group();
+  root.add(staticBox);
+
+  const mahogMat = new THREE.MeshStandardMaterial({ color: 0x3b1d11, roughness: 0.58, metalness: 0.08 });
+  const carpetMat = new THREE.MeshStandardMaterial({
+    color: homePalette ? homePalette.skater : 0x7f1d1d,
+    roughness: 0.85
+  });
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.30, metalness: 0.68 });
+  const warmCeilingMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7, toneMapped: false });
+  const backGlowMat = new THREE.MeshBasicMaterial({ color: 0x334155, toneMapped: false });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    roughness: 0.12,
+    metalness: 0.1,
+    transparent: true,
+    opacity: 0.18,
+    depthWrite: false
+  });
+
+  // Luxury Suite Floor, Velvet Carpet, Mahogany Side Walls, Warm Back Lounge Wall & Illuminated Ceiling!
+  addBox(staticBox, 22.0, 0.9, 7.8, 0, 0.45, 0, mahogMat);
+  addBox(staticBox, 20.4, 0.16, 7.0, 0, 0.94, 0.1, carpetMat);
+  addBox(staticBox, 21.4, 9.4, 0.6, 0, 5.5, -3.6, mahogMat);
+  addBox(staticBox, 19.2, 6.2, 0.22, 0, 5.2, -3.22, backGlowMat);
+  addBox(staticBox, 19.2, 1.8, 0.26, 0, 8.6, -3.18, warmCeilingMat);
+  addBox(staticBox, 0.65, 9.4, 7.6, -10.6, 5.5, 0, mahogMat);
+  addBox(staticBox, 0.65, 9.4, 7.6, 10.6, 5.5, 0, mahogMat);
+  addBox(staticBox, 22.4, 0.8, 8.4, 0, 10.35, 0.2, mahogMat);
+  addBox(staticBox, 22.6, 0.34, 0.48, 0, 10.55, 4.3, brassMat);
+  // Low Front Drink Rail + Brass Trim so VIP guests are visible from waist to crown!
+  addBox(staticBox, 21.0, 1.15, 0.55, 0, 1.48, 3.55, mahogMat);
+  addBox(staticBox, 21.2, 0.22, 0.75, 0, 2.14, 3.55, brassMat);
+  // Chandelier Warm Glow Spheres
+  for (const lx of [-5.5, 0, 5.5]) {
+    addBox(staticBox, 1.4, 0.45, 1.4, lx, 9.75, 0.2, warmCeilingMat);
+  }
+  mergeStaticLeafMeshes(staticBox);
+
+  // Panoramic Luxury Box Front Glass Window
+  const frontGlass = new THREE.Mesh(new THREE.PlaneGeometry(20.6, 7.4), glassMat);
+  frontGlass.position.set(0, 6.0, 3.72);
+  root.add(frontGlass);
+
+  // Overhead Illuminated VIP Suite Fascia Sign
+  if (typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 104;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 512, 104);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 504, 96);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '900 24px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(vipSpec ? vipSpec.badge : 'ROYAL LUXURY SUITE', 256, 34, 484);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 26px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(vipSpec ? vipSpec.title.toUpperCase() : 'CLUB LEVEL SKYBOX', 256, 72, 484);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const signMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(18.6, 3.2),
+      new THREE.MeshBasicMaterial({ map: tex, toneMapped: false })
+    );
+    signMesh.position.set(0, 12.45, 4.0);
+    root.add(signMesh);
+  }
+
+  const guestRigs = [];
+  if (vipSpec) {
+    const coachStop = new Set(['CoachHead', 'CoachArmL', 'CoachArmR']);
+    const pairs = [
+      [vipSpec.guestA, -4.0],
+      [vipSpec.guestB, 4.0]
+    ];
+    for (const [gName, gx] of pairs) {
+      const mount = new THREE.Group();
+      mount.position.set(gx, 0.96, 1.45);
+      mount.rotation.y = -Math.PI * 0.5; // Face +Z out through the suite glass toward the rink!
+      mount.scale.setScalar(0.82);
+      const rig = buildCoachFigure(gName, homePalette ? homePalette.skater : 0x1d4ed8);
+      mergeStaticLeafMeshes(rig.body, coachStop);
+      mergeStaticLeafMeshes(rig.headPiv);
+      mergeStaticLeafMeshes(rig.armL);
+      mergeStaticLeafMeshes(rig.armR);
+      mount.add(rig.root);
+      root.add(mount);
+      guestRigs.push(rig);
+    }
+  }
+
+  return { root, guestRigs, animT: 0 };
+}
+
+/**
+ * Builds the 3D Team Locker Room Set centered at `(100, 0, 50)` for Pre-Game & Post-Game Dressing Room Scenes!
+ * Hidden (`visible = false`) during all on-ice play so it adds 0 triangles to live hockey.
+ */
+function buildLockerRoomSet(teamName, coachName, palette, crestTex) {
+  const root = new THREE.Group();
+  const staticRoom = new THREE.Group();
+  root.add(staticRoom);
+
+  const primaryHex = palette ? palette.skater : 0x1d4ed8;
+  const secHex = (palette && palette.secondary !== undefined) ? palette.secondary : 0xfbbf24;
+
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.82 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.86 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.68, metalness: 0.05 });
+  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x3b2313, roughness: 0.72 });
+  const teamMat = new THREE.MeshStandardMaterial({ color: primaryHex, roughness: 0.52, metalness: 0.1 });
+  const secMat = new THREE.MeshStandardMaterial({ color: secHex, roughness: 0.45, metalness: 0.18 });
+  const lightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3, toneMapped: false });
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+
+  // Locker Room Floor, Team Stripe Wainscoting, Back & Side Walls, and Warm Ceiling Lights
+  addBox(staticRoom, 44, 0.4, 34, 100, -0.2, 51, floorMat);
+  addBox(staticRoom, 16.5, 0.06, 16.5, 100, 0.02, 50.5, teamMat);
+  addBox(staticRoom, 15.2, 0.07, 15.2, 100, 0.03, 50.5, secMat);
+  addBox(staticRoom, 14.2, 0.08, 14.2, 100, 0.04, 50.5, floorMat);
+
+  addBox(staticRoom, 44, 15.5, 0.8, 100, 7.6, 35.0, wallMat);
+  addBox(staticRoom, 44, 1.1, 0.9, 100, 3.6, 35.1, teamMat);
+  addBox(staticRoom, 44, 0.35, 0.95, 100, 4.25, 35.12, secMat);
+
+  addBox(staticRoom, 0.8, 15.5, 34, 78.2, 7.6, 51, wallMat);
+  addBox(staticRoom, 0.8, 15.5, 34, 121.8, 7.6, 51, wallMat);
+  addBox(staticRoom, 0.9, 1.1, 34, 78.3, 3.6, 51, teamMat);
+  addBox(staticRoom, 0.9, 1.1, 34, 121.7, 3.6, 51, teamMat);
+
+  // Ceiling Beams & Warm Overhead Dressing Room Lights
+  addBox(staticRoom, 44, 0.6, 34, 100, 15.2, 51, darkWoodMat);
+  for (const lx of [88, 100, 112]) {
+    addBox(staticRoom, 5.5, 0.25, 1.8, lx, 14.8, 46, lightMat);
+    addBox(staticRoom, 5.5, 0.25, 1.8, lx, 14.8, 55, lightMat);
+  }
+
+  // 6 Wooden Individual Locker Stalls along the Back Wall (3 Left of Whiteboard, 3 Right of Whiteboard)
+  const stallXs = [82.8, 87.6, 92.4, 107.6, 112.4, 117.2];
+  for (const sx of stallXs) {
+    addBox(staticRoom, 4.3, 8.8, 2.4, sx, 4.4, 36.6, darkWoodMat);
+    addBox(staticRoom, 3.9, 0.32, 2.2, sx, 7.2, 36.7, woodMat);
+    addBox(staticRoom, 3.9, 0.45, 2.2, sx, 1.35, 36.8, woodMat);
+    // Hanging spare team jersey + helmet on top shelf!
+    addBox(staticRoom, 2.1, 2.4, 0.65, sx, 5.1, 36.4, teamMat);
+    addBox(staticRoom, 2.15, 0.38, 0.70, sx, 4.15, 36.42, secMat);
+    addCyl(staticRoom, 0.62, 0.66, 0.68, sx, 7.72, 36.8, teamMat, 10);
+  }
+
+  // Spare Hockey Stick Racks on Both Side Walls
+  for (const [rx, dir] of [[80.2, 1], [119.8, -1]]) {
+    addBox(staticRoom, 1.1, 1.2, 8.2, rx, 0.6, 45.5, woodMat);
+    for (const sz of [42.6, 44.5, 46.4, 48.3]) {
+      addBox(staticRoom, 0.16, 6.2, 0.16, rx + dir * 0.2, 3.3, sz, woodMat, 0, 0, dir * 0.08);
+      addBox(staticRoom, 0.14, 0.45, 1.25, rx + dir * 0.45, 0.35, sz + 0.45, whiteMat);
+    }
+  }
+
+  // Wooden Dressing Room Benches for the Players (Left & Right Semicircle facing Coach at (100, 40.8))
+  addBox(staticRoom, 8.8, 1.15, 2.2, 89.5, 0.58, 49.5, woodMat, 0, 0.24, 0);
+  addBox(staticRoom, 8.8, 1.15, 2.2, 110.5, 0.58, 49.5, woodMat, 0, -0.24, 0);
+
+  // Center Tactical Whiteboard Frame behind the Coach!
+  addBox(staticRoom, 10.6, 5.6, 0.45, 100, 6.8, 35.6, woodMat);
+  mergeStaticLeafMeshes(staticRoom);
+
+  // Center Floor Team Crest Rug
+  if (crestTex) {
+    const rug = new THREE.Mesh(
+      new THREE.PlaneGeometry(10.8, 10.8),
+      new THREE.MeshBasicMaterial({ map: crestTex, transparent: true, depthWrite: false })
+    );
+    rug.rotation.x = -Math.PI / 2;
+    rug.position.set(100, 0.09, 50.5);
+    root.add(rug);
+  }
+
+  // Tactical Chalkboard / Whiteboard Canvas + Illuminated Dressing Room Header Sign
+  if (typeof document !== 'undefined') {
+    const bc = document.createElement('canvas');
+    bc.width = 512;
+    bc.height = 256;
+    const bctx = bc.getContext('2d');
+    bctx.fillStyle = '#f8fafc';
+    bctx.fillRect(0, 0, 512, 256);
+    bctx.strokeStyle = '#dc2626';
+    bctx.lineWidth = 5;
+    bctx.strokeRect(18, 18, 476, 220);
+    bctx.strokeStyle = '#2563eb';
+    bctx.beginPath();
+    bctx.moveTo(185, 18); bctx.lineTo(185, 238);
+    bctx.moveTo(327, 18); bctx.lineTo(327, 238);
+    bctx.stroke();
+    bctx.fillStyle = '#0f172a';
+    bctx.font = '900 26px system-ui, -apple-system, "Segoe UI", sans-serif';
+    bctx.textAlign = 'center';
+    bctx.fillText(`${String(teamName || 'TEAM').toUpperCase()} • 3v3 GAMEPLAN`, 256, 48, 450);
+    bctx.strokeStyle = '#16a34a';
+    bctx.lineWidth = 6;
+    bctx.beginPath();
+    bctx.moveTo(110, 180); bctx.quadraticCurveTo(250, 90, 410, 128);
+    bctx.moveTo(130, 95); bctx.quadraticCurveTo(270, 195, 405, 150);
+    bctx.stroke();
+    bctx.fillStyle = '#dc2626';
+    bctx.font = '900 32px monospace';
+    for (const [tx, ty, ch] of [[105, 188, 'X'], [125, 102, 'X'], [245, 148, 'X'], [422, 145, 'O'], [365, 120, 'O']]) {
+      bctx.fillText(ch, tx, ty);
+    }
+    const boardTex = new THREE.CanvasTexture(bc);
+    boardTex.colorSpace = THREE.SRGBColorSpace;
+    const boardMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(9.8, 4.8),
+      new THREE.MeshBasicMaterial({ map: boardTex, toneMapped: false })
+    );
+    boardMesh.position.set(100, 6.8, 35.88);
+    root.add(boardMesh);
+
+    // Overhead Locker Room Sign
+    const hc = document.createElement('canvas');
+    hc.width = 512;
+    hc.height = 96;
+    const hctx = hc.getContext('2d');
+    hctx.fillStyle = '#0f172a';
+    hctx.fillRect(0, 0, 512, 96);
+    hctx.strokeStyle = '#fbbf24';
+    hctx.lineWidth = 6;
+    hctx.strokeRect(4, 4, 504, 88);
+    hctx.textAlign = 'center';
+    hctx.textBaseline = 'middle';
+    hctx.fillStyle = '#fde68a';
+    hctx.font = '900 30px system-ui, -apple-system, "Segoe UI", sans-serif';
+    hctx.fillText(`${String(teamName || 'TEAM').toUpperCase()} DRESSING ROOM`, 256, 48, 484);
+    const hTex = new THREE.CanvasTexture(hc);
+    hTex.colorSpace = THREE.SRGBColorSpace;
+    const hMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(15.5, 2.6),
+      new THREE.MeshBasicMaterial({ map: hTex, toneMapped: false })
+    );
+    hMesh.position.set(100, 11.4, 35.85);
+    root.add(hMesh);
+  }
+
+  // Head Coach Figure standing in front of the whiteboard at (100, 0, 41.2) facing +Z!
+  const coachMount = new THREE.Group();
+  coachMount.position.set(100, 0, 41.2);
+  coachMount.rotation.y = -Math.PI * 0.5;
+  const coachRig = buildCoachFigure(coachName || 'Head Coach', primaryHex);
+  const coachStop = new Set(['CoachHead', 'CoachArmL', 'CoachArmR']);
+  mergeStaticLeafMeshes(coachRig.body, coachStop);
+  mergeStaticLeafMeshes(coachRig.headPiv);
+  mergeStaticLeafMeshes(coachRig.armL);
+  mergeStaticLeafMeshes(coachRig.armR);
+  coachMount.add(coachRig.root);
+  root.add(coachMount);
+
+  return { root, coachRig, animT: 0 };
+}
+
 export function createArenaEnvironmentController(scene, getLogoTextureFn) {
   const rootGroup = new THREE.Group();
   rootGroup.name = 'ThemedArenaEnvironment';
@@ -1138,19 +1406,25 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
 
   const indoorMount = new THREE.Group();
   const exteriorMount = new THREE.Group();
+  const lockerRoomMount = new THREE.Group();
   exteriorMount.visible = false;
-  rootGroup.add(indoorMount, exteriorMount);
+  lockerRoomMount.visible = false;
+  rootGroup.add(indoorMount, exteriorMount, lockerRoomMount);
 
   const crowd = createGpuCrowdMesh(440);
   indoorMount.add(crowd.mesh);
 
   let builtSig = '';
+  let builtVipSig = '';
+  let builtLockerSig = '';
   let cheerHomeLevel = 0.13;
   let cheerAwayLevel = 0.13;
   let splashTimer = 0;
   let splashMaxTimer = 1.0;
   let mascotRig = null;
   let mascotPhase = 0;
+  let vipSuiteRig = null;
+  let lockerRoomRig = null;
   let exteriorDiorama = null;
   const extDummy = new THREE.Object3D();
 
@@ -1212,7 +1486,6 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     for (let i = 0; i < specs.length; i++) {
       const sp = specs[i];
       const u = (sp.phaseOffset + ac.time * sp.speed) % 1.0;
-      // Smooth curved path from regional arrival dock/wagon/tram onto the main plaza and through the gates!
       const turnBlend = clamp(u / 0.42, 0, 1);
       const midX = lerp(sp.startX, sp.gateX, turnBlend * 0.72 + u * 0.28);
       const posZ = lerp(sp.startZ, sp.gateZ, u);
@@ -1223,7 +1496,6 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       const yaw = Math.atan2(nextZ - posZ, nextX - midX);
       const stride = ac.time * 8.4 + sp.bobPhase;
       const bobY = Math.abs(Math.sin(stride)) * 0.42;
-      // Gently shrink into the glowing portal in the final 6% so fans appear to step indoors!
       const portalFade = u > 0.94 ? clamp((1.0 - u) / 0.06, 0.05, 1.0) : 1.0;
 
       extDummy.position.set(midX, bobY, posZ);
@@ -1243,10 +1515,18 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     const awayPal = TEAM_PALETTES[awayTeamId] || TEAM_PALETTES.blue;
     const theme = getArenaTheme(homeTeamId);
 
+    // Ensure VIP Suite Guests are selected once per match (avoiding any player/coach/ref on the ice!)
+    const matchKey = `${state.gameId || ''}|${awayTeamId}|${homeTeamId}`;
+    if (state._vipMatchKey !== matchKey) {
+      state._vipMatchKey = matchKey;
+      state.vipSuiteGuests = pickMatchVipSuiteGuests(state);
+      state._vipSuiteShownCount = 0;
+    }
+
     const sig = `${theme.id}|${homeTeamId}|${homePal ? homePal.hex : ''}|${awayTeamId}|${awayPal ? awayPal.hex : ''}`;
     if (builtSig !== sig) {
       builtSig = sig;
-      // Clear previous static indoor bowl (preserve `crowd.mesh`)
+      builtVipSig = '';
       for (let i = indoorMount.children.length - 1; i >= 0; i--) {
         const ch = indoorMount.children[i];
         if (ch !== crowd.mesh) indoorMount.remove(ch);
@@ -1270,13 +1550,66 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       }
     }
 
+    const vipSig = `${sig}|${state.vipSuiteGuests ? state.vipSuiteGuests.id : 'none'}`;
+    if (builtVipSig !== vipSig) {
+      builtVipSig = vipSig;
+      if (vipSuiteRig && vipSuiteRig.root) {
+        indoorMount.remove(vipSuiteRig.root);
+      }
+      vipSuiteRig = buildVipLuxurySuite(theme, homePal, state.vipSuiteGuests || null);
+      indoorMount.add(vipSuiteRig.root);
+    }
+
+    // Build / update 3D Locker Room Set ONLY when `state.isLockerRoomShot === true`!
+    const isLocker = Boolean(state.isLockerRoomShot);
+    const isSky = Boolean(state.isExteriorSkyShot) && !isLocker;
+    exteriorMount.visible = isSky;
+    lockerRoomMount.visible = isLocker;
+    indoorMount.visible = !isSky && !isLocker;
+
+    if (isLocker) {
+      const lrSide = state.lockerRoomTeamSide === 'left' ? 'left' : 'right';
+      const lrTeamId = lrSide === 'left' ? awayTeamId : homeTeamId;
+      const lrPal = lrSide === 'left' ? awayPal : homePal;
+      const lrTeamName = (state.teamNames && state.teamNames[lrSide]) || lrTeamId;
+      const lrCoach = (state.teamCoaches && state.teamCoaches[lrSide]) || 'Head Coach';
+      const nextLockerSig = `${lrTeamId}|${lrPal ? lrPal.hex : ''}|${lrTeamName}|${lrCoach}`;
+      if (builtLockerSig !== nextLockerSig) {
+        builtLockerSig = nextLockerSig;
+        lockerRoomMount.clear();
+        const lrCrest = typeof getLogoTextureFn === 'function' ? getLogoTextureFn(lrTeamId) : null;
+        lockerRoomRig = buildLockerRoomSet(lrTeamName, lrCoach, lrPal, lrCrest);
+        lockerRoomMount.add(lockerRoomRig.root);
+      }
+      if (lockerRoomRig && lockerRoomRig.coachRig && !state.paused) {
+        lockerRoomRig.animT += dt;
+        const lt = lockerRoomRig.animT;
+        const cr = lockerRoomRig.coachRig;
+        const mood = state.lockerRoomMood || 'pregame';
+        if (mood === 'victory') {
+          cr.body.position.y = Math.abs(Math.sin(lt * 8.5)) * 0.55;
+          cr.headPiv.rotation.set(0, Math.sin(lt * 3.0) * 0.25, 0);
+          cr.armL.rotation.z = 2.15 + Math.sin(lt * 11.0) * 0.28;
+          cr.armR.rotation.z = 2.15 - Math.sin(lt * 11.0) * 0.28;
+        } else if (mood === 'defeat') {
+          cr.body.position.y = 0;
+          cr.headPiv.rotation.set(0, Math.sin(lt * 3.6) * 0.34, 0.22);
+          cr.armL.rotation.z = 0.22;
+          cr.armR.rotation.z = 0.22;
+        } else {
+          // Pre-Game Pep Talk: Coach paces & gestures toward the players and whiteboard!
+          cr.body.position.y = Math.abs(Math.sin(lt * 3.4)) * 0.14;
+          cr.headPiv.rotation.set(0, Math.sin(lt * 1.8) * 0.38, 0);
+          cr.armL.rotation.z = 0.95 + Math.sin(lt * 4.2) * 0.52;
+          cr.armR.rotation.z = 1.25 + Math.cos(lt * 3.6) * 0.65;
+        }
+      }
+      return;
+    }
+
     // Scale active instanced fan count slightly on Low/Performance preset
     crowd.mesh.count = qualityPreset === 'performance' ? Math.min(220, crowd.maxSeats) : crowd.maxSeats;
 
-    // Toggle Sky-Cam Exterior vs Indoor Bowl (0 extra triangles during live play!)
-    const isSky = Boolean(state.isExteriorSkyShot);
-    exteriorMount.visible = isSky;
-    indoorMount.visible = !isSky;
     if (scene.fog) {
       scene.fog.near = isSky ? 260 : 185;
       scene.fog.far = isSky ? 720 : 420;
@@ -1284,6 +1617,21 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
 
     if (isSky && !state.paused) {
       updateExteriorArrivalCrowd(dt);
+    }
+
+    // Animate VIP Suite Guests waving, raising tankards & reacting to the game!
+    if (vipSuiteRig && vipSuiteRig.guestRigs.length > 0 && !state.paused) {
+      vipSuiteRig.animT += dt;
+      const vt = vipSuiteRig.animT;
+      const vipZoom = Boolean(state.isVipSuiteSpotlight);
+      for (let gi = 0; gi < vipSuiteRig.guestRigs.length; gi++) {
+        const gr = vipSuiteRig.guestRigs[gi];
+        const ph = vt * (vipZoom ? 5.6 : 2.2) + gi * 1.9;
+        gr.body.position.y = Math.abs(Math.sin(ph)) * (vipZoom ? 0.28 : 0.06);
+        gr.headPiv.rotation.y = Math.sin(vt * 1.5 + gi * 2.1) * 0.28;
+        gr.armL.rotation.z = vipZoom ? (1.65 + Math.sin(ph * 1.6) * 0.42) : (0.18 + Math.sin(ph) * 0.12);
+        gr.armR.rotation.z = vipZoom ? (1.85 - Math.cos(ph * 1.6) * 0.42) : (0.28 + Math.cos(ph) * 0.14);
+      }
     }
 
     // Animate GPU Crowd Excitement BY TEAM ALLEGIANCE + Pre-Game Intro Walk-In to Seats!
@@ -1332,7 +1680,6 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       mascotRig.pennantGroup.visible = routine !== 'tshirt_cannon' && routine !== 'stick_guitar';
 
       if (awayScored) {
-        // Opponent scored: Home Mascot droops head & shoulders in disappointment (never cheers opponent!)
         mascotRig.bodyBounce.position.set(0, 0, 0);
         mascotRig.bodyBounce.rotation.set(0.10, 0, 0);
         mascotRig.headPivot.rotation.set(0.32, Math.sin(crowd.uniforms.uTime.value * 2.2) * 0.14, 0);
@@ -1345,7 +1692,6 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
         mascotRig.headPivot.rotation.set(-0.22, 0, 0);
         mascotRig.armLPivot.rotation.set(-0.55, 0, -0.35);
         mascotRig.armRPivot.rotation.set(-0.55, 0, 0.35);
-        // Launch 2 arcing souvenir T-shirts up into the upper grandstand!
         const shotP = (rProg * 2.0) % 1.0;
         mascotRig.flyingTee.position.set(
           Math.sin(rProg * Math.PI * 2) * 2.5,
@@ -1411,5 +1757,5 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     }
   }
 
-  return { update, rootGroup, indoorMount, exteriorMount, crowd, getMascotRig: () => mascotRig };
+  return { update, rootGroup, indoorMount, exteriorMount, lockerRoomMount, crowd, getMascotRig: () => mascotRig };
 }

@@ -82,6 +82,24 @@ export function renderPreGameCardHtml(card, getCrestUrl) {
     `;
   }
 
+  if (card.type === 'locker_room') {
+    return `
+      <div class="pg-kicker-row">
+        <span>🚪 ${escHtml(card.kicker)}</span>
+        <span style="color:#fbbf24">COACH ${escHtml(card.coachName).toUpperCase()}</span>
+      </div>
+      <div class="pg-spotlight-wrap">
+        <div class="pg-player-id">
+          <img class="pg-crest" src="${crest(card.teamId)}" alt="" />
+          <div>
+            <div style="font-weight:900; font-size:0.98rem; letter-spacing:0.01em; color:#fde68a">${escHtml(card.teamName)} Dressing Room</div>
+            <div style="font-size:0.76rem; color:#cbd5e1"><strong>${escHtml(card.focusQuote)}</strong></div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   if (card.type === 'matchup') {
     const a = card.away;
     const h = card.home;
@@ -701,7 +719,45 @@ export class PreGameShowController {
       }
     }
 
+    const isLockerPre = ch.kind === 'locker_room_pre';
+    const lockerBenchSpots = [
+      [87.5, 48.2],
+      [91.5, 50.8],
+      [108.5, 50.8],
+      [112.5, 48.2]
+    ];
+    let lockerSlot = 0;
+
     const clonedPlayers = state.players.map(liveP => {
+      if (isLockerPre) {
+        if (liveP.team !== ch.focusSide) {
+          return { ...liveP, vx: 0, vy: 0 };
+        }
+        const idx = lockerSlot++;
+        const spot = lockerBenchSpots[idx % lockerBenchSpots.length];
+        return {
+          ...liveP,
+          x: spot[0],
+          y: spot[1],
+          targetX: spot[0],
+          targetY: spot[1],
+          vx: 0,
+          vy: 0,
+          facing: Math.atan2(41.2 - spot[1], 100 - spot[0]),
+          lockerPose: 'pregame_focus',
+          lockerIdx: idx,
+          lockerTimer: this.chapterTimer,
+          slapWindupTimer: 0,
+          slapFollowTimer: 0,
+          hitAnimTimer: 0,
+          knockdownTimer: 0,
+          saveType: null,
+          saveTimer: 0,
+          aiTag: 'LOCKER ROOM',
+          aiDetail: 'Pre-Game Coach Briefing'
+        };
+      }
+
       const w = byId.get(liveP.id);
       if (!w) return liveP;
 
@@ -758,7 +814,7 @@ export class PreGameShowController {
     let puck;
     let extraWarmupPuck = null;
 
-    if (isLineups) {
+    if (isLineups || isLockerPre) {
       puck = {
         ...state.puck,
         x: 100,
@@ -802,9 +858,16 @@ export class PreGameShowController {
       isPreGame: true,
       isExteriorSkyShot: ch.kind === 'arena_skyview',
       isMascotSpotlight: ch.kind === 'arena_interior',
+      isLockerRoomShot: isLockerPre,
+      lockerRoomTeamSide: isLockerPre ? ch.focusSide : null,
+      lockerRoomMood: isLockerPre ? 'pregame' : null,
       pregameArrivalProgress: clamp(1.0 - Math.max(0, this.elapsed - 6.0) / 24.0, 0, 1),
       phase: isLineups ? 'faceoff' : 'pregame',
-      statusText: ch.kind === 'arena_skyview' ? 'LIVE SKY-CAM' : (ch.kind === 'arena_interior' ? 'INSIDE THE ARENA' : 'PRE-GAME WARMUPS'),
+      statusText: ch.kind === 'arena_skyview'
+        ? 'LIVE SKY-CAM'
+        : (ch.kind === 'arena_interior'
+          ? 'INSIDE THE ARENA'
+          : (isLockerPre ? 'LOCKER ROOM ACCESS' : 'PRE-GAME WARMUPS')),
       showOverlay: false, // Clean TV broadcast picture during Pre-Game Show
       players: clonedPlayers,
       selectedId: ch.spotlightPlayer ? ch.spotlightPlayer.id : state.selectedId,
@@ -850,6 +913,24 @@ export class PreGameShowController {
           z: -23.0
         },
         lerpSpeed: 4.0
+      };
+    }
+
+    if (ch.kind === 'locker_room_pre') {
+      // Exclusive Inside-the-Dressing-Room Cam framing Coach at the tactical board & players seated in gear!
+      return {
+        cutKey,
+        pos: {
+          x: lerp(94.5, 105.5, prog),
+          y: lerp(7.4, 6.7, prog),
+          z: lerp(63.2, 59.8, prog)
+        },
+        look: {
+          x: 100,
+          y: lerp(4.8, 4.4, prog),
+          z: 42.5
+        },
+        lerpSpeed: 4.2
       };
     }
 
@@ -935,7 +1016,7 @@ export class PreGameShowController {
       }
     }
 
-    // Chapter 8: Skate-in to Center Ice rising smoothly toward Broadcast framing
+    // Final Chapter: Skate-in to Center Ice rising smoothly toward Broadcast framing
     const rise = prog * prog * (3 - 2 * prog);
     return {
       cutKey,
@@ -960,7 +1041,7 @@ export class PreGameShowController {
   }
 
   // ==========================================================================
-  // Storyline & Statistics Builder (8 Chapters: Sky-Cam + Mascot/Food + Warmups!)
+  // Storyline & Statistics Builder (Sky-Cam + Mascot/Food + Optional Locker Room + Warmups!)
   // ==========================================================================
 
   _buildBroadcastChapters(state) {
@@ -981,23 +1062,83 @@ export class PreGameShowController {
     // Chapter 2: Inside-the-Arena Home Mascot, Fans Filing to Seats & Signature Concourse Food!
     const chInterior = this._buildArenaInteriorChapter(state, homeId, homeName);
 
-    // Chapter 3: Wide Indoor Warmups & Matchup Tale of the Tape
+    // Occasional (~45% of games) Pre-Game Locker Room All-Access Pep Talk ("sometimes before the game, not always")!
+    const showPreLocker = Boolean(state._forcePreGameLockerRoom) || Math.random() < 0.45;
+    const lockerSide = state._forcePreGameLockerSide || (Math.random() < 0.55 ? 'right' : 'left');
+    const chLocker = showPreLocker
+      ? this._buildLockerRoomChapter(
+          state,
+          lockerSide,
+          lockerSide === 'left' ? awayId : homeId,
+          lockerSide === 'left' ? awayName : homeName,
+          lockerSide === 'left' ? awayCoach : homeCoach
+        )
+      : null;
+
+    // Wide Indoor Warmups & Matchup Tale of the Tape
     const ch1 = this._buildMatchupChapter(state, awayId, homeId, awayName, homeName, aRec, hRec);
 
-    // Chapter 4: Behind the Benches (Away Coach & Home Coach)
+    // Behind the Benches (Away Coach & Home Coach)
     const ch2 = this._buildCoachesChapter(state, awayName, homeName, awayCoach, homeCoach, aRec, hRec);
 
-    // Chapter 5 & 6: Away Spotlight + Home Spotlight
+    // Away Spotlight + Home Spotlight
     const awayPick = this._pickTeamSpotlight(state, 'left', null);
     const homePick = this._pickTeamSpotlight(state, 'right', awayPick);
 
-    // Chapter 7: Shooting Gallery & Crease Practice Drills
+    // Shooting Gallery & Crease Practice Drills
     const ch5 = this._buildShootingDrillsChapter(state, awayId, homeId, awayName, homeName);
 
-    // Chapter 8: Starting Lineups, Two-Official Crew & Skate-In to Center Ice
+    // Starting Lineups, Two-Official Crew & Skate-In to Center Ice
     const ch6 = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
 
-    return [chSky, chInterior, ch1, ch2, awayPick, homePick, ch5, ch6];
+    const chapters = [chSky, chInterior];
+    if (chLocker) chapters.push(chLocker);
+    chapters.push(ch1, ch2, awayPick, homePick, ch5, ch6);
+
+    // Renumber CHAPTER X/N labels cleanly whether 8 or 9 chapters are active!
+    const total = chapters.length;
+    chapters.forEach((c, idx) => {
+      c.chapterLabel = String(c.chapterLabel || '').replace(/^CHAPTER \d+\/\d+/, `CHAPTER ${idx + 1}/${total}`);
+    });
+    return chapters;
+  }
+
+  _buildLockerRoomChapter(state, side, teamId, teamName, coachName) {
+    const teamPlayers = state.players.filter(p => p.team === side && !p.isGoalie);
+    const cap = teamPlayers.find(p => p.isCaptain) || teamPlayers[0];
+    const capName = cap ? cap.name : 'the captain';
+    const quotes = [
+      'Own the center lane, win every board battle, and protect our crease!',
+      'Fast puck support in transition — make them chase our speed all night!',
+      'Stay disciplined, finish checks cleanly, and bury second-chance rebounds!'
+    ];
+    const focusQuote = quotes[Math.floor(Math.random() * quotes.length)];
+
+    return {
+      kind: 'locker_room_pre',
+      focusSide: side,
+      chapterLabel: 'CHAPTER 3/9 • ALL-ACCESS LOCKER ROOM',
+      minDuration: 9.6,
+      turns: [
+        {
+          speaker: 'pbp',
+          text: `Exclusive all-access look inside the ${teamName} dressing room right before warmups, where Coach ${coachName} is going over final adjustments at the board!`,
+          delayAfter: 210
+        },
+        {
+          speaker: 'color',
+          text: `Look at ${capName} and the whole unit locked in tapping their sticks — you can feel the focus in that room before they hit the tunnel.`
+        }
+      ],
+      card: {
+        type: 'locker_room',
+        kicker: 'ALL-ACCESS LOCKER ROOM CAM • FINAL PRE-GAME BRIEFING',
+        teamId,
+        teamName,
+        coachName,
+        focusQuote
+      }
+    };
   }
 
   _buildSkyViewChapter(state, awayId, homeId, awayName, homeName) {

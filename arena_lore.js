@@ -540,3 +540,150 @@ export function getArenaTheme(teamIdRaw) {
   if (mapped && ARENA_THEMES[mapped]) return ARENA_THEMES[mapped];
   return ARENA_THEMES.minastirith;
 }
+
+function normVipKey(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+export const VIP_SUITE_CANDIDATES = [
+  {
+    id: 'bombadil_goldberry',
+    title: 'Tom Bombadil & Goldberry',
+    guestA: 'Tom Bombadil',
+    guestB: 'Goldberry',
+    badge: 'VIP GUESTS • OLD FOREST',
+    pbp: 'Look who is up in the Royal Luxury Suite tonight — Tom Bombadil himself alongside Goldberry, Daughter of the River!',
+    color: 'Bright blue coat, feathered hat, and a front-row glass view — Old Tom is clapping and singing along to every rush on the ice!'
+  },
+  {
+    id: 'thorin_dwalin',
+    title: 'Thorin Oakenshield & Dwalin',
+    guestA: 'Thorin Oakenshield',
+    guestB: 'Dwalin',
+    badge: 'OFF-DUTY MEHL STARS SCOUTING',
+    pbp: 'Checking in on the upper-deck luxury box — Thorin Oakenshield and Dwalin are taking in tonight’s matchup on their off-night!',
+    color: 'Pure business from those two — arms crossed behind the glass, scouting tendencies ahead of their next game on the schedule.'
+  },
+  {
+    id: 'elrond_legolas',
+    title: 'Lord Elrond & Legolas',
+    guestA: 'Elrond',
+    guestB: 'Legolas',
+    badge: 'ELVEN LORDS IN THE SUITE',
+    pbp: 'Look up in the center-ice luxury suite — Lord Elrond and Legolas have a panoramic view high above the bowl tonight!',
+    color: 'With Elven eyesight from up there, they do not miss a single stick-lift or cross-ice seam pass.'
+  },
+  {
+    id: 'galadriel_cirdan',
+    title: 'Lady Galadriel & Círdan',
+    guestA: 'Galadriel',
+    guestB: 'Cirdan',
+    badge: 'HIGH ELVEN DIGNITARIES',
+    pbp: 'Special dignitaries up in the Royal Suite tonight — Lady Galadriel and Círdan the Shipwright watching from behind the glass!',
+    color: 'When the Ring-bearers of Middle-earth show up in your luxury box, you know this game is the ticket in town.'
+  },
+  {
+    id: 'gimli_boromir',
+    title: 'Gimli & Boromir',
+    guestA: 'Gimli',
+    guestB: 'Boromir',
+    badge: 'OFF-DUTY STARS IN THE BOX',
+    pbp: 'Spotted up in the luxury suite — Gimli and Boromir enjoying a rare night off with a pair of frosty mugs at the glass!',
+    color: 'You can bet Gimli is keeping a loud personal tally of every heavy body check thrown down below!'
+  },
+  {
+    id: 'maggot_butterbur',
+    title: 'Farmer Maggot & Barliman Butterbur',
+    guestA: 'Farmer Maggot',
+    guestB: 'Barliman Butterbur',
+    badge: 'SHIRE & BREE VIP GUESTS',
+    pbp: 'Up in the luxury box, Farmer Maggot and Prancing Pony innkeeper Barliman Butterbur are raising foaming tankards behind the glass!',
+    color: 'They brought a whole basket of Shire mushrooms and two giant pints — living like absolute kings up in Suite One!'
+  },
+  {
+    id: 'treebeard_beorn',
+    title: 'Treebeard & Beorn',
+    guestA: 'Treebeard',
+    guestB: 'Beorn',
+    badge: 'COLOSSAL LUXURY SUITE GUESTS',
+    pbp: 'Look at the size of the guests in the upper luxury box tonight — Treebeard the Ent and Beorn barely fit under the suite ceiling!',
+    color: 'Good thing the engineers reinforced that upper deck — nobody sitting behind them is seeing over those shoulders!'
+  },
+  {
+    id: 'lobelia_whitfoot',
+    title: 'Lobelia Sackville-Baggins & Mayor Whitfoot',
+    guestA: 'Lobelia Sackville-Baggins',
+    guestB: 'Will Whitfoot',
+    badge: 'SHIRE HIGH SOCIETY SUITE',
+    pbp: 'Up in the velvet luxury suite, Lobelia Sackville-Baggins and Mayor Will Whitfoot are critiquing every single call from upstairs!',
+    color: 'Lobelia still has that umbrella clutched tight — heaven help anyone who spills a drop on the suite carpet!'
+  },
+  {
+    id: 'sauron_witchking',
+    title: 'Lord Sauron & the Witch-king',
+    guestA: 'Sauron',
+    guestB: 'Witch-king',
+    badge: 'MORDOR VIP SCOUTING BOX',
+    pbp: 'A chilling sight up in the luxury box — Lord Sauron and the Witch-king of Angmar are watching silently through the suite glass!',
+    color: 'Talk about intimidating scouting — nobody wants to cough up a turnover at the blue line with the Lidless Eye watching from upstairs!'
+  },
+  {
+    id: 'gandalf_radagast',
+    title: 'Gandalf the Grey & Radagast',
+    guestA: 'Gandalf',
+    guestB: 'Radagast',
+    badge: 'ISTARI WIZARDS OFF-DUTY',
+    pbp: 'No referee stripes tonight — Gandalf the Grey and Radagast the Brown are relaxing up in the luxury suite just taking in the game!',
+    color: 'Nice for the Wizards to enjoy three periods from a cushioned box without having to zap anybody for once!'
+  }
+];
+
+export function pickMatchVipSuiteGuests(state) {
+  if (!state) return null;
+  const busyKeys = new Set();
+  if (Array.isArray(state.players)) {
+    for (const p of state.players) {
+      busyKeys.add(normVipKey(p.player_id || ''));
+      busyKeys.add(normVipKey(p.name || ''));
+    }
+  }
+  if (state.teamCoaches) {
+    busyKeys.add(normVipKey(state.teamCoaches.left || ''));
+    busyKeys.add(normVipKey(state.teamCoaches.right || ''));
+  }
+  const refs = Array.isArray(state.referees) ? state.referees : (state.referee ? [state.referee] : []);
+  for (const r of refs) {
+    if (r && r.name) busyKeys.add(normVipKey(r.name));
+  }
+  busyKeys.delete('');
+
+  const conflict = name => {
+    const k = normVipKey(name);
+    for (const bk of busyKeys) {
+      if (bk && (bk.includes(k) || k.includes(bk))) return true;
+    }
+    return false;
+  };
+
+  const eligible = VIP_SUITE_CANDIDATES.filter(c => !conflict(c.guestA) && !conflict(c.guestB));
+  if (eligible.length === 0) return null;
+
+  const seedStr =
+    String(state.gameId || '') +
+    '|' +
+    String((state.matchup && state.matchup.left) || '') +
+    '|' +
+    String((state.matchup && state.matchup.right) || '');
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const u = Math.abs(h);
+  if (!state._forceVipSuite && (u % 100) < 18) return null;
+  return eligible[u % eligible.length];
+}

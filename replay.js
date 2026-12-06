@@ -31,10 +31,11 @@ export class InstantReplayController {
     this.replaySpeed = 0.5; // 0.5x slow-motion speed
     this.onHudChange = opts.onHudChange || null;
     this.onAngle2Start = opts.onAngle2Start || null;
+    this.onReplayComplete = opts.onReplayComplete || null;
 
     this.frames = [];
     this.simClock = 0;
-    this.maxHistorySimSec = 2.8;
+    this.maxHistorySimSec = 4.2;
 
     this.pendingTrigger = null; // { kind, title, goalSide, originY, eventSimTime, postRollRem }
     this.activeReplay = null;   // { id, kind, title, goalSide, originY, angles, angleIdx, cursor, holdTimer, clipFrames }
@@ -75,7 +76,11 @@ export class InstantReplayController {
 
   skip() {
     if (!this.activeReplay && !this.pendingTrigger) return;
+    const finished = this.activeReplay || this.pendingTrigger;
     this.cancelAll();
+    if (finished && this.onReplayComplete) {
+      this.onReplayComplete(finished);
+    }
   }
 
   nextAngle() {
@@ -122,6 +127,9 @@ export class InstantReplayController {
         vy: p.vy,
         facing: p.facing,
         aiTag: p.aiTag || '',
+        celebRole: p.celebRole || null,
+        celebStyle: p.celebStyle || null,
+        concededReaction: p.concededReaction || null,
         slapWindupTimer: p.slapWindupTimer || 0,
         slapWindupTotal: p.slapWindupTotal || 0.45,
         slapFollowTimer: p.slapFollowTimer || 0,
@@ -165,7 +173,7 @@ export class InstantReplayController {
       }
     }
 
-    // Goals always override any pending save replay
+    // Allow ~1.48 sim-seconds (~2.0 real seconds) of LIVE goal celebration, teammate huddle & beaten goalie reaction first!
     this.pendingTrigger = {
       kind: 'goal',
       title: `${prefix}: ${scorerName.toUpperCase()}`,
@@ -173,7 +181,7 @@ export class InstantReplayController {
       scoringSide: scoringSide || state.statusTeam || null,
       originY,
       eventSimTime: this.simClock,
-      postRollRem: 0.74
+      postRollRem: 1.48
     };
   }
 
@@ -215,10 +223,11 @@ export class InstantReplayController {
     const clipFrames = this.frames.slice();
     const minT = clipFrames[0].t;
     const maxT = clipFrames[clipFrames.length - 1].t;
+    const clipEnd = Math.min(maxT, trig.eventSimTime + (trig.kind === 'goal' ? 0.62 : 0.34));
 
     const angle1Start = Math.max(minT, trig.eventSimTime - 1.50);
     const angle2Start = Math.max(minT, trig.eventSimTime - 1.08);
-    if (maxT - angle1Start < 0.45) return;
+    if (clipEnd - angle1Start < 0.45) return;
 
     const id = this._seq++;
     this.activeReplay = {
@@ -231,8 +240,8 @@ export class InstantReplayController {
       originY: trig.originY,
       clipFrames,
       angles: [
-        { index: 0, label: 'ANGLE 1/2 • SLOT CAM',   startSim: angle1Start, endSim: maxT },
-        { index: 1, label: 'ANGLE 2/2 • CREASE CAM', startSim: angle2Start, endSim: maxT }
+        { index: 0, label: 'ANGLE 1/2 • SLOT CAM',   startSim: angle1Start, endSim: clipEnd },
+        { index: 1, label: 'ANGLE 2/2 • CREASE CAM', startSim: angle2Start, endSim: clipEnd }
       ],
       angleIdx: 0,
       cursor: angle1Start,
@@ -285,7 +294,9 @@ export class InstantReplayController {
             this.nextAngle();
             return this.update(0, liveState);
           } else {
+            const doneInfo = rep;
             this.cancelAll();
+            if (this.onReplayComplete) this.onReplayComplete(doneInfo);
             return null;
           }
         }
@@ -327,6 +338,9 @@ export class InstantReplayController {
         vy: lerp(sa.vy, sb.vy, alpha),
         facing: lerpAngle(sa.facing, sb.facing, alpha),
         aiTag: '',
+        celebRole: pickSnap.celebRole || null,
+        celebStyle: pickSnap.celebStyle || null,
+        concededReaction: pickSnap.concededReaction || null,
         slapWindupTimer: lerp(sa.slapWindupTimer, sb.slapWindupTimer, alpha),
         slapWindupTotal: pickSnap.slapWindupTotal,
         slapFollowTimer: lerp(sa.slapFollowTimer, sb.slapFollowTimer, alpha),

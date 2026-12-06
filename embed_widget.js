@@ -26,6 +26,8 @@ import {
   ensureMatchReferee,
   applyPenaltyFaceoffOverrides,
   releasePowerPlayPenaltyOnGoal,
+  initGoalCelebrationState,
+  clearGoalCelebrationState,
   callMinorPenalty,
   LIVE_BROADCAST_PACE
 } from './physics.js';
@@ -438,7 +440,12 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       $('replayAngleTag').textContent = hud.angleLabel;
       $('btnReplayNextAngle').classList.toggle('hidden', !hud.hasNextAngle);
     },
-    onAngle2Start: meta => commentary.onReplayAngle2(meta)
+    onAngle2Start: meta => commentary.onReplayAngle2(meta),
+    onReplayComplete: rep => {
+      if (rep && rep.kind === 'goal' && !isFastSimming && visible && !state.pendingFinalAfterGoal && Math.random() < 0.38) {
+        cutscenes.trigger(state, { kind: 'coach_upset', coachSide: rep.goalSide, reasonKind: 'goal' });
+      }
+    }
   });
   const cutscenes = new CutsceneController({
     commentary,
@@ -657,6 +664,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       p.aiTag = 'FACEOFF';
       p.aiDetail = `Lined up at ${dot.name}`;
     }
+    clearGoalCelebrationState(state);
     applyPenaltyFaceoffOverrides(state);
     Object.assign(state.puck, {
       x: fx, y: fy, z: 0, vx: 0, vy: 0, vz: 0, owner: null,
@@ -825,28 +833,45 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     $('btnSimToEnd').classList.add('hidden');
     $('btnShowBoxScore').classList.remove('hidden');
 
-    lastGameResult = buildMEHLGameResult(state);
+    const resultSnap = buildMEHLGameResult(state);
+    lastGameResult = resultSnap;
     onLog(`${state.statusText}! Final Score: ${state.teamNames.left} ${state.score.left} — ${state.teamNames.right} ${state.score.right}.`, null, true);
-    commentary.onGameFinal(state, lastGameResult);
+    commentary.onGameFinal(state, resultSnap);
     updateUI(true);
-    renderAndOpenBoxScoreModal(lastGameResult);
     if (onGameComplete) {
       try {
-        onGameComplete(lastGameResult);
+        onGameComplete(resultSnap);
       } catch (err) {
         console.error('onGameComplete callback error:', err);
       }
+    }
+
+    if (!isFastSimming && visible && cutscenes.enabled && viewMode !== '2d' && renderer3d) {
+      replay.cancelAll();
+      const started = cutscenes.trigger(state, {
+        kind: 'postgame_locker',
+        result: resultSnap,
+        onFinish: () => {
+          if (!destroyed && lastGameResult === resultSnap) renderAndOpenBoxScoreModal(resultSnap);
+        }
+      });
+      if (!started) {
+        renderAndOpenBoxScoreModal(resultSnap);
+      }
+    } else {
+      renderAndOpenBoxScoreModal(resultSnap);
     }
   }
 
   function onGoal(scoringSide) {
     state.score[scoringSide]++;
     state.phase = 'goal';
-    state.phaseTimer = 2.4;
+    state.phaseTimer = 2.65;
     if (state.sfx) state.sfx.goalHorn();
 
     const wasPPG = releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog);
     const event = recordGoalWithAssists(state, scoringSide, wasPPG);
+    initGoalCelebrationState(state, scoringSide, event && event.scorer ? event.scorer.id : null);
     const tName = state.teamNames[scoringSide];
     const assistStr = event.assists.length > 0
       ? `Assists: ${event.assists.map(a => a.name).join(', ')}`
