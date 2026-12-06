@@ -1807,6 +1807,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       if (puck.owner !== s) {
         s.breakawayPlan = null;
         s.breakawayAnnounced = false;
+        s._breakawayVoiceCalled = false;
+        s.carrierStallTimer = 0;
       }
       s.routeTimer = (s.routeTimer || 0) - dt;
       if (s.routeTimer <= 0) {
@@ -1972,12 +1974,46 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         const isGoalSideX = attackDir === 1
           ? (d.x > owner.x - 1.5 && d.x < oppGoalX + 2)
           : (d.x < owner.x + 1.5 && d.x > oppGoalX - 2);
-        if (isGoalSideX && Math.abs(d.y - 50) < 28) defendersGoalSide++;
+        if (isGoalSideX && (Math.abs(d.y - 50) < 38 || Math.abs(d.y - owner.y) < 12.5 || dd < 11.5)) {
+          defendersGoalSide++;
+        }
       }
 
-      const onBreakaway = !carrierBehindNet && defendersGoalSide === 0 && distToGoal < 66 && forwardGoalDist > 8;
+      // Check if an immobilized Wizard-lightning statue is directly blocking the carrier's lane!
+      let statueBlockingDrive = false;
+      for (const st of lightningStatues) {
+        if (st.id === owner.id) continue;
+        const dStat = Math.hypot(st.x - owner.x, st.y - owner.y);
+        const fwdStat = (st.x - owner.x) * attackDir;
+        const laneStat = pointToSegmentDist(st.x, st.y, owner.x, owner.y, oppGoalX, clamp(owner.y, 38, 62));
+        if ((fwdStat > -1.0 && fwdStat < 20 && laneStat < 5.6) || dStat < owner.r + st.r + 1.8) {
+          statueBlockingDrive = true;
+          if (!blockingDefObj || dStat < Math.hypot(blockingDefObj.x - owner.x, blockingDefObj.y - owner.y)) {
+            blockingDefObj = st;
+          }
+        }
+      }
+
+      const ownerSpeedNow = Math.hypot(owner.vx || 0, owner.vy || 0);
+      if (ownerSpeedNow < 4.8 && owner.holdTimer > 0.25) {
+        owner.carrierStallTimer = (owner.carrierStallTimer || 0) + dt;
+      } else {
+        owner.carrierStallTimer = Math.max(0, (owner.carrierStallTimer || 0) - dt * 2.0);
+      }
+      const carrierStalled = (owner.carrierStallTimer || 0) > 0.80;
+
+      const onBreakaway =
+        !carrierBehindNet &&
+        !statueBlockingDrive &&
+        !carrierStalled &&
+        defendersGoalSide === 0 &&
+        nearestDef > 8.2 &&
+        distToGoal < 66 &&
+        forwardGoalDist > 8;
       const hasClearPathToNet =
         !carrierBehindNet &&
+        !statueBlockingDrive &&
+        !carrierStalled &&
         forwardGoalDist > 9 &&
         (onBreakaway || (!defenderBlockingDrive && !shotLaneBlocked && nearestDef > 6.8 && Math.abs(owner.y - 50) < 32));
       const badAngleSide = !carrierBehindNet && Math.abs(owner.y - 50) > 22 && distToGoal < 30;
@@ -1991,7 +2027,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         if (!owner.breakawayPlan) {
           owner.breakawayPlan = chooseBreakawayPlan(owner, oppGoalie, oppGoalX, attackDir);
         }
-        if (!owner.breakawayAnnounced && distToGoal < 56 && distToGoal > 24 && onLog) {
+        if (!owner.breakawayAnnounced && distToGoal < 56 && distToGoal > 24 && ownerSpeedNow > 14 && onLog) {
           owner.breakawayAnnounced = true;
           onLog(`${owner.name} has a breakaway in alone on goal!`, owner.team, true);
         }
@@ -2004,6 +2040,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           + (nearestDef > 15 ? 10 : -(15 - nearestDef) * 1.65)
           + (distToGoal > 58 ? 7 : -2)
           - holdDecay
+          - (carrierStalled ? 28 : 0)
         ),
         16,
         85
@@ -2029,45 +2066,48 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         !onBreakaway &&
         !hasClearPathToNet &&
         !wantsBehindNet &&
-        (defenderBlockingDrive || (nearestDef < 8.2 && shotLaneBlocked) || (inOffZone && owner.maneuverMode === 'curl' && owner.holdTimer < 1.2 && shootScore < 48));
+        (defenderBlockingDrive || statueBlockingDrive || carrierStalled || (nearestDef < 8.2 && shotLaneBlocked) || (inOffZone && owner.maneuverMode === 'curl' && owner.holdTimer < 1.2 && shootScore < 48));
 
       if (onBreakaway && owner.breakawayPlan) {
         const plan = owner.breakawayPlan;
+        let bx, by;
         if (plan.type === 'deke') {
           if (distToGoal > 24) {
-            // Show forehand/outside fake first to pull the goalie off center!
-            owner.targetX = oppGoalX - attackDir * 19;
-            owner.targetY = clamp(50 + plan.startSide * 6.2, 38, 62);
+            bx = oppGoalX - attackDir * 19;
+            by = clamp(50 + plan.startSide * 6.2, 38, 62);
             carryTag = 'BREAKAWAY FAKE';
             carryDetail = 'Showing outside fake to freeze the goalie!';
           } else {
-            // Sharp lateral deke to the open side of the cage!
             plan.cutTriggered = true;
-            owner.targetX = oppGoalX - attackDir * 12.2;
-            owner.targetY = clamp(50 - plan.startSide * 7.2, 39, 61);
+            bx = oppGoalX - attackDir * 12.2;
+            by = clamp(50 - plan.startSide * 7.2, 39, 61);
             carryTag = 'DEKE MOVE!';
             carryDetail = 'Pulling forehand-backhand deke around the goalie!';
           }
         } else if (plan.type === 'across') {
           if (distToGoal > 28) {
-            owner.targetX = oppGoalX - attackDir * 22;
-            owner.targetY = clamp(50 + plan.startSide * 8.5, 36, 64);
+            bx = oppGoalX - attackDir * 22;
+            by = clamp(50 + plan.startSide * 8.5, 36, 64);
             carryTag = 'BREAKAWAY!';
             carryDetail = 'Approaching on the wing to cut across the crease!';
           } else {
             plan.cutTriggered = true;
-            owner.targetX = oppGoalX - attackDir * 13.0;
-            owner.targetY = clamp(50 - plan.startSide * 8.8, 38, 62);
+            bx = oppGoalX - attackDir * 13.0;
+            by = clamp(50 - plan.startSide * 8.8, 38, 62);
             carryTag = 'CUT ACROSS!';
             carryDetail = 'Cutting laterally across the crease to open the far post!';
           }
         } else {
-          // 'snipe' — hold high-speed stride right into the prime hashmark slot!
-          owner.targetX = oppGoalX - attackDir * 16.5;
-          owner.targetY = clamp(lerp(owner.y, 50 + plan.startSide * 3.5, 0.72), 41, 59);
+          bx = oppGoalX - attackDir * 16.5;
+          by = clamp(lerp(owner.y, 50 + plan.startSide * 3.5, 0.72), 41, 59);
           carryTag = 'BREAKAWAY SNIPE';
           carryDetail = 'Bearing down in full stride to pick a corner!';
         }
+        const safeBreak = lightningStatues.length > 0
+          ? adjustTargetForOpenIce(bx, by, owner, [], lightningStatues, 10, 0)
+          : { x: bx, y: by };
+        owner.targetX = safeBreak.x;
+        owner.targetY = safeBreak.y;
       } else if (hasClearPathToNet) {
         // Clear lane to the net — take full advantage and drive hard!
         const clearTargetX = oppGoalX - attackDir * 15.2;
@@ -2421,13 +2461,13 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
     // CASE C: LOOSE PUCK — 1 Chaser, 1 Wide Outlet Wing, 1 Deep Safety Defender
     // ========================================================================
     else {
-      const predX = clamp(puck.x + puck.vx * 0.28, 7, 193);
-      const predY = clamp(puck.y + puck.vy * 0.28, 10, 90);
+      const chaserLeadX = puck.x + puck.vx * 0.20;
+      const chaserLeadY = puck.y + puck.vy * 0.20;
 
       let designatedChaser = skaters.find(s => s.id === puck.passTargetId);
       if (!designatedChaser) {
         designatedChaser = [...skaters].sort(
-          (a, b) => Math.hypot(a.x - predX, a.y - predY) - Math.hypot(b.x - predX, b.y - predY)
+          (a, b) => Math.hypot(a.x - chaserLeadX, a.y - chaserLeadY) - Math.hypot(b.x - chaserLeadX, b.y - chaserLeadY)
         )[0];
       }
       if (!designatedChaser) continue;
@@ -2436,16 +2476,47 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       const safetyD = others.find(s => s.role === 'D') || others[0];
       const outletWing = others.find(s => s && s.id !== (safetyD && safetyD.id)) || others[1];
 
-      const chaserSafe = adjustTargetForOpenIce(predX, predY, designatedChaser, skaters, lightningStatues, 11, 14, true);
-      designatedChaser.targetX = chaserSafe.x;
-      designatedChaser.targetY = chaserSafe.y;
+      // Target the ACTUAL reachable puck position all the way to the boards (never clamp y to 10.5..89.5!)
+      // so opposing chasers never stop nose-to-nose 6-10 ft short of a board-side loose puck!
+      const margin = (designatedChaser.r || RINK.SKATER_R) + 0.18;
+      let cx = clamp(chaserLeadX, margin, RINK.W - margin);
+      let cy = clamp(chaserLeadY, margin, RINK.H - margin);
+
+      // If an opposing skater is also converging right on the loose puck, add a small tangential
+      // board-battle angle offset so the two chasers don't symmetrically wedge nose-to-nose!
+      const distChaserToPuck = Math.hypot(cx - designatedChaser.x, cy - designatedChaser.y);
+      const oppNearPuck = activeOpponents.find(o => Math.hypot(o.x - cx, o.y - cy) < 8.5);
+      if (oppNearPuck && distChaserToPuck > 4.2 && Math.hypot(puck.vx, puck.vy) < 8.0) {
+        const sideSign = isLeftSide(team) ? -1 : 1;
+        const inwardY = cy < 12 ? 1.4 : (cy > 88 ? -1.4 : sideSign * 1.3);
+        cx = clamp(cx + sideSign * 0.85, margin, RINK.W - margin);
+        cy = clamp(cy + inwardY, margin, RINK.H - margin);
+      }
+
+      // Only detour around a Wizard lightning statue if it lies strictly BETWEEN chaser and puck
+      for (const st of lightningStatues) {
+        if (distChaserToPuck > 6.2) {
+          const segD = pointToSegmentDist(st.x, st.y, designatedChaser.x, designatedChaser.y, cx, cy);
+          const dToStat = Math.hypot(st.x - cx, st.y - cy);
+          if (segD < 4.8 && dToStat > 4.8) {
+            const detourSign = designatedChaser.y >= st.y ? 1 : -1;
+            cy = clamp(st.y + detourSign * 7.2, margin, RINK.H - margin);
+            cx = clamp(lerp(designatedChaser.x, cx, 0.65), margin, RINK.W - margin);
+          }
+        }
+      }
+
+      designatedChaser.targetX = cx;
+      designatedChaser.targetY = cy;
       designatedChaser.aiTag = puck.passTargetId === designatedChaser.id ? 'RECEIVE' : 'CHASE';
       designatedChaser.aiDetail = 'Skating to win loose puck';
       designatedChaser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
 
+      const formX = clamp(chaserLeadX, 12, 188);
+      const formY = clamp(chaserLeadY, 12, 88);
       if (outletWing && outletWing !== safetyD) {
-        const wideY = predY < 50 ? 76 : 24;
-        outletWing.targetX = clamp(predX + attackDir * 14, 28, 172);
+        const wideY = formY < 50 ? 76 : 24;
+        outletWing.targetX = clamp(formX + attackDir * 14, 28, 172);
         outletWing.targetY = wideY;
         outletWing.aiTag = 'OUTLET';
         outletWing.aiDetail = 'Spreading wide as pass outlet';
@@ -2453,8 +2524,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       }
 
       if (safetyD) {
-        safetyD.targetX = clamp(predX - attackDir * 36, 22, 178);
-        safetyD.targetY = clamp(lerp(50, predY, 0.35), 26, 74);
+        safetyD.targetX = clamp(formX - attackDir * 36, 22, 178);
+        safetyD.targetY = clamp(lerp(50, formY, 0.35), 26, 74);
         safetyD.aiTag = 'SAFETY';
         safetyD.aiDetail = 'Holding defensive side';
         safetyD.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };

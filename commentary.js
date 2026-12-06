@@ -833,6 +833,7 @@ export class CommentaryDirector {
     }
 
     const cleanText = this._stripPartnerVocative(turn.text);
+    this.lastSpokenTurnText = cleanText;
     const meta = SPEAKER_META[turn.speaker] || SPEAKER_META.pbp;
     this.timeSinceAnySpeech = 0;
     if (this.onSubtitle) {
@@ -974,6 +975,11 @@ export class CommentaryDirector {
    */
   enqueueExchange(turns, priority = 1, isBanter = false, opts = {}) {
     if (this.mode === 'off' || !Array.isArray(turns) || turns.length === 0) return;
+
+    const firstLead = this._stripPartnerVocative(turns[0] && turns[0].text);
+    if (priority <= 2 && firstLead && firstLead === this.lastSpokenTurnText && this.timeSinceAnySpeech < 25.0) {
+      return;
+    }
 
     const busy = Boolean(this.currentSpeech);
     const curPrio = this.currentSpeech ? this.currentSpeech.priority : 0;
@@ -1555,14 +1561,17 @@ export class CommentaryDirector {
 
     const owner = state.puck && state.puck.owner;
 
-    // Live Breakaway Alert! Natural subject-first phrasing ("Player has a breakaway!")
+    // Live Breakaway Alert! Natural subject-first phrasing ("Player has a breakaway!") — once per possession & only at speed!
     if (
       state.phase === 'play' &&
       owner &&
       !owner.isGoalie &&
+      !owner._breakawayVoiceCalled &&
+      Math.hypot(owner.vx || 0, owner.vy || 0) > 14.0 &&
       (owner.aiTag === 'BREAKAWAY!' || owner.aiTag === 'DEKE!' || owner.aiTag === 'ACROSS CREASE!') &&
       this.breakawayCallCooldown <= 0
     ) {
+      owner._breakawayVoiceCalled = true;
       this.breakawayCallCooldown = 9.0;
       this.pbpExciteCooldown = 2.8;
       this.enqueueExchange(

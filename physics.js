@@ -1706,7 +1706,7 @@ export function stepSimulation(state, dt, callbacks) {
 
       // 2. STICK POKE-CHECK & REACH-IN STICK PENALTY RISK
       const defAbility = clamp(defChk / 100, 0.25, 1.0);
-      const reach = 5.85 + 2.25 * defAbility;
+      const reach = Math.max(5.85 + 2.25 * defAbility, carrier.r + def.r + 1.45);
       if (d < reach && def.checkCooldown <= 0) {
         def.checkCooldown = 1.35;
 
@@ -1826,6 +1826,66 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   const puck = state.puck;
+
+  // Universal Live-Play Anti-Deadlock Watchdog: guarantees skaters & puck can NEVER freeze in place!
+  let maxLiveSkaterSpd = 0;
+  for (const pl of state.players) {
+    if (!pl.isGoalie && !isPlayerPenalized(pl)) {
+      const s = Math.hypot(pl.vx || 0, pl.vy || 0);
+      if (s > maxLiveSkaterSpd) maxLiveSkaterSpd = s;
+    }
+  }
+  const curPuckSpd = Math.hypot(puck.vx || 0, puck.vy || 0);
+  if (maxLiveSkaterSpd < 2.8 && curPuckSpd < 2.5 && !(puck.owner && puck.owner.isGoalie)) {
+    state.liveStallTimer = (state.liveStallTimer || 0) + dt;
+    if (state.liveStallTimer >= 1.85) {
+      state.liveStallTimer = 0;
+      if (puck.owner && !puck.owner.isGoalie) {
+        // Pinned puck carrier tie-up -> kick puck free toward open center ice!
+        const pinned = puck.owner;
+        pinned.pickupCooldown = 0.55;
+        pinned.breakawayPlan = null;
+        puck.owner = null;
+        const kickAng = Math.atan2(50 - pinned.y, 100 - pinned.x) + (Math.random() - 0.5) * 0.9;
+        puck.vx = Math.cos(kickAng) * 36;
+        puck.vy = Math.sin(kickAng) * 36;
+        puck.isShot = false;
+        puck.isSlapshot = false;
+        if (state.sfx) state.sfx.stickTap();
+        onLog(`Scrum along the ice — the puck squirts free out of the tie-up!`, null);
+      } else if (!puck.owner) {
+        // Loose puck wedged along boards/post -> scoop by closest nearby skater or blow frozen-puck whistle!
+        const candidates = state.players
+          .filter(pl => !pl.isGoalie && !isPlayerPenalized(pl) && !(pl.knockdownTimer > 0))
+          .sort((a, b) => Math.hypot(a.x - puck.x, a.y - puck.y) - Math.hypot(b.x - puck.x, b.y - puck.y));
+        const nearest = candidates[0];
+        if (nearest && Math.hypot(nearest.x - puck.x, nearest.y - puck.y) <= 12.5) {
+          nearest.pickupCooldown = 0;
+          assignPuckTo(nearest, state, onLog);
+          const kickAng = Math.atan2(50 - nearest.y, 100 - nearest.x);
+          nearest.vx = Math.cos(kickAng) * 18;
+          nearest.vy = Math.sin(kickAng) * 18;
+          onLog(`${nearest.name} digs the pinned puck free off the boards!`, nearest.team);
+        } else {
+          const nearLeft = puck.x < 68;
+          const nearRight = puck.x > 132;
+          const topHalf = puck.y <= 50;
+          const dot = nearLeft
+            ? (topHalf ? FACEOFF_DOTS.leftTop : FACEOFF_DOTS.leftBot)
+            : (nearRight ? (topHalf ? FACEOFF_DOTS.rightTop : FACEOFF_DOTS.rightBot) : FACEOFF_DOTS.center);
+          state.nextFaceoffDot = dot;
+          state.phase = 'whistle';
+          state.phaseTimer = 0.75;
+          if (state.sfx && state.sfx.whistle) state.sfx.whistle();
+          onLog(`Whistle! Puck frozen along the boards — faceoff at ${dot.name}.`, null);
+          return;
+        }
+      }
+    }
+  } else {
+    state.liveStallTimer = 0;
+  }
+
   if (puck.owner) {
     const o = puck.owner;
     const reachScale = (o.build && o.build.reachScale) || 1.0;
@@ -2234,12 +2294,12 @@ export function stepSimulation(state, dt, callbacks) {
           return;
         }
       } else {
-        const isOpponentPassOrShot = puck.lastTouchTeam && puck.lastTouchTeam !== p.team;
+        const isOpponentPassOrShot = Boolean(puck.lastTouchTeam && puck.lastTouchTeam !== p.team && puckSpeed > 22);
         const chkSkill = (p.skills && p.skills.checking) || p.ratings.defense || 80;
         const defAbility = clamp(chkSkill / 100, 0.25, 1.0);
         const reach = isOpponentPassOrShot
           ? p.r + RINK.PUCK_R + 0.80 + 1.10 * defAbility
-          : p.r + RINK.PUCK_R + 2.15;
+          : p.r + RINK.PUCK_R + 2.45;
         const d = Math.hypot(puck.x - p.x, puck.y - p.y);
 
         if (d < reach) {
