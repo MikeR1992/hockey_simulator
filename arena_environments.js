@@ -1667,6 +1667,538 @@ function buildLockerRoomSet(teamName, coachName, palette, crestTex) {
   return { root, coachRig, animT: 0 };
 }
 
+function hexIntToCss(h, fallback = '#2563eb') {
+  if (typeof h !== 'number' || !isFinite(h)) return fallback;
+  return `#${(h & 0xffffff).toString(16).padStart(6, '0')}`;
+}
+
+const PORTRAIT_PRESETS = {
+  // Elves
+  legolas: { skin: '#f7e4d4', hair: '#facc15', eyes: '#2563eb', longHair: true, ears: 'elf', crown: 'circlet_silver' },
+  thranduil: { skin: '#f7e4d4', hair: '#fef08a', eyes: '#38bdf8', longHair: true, ears: 'elf', crown: 'woodland' },
+  elrond: { skin: '#f5e1cf', hair: '#3b2314', eyes: '#1e3a8a', longHair: true, ears: 'elf', crown: 'circlet_gold' },
+  arwen: { skin: '#f8e6d8', hair: '#1e1b18', eyes: '#1d4ed8', longHair: true, ears: 'elf', crown: 'circlet_silver' },
+  haldir: { skin: '#f6e2d1', hair: '#eab308', eyes: '#1e40af', longHair: true, ears: 'elf' },
+  tauriel: { skin: '#f6e3d4', hair: '#9a2c10', eyes: '#15803d', longHair: true, ears: 'elf' },
+  celeborn: { skin: '#f7e5d6', hair: '#e2e8f0', eyes: '#38bdf8', longHair: true, ears: 'elf', crown: 'circlet_silver' },
+  celebrimbor: { skin: '#f5e1cf', hair: '#18181b', eyes: '#1d4ed8', longHair: false, ears: 'elf', crown: 'circlet_silver' },
+  rumil: { skin: '#f6e2d1', hair: '#fef08a', eyes: '#1e3a8a', longHair: true, ears: 'elf', crown: 'gold_helm' },
+  lindir: { skin: '#f5e1cf', hair: '#361e10', eyes: '#1e293b', longHair: true, ears: 'elf' },
+
+  // Dwarves
+  gimli: { skin: '#e8bfa2', hair: '#9a3412', beard: 'full', beardCol: '#9a3412', eyes: '#451a03', crown: 'dwarf_helm' },
+  gloin: { skin: '#e8bfa2', hair: '#b45309', beard: 'full', beardCol: '#b45309', eyes: '#451a03' },
+  thorin: { skin: '#e8c1a4', hair: '#18181b', beard: 'trimmed', beardCol: '#1f2937', eyes: '#2563eb', longHair: true, crown: 'crown_silver' },
+  thorinoakenshield: { skin: '#e8c1a4', hair: '#18181b', beard: 'trimmed', beardCol: '#1f2937', eyes: '#2563eb', longHair: true, crown: 'crown_silver' },
+  balin: { skin: '#ecc6aa', hair: '#f1f5f9', beard: 'full', beardCol: '#f1f5f9', eyes: '#334155' },
+  oin: { skin: '#e8c0a2', hair: '#cbd5e1', beard: 'full', beardCol: '#e2e8f0', eyes: '#334155' },
+  dwalin: { skin: '#e2b494', hair: null, bald: true, beard: 'trimmed', beardCol: '#27272a', eyes: '#1e293b', tattoo: true },
+  fili: { skin: '#ecc6aa', hair: '#eab308', beard: 'braided', beardCol: '#eab308', eyes: '#1d4ed8', longHair: true },
+  kili: { skin: '#ecc6aa', hair: '#291d16', beard: 'stubble', beardCol: '#291d16', eyes: '#451a03', longHair: true },
+  dainii: { skin: '#e5b899', hair: '#b91c1c', beard: 'braided', beardCol: '#991b1b', eyes: '#1e293b', crown: 'dwarf_helm' },
+  dainironfoot: { skin: '#e5b899', hair: '#b91c1c', beard: 'braided', beardCol: '#991b1b', eyes: '#1e293b', crown: 'dwarf_helm' },
+  bofur: { skin: '#ecc6aa', hair: '#451a03', beard: 'stubble', beardCol: '#451a03', eyes: '#334155', crown: 'fur_hat' },
+  bombur: { skin: '#efc9ad', hair: '#c2410c', beard: 'braided', beardCol: '#c2410c', eyes: '#451a03' },
+  bifur: { skin: '#e5b899', hair: '#27272a', beard: 'full', beardCol: '#52525b', eyes: '#1e293b' },
+  dori: { skin: '#ecc6aa', hair: '#d1d5db', beard: 'braided', beardCol: '#d1d5db', eyes: '#334155' },
+  nori: { skin: '#e8c0a2', hair: '#57361e', beard: 'trimmed', beardCol: '#57361e', eyes: '#334155' },
+  ori: { skin: '#f0ccb0', hair: '#6b4423', beard: 'stubble', beardCol: '#6b4423', eyes: '#334155' },
+  duriniv: { skin: '#e8bfa2', hair: '#1f2937', beard: 'full', beardCol: '#1f2937', eyes: '#1d4ed8', crown: 'crown_gold' },
+
+  // Hobbits
+  frodo: { skin: '#f3cfb6', hair: '#2c1b12', eyes: '#1d4ed8', curls: true, ears: 'hobbit' },
+  frodobaggins: { skin: '#f3cfb6', hair: '#2c1b12', eyes: '#1d4ed8', curls: true, ears: 'hobbit' },
+  sam: { skin: '#f0c4a6', hair: '#b47b38', eyes: '#451a03', curls: true, ears: 'hobbit' },
+  samgamgee: { skin: '#f0c4a6', hair: '#b47b38', eyes: '#451a03', curls: true, ears: 'hobbit' },
+  merry: { skin: '#f2cab0', hair: '#854d0e', eyes: '#1e3a8a', curls: true, ears: 'hobbit' },
+  merrybrandybuck: { skin: '#f2cab0', hair: '#854d0e', eyes: '#1e3a8a', curls: true, ears: 'hobbit' },
+  pippin: { skin: '#f2cab0', hair: '#713f12', eyes: '#15803d', curls: true, ears: 'hobbit' },
+  pippintook: { skin: '#f2cab0', hair: '#713f12', eyes: '#15803d', curls: true, ears: 'hobbit' },
+  bilbo: { skin: '#f2cab0', hair: '#92400e', eyes: '#334155', curls: true, ears: 'hobbit' },
+  bilbobaggins: { skin: '#f2cab0', hair: '#92400e', eyes: '#334155', curls: true, ears: 'hobbit' },
+  rosie: { skin: '#f6d5be', hair: '#d97706', eyes: '#15803d', curls: true, longHair: true, ears: 'hobbit' },
+  rosiecotton: { skin: '#f6d5be', hair: '#d97706', eyes: '#15803d', curls: true, longHair: true, ears: 'hobbit' },
+  smeagol: { skin: '#cbd5cb', hair: '#475569', bald: true, eyes: '#38bdf8', ears: 'hobbit' },
+  deagol: { skin: '#eed0b8', hair: '#573a22', eyes: '#334155', curls: true, ears: 'hobbit' },
+
+  // Men
+  aragorn: { skin: '#eac3a6', hair: '#1c1917', beard: 'stubble', beardCol: '#1c1917', eyes: '#334155', longHair: true, crown: 'circlet_silver' },
+  boromir: { skin: '#ecc6aa', hair: '#78350f', beard: 'trimmed', beardCol: '#78350f', eyes: '#334155', longHair: true },
+  faramir: { skin: '#eed0b8', hair: '#6b3e1b', beard: 'stubble', beardCol: '#6b3e1b', eyes: '#334155', longHair: true },
+  elendil: { skin: '#eed0b8', hair: '#1e293b', beard: 'trimmed', beardCol: '#334155', eyes: '#1e3a8a', longHair: true, crown: 'gondor_helm' },
+  isildur: { skin: '#ecc6aa', hair: '#18181b', beard: 'stubble', beardCol: '#18181b', eyes: '#1e3a8a', longHair: true, crown: 'circlet_silver' },
+  anarion: { skin: '#ecc6aa', hair: '#291d16', beard: 'stubble', beardCol: '#291d16', eyes: '#334155', crown: 'gold_helm' },
+  theoden: { skin: '#f2d3bc', hair: '#fef08a', beard: 'trimmed', beardCol: '#fef08a', eyes: '#2563eb', longHair: true, crown: 'crown_gold' },
+  eomer: { skin: '#ecc5a8', hair: '#eab308', beard: 'trimmed', beardCol: '#ca8a04', eyes: '#1e293b', longHair: true, crown: 'gold_helm' },
+  eowyn: { skin: '#f8e2d0', hair: '#fde047', eyes: '#2563eb', longHair: true },
+  bard: { skin: '#ecc6aa', hair: '#271c15', beard: 'stubble', beardCol: '#271c15', eyes: '#1e293b', longHair: true },
+  wormtongue: { skin: '#d9ddd2', hair: '#09090b', eyes: '#1e293b', longHair: true },
+  mouthofsauron: { skin: '#cbd5e1', hair: '#09090b', eyes: '#ef4444', crown: 'dark_helm' },
+
+  // Orcs & Uruk-hai
+  azog: { skin: '#cbd5cc', hair: null, bald: true, eyes: '#38bdf8', tusks: true, scar: true, ears: 'orc' },
+  bolg: { skin: '#bfc8c2', hair: '#1f2937', bald: true, eyes: '#facc15', tusks: true, scar: true, ears: 'orc' },
+  lurtz: { skin: '#5c3124', hair: '#09090b', eyes: '#f59e0b', longHair: true, tusks: true, warpaint: true, ears: 'orc' },
+  ugluk: { skin: '#63372a', hair: '#cbd5e1', eyes: '#f59e0b', longHair: true, tusks: true, warpaint: true, ears: 'orc' },
+  gothmog: { skin: '#c4b5a6', hair: '#27272a', bald: true, eyes: '#eab308', tusks: true, scar: true, ears: 'orc' }
+};
+
+function resolveCharacterPortraitSpec(player) {
+  const key = normalizeCharKey((player && (player.player_id || player.name)) || '');
+  if (PORTRAIT_PRESETS[key]) return PORTRAIT_PRESETS[key];
+  const race = String((player && player.race) || 'man').toLowerCase();
+  if (race.includes('elf')) {
+    return { skin: '#f6e3d4', hair: '#eab308', eyes: '#2563eb', longHair: true, ears: 'elf', crown: 'circlet_silver' };
+  }
+  if (race.includes('dwarf')) {
+    return { skin: '#e8bfa2', hair: '#78350f', beard: 'full', beardCol: '#78350f', eyes: '#334155', crown: 'dwarf_helm' };
+  }
+  if (race.includes('hobbit')) {
+    return { skin: '#f2cab0', hair: '#78350f', eyes: '#1e3a8a', curls: true, ears: 'hobbit' };
+  }
+  if (race.includes('orc') || race.includes('uruk')) {
+    return { skin: '#6b7a68', hair: '#18181b', eyes: '#f59e0b', tusks: true, scar: true, ears: 'orc' };
+  }
+  return { skin: '#ecc6aa', hair: '#3b2314', beard: 'stubble', beardCol: '#3b2314', eyes: '#1e293b' };
+}
+
+function drawMiddleEarthCharacterPortrait(ctx, x, y, w, h, player, homePal) {
+  const spec = resolveCharacterPortraitSpec(player);
+  const priCss = hexIntToCss(homePal && homePal.skater, '#1d4ed8');
+  const secCss = hexIntToCss(homePal && (homePal.secondary ?? homePal.trim), '#fbbf24');
+
+  ctx.save();
+  // Rounded portrait frame clip
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 16);
+  ctx.clip();
+
+  // Team spotlight radial backdrop
+  const bg = ctx.createRadialGradient(x + w * 0.5, y + h * 0.42, 14, x + w * 0.5, y + h * 0.5, w * 0.78);
+  bg.addColorStop(0, secCss);
+  bg.addColorStop(0.45, priCss);
+  bg.addColorStop(1, '#090f1d');
+  ctx.fillStyle = bg;
+  ctx.fillRect(x, y, w, h);
+
+  const cx = x + w * 0.5;
+  const cy = y + h * 0.46;
+
+  // Back flowing hair (behind shoulders & neck)
+  if (spec.longHair && spec.hair) {
+    ctx.fillStyle = spec.hair;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 28, 54, 62, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Hockey Sweater Shoulders & V-Neck Collar
+  ctx.fillStyle = priCss;
+  ctx.beginPath();
+  ctx.ellipse(cx, y + h + 8, 88, 62, 0, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = secCss;
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(cx - 24, y + h - 42);
+  ctx.lineTo(cx, y + h - 20);
+  ctx.lineTo(cx + 24, y + h - 42);
+  ctx.stroke();
+
+  // Goalie chest pad / Captain 'C' badge on sweater
+  if (player && (player.isCaptain || player.role === 'C')) {
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '900 20px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('C', cx + 42, y + h - 18);
+  }
+
+  // Neck
+  ctx.fillStyle = spec.skin;
+  ctx.fillRect(cx - 16, cy + 32, 32, 26);
+
+  // Pointed Elf / Hobbit / Orc Ears
+  if (spec.ears === 'elf' || spec.ears === 'hobbit' || spec.ears === 'orc') {
+    ctx.fillStyle = spec.skin;
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 40, cy - 8);
+      ctx.lineTo(cx + s * 58, cy - (spec.ears === 'hobbit' ? 12 : 22));
+      ctx.lineTo(cx + s * 42, cy + 14);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Head / Face oval
+  ctx.fillStyle = spec.skin;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 43, 50, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Uruk-hai White Hand warpaint or battle scar
+  if (spec.warpaint) {
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 10, cy - 4, 16, 22, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (spec.scar) {
+    ctx.strokeStyle = 'rgba(127, 29, 29, 0.75)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 22, cy - 22);
+    ctx.lineTo(cx - 6, cy + 12);
+    ctx.stroke();
+  }
+  if (spec.tattoo) {
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.65)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 28, cy - 34);
+    ctx.lineTo(cx - 14, cy - 24);
+    ctx.moveTo(cx + 28, cy - 34);
+    ctx.lineTo(cx + 14, cy - 24);
+    ctx.stroke();
+  }
+
+  // Eyes & Brows
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(cx + s * 16, cy - 6, 7.5, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = spec.eyes || '#1e293b';
+    ctx.beginPath();
+    ctx.arc(cx + s * 16, cy - 6, 4.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#09090b';
+    ctx.beginPath();
+    ctx.arc(cx + s * 16, cy - 6, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = spec.hair || spec.beardCol || '#1e293b';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(cx + s * 8, cy - (spec.tusks ? 13 : 16));
+    ctx.lineTo(cx + s * 25, cy - (spec.tusks ? 17 : 15));
+    ctx.stroke();
+  }
+
+  // Nose
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 5);
+  ctx.lineTo(cx - 3, cy + 9);
+  ctx.lineTo(cx + 4, cy + 10);
+  ctx.stroke();
+
+  // Beard / Stubble / Smile / Orc Tusks
+  if (spec.beard === 'full' || spec.beard === 'braided') {
+    ctx.fillStyle = spec.beardCol || spec.hair || '#78350f';
+    ctx.beginPath();
+    ctx.moveTo(cx - 40, cy + 6);
+    ctx.quadraticCurveTo(cx - 44, cy + 68, cx, cy + 78);
+    ctx.quadraticCurveTo(cx + 44, cy + 68, cx + 40, cy + 6);
+    ctx.quadraticCurveTo(cx, cy + 20, cx - 40, cy + 6);
+    ctx.fill();
+    if (spec.beard === 'braided') {
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(cx - 15, cy + 54, 9, 6);
+      ctx.fillRect(cx + 6, cy + 54, 9, 6);
+    }
+  } else if (spec.beard === 'trimmed' || spec.beard === 'stubble') {
+    ctx.fillStyle = spec.beard === 'stubble' ? 'rgba(30, 25, 22, 0.36)' : (spec.beardCol || '#1f2937');
+    ctx.beginPath();
+    ctx.arc(cx, cy + 8, 39, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.fill();
+  }
+
+  // Mouth / Expression
+  ctx.strokeStyle = spec.tusks ? '#1e293b' : '#7c2d12';
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  if (spec.tusks) {
+    ctx.moveTo(cx - 15, cy + 24);
+    ctx.lineTo(cx + 15, cy + 24);
+    ctx.stroke();
+    ctx.fillStyle = '#fef3c7';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + s * 12 - 3, cy + 24);
+      ctx.lineTo(cx + s * 12, cy + 13);
+      ctx.lineTo(cx + s * 12 + 3, cy + 24);
+      ctx.fill();
+    }
+  } else {
+    ctx.arc(cx, cy + 17, 12, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  }
+
+  // Top Hair / Hobbit Curls
+  if (!spec.bald && spec.hair) {
+    ctx.fillStyle = spec.hair;
+    if (spec.curls) {
+      for (const [ox, oy, r] of [[-28, -32, 16], [-14, -42, 17], [0, -45, 18], [15, -42, 17], [28, -32, 16], [-36, -16, 13], [36, -16, 13]]) {
+        ctx.beginPath();
+        ctx.arc(cx + ox, cy + oy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy - 10, 45, Math.PI * 1.04, Math.PI * 1.96);
+      ctx.fill();
+    }
+  }
+
+  // Royal Circlets, Elven Crowns & Dwarf/Gondor Helms
+  if (spec.crown === 'circlet_gold' || spec.crown === 'circlet_silver' || spec.crown === 'woodland') {
+    ctx.strokeStyle = spec.crown === 'circlet_silver' ? '#e2e8f0' : '#fbbf24';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 40, cy - 26);
+    ctx.quadraticCurveTo(cx, cy - 18, cx + 40, cy - 26);
+    ctx.stroke();
+    if (spec.crown === 'woodland') {
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.arc(cx, cy - 23, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (spec.crown === 'crown_gold' || spec.crown === 'crown_silver') {
+    ctx.fillStyle = spec.crown === 'crown_silver' ? '#cbd5e1' : '#fbbf24';
+    ctx.beginPath();
+    ctx.moveTo(cx - 36, cy - 28);
+    ctx.lineTo(cx - 26, cy - 44);
+    ctx.lineTo(cx - 12, cy - 31);
+    ctx.lineTo(cx, cy - 48);
+    ctx.lineTo(cx + 12, cy - 31);
+    ctx.lineTo(cx + 26, cy - 44);
+    ctx.lineTo(cx + 36, cy - 28);
+    ctx.closePath();
+    ctx.fill();
+  } else if (spec.crown === 'dwarf_helm' || spec.crown === 'gold_helm' || spec.crown === 'gondor_helm' || spec.crown === 'dark_helm') {
+    ctx.fillStyle = spec.crown === 'gold_helm' ? '#d97706' : (spec.crown === 'dark_helm' ? '#18181b' : '#475569');
+    ctx.beginPath();
+    ctx.arc(cx, cy - 14, 46, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.fill();
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(cx - 4, cy - 38, 8, 26); // Nasal bar
+  } else if (spec.crown === 'fur_hat') {
+    ctx.fillStyle = '#573a24';
+    ctx.fillRect(cx - 42, cy - 48, 84, 24);
+    ctx.fillRect(cx - 48, cy - 28, 14, 34);
+    ctx.fillRect(cx + 34, cy - 28, 14, 34);
+  }
+
+  // Border frame
+  ctx.strokeStyle = secCss;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(x + 2, y + 2, w - 4, h - 4, 15);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function buildArenaJumbotronRig(theme, homePal) {
+  const root = new THREE.Group();
+  root.name = 'ArenaJumbotronScoreboard';
+  // Mounted high above the far glass (y = 27.3..40.7 at z = -24):
+  //   - Completely above the 3D Broadcast Cam top frustum (y = 26.7 at z = -24) so it NEVER blocks live gameplay!
+  //   - Front-and-center above the spotlighted Hometown Starters during Pre-Game Player Intros & Action/Orbit views!
+  root.position.set(100, 34.0, -24.0);
+
+  const frameGroup = new THREE.Group();
+  const trimCol = (homePal && homePal.secondary !== undefined) ? homePal.secondary : 0xfbbf24;
+  const priCol = (homePal && homePal.skater !== undefined) ? homePal.skater : 0x1d4ed8;
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.46, metalness: 0.35 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: trimCol, roughness: 0.34, metalness: 0.45 });
+  const bannerMat = new THREE.MeshStandardMaterial({ color: priCol, roughness: 0.45, metalness: 0.18 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(41.0, 13.6, 3.2), housingMat);
+  const topCrown = new THREE.Mesh(new THREE.BoxGeometry(42.4, 1.1, 3.8), trimMat);
+  topCrown.position.y = 7.25;
+  const botTrim = new THREE.Mesh(new THREE.BoxGeometry(42.0, 0.85, 3.6), trimMat);
+  botTrim.position.y = -7.1;
+  const sideBarL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 13.8, 3.5), bannerMat);
+  sideBarL.position.x = -20.6;
+  const sideBarR = new THREE.Mesh(new THREE.BoxGeometry(1.1, 13.8, 3.5), bannerMat);
+  sideBarR.position.x = 20.6;
+
+  // Suspension roof struts
+  const strutGeo = new THREE.CylinderGeometry(0.24, 0.24, 14.0, 8);
+  for (const sx of [-14.5, 14.5]) {
+    const strut = new THREE.Mesh(strutGeo, housingMat);
+    strut.position.set(sx, 14.2, -0.4);
+    frameGroup.add(strut);
+  }
+  frameGroup.add(body, topCrown, botTrim, sideBarL, sideBarR);
+  mergeStaticLeafMeshes(frameGroup);
+
+  const tiltGroup = new THREE.Group();
+  tiltGroup.rotation.x = 0.14; // Angled slightly downward toward center ice!
+  tiltGroup.add(frameGroup);
+
+  let canvas = null;
+  let ctx = null;
+  let screenTex = null;
+  if (typeof document !== 'undefined') {
+    canvas = document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 256;
+    ctx = canvas.getContext('2d');
+    screenTex = new THREE.CanvasTexture(canvas);
+    screenTex.colorSpace = THREE.SRGBColorSpace;
+  }
+
+  const screenMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    map: screenTex,
+    toneMapped: false
+  });
+  const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(39.0, 12.2), screenMat);
+  screenMesh.position.set(0, 0, 1.66);
+  tiltGroup.add(screenMesh);
+  root.add(tiltGroup);
+
+  return {
+    root,
+    canvas,
+    ctx,
+    screenTex,
+    lastDrawSig: ''
+  };
+}
+
+function updateArenaJumbotronCanvas(rig, state, theme, homePal, awayPal) {
+  if (!rig || !rig.ctx || !rig.canvas) return;
+  const intro = state.jumbotronIntroPlayer || null;
+  const scoreL = (state.score && state.score.left) || 0;
+  const scoreR = (state.score && state.score.right) || 0;
+  const period = state.period || 1;
+  const clockSec = Math.max(0, Math.floor(state.clock || 0));
+  const clockBucket = intro ? 0 : Math.floor(clockSec / 2);
+  const isGoal = state.phase === 'goal';
+  const awayName = (state.teamNames && state.teamNames.left) || 'AWAY';
+  const homeName = (state.teamNames && state.teamNames.right) || 'HOME';
+
+  const drawSig = intro
+    ? `INTRO|${intro.id || intro.name}|${intro.introIndex || 0}|${homeName}`
+    : `LIVE|${awayName}|${homeName}|${scoreL}|${scoreR}|${period}|${clockBucket}|${isGoal ? 1 : 0}`;
+  if (rig.lastDrawSig === drawSig) return;
+  rig.lastDrawSig = drawSig;
+
+  const ctx = rig.ctx;
+  const W = rig.canvas.width;
+  const H = rig.canvas.height;
+  const priCss = hexIntToCss(homePal && homePal.skater, '#1d4ed8');
+  const secCss = hexIntToCss(homePal && (homePal.secondary ?? homePal.trim), '#fbbf24');
+  const awayCss = hexIntToCss(awayPal && awayPal.skater, '#dc2626');
+
+  ctx.clearRect(0, 0, W, H);
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, '#070d1a');
+  bg.addColorStop(0.55, '#0f172a');
+  bg.addColorStop(1, '#091020');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  if (intro) {
+    // 1. Left Portrait Card: Custom Middle-earth Face Portrait on the Arena Jumbotron!
+    drawMiddleEarthCharacterPortrait(ctx, 22, 16, 206, 224, intro, homePal);
+
+    // 2. Right Arena Intro Announcement Panel
+    ctx.fillStyle = priCss;
+    ctx.fillRect(248, 18, W - 270, 34);
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '900 17px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`★ ${homeName.toUpperCase()} • HOMETOWN STARTING LINEUP ★`, 262, 41);
+
+    const numTxt = intro.num !== undefined ? `#${intro.num}` : '';
+    const secInt = (homePal && (homePal.secondary ?? homePal.trim)) ?? 0xfbbf24;
+    const sr = ((secInt >> 16) & 255) / 255;
+    const sg = ((secInt >> 8) & 255) / 255;
+    const sb = (secInt & 255) / 255;
+    const secLum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
+    ctx.fillStyle = secLum >= 0.46 ? secCss : '#fbbf24';
+    ctx.font = '900 46px system-ui, sans-serif';
+    ctx.fillText(numTxt, 250, 108);
+
+    const numWidth = numTxt ? ctx.measureText(numTxt).width + 16 : 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 42px system-ui, sans-serif';
+    ctx.fillText(String(intro.name || '').toUpperCase(), 250 + numWidth, 108, W - 274 - numWidth);
+
+    const roleFull = intro.isGoalie || intro.role === 'G'
+      ? 'STARTING GOALTENDER'
+      : (intro.isCaptain || intro.role === 'C'
+          ? 'TEAM CAPTAIN • CENTER / FORWARD'
+          : (intro.role === 'D' ? 'STARTING DEFENSEMAN' : 'STARTING FORWARD'));
+    const handTxt = intro.isGoalie ? 'PROTECTING THE HOME CREASE' : `SHOOTS ${intro.hand === 'L' ? 'LEFT' : 'RIGHT'}`;
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = '800 21px system-ui, sans-serif';
+    ctx.fillText(`${roleFull}  •  ${handTxt}`, 252, 148, W - 276);
+
+    // Arena name & 4-starter spotlight progress pills
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '700 17px system-ui, sans-serif';
+    ctx.fillText(`${(theme && theme.arenaName) || 'Home Arena'} • Starter ${(intro.introIndex || 0) + 1} of ${intro.introTotal || 4}`, 252, 186);
+
+    const totalDots = intro.introTotal || 4;
+    for (let i = 0; i < totalDots; i++) {
+      const active = i === (intro.introIndex || 0);
+      ctx.fillStyle = active ? '#fbbf24' : 'rgba(148, 163, 184, 0.35)';
+      ctx.beginPath();
+      ctx.roundRect(252 + i * 54, 206, 42, 12, 6);
+      ctx.fill();
+    }
+  } else {
+    // Live Arena Jumbotron Scoreboard Banner
+    ctx.fillStyle = awayCss;
+    ctx.fillRect(18, 22, 236, 212);
+    ctx.fillStyle = priCss;
+    ctx.fillRect(W - 254, 22, 236, 212);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = '800 22px system-ui, sans-serif';
+    ctx.fillText(awayName.toUpperCase(), 136, 62, 216);
+    ctx.fillText(homeName.toUpperCase(), W - 136, 62, 216);
+
+    ctx.font = '900 104px system-ui, sans-serif';
+    ctx.fillText(String(scoreL), 136, 178);
+    ctx.fillText(String(scoreR), W - 136, 178);
+
+    if (isGoal) {
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(268, 42, W - 536, 172);
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '900 58px system-ui, sans-serif';
+      ctx.fillText('GOAL!!', W * 0.5, 148);
+    } else {
+      const mm = String(Math.floor(clockSec / 60)).padStart(2, '0');
+      const ss = String(clockSec % 60).padStart(2, '0');
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '800 24px system-ui, sans-serif';
+      ctx.fillText(state.isOvertime ? 'OVERTIME' : `PERIOD ${period}`, W * 0.5, 86);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 66px monospace';
+      ctx.fillText(`${mm}:${ss}`, W * 0.5, 162);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 16px system-ui, sans-serif';
+      ctx.fillText(((theme && theme.arenaName) || 'MEHL ARENA').toUpperCase(), W * 0.5, 210, 220);
+    }
+  }
+
+  // Crisp LED screen border
+  ctx.strokeStyle = secCss;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(3, 3, W - 6, H - 6);
+  if (rig.screenTex) rig.screenTex.needsUpdate = true;
+}
+
 export function createArenaEnvironmentController(scene, getLogoTextureFn) {
   const rootGroup = new THREE.Group();
   rootGroup.name = 'ThemedArenaEnvironment';
@@ -1694,6 +2226,7 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
   let mascotPhase = 0;
   let vipSuiteRig = null;
   let fanSignRig = null;
+  let jumbotronRig = null;
   let lockerRoomRig = null;
   let exteriorDiorama = null;
   const extDummy = new THREE.Object3D();
@@ -1815,6 +2348,8 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
       indoorMount.add(buildThemedIndoorBowl(theme, homePal));
       mascotRig = buildMascotActor(theme, homePal, crestTex);
       indoorMount.add(mascotRig.root);
+      jumbotronRig = buildArenaJumbotronRig(theme, homeActivePal);
+      indoorMount.add(jumbotronRig.root);
 
       exteriorMount.clear();
       exteriorDiorama = buildExteriorSkyDiorama(theme, homePal, crestTex);
@@ -1862,6 +2397,10 @@ export function createArenaEnvironmentController(scene, getLogoTextureFn) {
     exteriorMount.visible = isSky;
     lockerRoomMount.visible = isLocker;
     indoorMount.visible = !isSky && !isLocker;
+
+    if (!isLocker && !isSky && jumbotronRig) {
+      updateArenaJumbotronCanvas(jumbotronRig, state, theme, homeActivePal, awayActivePal);
+    }
 
     if (isLocker) {
       const lrSide = state.lockerRoomTeamSide === 'left' ? 'left' : 'right';

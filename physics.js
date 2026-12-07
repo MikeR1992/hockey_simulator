@@ -21,7 +21,8 @@ import {
   addPlayerFeudHeat,
   resolveGoalCelebrationStyle,
   resolveBeatenGoalieReaction,
-  ensureMatchJerseys
+  ensureMatchJerseys,
+  updateAllSkaterStickSides
 } from './ai.js';
 
 // Calibrates 1x live visual playback to authentic TV hockey broadcast pace (~18–20.5 mph skating
@@ -2084,8 +2085,20 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
 
+  updateAllSkaterStickSides(state, dt);
+
   let carrier = state.puck.owner;
   if (carrier && !carrier.isGoalie && !(carrier.knockdownTimer > 0) && !isPlayerPenalized(carrier)) {
+    const cReach = (carrier.build && carrier.build.reachScale) || 1.0;
+    const cHandSign = carrier.hand === 'L' ? -1 : 1;
+    const cHandleSide = carrier.puckHandleSide ?? 1.0;
+    const cFx = Math.cos(carrier.facing || 0);
+    const cFy = Math.sin(carrier.facing || 0);
+    const cFwd = 3.65 * cReach;
+    const cLat = 2.35 * cReach * cHandSign * cHandleSide;
+    const estPuckX = carrier.x + cFx * cFwd + (-cFy) * cLat;
+    const estPuckY = carrier.y + cFy * cFwd + cFx * cLat;
+
     const defenders = state.players.filter(
       p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerPenalized(p)
     );
@@ -2258,11 +2271,19 @@ export function stepSimulation(state, dt, callbacks) {
         const toDefAngle = Math.atan2(def.y - carrier.y, def.x - carrier.x);
         const angleDiff = Math.abs(Math.atan2(Math.sin(toDefAngle - carrier.facing), Math.cos(toDefAngle - carrier.facing)));
         const bodyShieldFactor = angleDiff > Math.PI * 0.58 ? 0.42 : 1.0;
+        // Forehand/Backhand puck protection: if the carrier pulled the puck to the far side of their body away from the checker!
+        const defToPuckDist = Math.hypot(def.x - estPuckX, def.y - estPuckY);
+        const stickShieldFactor = defToPuckDist > d + 1.05 ? 0.54 : (defToPuckDist < d - 1.15 ? 1.12 : 1.0);
         const windupFactor = carrier.slapWindupTimer > 0 ? 1.35 : 1.0;
         const elusiveFactor = carrierStyle === 'elusive' ? 0.82 : 1.0;
 
         const atkPoise = carPck * 0.65 + (carrier.ratings.iq || 82) * 0.35;
-        const stealChance = clamp(0.16 + (defChk - atkPoise) * 0.006, 0.04, 0.44) * bodyShieldFactor * windupFactor * elusiveFactor;
+        const stealChance =
+          clamp(0.16 + (defChk - atkPoise) * 0.006, 0.04, 0.44) *
+          bodyShieldFactor *
+          stickShieldFactor *
+          windupFactor *
+          elusiveFactor;
 
         if (Math.random() < stealChance) {
           const wasWindingUp = carrier.slapWindupTimer > 0;
@@ -2488,10 +2509,20 @@ export function stepSimulation(state, dt, callbacks) {
   if (puck.owner) {
     const o = puck.owner;
     const reachScale = (o.build && o.build.reachScale) || 1.0;
-    const stickDist = o.isGoalie ? o.r * 0.48 : (4.65 * reachScale);
-    const handAng = o.isGoalie ? 0 : (o.hand === 'L' ? -0.17 : 0.17);
-    puck.x = clamp(o.x + Math.cos(o.facing + handAng) * stickDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
-    puck.y = clamp(o.y + Math.sin(o.facing + handAng) * stickDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+    if (o.isGoalie) {
+      const stickDist = o.r * 0.48;
+      puck.x = clamp(o.x + Math.cos(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
+      puck.y = clamp(o.y + Math.sin(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+    } else {
+      const handSign = o.hand === 'L' ? -1 : 1;
+      const handleSide = o.puckHandleSide ?? 1.0; // +1 = Forehand, -1 = Backhand across body
+      const fx = Math.cos(o.facing || 0);
+      const fy = Math.sin(o.facing || 0);
+      const fwdDist = (3.65 + (1 - Math.abs(handleSide)) * 0.45) * reachScale;
+      const latDist = 2.35 * reachScale * handSign * handleSide;
+      puck.x = clamp(o.x + fx * fwdDist + (-fy) * latDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
+      puck.y = clamp(o.y + fy * fwdDist + fx * latDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+    }
     puck.vx = o.vx;
     puck.vy = o.vy;
     const cSpeed = Math.hypot(o.vx, o.vy);

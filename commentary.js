@@ -1017,11 +1017,29 @@ export class CommentaryDirector {
     const queuedBanter = this.queue.some(q => q.isBanter);
     const banterActive = curBanter || queuedBanter;
 
-    // Protect rich Level-2 context commentary (`banterActive`) from being cut off by in-play events!
+    // Major Events ONLY (Goals & 10-Minute Majors: priority >= 4 / opts.majorInterrupt) immediately interrupt
+    // active speech — even mid-banter — while all routine plays, minor penalties, and whistles still respect non-interruption!
+    if ((opts && opts.majorInterrupt) || priority >= 4) {
+      if (busy && curPrio < 4) {
+        this._stopCurrentAudioOnly();
+      }
+      this.queue = this.queue.filter(q => q.priority >= 4);
+      for (const t of turns) {
+        this.queue.push({ ...t, priority: Math.max(priority, 4), isBanter: false });
+      }
+      if (!this.currentSpeech) {
+        this._advanceQueue(20);
+      } else {
+        this._prefetchNextInQueue();
+      }
+      return;
+    }
+
+    // Protect rich Level-2 context commentary (`banterActive`) from being cut off by routine in-play events!
     if (banterActive) {
       if (priority >= 3) {
-        // Goal / Final Horn while context banter is active: let the current speaker finish their sentence cleanly,
-        // drop unstarted low-priority turns, and speak the Goal/Final call immediately next!
+        // Final Horn / Period End while context banter is active: let the current speaker finish their sentence cleanly,
+        // drop unstarted low-priority turns, and speak the Period/Final call immediately next!
         this.queue = this.queue.filter(q => q.priority >= 3);
         for (const t of turns) {
           this.queue.push({ ...t, priority, isBanter: false });
@@ -1031,7 +1049,7 @@ export class CommentaryDirector {
         return;
       }
       if (opts && opts.queueAfterBanter && this.queue.length < 4) {
-        // Penalty occurred during context banter: let the context story finish, then call the penalty!
+        // Minor penalty occurred during context banter: let the context story finish, then call the penalty!
         for (const t of turns) {
           this.queue.push({ ...t, priority, isBanter: false });
         }
@@ -1040,7 +1058,7 @@ export class CommentaryDirector {
       return;
     }
 
-    // Hard interrupt ONLY for Priority >= 3 (Goal / Overtime Winner / Final Horn) over routine PBP calls
+    // Hard interrupt for Priority === 3 (Final Horn) over routine PBP calls
     if (busy && priority >= 3) {
       this._stopCurrentAudioOnly();
       this.queue = this.queue.filter(q => q.priority >= priority);
@@ -1180,14 +1198,9 @@ export class CommentaryDirector {
 
   onGoal(state, ev, scoringSide) {
     if (this.mode === 'off' || !ev || !ev.scorer) return;
-    // Do NOT chop off active context commentary (`isBanter`); only clear routine PBP calls!
-    const speakingBanter = Boolean(this.currentSpeech && this.currentSpeech.isBanter);
-    if (!speakingBanter) {
-      this._stopCurrentAudioOnly();
-      this.queue.length = 0;
-    } else {
-      this.queue = [];
-    }
+    // Goals are major events and immediately interrupt active commentary (including active banter)!
+    this._stopCurrentAudioOnly();
+    this.queue.length = 0;
 
     const st = this.scoreTracker || (this.scoreTracker = this._createFreshScoreTracker());
     const oppSide = scoringSide === 'left' ? 'right' : 'left';
@@ -1447,18 +1460,19 @@ export class CommentaryDirector {
       ]);
     }
 
-    // Brief 240ms gap for the initial horn blast, then crisp call before next faceoff!
+    // Brief 160ms gap for the initial horn blast, then immediate major-event call!
     this._scheduleTimeout(() => {
       this.enqueueExchange(
         [
           { speaker: 'pbp', text: pbpLine, delayAfter: 180 },
           { speaker: 'color', text: colorLine, delayAfter: 240 }
         ],
-        3,
-        false
+        4,
+        false,
+        { majorInterrupt: true }
       );
       this.banterCooldown = Math.max(this.banterCooldown, 11.0);
-    }, speakingBanter ? 20 : 240);
+    }, 160);
   }
 
   /**
@@ -1583,15 +1597,17 @@ export class CommentaryDirector {
             `Both benches are still barking as ${refName} books ${offenderName} for ten minutes, and ${victimName} looks wobbly skating to the dot!`
           ]);
 
+      // 10-Minute Majors are headline cinematic events and immediately interrupt active commentary!
+      this._stopCurrentAudioOnly();
       this.enqueueExchange(
         [
           { speaker: 'pbp', text: pbpBrawl, delayAfter: 190 },
           { speaker: 'color', text: whyLine, delayAfter: 190 },
           { speaker: 'pbp', text: verdictLine }
         ],
-        2,
+        4,
         false,
-        { queueAfterBanter: true }
+        { majorInterrupt: true }
       );
       return;
     }

@@ -1543,8 +1543,10 @@ export function evaluatePassOptions(carrier, players) {
   const carrierStyle = carrier.style || 'balanced';
 
   let minDefDist = 999;
+  let minAheadDefDist = 999;
   let defendersGoalSide = 0;
   let defenderBlockingAhead = false;
+  let shotLaneBlockedForCarrier = false;
   for (const d of defenders) {
     const dd = Math.hypot(d.x - carrier.x, d.y - carrier.y);
     minDefDist = Math.min(minDefDist, dd);
@@ -1553,12 +1555,19 @@ export function evaluatePassOptions(carrier, players) {
       : (d.x < carrier.x + 1.5 && d.x > goalX - 2);
     if (isGoalSideX && Math.abs(d.y - 50) < 28) defendersGoalSide++;
     const fwdGap = (d.x - carrier.x) * attackDir;
+    if (fwdGap > -1.0) {
+      minAheadDefDist = Math.min(minAheadDefDist, dd);
+    }
     if (fwdGap > -1.0 && fwdGap < 15.5 && Math.abs(d.y - carrier.y) < 8.5) {
       defenderBlockingAhead = true;
     }
+    if (pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, goalX, 50) < 4.5) {
+      shotLaneBlockedForCarrier = true;
+    }
   }
 
-  const carrierCovered = minDefDist < 11.2 || defenderBlockingAhead;
+  const carrierCovered = minDefDist < 10.5 || defenderBlockingAhead;
+  const carrierFrontPressured = minAheadDefDist < 11.2 || defenderBlockingAhead;
   const carrierDistToGoal = Math.hypot(goalX - carrier.x, 50 - carrier.y);
   const carrierSpeed = Math.hypot(carrier.vx, carrier.vy);
   const carrierFwdSpeed = carrier.vx * attackDir;
@@ -1566,7 +1575,16 @@ export function evaluatePassOptions(carrier, players) {
   const carrierLocQuality = evaluateLocationScoringQuality(carrier.x, carrier.y, carrier.team);
 
   const inOffZone = isLeftSide(carrier.team) ? carrier.x >= 128 : carrier.x <= 72;
+  const inOwnDefZone = isLeftSide(carrier.team) ? carrier.x <= 75 : carrier.x >= 125;
+  const forwardGoalDist = (goalX - carrier.x) * attackDir;
   const onBreakaway = !carrierBehindNet && defendersGoalSide === 0 && carrierDistToGoal < 52;
+  const carrierHasClearNetPath =
+    !carrierBehindNet &&
+    forwardGoalDist > 9.5 &&
+    !defenderBlockingAhead &&
+    (onBreakaway ||
+      (inOffZone && !shotLaneBlockedForCarrier && minAheadDefDist > 8.5 && Math.abs(carrier.y - 50) < 33) ||
+      (!inOffZone && !inOwnDefZone && minAheadDefDist > 15.0 && carrierFwdSpeed > 9.0));
 
   const netCenterX = goalX + attackDir * 2.3;
 
@@ -1581,10 +1599,13 @@ export function evaluatePassOptions(carrier, players) {
 
     let minLaneClearance = 999;
     let targetOpenness = 999;
+    let defendersNearTarget = 0;
     for (const d of defenders) {
       const laneD = pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, leadX, leadY);
       minLaneClearance = Math.min(minLaneClearance, laneD);
-      targetOpenness = Math.min(targetOpenness, Math.hypot(d.x - leadX, d.y - leadY));
+      const td = Math.hypot(d.x - leadX, d.y - leadY);
+      targetOpenness = Math.min(targetOpenness, td);
+      if (td < 13.5) defendersNearTarget++;
     }
 
     // Physical goal-cage obstruction check when passing from behind the net ("Gretzky's Office")
@@ -1611,13 +1632,21 @@ export function evaluatePassOptions(carrier, players) {
     const tmSpeed = Math.hypot(tm.vx, tm.vy);
     const tmFwdSpeed = tm.vx * attackDir;
     const downIceGain = (leadX - carrier.x) * attackDir;
+    const isBackwardPass = !carrierBehindNet && downIceGain < -2.5;
     const tmLocQuality = evaluateLocationScoringQuality(leadX, leadY, carrier.team);
 
     let situationScore = 0;
 
     if (!inOffZone) {
-      const teammateFlyingPast = tmFwdSpeed > carrierFwdSpeed + 5.5 && tmFwdSpeed > 15.0 && downIceGain > -13;
-      const escapeOutlet = carrierCovered && targetOpenness > 12.5;
+      const teammateFlyingPast =
+        tmFwdSpeed > carrierFwdSpeed + 5.5 &&
+        tmFwdSpeed > 15.0 &&
+        downIceGain >= -2.0 &&
+        targetOpenness > 12.0;
+      const escapeOutlet =
+        carrierFrontPressured &&
+        targetOpenness >= (isBackwardPass ? 15.5 : 12.5) &&
+        minLaneClearance >= (isBackwardPass ? 8.5 : 6.5);
 
       if (downIceGain >= 7) {
         situationScore += clamp(downIceGain * 0.70, 7, 26);
@@ -1625,9 +1654,26 @@ export function evaluatePassOptions(carrier, players) {
       } else if (teammateFlyingPast) {
         situationScore += 18;
       } else if (escapeOutlet) {
-        situationScore += 16; // Dish off to open support rather than skating into defender!
+        situationScore += isBackwardPass ? 10 : 16; // Dish off to genuinely open support when lane ahead is blocked
       } else {
         situationScore -= 28;
+      }
+
+      // DEFENSIVE-ZONE BREAKOUT CAUTION: Prefer breaking out up the side boards over center ice!
+      // Only pass into the middle of the ice during a breakout if that middle teammate is genuinely wide open.
+      if (inOwnDefZone) {
+        const targetStillInBreakoutZone = isLeftSide(carrier.team) ? leadX < 98 : leadX > 102;
+        const distFromCenterY = Math.abs(leadY - 50);
+        const inCenterIceLane = targetStillInBreakoutZone && distFromCenterY < 19.5;
+        const onSideBoardsLane = distFromCenterY >= 21.5 && downIceGain >= 3.0;
+        const middleTrulyWideOpen = targetOpenness >= 20.5 && minLaneClearance >= 9.5 && defendersNearTarget === 0;
+
+        if (inCenterIceLane && !middleTrulyWideOpen) {
+          // Strong caution against passing into the middle of own zone / neutral dot unless wide open!
+          situationScore -= (targetOpenness < 14.5 || minLaneClearance < 7.8) ? 40 : 27;
+        } else if (onSideBoardsLane) {
+          situationScore += 11;
+        }
       }
     } else if (carrierBehindNet) {
       if (tmLocQuality >= 42 && targetOpenness > 9.5 && !blockedByNet) {
@@ -1639,19 +1685,44 @@ export function evaluatePassOptions(carrier, players) {
       }
     } else {
       const qualityDiff = tmLocQuality - carrierLocQuality;
-      const escapeToOpenIce = (minDefDist < 9.8 || defenderBlockingAhead) && targetOpenness > 12.0 && tmLocQuality >= 22;
+      // Only reset/escape backward in the offensive zone when the carrier's forward path IS actually pressured/blocked
+      // AND the trailing teammate at the point/high ice is genuinely open (never backward into traffic!).
+      const escapeToOpenIce =
+        carrierFrontPressured &&
+        !carrierHasClearNetPath &&
+        targetOpenness >= (isBackwardPass ? 15.5 : 12.0) &&
+        minLaneClearance >= (isBackwardPass ? 8.5 : 6.6) &&
+        tmLocQuality >= 22;
 
-      if (tmLocQuality >= 48 && qualityDiff >= 6 && targetOpenness > 10.5) {
+      if (tmLocQuality >= 48 && qualityDiff >= 6 && targetOpenness > 10.5 && (!isBackwardPass || !carrierHasClearNetPath)) {
         situationScore += clamp(14 + qualityDiff * 0.45, 14, 28);
       } else if (escapeToOpenIce) {
-        // Keep possession alive by cycling / resetting to an uncovered teammate when lane is clogged!
-        situationScore += 16;
+        // Keep possession alive by cycling / resetting to an uncovered point/trailer when lane ahead is clogged!
+        situationScore += 15;
       } else if (carrierLocQuality >= 52 && qualityDiff < -4) {
         situationScore -= 36;
       } else if (tmLocQuality < 26) {
         situationScore -= 20;
       } else {
         situationScore += clamp(qualityDiff * 0.45, -14, 14);
+      }
+    }
+
+    // Prevent odd backward passes when carrier has a clear path to the net OR when backward target has traffic nearby!
+    let backwardPassPenalty = 0;
+    let backwardBlocked = false;
+    if (isBackwardPass) {
+      const backwardIntoTraffic = targetOpenness < 14.5 || minLaneClearance < 8.0 || defendersNearTarget > 0;
+      if (carrierHasClearNetPath) {
+        backwardPassPenalty += 48;
+        if (inOffZone) backwardBlocked = true;
+      }
+      if (backwardIntoTraffic) {
+        backwardPassPenalty += 42;
+        backwardBlocked = true;
+      } else if (!carrierFrontPressured && downIceGain < -6.0) {
+        // Advancing unpressured with open ice ahead: keep carrying forward rather than dropping backward!
+        backwardPassPenalty += 26;
       }
     }
 
@@ -1666,14 +1737,15 @@ export function evaluatePassOptions(carrier, players) {
     const raw =
       50.5 + situationScore + openBonus + passSkill + playmakerBonus + tmForehandBonus
       - perceivedBlockPenalty - recipientCoveredPenalty - netObstructionPenalty
-      - pingPongPenalty - stationaryPenalty - earlyDishPenalty - breakawayPenalty;
+      - pingPongPenalty - stationaryPenalty - earlyDishPenalty - breakawayPenalty - backwardPassPenalty;
 
     return {
       target: tm,
       leadX,
       leadY,
+      isBackward: isBackwardPass,
       score: clamp(Math.round(raw), 0, 96),
-      blocked: blockedByNet || minLaneClearance < 5.6
+      blocked: blockedByNet || backwardBlocked || minLaneClearance < 5.6
     };
   });
 
@@ -2401,6 +2473,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       let weakSideWing = offPuck.find(p => p.id !== (pointPlayer && pointPlayer.id)) || offPuck[0];
 
       const inOffZone = isLeftSide(team) ? owner.x >= 126 : owner.x <= 74;
+      const inOwnDefZoneForRoutes = isLeftSide(team) ? owner.x <= 75 : owner.x >= 125;
       const carrierBehindNet = (oppGoalX - owner.x) * attackDir < 2.2 && Math.abs(owner.x - oppGoalX) < 13;
       if ((owner.recentWrapTimer || 0) > 0) {
         owner.recentWrapTimer = Math.max(0, owner.recentWrapTimer - dt);
@@ -2421,13 +2494,17 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           : (attackDir === 1 ? 36 : 64);
 
         if (!inOffZone) {
-          const targetWingY = clamp((carrierTop ? 69 : 31) + (weakSideWing.routeBiasY || 0) * 0.55, 17, 83);
+          // On defensive-zone breakouts, present wide along the far-side boards (or stretch middle ONLY if wide open)
+          const baseBreakoutY = inOwnDefZoneForRoutes ? (carrierTop ? 79 : 21) : (carrierTop ? 69 : 31);
+          const targetWingY = clamp(baseBreakoutY + (weakSideWing.routeBiasY || 0) * 0.45, 13, 87);
           const targetWingX = clamp(owner.x + attackDir * (26 + (weakSideWing.routeBiasX || 0) * 0.5), 30, 170);
           const spaced = adjustTargetForOpenIce(targetWingX, targetWingY, weakSideWing, skaters, iceObstacles, 15, 22);
           weakSideWing.targetX = spaced.x;
           weakSideWing.targetY = spaced.y;
-          weakSideWing.aiTag = 'STREAK AHEAD';
-          weakSideWing.aiDetail = 'Sprinting up-ice into open breakout lane';
+          weakSideWing.aiTag = inOwnDefZoneForRoutes ? 'BOARD OUTLET' : 'STREAK AHEAD';
+          weakSideWing.aiDetail = inOwnDefZoneForRoutes
+            ? 'Opening wide breakout lane along the side boards'
+            : 'Sprinting up-ice into open breakout lane';
         } else {
           const weakY = carrierTop ? 61 : 39;
           const snipeWeakY = (carrierTop && favoredOffWingY > 50) || (!carrierTop && favoredOffWingY < 50)
@@ -2453,13 +2530,19 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         const pStyle = pointPlayer.style || 'balanced';
         const pHand = pointPlayer.hand || 'R';
         if (!inOffZone) {
-          const baseY = clamp(50 + (carrierTop ? 13 : -13) + (pointPlayer.routeBiasY || 0) * 0.6, 24, 76);
-          const pointX = clamp(owner.x + attackDir * (14 + (pointPlayer.routeBiasX || 0) * 0.6), 30, 170);
+          // Strong-side wall breakout option in own zone (keeps breakout out of high-danger center slot!)
+          const baseSupportY = inOwnDefZoneForRoutes
+            ? (carrierTop ? 17 : 83)
+            : (50 + (carrierTop ? 13 : -13));
+          const baseY = clamp(baseSupportY + (pointPlayer.routeBiasY || 0) * 0.45, 13, 87);
+          const pointX = clamp(owner.x + attackDir * ((inOwnDefZoneForRoutes ? 20 : 14) + (pointPlayer.routeBiasX || 0) * 0.6), 30, 170);
           const spaced = adjustTargetForOpenIce(pointX, baseY, pointPlayer, skaters, iceObstacles, 14, 24);
           pointPlayer.targetX = spaced.x;
           pointPlayer.targetY = spaced.y;
-          pointPlayer.aiTag = 'SUPPORT RUSH';
-          pointPlayer.aiDetail = 'Joining rush with speed';
+          pointPlayer.aiTag = inOwnDefZoneForRoutes ? 'WALL BREAKOUT' : 'SUPPORT RUSH';
+          pointPlayer.aiDetail = inOwnDefZoneForRoutes
+            ? 'Supporting breakout up the side wall'
+            : 'Joining rush with speed';
         } else {
           const favoredPointY = (pHand === 'L')
             ? (attackDir === 1 ? 59 : 41)
@@ -2754,11 +2837,18 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         owner.targetX = oppGoalX - attackDir * 17;
         owner.targetY = clamp(lerp(owner.y, 50, 0.78), 38, 62);
       } else {
-        const laneY = clamp((carrierTop ? 31 : 69) + (owner.routeBiasY || 0) * 0.4, 20, 80);
-        const driveX = oppGoalX - attackDir * (22 + Math.abs(owner.routeBiasX || 0) * 0.4);
+        const baseDriveY = inOwnDefZoneForRoutes ? (carrierTop ? 17 : 83) : (carrierTop ? 31 : 69);
+        const laneY = clamp(baseDriveY + (owner.routeBiasY || 0) * 0.35, 13, 87);
+        const driveX = inOwnDefZoneForRoutes
+          ? clamp(owner.x + attackDir * 36, 26, 174)
+          : (oppGoalX - attackDir * (22 + Math.abs(owner.routeBiasX || 0) * 0.4));
         const evasive = adjustTargetForOpenIce(driveX, laneY, owner, skaters, iceObstacles, 17, 23);
         owner.targetX = evasive.x;
         owner.targetY = evasive.y;
+        if (inOwnDefZoneForRoutes) {
+          carryTag = 'BOARD BREAKOUT';
+          carryDetail = 'Skating puck up the side boards out of own zone';
+        }
       }
 
       owner.thinkTimer -= dt;
@@ -2856,6 +2946,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           bestPass.target &&
           !bestPass.blocked &&
           !onBreakaway &&
+          !(hasClearPathToNet && bestPass.isBackward) &&
           (effPass >= carryScore || carrierBehindNet || (defenderBlockingDrive && bestPass.score >= 51)) &&
           bestPass.score >= 51 &&
           (owner.holdTimer >= 0.34 || nearestDef < 10.5 || defenderBlockingDrive || carrierBehindNet)
@@ -3161,3 +3252,109 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
     }
   }
 }
+
+/**
+ * Updates each skater's dynamic Forehand (+1.0) <-> Backhand (-1.0) stick/puck lateral offset
+ * (`p.puckHandleSide`) relative to their handedness (`handSign = p.hand === 'L' ? -1 : 1`).
+ * - Off-puck skaters hold their stick out cleanly on their natural Forehand side (+1.0).
+ * - Puck-carriers actively shift the puck between Forehand and Backhand while stickhandling/deking,
+ *   and pull the puck across their body to whichever side shields it farthest from nearby defenders!
+ */
+export function updateAllSkaterStickSides(state, dt) {
+  if (!state || !Array.isArray(state.players)) return;
+  state._stickHandleClock = (state._stickHandleClock || 0) + dt;
+  const clock = state._stickHandleClock;
+  const carrier = state.puck ? state.puck.owner : null;
+
+  for (const p of state.players) {
+    if (p.isGoalie) continue;
+    const handSign = p.hand === 'L' ? -1 : 1;
+
+    if (carrier !== p || isPlayerPenalized(p) || p.knockdownTimer > 0) {
+      p.isShieldingPuck = false;
+      p.puckHandleSide = lerp(p.puckHandleSide ?? 1.0, 1.0, clamp(dt * 7.5, 0, 1));
+      continue;
+    }
+
+    // Slapshot windup always loads on the skater's natural Forehand side (+1.0)
+    if (p.slapWindupTimer > 0) {
+      p.isShieldingPuck = false;
+      p.puckHandleSide = lerp(p.puckHandleSide ?? 1.0, 1.0, clamp(dt * 14.0, 0, 1));
+      continue;
+    }
+
+    const reachScale = (p.build && p.build.reachScale) || 1.0;
+    const fx = Math.cos(p.facing || 0);
+    const fy = Math.sin(p.facing || 0);
+    const rx = -fy; // Right-hand normal in 2D rink coordinates
+    const ry = fx;
+
+    const fwdDist = 3.55 * reachScale;
+    const latDist = 2.45 * reachScale * handSign;
+
+    // Candidate 2D puck pocket positions on Forehand (+1) vs Backhand (-1)
+    const fhX = p.x + fx * fwdDist + rx * latDist;
+    const fhY = p.y + fy * fwdDist + ry * latDist;
+    const bhX = p.x + fx * fwdDist - rx * latDist * 0.92;
+    const bhY = p.y + fy * fwdDist - ry * latDist * 0.92;
+
+    let closestDef = null;
+    let closestDist = 999;
+    for (const other of state.players) {
+      if (other.team === p.team || other.isGoalie || isPlayerPenalized(other) || other.knockdownTimer > 0) continue;
+      const d = Math.hypot(other.x - p.x, other.y - p.y);
+      if (d < closestDist) {
+        closestDist = d;
+        closestDef = other;
+      }
+    }
+
+    let targetSide = 1.0;
+    let shielding = false;
+    const spd = Math.hypot(p.vx || 0, p.vy || 0);
+
+    // 1. Strategic Puck Protection: keep puck on the side farthest from an approaching checker (or boards!)
+    if (closestDef && closestDist < 17.5) {
+      const defLeadX = closestDef.x + (closestDef.vx || 0) * 0.14;
+      const defLeadY = closestDef.y + (closestDef.vy || 0) * 0.14;
+      const dFore = Math.hypot(defLeadX - fhX, defLeadY - fhY);
+      const dBack = Math.hypot(defLeadX - bhX, defLeadY - bhY);
+      if (dBack - dFore > 0.75) {
+        // Defender threatening Forehand -> pull puck across body onto Backhand to shield it!
+        targetSide = -1.0;
+        shielding = true;
+      } else if (dFore - dBack > 0.75) {
+        // Defender threatening Backhand -> hold puck wide on Forehand away from checker!
+        targetSide = 1.0;
+        shielding = true;
+      }
+    }
+
+    // 2. Breakaway Deke / Cut-Across or Open-Ice Stickhandling Weave (Forehand <-> Backhand)
+    if (!shielding) {
+      if (p.breakawayPlan && (p.breakawayPlan.type === 'deke' || p.breakawayPlan.type === 'across')) {
+        const dekeWave = Math.sin(clock * 8.2 + (p.num || 7));
+        targetSide = dekeWave >= 0 ? 1.0 : -1.0;
+      } else if (spd > 6.5) {
+        const pckSkill = (p.skills && p.skills.puckControl) || (p.ratings && p.ratings.passing) || 84;
+        const handleFreq = lerp(4.4, 6.2, clamp((pckSkill - 60) / 38, 0, 1));
+        const wave = Math.sin(clock * handleFreq + (p.num || 3) * 1.9);
+        // Natural hockey stickhandling cradle: ~62% forehand, ~38% quick backhand touch across body
+        targetSide = wave > -0.24 ? 1.0 : -0.92;
+      } else {
+        targetSide = 1.0;
+      }
+    }
+
+    // Keep blade/puck off glass collision if skating flush along side boards
+    const testY = targetSide > 0 ? fhY : bhY;
+    if (testY < 3.2 || testY > RINK.H - 3.2) {
+      targetSide = -targetSide;
+    }
+
+    p.isShieldingPuck = shielding;
+    const slewRate = shielding ? 11.5 : 8.8;
+    p.puckHandleSide = clamp(lerp(p.puckHandleSide ?? 1.0, targetSide, clamp(dt * slewRate, 0, 1)), -1.0, 1.0);
+  }
+}
+

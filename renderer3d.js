@@ -1153,10 +1153,17 @@ function applyPlanarPadUVs(geom) {
   return cloned;
 }
 
-function getGoaliePadTexture(palette) {
+function isPatternedGoaliePadTeam(teamKey, palette) {
+  const k = String(teamKey || '').toLowerCase();
+  // Keep Dale Traders & Minas Tirith Citadel main-kit goalie pads 100% unchanged!
+  return !Boolean(palette && palette.isAlternate) && (k === 'dale' || k === 'minastirith');
+}
+
+function getGoaliePadTexture(palette, teamKey = '') {
   if (typeof document === 'undefined') return null;
   const { padMain, padAccent, padTrim } = resolveGoaliePadColors(palette);
-  const key = `${padMain}|${padAccent}|${padTrim}`;
+  const keepPattern = isPatternedGoaliePadTeam(teamKey, palette);
+  const key = `${keepPattern ? 'pat' : 'solid'}|${padMain}|${padAccent}|${padTrim}`;
   if (_goaliePadTexCache.has(key)) return _goaliePadTexCache.get(key);
 
   const hexCss = h => `#${h.toString(16).padStart(6, '0')}`;
@@ -1165,38 +1172,48 @@ function getGoaliePadTexture(palette) {
   c.height = 256;
   const ctx = c.getContext('2d');
 
-  // Rich team-secondary pad base
+  // Rich team/secondary pad base
   ctx.fillStyle = hexCss(padMain);
   ctx.fillRect(0, 0, 256, 256);
 
-  // Pro outer-roll vertical accent bar + inner trim pin-stripe
-  ctx.fillStyle = hexCss(padAccent);
-  ctx.fillRect(0, 0, 44, 256);
-  ctx.fillRect(212, 0, 44, 256);
-  ctx.fillStyle = hexCss(padTrim);
-  ctx.fillRect(44, 0, 10, 256);
-  ctx.fillRect(202, 0, 10, 256);
+  if (keepPattern) {
+    // Preserved graphic pattern for Dale Traders & Minas Tirith Citadel
+    ctx.fillStyle = hexCss(padAccent);
+    ctx.fillRect(0, 0, 44, 256);
+    ctx.fillRect(212, 0, 44, 256);
+    ctx.fillStyle = hexCss(padTrim);
+    ctx.fillRect(44, 0, 10, 256);
+    ctx.fillRect(202, 0, 10, 256);
 
-  // Diagonal pro goalie chevron graphic across upper & lower shin!
-  const drawDiagBand = (y0, h, col) => {
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.moveTo(44, y0);
-    ctx.lineTo(212, y0 + 28);
-    ctx.lineTo(212, y0 + 28 + h);
-    ctx.lineTo(44, y0 + h);
-    ctx.closePath();
-    ctx.fill();
-  };
-  drawDiagBand(54, 28, hexCss(padAccent));
-  drawDiagBand(82, 9, hexCss(padTrim));
-  drawDiagBand(164, 26, hexCss(padAccent));
-  drawDiagBand(155, 9, hexCss(padTrim));
+    const drawDiagBand = (y0, h, col) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(44, y0);
+      ctx.lineTo(212, y0 + 28);
+      ctx.lineTo(212, y0 + 28 + h);
+      ctx.lineTo(44, y0 + h);
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawDiagBand(54, 28, hexCss(padAccent));
+    drawDiagBand(82, 9, hexCss(padTrim));
+    drawDiagBand(164, 26, hexCss(padAccent));
+    drawDiagBand(155, 9, hexCss(padTrim));
+  } else {
+    // Clean, mostly solid pads for all other teams: subtle outer leather binding & vertical roll crease
+    const subtleEdge = mixHex(padMain, padAccent, 0.28);
+    ctx.fillStyle = hexCss(subtleEdge);
+    ctx.fillRect(0, 0, 9, 256);
+    ctx.fillRect(247, 0, 9, 256);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(28, 0, 3, 256);
+    ctx.fillRect(225, 0, 3, 256);
+  }
 
   // Subtle horizontal knee-roll stitch lines for padded 3D depth
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+  ctx.fillStyle = keepPattern ? 'rgba(15, 23, 42, 0.22)' : 'rgba(15, 23, 42, 0.16)';
   for (const sy of [42, 118, 198]) {
-    ctx.fillRect(0, sy, 256, 4);
+    ctx.fillRect(0, sy, 256, 3);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -1395,7 +1412,8 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
     const prevStick = modelRoot.getObjectByName('GoalieStickPivot');
     if (prevStick && prevStick.parent) prevStick.parent.remove(prevStick);
 
-    const padTex = getGoaliePadTexture(palette);
+    const keepPadPattern = isPatternedGoaliePadTeam(colorKey, palette);
+    const padTex = getGoaliePadTexture(palette, colorKey);
     if (padTex && goaliePadMeshes.length > 0) {
       const padGraphicMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
@@ -1414,8 +1432,15 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
         roughness: 0.38,
         metalness: 0.10
       });
+      const padSolidTonalMat = keepPadPattern
+        ? padAccentMat
+        : new THREE.MeshStandardMaterial({
+            color: mixHex(goalieGearCols.padMain, goalieGearCols.padAccent, 0.12),
+            roughness: 0.37,
+            metalness: 0.08
+          });
       for (const gam of goalieAccentMeshes) {
-        gam.material = padAccentMat;
+        gam.material = gam.name === 'TrapperPocket' ? padAccentMat : padSolidTonalMat;
       }
     }
 
@@ -3094,15 +3119,26 @@ export class HockeyRenderer3D {
         actor.stridePhase = lerp(actor.stridePhase, 0, clamp(simDt * 6, 0, 1));
       }
 
-      const swing = Math.sin(actor.stridePhase) * 0.58 * strideRatio;
+      const handSign = p.hand === 'L' ? -1 : 1;
+      const inSpecialPose = Boolean(
+        state.isLockerRoomShot || p.celebRole || p.cutsceneEmote || isKnockedDown || p.introSalute
+      );
+      const wantHandleSide = hasPuck ? (p.puckHandleSide ?? 1.0) : 1.0;
+      actor.smoothHandleSide = lerp(actor.smoothHandleSide ?? 1.0, wantHandleSide, clamp(dt * 12.5, 0, 1));
+      const hs = actor.smoothHandleSide; // +1 = Forehand on handSign side, -1 = Backhand across body
+      const backhandFrac = clamp((1.0 - hs) * 0.5, 0, 1);
+
+      const swing = Math.sin(actor.stridePhase) * 0.54 * strideRatio;
       const flare = Math.max(0, Math.cos(actor.stridePhase)) * 0.16 * strideRatio;
+      // Slight athletic knee/hip counter-bend (+0.17) balances the forward hockey torso crouch while keeping skates on the ice!
+      const crouchLegBias = inSpecialPose ? 0 : (0.15 + 0.05 * strideRatio);
       if (n.legL) {
-        n.legL.rotation.z = swing;
-        n.legL.rotation.x = -flare;
+        n.legL.rotation.z = crouchLegBias + swing;
+        n.legL.rotation.x = -flare - (inSpecialPose ? 0 : 0.04);
       }
       if (n.legR) {
-        n.legR.rotation.z = -swing;
-        n.legR.rotation.x = Math.max(0, -Math.cos(actor.stridePhase)) * 0.16 * strideRatio;
+        n.legR.rotation.z = crouchLegBias - swing;
+        n.legR.rotation.x = Math.max(0, -Math.cos(actor.stridePhase)) * 0.16 * strideRatio + (inSpecialPose ? 0 : 0.04);
       }
 
       const isWindingSlap = p.slapWindupTimer > 0 && hasPuck;
@@ -3110,16 +3146,22 @@ export class HockeyRenderer3D {
         ? clamp(1 - p.slapWindupTimer / (p.slapWindupTotal || 0.45), 0, 1)
         : 0;
       const isCheckingLunge = p.hitAnimTimer > 0;
+      const crouchDrop = inSpecialPose ? 0 : (0.21 + 0.09 * strideRatio + (hasPuck ? 0.04 : 0));
+      const crouchPitch = inSpecialPose ? 0 : (-0.21 - 0.11 * strideRatio - (hasPuck ? 0.03 : 0));
 
       if (n.hip) {
-        n.hip.position.y = actor.baseHipY + Math.abs(Math.sin(actor.stridePhase)) * 0.16 * strideRatio - (isWindingSlap ? 0.25 : 0);
-        n.hip.rotation.z = isCheckingLunge ? -0.44 : (-0.10 * strideRatio - slapCharge * 0.16);
+        n.hip.position.y =
+          actor.baseHipY -
+          crouchDrop +
+          Math.abs(Math.sin(actor.stridePhase)) * 0.14 * strideRatio -
+          (isWindingSlap ? 0.22 : 0);
+        n.hip.rotation.z = isCheckingLunge ? -0.46 : (crouchPitch - slapCharge * 0.16);
+        const stickTwistY = (!inSpecialPose && !isWindingSlap)
+          ? lerp(-0.10, 0.22, backhandFrac) * handSign
+          : 0;
         n.hip.rotation.y = isWindingSlap
-          ? slapCharge * 0.42
-          : (p.slapFollowTimer > 0 ? -0.34 : (isCheckingLunge ? 0.36 : 0));
-      }
-      if (n.armL) {
-        n.armL.rotation.z = isCheckingLunge ? 0.65 : (-swing * 0.55);
+          ? slapCharge * 0.42 * handSign
+          : (p.slapFollowTimer > 0 ? -0.34 * handSign : (isCheckingLunge ? 0.36 : stickTwistY));
       }
 
       let targetSwing = 0;
@@ -3135,17 +3177,77 @@ export class HockeyRenderer3D {
       actor.actionSwing = lerp(actor.actionSwing, targetSwing, clamp(dt * 16, 0, 1));
 
       const weavePhase = (this._simTime || 0) * 11.0;
+      const holdingTwoHands = !inSpecialPose && !Boolean(p.hideStick) && !isCheckingLunge && !(p.slapFollowTimer > 0);
+
+      if (n.armL) {
+        if (holdingTwoHands) {
+          // Off-side top hand reaches forward and across the chest onto the upper stick shaft!
+          n.armL.rotation.z = 0.48 + backhandFrac * 0.14 - slapCharge * 0.30;
+          n.armL.rotation.x = lerp(-0.50, -0.26, backhandFrac) * handSign;
+          n.armL.rotation.y = lerp(-0.36, -0.14, backhandFrac) * handSign;
+        } else {
+          n.armL.rotation.x = 0;
+          n.armL.rotation.y = 0;
+          n.armL.rotation.z = isCheckingLunge ? 0.65 : (-swing * 0.50);
+        }
+      }
+
       if (n.armR) {
-        const carryWeave = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.09 : 0;
-        n.armR.rotation.z = actor.actionSwing + carryWeave + swing * 0.18;
+        const carryCradle = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.05 : 0;
+        if (!inSpecialPose && !Boolean(p.hideStick)) {
+          // Counter-lift armR.z (+0.28) to keep blade skimming level on the ice despite forward torso crouch,
+          // and angle armR out to the handedness forehand side (or sweep across chest on backhand)!
+          n.armR.rotation.z = 0.28 + actor.actionSwing + carryCradle + swing * 0.10;
+          n.armR.rotation.x = isWindingSlap ? 0 : lerp(0.10, -0.24, backhandFrac) * handSign;
+          n.armR.rotation.y = isWindingSlap ? 0 : lerp(-0.10, 0.38, backhandFrac) * handSign;
+        } else {
+          n.armR.rotation.x = 0;
+          n.armR.rotation.y = 0;
+          n.armR.rotation.z = actor.actionSwing + carryCradle + swing * 0.18;
+        }
       }
       if (n.stick) {
         n.stick.visible = !Boolean(p.hideStick);
-        n.stick.rotation.y = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.12 : 0;
+        if (!inSpecialPose && !isWindingSlap && !(p.slapFollowTimer > 0)) {
+          const microCradle = hasPuck ? Math.sin(weavePhase) * 0.05 : 0;
+          // Angle stick clearly out to the skater's handedness side on Forehand, and sweep across skates on Backhand!
+          n.stick.rotation.x = lerp(0.32, -0.34, backhandFrac) * handSign;
+          n.stick.rotation.y = lerp(-0.24, 0.34, backhandFrac) * handSign + microCradle;
+          n.stick.rotation.z = -0.04;
+        } else {
+          n.stick.rotation.x = 0;
+          n.stick.rotation.y = 0;
+          n.stick.rotation.z = 0;
+        }
       }
       if (n.head) {
-        n.head.rotation.y = 0;
-        n.head.rotation.z = 0;
+        n.head.rotation.y = (!inSpecialPose && hasPuck) ? lerp(-0.05, 0.12, backhandFrac) * handSign : 0;
+        // Heads-up counter-pitch so the crouched skater looks straight up-ice rather than down at their skates!
+        n.head.rotation.z = inSpecialPose ? 0 : (0.18 + 0.08 * strideRatio);
+      }
+
+      // Hometown Starting Lineup Spotlight Salute at Center Ice!
+      if (p.introSalute) {
+        const st = animSec * 5.6;
+        if (n.hip) {
+          n.hip.position.y = actor.baseHipY - 0.06;
+          n.hip.rotation.z = 0.06;
+          n.hip.rotation.y = Math.sin(st * 0.5) * 0.18;
+        }
+        if (n.head) {
+          n.head.rotation.z = 0.12;
+          n.head.rotation.y = Math.sin(st * 0.6) * 0.22;
+        }
+        if (n.armL) {
+          n.armL.rotation.x = 0;
+          n.armL.rotation.y = 0;
+          n.armL.rotation.z = 2.18 + Math.sin(st * 1.5) * 0.24; // High salute wave to hometown crowd!
+        }
+        if (n.armR) {
+          n.armR.rotation.x = 0.08 * handSign;
+          n.armR.rotation.y = -0.10 * handSign;
+          n.armR.rotation.z = 0.18;
+        }
       }
 
       // 1. Pre-Game & Post-Game Locker Room Skater Poses!

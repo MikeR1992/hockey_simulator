@@ -239,13 +239,20 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
       ctx.stroke();
     }
 
-    // Stick indicator (Left-handed 'L' vs Right-handed 'R' blade side!)
+    // Stick indicator (Left-handed 'L' vs Right-handed 'R' blade side + Forehand/Backhand shift!)
     const handSign = p.hand === 'L' ? -1 : 1;
+    const handleSide = p.isGoalie ? 1 : (p.puckHandleSide ?? 1.0);
+    const fx = Math.cos(p.facing || 0);
+    const fy = Math.sin(p.facing || 0);
+    const hipX = p.x + fx * (drawR * 0.28) + (-fy) * (drawR * 0.72 * handSign);
+    const hipY = p.y + fy * (drawR * 0.28) + fx * (drawR * 0.72 * handSign);
+    const bladeX = p.x + fx * (drawR + 1.55) + (-fy) * (2.25 * handSign * handleSide);
+    const bladeY = p.y + fy * (drawR + 1.55) + fx * (2.25 * handSign * handleSide);
     ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 0.7;
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
-    ctx.moveTo(p.x + Math.cos(p.facing + 0.52 * handSign) * drawR * 0.7, p.y + Math.sin(p.facing + 0.52 * handSign) * drawR * 0.7);
-    ctx.lineTo(p.x + Math.cos(p.facing + 0.14 * handSign) * (drawR + 1.85), p.y + Math.sin(p.facing + 0.14 * handSign) * (drawR + 1.85));
+    ctx.moveTo(hipX, hipY);
+    ctx.lineTo(bladeX, bladeY);
     ctx.stroke();
 
     // Circle (secondary color trim + gold trim for Captain, dimmed if knocked down)

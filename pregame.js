@@ -186,7 +186,35 @@ export function renderPreGameCardHtml(card, getCrestUrl) {
     `;
   }
 
-  // Lineups card (Chapter 5)
+  if (card.type === 'hometown_intros') {
+    const pills = (card.starters || [])
+      .map(
+        (s, idx) => `
+        <div class="pg-stat-tile" style="${idx === (card.activeIdx || 0) ? 'border-color:#fbbf24;background:rgba(251,191,36,0.18);' : ''}">
+          <div class="pg-stat-lbl">${escHtml(s.roleLabel)}</div>
+          <div class="pg-stat-val" style="font-size:0.78rem">#${escHtml(s.num)} ${escHtml(s.name)}</div>
+        </div>`
+      )
+      .join('');
+    return `
+      <div class="pg-kicker-row">
+        <span>📢 ${escHtml(card.kicker)}</span>
+        <span style="color:#fbbf24">LIVE ON ARENA JUMBOTRON</span>
+      </div>
+      <div class="pg-spotlight-wrap">
+        <div class="pg-player-id">
+          <img class="pg-crest" src="${crest(card.homeId)}" alt="" />
+          <div>
+            <div style="font-weight:900; font-size:0.96rem; color:#fde68a">${escHtml(card.homeName)} Starting Lineup</div>
+            <div style="font-size:0.74rem; color:#cbd5e1">${escHtml(card.arenaName)} &bull; Hometown Introductions</div>
+          </div>
+        </div>
+        <div class="pg-stat-tiles">${pills}</div>
+      </div>
+    `;
+  }
+
+  // Lineups card (Final Chapter)
   const a = card.away;
   const h = card.home;
   return `
@@ -720,6 +748,20 @@ export class PreGameShowController {
     }
 
     const isLockerPre = ch.kind === 'locker_room_pre';
+    const isHometownIntros = ch.kind === 'hometown_intros';
+    const introOrder = isHometownIntros && Array.isArray(ch.introOrder) ? ch.introOrder : [];
+    const introProg = isHometownIntros ? clamp(this.chapterTimer / Math.max(1, ch.minDuration || 9.6), 0, 0.9999) : 0;
+    const activeIntroIdx = isHometownIntros && introOrder.length > 0
+      ? Math.min(introOrder.length - 1, Math.floor(introProg * introOrder.length))
+      : 0;
+    const activeIntroPlayer = isHometownIntros && introOrder.length > 0 ? introOrder[activeIntroIdx] : null;
+    if (isHometownIntros && ch.card && ch.card.activeIdx !== activeIntroIdx) {
+      ch.card.activeIdx = activeIntroIdx;
+      if (typeof this.onCardChange === 'function') {
+        this.onCardChange(ch.card, ch.chapterLabel);
+      }
+    }
+
     const lockerBenchSpots = [
       [87.5, 48.2],
       [91.5, 50.8],
@@ -755,6 +797,63 @@ export class PreGameShowController {
           saveTimer: 0,
           aiTag: 'LOCKER ROOM',
           aiDetail: 'Pre-Game Coach Briefing'
+        };
+      }
+
+      if (isHometownIntros) {
+        if (liveP.team === 'right') {
+          const hIdx = Math.max(0, introOrder.findIndex(s => s.id === liveP.id));
+          const isFeatured = activeIntroPlayer && activeIntroPlayer.id === liveP.id;
+          const lineSpots = [
+            [117.0, 48.5],
+            [121.5, 52.0],
+            [126.0, 47.0],
+            [130.5, 51.0]
+          ];
+          const baseSpot = lineSpots[hIdx % lineSpots.length];
+          const px = isFeatured ? 88.5 : baseSpot[0];
+          const py = isFeatured ? 47.5 : baseSpot[1];
+          return {
+            ...liveP,
+            x: px,
+            y: py,
+            targetX: px,
+            targetY: py,
+            vx: 0,
+            vy: 0,
+            // Featured starter faces the hometown crowd/camera and waves beneath their Jumbotron portrait!
+            facing: isFeatured ? Math.PI * 0.42 : Math.PI,
+            introSalute: Boolean(isFeatured && !liveP.isGoalie),
+            slapWindupTimer: 0,
+            slapFollowTimer: 0,
+            hitAnimTimer: 0,
+            knockdownTimer: 0,
+            saveType: null,
+            saveTimer: 0,
+            aiTag: isFeatured ? 'HOMETOWN INTRO' : 'STARTING LINEUP',
+            aiDetail: isFeatured ? 'Introduced on Arena Scoreboard!' : 'Hometown Starting Lineup'
+          };
+        }
+        // Away starters wait along the visiting blue line
+        const awaySpots = { C: [76.0, 48.0], F: [73.0, 36.0], D: [73.0, 60.0], G: [RINK.GOAL_LEFT_X + 4.2, 50.0] };
+        const aSpot = awaySpots[liveP.role] || [74.0, 50.0];
+        return {
+          ...liveP,
+          x: aSpot[0],
+          y: aSpot[1],
+          targetX: aSpot[0],
+          targetY: aSpot[1],
+          vx: 0,
+          vy: 0,
+          facing: 0,
+          slapWindupTimer: 0,
+          slapFollowTimer: 0,
+          hitAnimTimer: 0,
+          knockdownTimer: 0,
+          saveType: null,
+          saveTimer: 0,
+          aiTag: 'AWAY LINEUP',
+          aiDetail: 'Awaiting Opening Faceoff'
         };
       }
 
@@ -814,7 +913,7 @@ export class PreGameShowController {
     let puck;
     let extraWarmupPuck = null;
 
-    if (isLineups || isLockerPre) {
+    if (isLineups || isLockerPre || isHometownIntros) {
       puck = {
         ...state.puck,
         x: 100,
@@ -861,16 +960,28 @@ export class PreGameShowController {
       isLockerRoomShot: isLockerPre,
       lockerRoomTeamSide: isLockerPre ? ch.focusSide : null,
       lockerRoomMood: isLockerPre ? 'pregame' : null,
+      jumbotronIntroPlayer: activeIntroPlayer
+        ? {
+            ...activeIntroPlayer,
+            introIndex: activeIntroIdx,
+            introTotal: introOrder.length
+          }
+        : null,
+      crowdExcitement: isHometownIntros ? 0.88 : state.crowdExcitement,
       pregameArrivalProgress: clamp(1.0 - Math.max(0, this.elapsed - 6.0) / 24.0, 0, 1),
       phase: isLineups ? 'faceoff' : 'pregame',
       statusText: ch.kind === 'arena_skyview'
         ? 'LIVE SKY-CAM'
         : (ch.kind === 'arena_interior'
           ? 'INSIDE THE ARENA'
-          : (isLockerPre ? 'LOCKER ROOM ACCESS' : 'PRE-GAME WARMUPS')),
+          : (isLockerPre
+            ? 'LOCKER ROOM ACCESS'
+            : (isHometownIntros ? 'HOMETOWN STARTING LINEUP' : 'PRE-GAME WARMUPS'))),
       showOverlay: false, // Clean TV broadcast picture during Pre-Game Show
       players: clonedPlayers,
-      selectedId: ch.spotlightPlayer ? ch.spotlightPlayer.id : state.selectedId,
+      selectedId: activeIntroPlayer
+        ? activeIntroPlayer.id
+        : (ch.spotlightPlayer ? ch.spotlightPlayer.id : state.selectedId),
       puck,
       extraWarmupPuck,
       pregameCoachFocus: ch.kind === 'coaches' ? 'both' : (ch.focusSide || null),
@@ -882,6 +993,25 @@ export class PreGameShowController {
     const prog = clamp(this.chapterTimer / Math.max(1, ch.minDuration || 10.5), 0, 1);
     const secondHalfShots = ch.kind === 'shooting_drills' && prog >= 0.50;
     const cutKey = `pregame_${this.cutSeq}_${ch.kind}${secondHalfShots ? '_home' : ''}`;
+
+    if (ch.kind === 'hometown_intros') {
+      // Ice-level Center Spotlight Cam framing BOTH the Hometown Starter at center ice (z=42.5)
+      // AND their giant glowing face portrait & name on the 3D Arena Jumbotron (y=34, z=-24)!
+      return {
+        cutKey,
+        pos: {
+          x: lerp(96.5, 103.5, prog),
+          y: 5.5,
+          z: 76.5
+        },
+        look: {
+          x: 100.0,
+          y: 18.2,
+          z: 10.0
+        },
+        lerpSpeed: 5.0
+      };
+    }
 
     if (ch.kind === 'arena_skyview') {
       // Chapter 1: TV Helicopter Sky-Cam sweeping from stadium roof down toward the bustling fan arrival plaza & gates!
@@ -1088,19 +1218,76 @@ export class PreGameShowController {
     // Shooting Gallery & Crease Practice Drills
     const ch5 = this._buildShootingDrillsChapter(state, awayId, homeId, awayName, homeName);
 
+    // Brief Hometown Starting Lineup Player Introductions on the Arena Scoreboard!
+    const chHometown = this._buildHometownIntrosChapter(state, homeId, homeName);
+
     // Starting Lineups, Two-Official Crew & Skate-In to Center Ice
     const ch6 = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
 
     const chapters = [chSky, chInterior];
     if (chLocker) chapters.push(chLocker);
-    chapters.push(ch1, ch2, awayPick, homePick, ch5, ch6);
+    chapters.push(ch1, ch2, awayPick, homePick, ch5, chHometown, ch6);
 
-    // Renumber CHAPTER X/N labels cleanly whether 8 or 9 chapters are active!
+    // Renumber CHAPTER X/N labels cleanly across all active chapters!
     const total = chapters.length;
     chapters.forEach((c, idx) => {
       c.chapterLabel = String(c.chapterLabel || '').replace(/^CHAPTER \d+\/\d+/, `CHAPTER ${idx + 1}/${total}`);
     });
     return chapters;
+  }
+
+  _buildHometownIntrosChapter(state, homeId, homeName) {
+    const theme = getArenaTheme(homeId);
+    const homeRoster = state.players.filter(p => p.team === 'right');
+    const goalie = homeRoster.find(p => p.isGoalie || p.role === 'G');
+    const defender = homeRoster.find(p => !p.isGoalie && p.role === 'D');
+    const captain = homeRoster.find(p => !p.isGoalie && (p.isCaptain || p.role === 'C'));
+    const forward = homeRoster.find(p => !p.isGoalie && p !== defender && p !== captain);
+
+    // Traditional arena PA progression: Starting Goalie -> Defenseman -> Forward -> Hometown Captain!
+    const introOrder = [goalie, defender, forward, captain].filter(Boolean);
+    for (const p of homeRoster) {
+      if (!introOrder.includes(p)) introOrder.push(p);
+    }
+
+    const gTxt = goalie ? `in goal number ${goalie.num || 1} ${goalie.name}` : '';
+    const dTxt = defender ? `on defense number ${defender.num || 4} ${defender.name}` : '';
+    const fTxt = forward ? `at forward number ${forward.num || 9} ${forward.name}` : '';
+    const cTxt = captain ? `and captain number ${captain.num || 10} ${captain.name}` : '';
+    const parts = [gTxt, dTxt, fTxt, cTxt].filter(Boolean);
+
+    const pbpText = `Now your hometown ${homeName} starting lineup on the ${theme.arenaName} scoreboard — ${parts.join(', ')}!`;
+    const colorText = `Look at their faces lighting up the big board above center ice as this home crowd roars for every starter!`;
+
+    const starters = introOrder.map(p => ({
+      id: p.id,
+      num: p.num || 1,
+      name: p.name,
+      roleLabel: p.isGoalie || p.role === 'G'
+        ? 'GOALIE'
+        : (p.isCaptain || p.role === 'C' ? 'CAPTAIN' : (p.role === 'D' ? 'DEFENSE' : 'FORWARD'))
+    }));
+
+    return {
+      kind: 'hometown_intros',
+      focusSide: 'right',
+      introOrder,
+      chapterLabel: 'CHAPTER 8/9 • HOMETOWN PLAYER INTROS',
+      minDuration: 9.2,
+      turns: [
+        { speaker: 'pbp', text: pbpText, delayAfter: 180 },
+        { speaker: 'color', text: colorText, delayAfter: 200 }
+      ],
+      card: {
+        type: 'hometown_intros',
+        kicker: `HOMETOWN PLAYER INTRODUCTIONS • ${theme.arenaName.toUpperCase()}`,
+        homeId,
+        homeName,
+        arenaName: theme.arenaName,
+        activeIdx: 0,
+        starters
+      }
+    };
   }
 
   _buildLockerRoomChapter(state, side, teamId, teamName, coachName) {
