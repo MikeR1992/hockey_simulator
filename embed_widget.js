@@ -17,7 +17,10 @@ import {
   resolvePlayerNumber,
   resolvePlayerSkills,
   syncRatingsFromSkills,
+  getEffectiveSkill,
   isPlayerPenalized,
+  isPlayerShatteredOnIce,
+  isPlayerUnavailable,
   isLeftSide
 } from './ai.js';
 import {
@@ -29,6 +32,8 @@ import {
   initGoalCelebrationState,
   clearGoalCelebrationState,
   callMinorPenalty,
+  activateEmergencyVillagerSub,
+  triggerCleanShatterHit,
   LIVE_BROADCAST_PACE
 } from './physics.js';
 import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
@@ -427,6 +432,33 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       $('boothText').textContent = line.text;
     }
   });
+  function launchStretcherAndVillagerForVictim(vic, metaOverride = null) {
+    if (!vic) return false;
+    const meta = metaOverride || vic.shatteredMeta || {};
+    const finishVillagerSwap = () => {
+      if (isPlayerShatteredOnIce(vic)) {
+        activateEmergencyVillagerSub(state, vic, onLog);
+        updateHeaderVisuals();
+        renderInspectorPills();
+        updateInspectorHeader();
+        updateUI(true);
+      }
+    };
+    if (isFastSimming || !visible) {
+      finishVillagerSwap();
+      return false;
+    }
+    commentary.onShatterEvent(state, { stage: 'stretcher_and_villager', meta });
+    const didCut = cutscenes.trigger(state, {
+      kind: 'stretcher_healing',
+      victim: vic,
+      meta,
+      onFinish: finishVillagerSwap
+    });
+    if (!didCut) finishVillagerSwap();
+    return didCut;
+  }
+
   const replay = new InstantReplayController({
     onHudChange: hud => {
       const wrap = $('replayHud');
@@ -442,6 +474,13 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     },
     onAngle2Start: meta => commentary.onReplayAngle2(meta),
     onReplayComplete: rep => {
+      if (rep && rep.kind === 'clean_shatter_hit') {
+        const vic = state.players.find(pl => pl.id === rep.shatterVictimId || isPlayerShatteredOnIce(pl));
+        if (vic) {
+          launchStretcherAndVillagerForVictim(vic, rep.shatterMeta || vic.shatteredMeta);
+        }
+        return;
+      }
       if (rep && rep.kind === 'goal' && !isFastSimming && visible && !state.pendingFinalAfterGoal) {
         const roll = Math.random();
         if (roll < 0.28) {
@@ -1049,12 +1088,13 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     const skillsGrid = $('selSkillsGrid');
     if (skillsGrid) {
       const defs = p.isGoalie ? GOALIE_CHIP_DEFS : SKATER_CHIP_DEFS;
-      const ovr = p.overall || 85;
+      const isBoosted = (p.healedBoostClock || 0) > 0;
+      const ovr = isBoosted ? Math.round((p.overall || 85) * 1.5) : (p.overall || 85);
       skillsGrid.innerHTML = defs.map(d => {
-        const val = p.skills[d.key] ?? ovr;
-        const diff = val - ovr;
+        const val = p.isGoalie ? (p.skills[d.key] ?? ovr) : getEffectiveSkill(p, d.key, p.overall || 85);
+        const diff = val - (p.overall || 85);
         const cls = diff >= 2 ? 'plus' : (diff <= -2 ? 'minus' : '');
-        const barCol = diff >= 2 ? '#10b981' : (diff <= -2 ? '#f59e0b' : '#38bdf8');
+        const barCol = isBoosted ? '#34d399' : (diff >= 2 ? '#10b981' : (diff <= -2 ? '#f59e0b' : '#38bdf8'));
         const diffStr = diff > 0 ? ` (+${diff})` : (diff < 0 ? ` (${diff})` : '');
         return `
           <div class="skill-chip">
@@ -1104,9 +1144,12 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
     setText('periodSplits', splits.join('  •  '));
 
-    const leftActiveCnt = state.players.filter(pl => isLeftSide(pl.team) && !pl.isGoalie && !isPlayerPenalized(pl)).length;
-    const rightActiveCnt = state.players.filter(pl => !isLeftSide(pl.team) && !pl.isGoalie && !isPlayerPenalized(pl)).length;
-    const liveStrength = leftActiveCnt !== rightActiveCnt ? `${Math.max(leftActiveCnt, rightActiveCnt)}v${Math.min(leftActiveCnt, rightActiveCnt)} POWER PLAY` : `${leftActiveCnt}v${rightActiveCnt} LIVE`;
+    const leftActiveCnt = state.players.filter(pl => isLeftSide(pl.team) && !pl.isGoalie && !isPlayerUnavailable(pl)).length;
+    const rightActiveCnt = state.players.filter(pl => !isLeftSide(pl.team) && !pl.isGoalie && !isPlayerUnavailable(pl)).length;
+    const anyShatteredLive = state.players.some(pl => isPlayerShatteredOnIce(pl));
+    const liveStrength = leftActiveCnt !== rightActiveCnt
+      ? `${Math.max(leftActiveCnt, rightActiveCnt)}v${Math.min(leftActiveCnt, rightActiveCnt)} ${anyShatteredLive ? 'PLAYER SHATTERED' : 'POWER PLAY'}`
+      : `${leftActiveCnt}v${rightActiveCnt} LIVE`;
     const phaseStr = pregame.isActive
       ? 'WARMUPS'
       : (state.phase === 'play' ? liveStrength : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
@@ -1127,10 +1170,17 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     const penEl = $('penaltyBanner');
     if (penEl) {
       const activePen = state.players.filter(pl => isPlayerPenalized(pl));
+      const shatteredPl = state.players.find(pl => isPlayerShatteredOnIce(pl));
+      const villagerPl = state.players.find(pl => pl.isEmergencyVillager && (pl.healingClock || 0) > 0);
+      const healedPl = state.players.find(pl => (pl.healedBoostClock || 0) > 0);
+
       if (state.delayedPenalty) {
         const dpPl = state.players.find(pl => pl.id === state.delayedPenalty.playerId);
         penEl.classList.remove('hidden', 'wizard-zap');
         setText('penaltyBanner', `✋ DELAYED PENALTY: ${dpPl ? dpPl.name : ''} (${state.delayedPenalty.callName})`);
+      } else if (shatteredPl) {
+        penEl.classList.remove('hidden', 'wizard-zap');
+        setText('penaltyBanner', `💥 CLEAN MONSTER HIT: ${shatteredPl.name.toUpperCase()} SHATTERED ON ICE (OUT UNTIL WHISTLE!)`);
       } else if (activePen.length > 0) {
         const ap = activePen[0];
         const isZap = ap.penaltyState === 'lightning';
@@ -1144,6 +1194,21 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
         setText(
           'penaltyBanner',
           `${prefix}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})${rattledSuffix}`
+        );
+      } else if (villagerPl) {
+        const origName = (villagerPl.originalIdentity && villagerPl.originalIdentity.name) || 'Star';
+        const destShort = (villagerPl.healingDestination && villagerPl.healingDestination.shortName) || 'HOUSE OF HEALING';
+        penEl.classList.remove('hidden', 'wizard-zap');
+        setText(
+          'penaltyBanner',
+          `🏥 ${destShort}: ${origName} • 🌾 SUB #${villagerPl.num} ${villagerPl.name.toUpperCase()} (30 OVR) • ${formatClockMMSS(villagerPl.healingClock || 0)}`
+        );
+      } else if (healedPl) {
+        penEl.classList.remove('hidden');
+        penEl.classList.add('wizard-zap');
+        setText(
+          'penaltyBanner',
+          `✨ 150% RESTORED (${(healedPl.healedBuffLabel || 'ELVEN RENEWAL').toUpperCase()}): ${healedPl.name.toUpperCase()} • ${formatClockMMSS(healedPl.healedBoostClock || 0)}`
         );
       } else {
         penEl.classList.add('hidden');
@@ -1161,16 +1226,21 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       const activeDef = defPref === 'auto'
         ? `AUTO (${((state.activeDefenseScheme && state.activeDefenseScheme[p.team]) || 'man').toUpperCase()})`
         : defPref.toUpperCase();
+      const boostSuffix = (p.healedBoostClock || 0) > 0
+        ? ` • ✨ 150% (${p.healedBuffLabel || 'Healed'})`
+        : (p.isEmergencyVillager ? ` • 🌾 30 OVR Villager` : '');
       const traitStr = p.isGoalie
         ? `Goalie • Post-Seal Tracking • Team Def: ${activeDef}`
-        : `Shoots: ${p.hand || 'R'} • ${PLAYER_STYLE_LABELS[p.style] || p.style || 'Balanced'} • Team Def: ${activeDef}`;
+        : `Shoots: ${p.hand || 'R'} • ${PLAYER_STYLE_LABELS[p.style] || p.style || 'Balanced'}${boostSuffix} • Team Def: ${activeDef}`;
       setText('selTraitSummary', traitStr);
       const hasPuck = state.puck.owner === p;
       setText(
         'selPossessionTag',
-        isPlayerPenalized(p)
-          ? (p.penaltyState === 'lightning' ? '⚡ IMMOBILIZED' : '🟨 IN PENALTY BOX')
-          : (hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role'))
+        isPlayerShatteredOnIce(p)
+          ? '💥 SHATTERED ON ICE'
+          : (isPlayerPenalized(p)
+              ? (p.penaltyState === 'lightning' ? '⚡ IMMOBILIZED' : '🟨 IN PENALTY BOX')
+              : (hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role')))
       );
       const sc = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
       setText('valUtilShoot', sc.shoot);
@@ -1445,6 +1515,10 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     state.delayedPenalty = null;
     state.lightningBolt = null;
     state.penaltyCooldown = 0;
+    state.brawlCooldown = 0;
+    state.shatterCooldown = 0;
+    state.cleanShatterCount = 0;
+    state.healingHistory = [];
     lastGameResult = null;
 
     $('boxScoreModal').classList.add('hidden');
@@ -1524,6 +1598,29 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
             onCutsceneEvent: ev => {
               if (!isFastSimming && visible) cutscenes.trigger(state, ev);
             },
+            onShatterEvent: info => {
+              if (!isFastSimming && visible) {
+                commentary.onShatterEvent(state, info);
+                if (info.stage === 'live_hit') {
+                  replay.captureDeferredShatterHit(state, info.meta);
+                } else if (info.stage === 'healed_return') {
+                  updateHeaderVisuals();
+                  renderInspectorPills();
+                  updateInspectorHeader();
+                  updateUI(true);
+                }
+              }
+            },
+            onShatterStoppage: victim => {
+              if (isFastSimming || !visible) return false;
+              const meta = victim.shatteredMeta || {};
+              const didReplay = replay.launchDeferredShatterReplay(state, victim);
+              if (didReplay) {
+                commentary.onShatterEvent(state, { stage: 'stoppage_replay', meta });
+                return true;
+              }
+              return launchStretcherAndVillagerForVictim(victim, meta);
+            },
             onSignificantSave: info => {
               if (!isFastSimming) replay.triggerSaveReplay(state, info);
             },
@@ -1577,6 +1674,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     startMatchup,
     simToFinal,
     callMinorPenalty: (offender, callName = 'Slashing') => callMinorPenalty(offender, callName, state, onLog),
+    triggerCleanShatterHit: (hitter, victim, nx = 1, ny = 0, closing = 42) =>
+      triggerCleanShatterHit(hitter, victim, nx, ny, closing, state, onLog),
     registerLogos: registerTeamLogoOverrides,
     getLastResult: () => lastGameResult,
     setVisible: v => {

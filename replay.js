@@ -44,6 +44,8 @@ export class InstantReplayController {
 
     this.pendingTrigger = null; // { kind, title, goalSide, originY, eventSimTime, postRollRem }
     this.activeReplay = null;   // { id, kind, title, goalSide, originY, angles, angleIdx, cursor, holdTimer, clipFrames }
+    this.capturingDeferredShatter = null;
+    this.deferredShatterClip = null;
     this.saveCooldown = 0;      // Real-time seconds between save replays so they stay truly special
     this._seq = 1;
   }
@@ -70,6 +72,8 @@ export class InstantReplayController {
     this._recordAccum = 0;
     this.simClock = 0;
     this.saveCooldown = 0;
+    this.capturingDeferredShatter = null;
+    this.deferredShatterClip = null;
     this.cancelAll();
   }
 
@@ -184,6 +188,18 @@ export class InstantReplayController {
       dp.saveSide = p.saveSide || 1;
       dp.penaltyState = p.penaltyState || null;
       dp.penaltyClock = p.penaltyClock || 0;
+      dp.shatteredState = p.shatteredState || null;
+      dp.shatterPieces = Array.isArray(p.shatterPieces)
+        ? p.shatterPieces.map(pc => ({
+            part: pc.part,
+            x: pc.x,
+            y: pc.y,
+            z: pc.z,
+            rx: pc.rx || 0,
+            ry: pc.ry || 0,
+            rz: pc.rz || 0
+          }))
+        : null;
     }
 
     const cutoff = this.simClock - this.maxHistorySimSec;
@@ -224,7 +240,10 @@ export class InstantReplayController {
           ownerId: s.puck.ownerId,
           trail: s.puck.trail.map(pt => ({ ...pt }))
         },
-        players: s.players.map(p => ({ ...p }))
+        players: s.players.map(p => ({
+          ...p,
+          shatterPieces: p.shatterPieces ? p.shatterPieces.map(pc => ({ ...pc })) : null
+        }))
       };
     }
     return out;
@@ -236,10 +255,28 @@ export class InstantReplayController {
     if (!this.enabled) return;
 
     this._recordAccum += simDt;
-    const finishingPostRoll = Boolean(this.pendingTrigger && (this.pendingTrigger.postRollRem - simDt) <= 0);
+    const finishingPostRoll = Boolean(
+      (this.pendingTrigger && (this.pendingTrigger.postRollRem - simDt) <= 0) ||
+      (this.capturingDeferredShatter && (this.capturingDeferredShatter.postRollRem - simDt) <= 0)
+    );
     if (this._ringCount === 0 || this._recordAccum >= this.recordInterval || finishingPostRoll) {
       this._recordAccum = 0;
       this._writeSnapshot(state);
+    }
+
+    if (this.capturingDeferredShatter) {
+      this.capturingDeferredShatter.postRollRem -= simDt;
+      if (this.capturingDeferredShatter.postRollRem <= 0) {
+        const cap = this.capturingDeferredShatter;
+        this.capturingDeferredShatter = null;
+        if (this._ringCount >= 8) {
+          this.deferredShatterClip = {
+            meta: cap.meta,
+            eventSimTime: cap.eventSimTime,
+            clipFrames: this._cloneOrderedClipFrames()
+          };
+        }
+      }
     }
 
     if (this.pendingTrigger) {
@@ -248,6 +285,87 @@ export class InstantReplayController {
         this._launchFromPending();
       }
     }
+  }
+
+  captureDeferredShatterHit(state, meta) {
+    if (!this.enabled) return;
+    this._writeSnapshot(state);
+    this.deferredShatterClip = null;
+    this.capturingDeferredShatter = {
+      meta: meta ? { ...meta } : {},
+      eventSimTime: this.simClock,
+      postRollRem: 1.25
+    };
+  }
+
+  launchDeferredShatterReplay(state, victim = null) {
+    if (!this.enabled) {
+      this.capturingDeferredShatter = null;
+      this.deferredShatterClip = null;
+      return false;
+    }
+    // If whistle happened quickly before the 1.25s post-roll finished, freeze whatever we captured right now!
+    if (!this.deferredShatterClip && this.capturingDeferredShatter && this._ringCount >= 6) {
+      this._writeSnapshot(state);
+      const cap = this.capturingDeferredShatter;
+      this.capturingDeferredShatter = null;
+      this.deferredShatterClip = {
+        meta: cap.meta,
+        eventSimTime: cap.eventSimTime,
+        clipFrames: this._cloneOrderedClipFrames()
+      };
+    }
+    const saved = this.deferredShatterClip;
+    this.deferredShatterClip = null;
+    this.capturingDeferredShatter = null;
+
+    let clipFrames = saved && saved.clipFrames;
+    let eventSimTime = saved ? saved.eventSimTime : this.simClock - 0.5;
+    const meta = (saved && saved.meta) || (victim && victim.shatteredMeta) || {};
+
+    if (!clipFrames || clipFrames.length < 6) {
+      if (this._ringCount >= 6) {
+        clipFrames = this._cloneOrderedClipFrames();
+        eventSimTime = clipFrames[Math.max(0, clipFrames.length - 4)].t;
+      } else {
+        return false;
+      }
+    }
+
+    this.pendingTrigger = null;
+    const minT = clipFrames[0].t;
+    const maxT = clipFrames[clipFrames.length - 1].t;
+    const clipEnd = Math.min(maxT, eventSimTime + 1.15);
+    const angle1Start = Math.max(minT, eventSimTime - 1.35);
+    const angle2Start = Math.max(minT, eventSimTime - 0.85);
+    if (clipEnd - angle1Start < 0.30) return false;
+
+    const hitterStr = (meta.hitterName || 'CLEAN CHECK').toUpperCase();
+    const victimStr = (meta.victimName || (victim && victim.name) || 'SKATER').toUpperCase();
+    const id = this._seq++;
+    this.activeReplay = {
+      id,
+      kind: 'clean_shatter_hit',
+      title: `LEGAL MONSTER HIT: ${hitterStr} SHATTERS ${victimStr}`,
+      goalSide: (meta.impactX || 100) < 100 ? 'left' : 'right',
+      scoringSide: null,
+      eventSimTime,
+      originY: meta.impactY ?? 50,
+      impactX: meta.impactX ?? 100,
+      impactY: meta.impactY ?? 50,
+      shatterVictimId: (victim && victim.id) || meta.victimId || null,
+      shatterMeta: meta,
+      clipFrames,
+      angles: [
+        { index: 0, label: 'ANGLE 1/2 • CRUNCH CAM (CLEAN CHECK)', startSim: angle1Start, endSim: clipEnd },
+        { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL IMPACT CAM',     startSim: angle2Start, endSim: clipEnd }
+      ],
+      angleIdx: 0,
+      cursor: angle1Start,
+      holdTimer: 0
+    };
+    this._emitHud();
+    return true;
   }
 
   triggerGoalReplay(state, goalEvent, scoringSide) {
@@ -410,6 +528,25 @@ export class InstantReplayController {
       const sb = mapB.get(baseP.id) || sa;
       if (!sa) return baseP;
       const pickSnap = alpha < 0.5 ? sa : sb;
+
+      let interpPieces = null;
+      if (Array.isArray(sa.shatterPieces) && Array.isArray(sb.shatterPieces) && sa.shatterPieces.length === sb.shatterPieces.length) {
+        interpPieces = sa.shatterPieces.map((pa, idx) => {
+          const pb = sb.shatterPieces[idx] || pa;
+          return {
+            part: pa.part,
+            x: lerp(pa.x, pb.x, alpha),
+            y: lerp(pa.y, pb.y, alpha),
+            z: lerp(pa.z, pb.z, alpha),
+            rx: lerp(pa.rx || 0, pb.rx || 0, alpha),
+            ry: lerpAngle(pa.ry || 0, pb.ry || 0, alpha),
+            rz: lerp(pa.rz || 0, pb.rz || 0, alpha)
+          };
+        });
+      } else if (Array.isArray(pickSnap.shatterPieces)) {
+        interpPieces = pickSnap.shatterPieces.map(pc => ({ ...pc }));
+      }
+
       return {
         ...baseP,
         x: lerp(sa.x, sb.x, alpha),
@@ -430,7 +567,9 @@ export class InstantReplayController {
         saveTimer: lerp(sa.saveTimer, sb.saveTimer, alpha),
         saveSide: pickSnap.saveSide,
         penaltyState: pickSnap.penaltyState || null,
-        penaltyClock: pickSnap.penaltyClock || 0
+        penaltyClock: pickSnap.penaltyClock || 0,
+        shatteredState: pickSnap.shatteredState || null,
+        shatterPieces: interpPieces
       };
     });
 
@@ -462,7 +601,7 @@ export class InstantReplayController {
       ...liveState,
       phase: goalScoredYet ? 'goal' : 'play',
       statusTeam: goalScoredYet ? (rep.scoringSide || liveState.statusTeam) : null,
-      crowdExcitement: goalScoredYet ? 1.0 : 0.22,
+      crowdExcitement: goalScoredYet || rep.kind === 'clean_shatter_hit' ? 1.0 : 0.22,
       showOverlay: false,
       selectedId: null,
       lightningBolt: null,
@@ -474,6 +613,8 @@ export class InstantReplayController {
         goalSide: rep.goalSide,
         goalX,
         originY: rep.originY,
+        impactX: rep.impactX,
+        impactY: rep.impactY,
         kind: rep.kind
       }
     };

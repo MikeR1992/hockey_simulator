@@ -523,6 +523,64 @@ export function applyProceduralPlayerCustomization(modelRoot, player) {
   };
 
   // ==========================================================================
+  // EMERGENCY 30-OVR HOMETOWN VILLAGER SUBSTITUTE CUSTOMIZATION
+  // ==========================================================================
+  if (player.isEmergencyVillager && !player.isGoalie) {
+    const vRace = String(player.race || 'man').toLowerCase();
+    const hatStyle = player.villagerHatStyle || 'straw';
+    const vSkin =
+      vRace === 'orc' ? skinOrcTan :
+      vRace === 'elf' ? skinElf :
+      vRace === 'hobbit' ? skinRuddy :
+      skinFair;
+    setSkaterBareHead(vSkin);
+    addFace(cg, vSkin, vRace === 'orc' ? 0xeab308 : 0x334155, hairMedBr);
+    if (vRace === 'elf') addPointedEars(cg, vSkin);
+    if (vRace === 'orc') addOrcTusksAndEars(cg, vSkin);
+    if (vRace === 'dwarf') addTrimmedBeard(cg, hairGinger);
+
+    // Rosy bewildered villager cheeks
+    if (vRace !== 'orc') {
+      const cheekMat = getMat(0xe59888, 0.65, 0);
+      for (const s of [-1, 1]) {
+        addSphere(cg, 0.14, 0.72, 0.42, s * 0.36, cheekMat, 0.5, 0.7, 0.9, false);
+      }
+    }
+
+    if (hatStyle === 'straw') {
+      const strawMat = getMat(0xd4a84f, 0.80, 0.02);
+      const bandMat = getMat(0x78350f, 0.72, 0);
+      // Wide-brim farmer straw hat + crown + twine band
+      addCone(cg, 1.56, 1.48, 0.14, -0.04, 1.02, 0, strawMat, 0, 0, 0.06, 14);
+      addCone(cg, 0.88, 0.74, 0.66, -0.05, 1.36, 0, strawMat, 0, 0, 0.06, 12);
+      addCone(cg, 0.90, 0.88, 0.14, -0.04, 1.12, 0, bandMat, 0, 0, 0.06, 12);
+    } else if (hatStyle === 'baker') {
+      const linenMat = getMat(0xf1f5f9, 0.82, 0);
+      addCone(cg, 0.92, 0.96, 0.34, -0.02, 1.08, 0, linenMat, 0, 0, 0.04, 12);
+      addSphere(cg, 0.96, -0.06, 1.48, 0, linenMat, 1.05, 0.72, 1.05);
+    } else if (hatStyle === 'miner') {
+      const leatherCap = getMat(0x5c3a21, 0.78, 0.04);
+      addSphere(cg, 0.94, -0.02, 0.92, 0, leatherCap, 1.04, 0.76, 1.02);
+      addBox(cg, 0.42, 0.10, 0.88, 0.72, 0.96, 0, leatherCap);
+      // Tiny brass candle-lamp on miner's cap brow!
+      addCone(cg, 0.18, 0.20, 0.28, 0.76, 1.24, 0, bronze, 0, 0, 0, 10);
+      addSphere(cg, 0.10, 0.90, 1.24, 0, getMat(0xfde047, 0.15, 0, { emissiveOnly: true }), 1, 1, 1, false);
+    } else if (hatStyle === 'linen') {
+      addCollarHair(cg, hairGold);
+      const clothBand = getMat(0xcbd5e1, 0.75, 0.02);
+      addCone(cg, 0.93, 0.93, 0.22, 0, 0.96, 0, clothBand, 0, 0, 0, 12);
+    } else if (hatStyle === 'hood') {
+      addRangerHood(cg, getMat(0x4a3b2c, 0.86, 0));
+    } else {
+      // Floppy wool stableboy / dockhand flat cap
+      const woolCap = getMat(0x6b533b, 0.84, 0);
+      addSphere(cg, 0.96, -0.06, 1.04, 0, woolCap, 1.12, 0.56, 1.06);
+      addBox(cg, 0.48, 0.09, 0.92, 0.68, 0.96, 0, woolCap, 0, 0, -0.10);
+    }
+    return;
+  }
+
+  // ==========================================================================
   // GOALIE CUSTOMIZATIONS (14 Remaining League Goalies)
   // ==========================================================================
   if (player.isGoalie) {

@@ -152,6 +152,63 @@ export class CutsceneController {
       return true;
     }
 
+    // Monster Clean Hit -> Stretcher Crew to Elrond's House of Healing + 30-OVR Emergency Villager Sub!
+    if (event.kind === 'stretcher_healing' && event.victim) {
+      this.cutSeq++;
+      const vic = event.victim;
+      const meta = event.meta || vic.shatteredMeta || {};
+      const dest = meta.destination || {
+        id: 'elrond_house',
+        name: "Elrond's House of Healing",
+        shortName: 'HOUSE OF HEALING',
+        remedy: 'steaming Kingsfoil athelas & Elven restoration song',
+        buffLabel: 'Elven Renewal',
+        healerRobeHex: 0x3b82f6,
+        healerTrimHex: 0xe2e8f0,
+        auraHex: 0x34d399
+      };
+      const vSpec = meta.villagerSpec || {
+        name: 'Hob Hayseed',
+        occupation: 'Hometown Turnip-Farmer',
+        num: 99
+      };
+      const pieces = Array.isArray(vic.shatterPieces) && vic.shatterPieces.length > 0
+        ? vic.shatterPieces.map(p => ({ ...p }))
+        : [
+            { part: 'torso', x: vic.x, y: vic.y, z: 0.9, rx: 0, ry: 0, rz: 0 },
+            { part: 'head', x: vic.x + 2.5, y: vic.y + 1.4, z: 0.7, rx: 0, ry: 0, rz: 0 },
+            { part: 'armL', x: vic.x - 2.2, y: vic.y - 1.6, z: 0.44, rx: 0, ry: 0, rz: 0 },
+            { part: 'armR', x: vic.x + 1.8, y: vic.y - 2.1, z: 0.44, rx: 0, ry: 0, rz: 0 },
+            { part: 'legL', x: vic.x - 2.6, y: vic.y + 1.8, z: 0.5, rx: 0, ry: 0, rz: 0 },
+            { part: 'legR', x: vic.x + 0.8, y: vic.y + 2.5, z: 0.5, rx: 0, ry: 0, rz: 0 },
+            { part: 'stick', x: vic.x + 3.4, y: vic.y - 0.8, z: 0.22, rx: 0, ry: 0, rz: 0 }
+          ];
+      const torsoP = pieces.find(p => p.part === 'torso') || pieces[0];
+      const cx = clamp(torsoP ? torsoP.x : vic.x, 26, 174);
+      const cy = clamp(torsoP ? torsoP.y : vic.y, 16, 82);
+
+      this.activeScene = {
+        kind: 'stretcher_healing',
+        timer: 0,
+        duration: 5.2,
+        victimId: vic.id,
+        victimName: meta.victimName || vic.name,
+        hitterName: meta.hitterName || 'Defender',
+        destination: dest,
+        villagerSpec: vSpec,
+        initialPieces: pieces,
+        cx,
+        cy,
+        gateX: clamp(lerp(cx, 100, 0.55), 56, 144),
+        gateY: 7.5,
+        onFinish: typeof event.onFinish === 'function' ? event.onFinish : null,
+        kicker: `🏥 STRETCHER TO ${dest.shortName} • 100% CLEAN LEGAL HIT`,
+        title: `Healers load ${meta.victimName || vic.name}'s scattered pieces onto a stretcher bound for ${dest.name}!`
+      };
+      this._emitHud();
+      return true;
+    }
+
     // Major Brawls override any minor cutscene or cooldown!
     if (event.kind === 'major_brawl' && event.attacker && event.victim) {
       this.cutSeq++;
@@ -697,6 +754,12 @@ export class CutsceneController {
       title = isDefeatHalf
         ? `Frustration & heavy shoulders in the ${sc.loseName} dressing room after falling ${sc.scoreLine}.`
         : `Pure jubilation! ${sc.winName} players celebrate their ${sc.scoreLine} victory with Coach ${sc.winCoach}!`;
+    } else if (sc.kind === 'stretcher_healing') {
+      const prog = sc.timer / Math.max(0.1, sc.duration);
+      if (prog >= 0.56) {
+        kicker = `🌾 10:00 EMERGENCY VILLAGER SUB • #${sc.villagerSpec.num || 99} ${String(sc.villagerSpec.name).toUpperCase()} (30 OVR)`;
+        title = `${sc.villagerSpec.name} (${sc.villagerSpec.occupation}, 30 OVR) subs in for 10:00 while ${sc.victimName} heals at ${sc.destination.name}!`;
+      }
     }
     this.onHudChange({
       kind: sc.kind,
@@ -1497,6 +1560,141 @@ export class CutsceneController {
       };
     }
 
+    let stretcherCutscene = null;
+    if (sc.kind === 'stretcher_healing') {
+      crowdExcitement = 0.68;
+      // 3-Act Choreography:
+      //  Act 1 (0.00..0.24): Healers rush from tunnel gate to scattered pieces at (cx, cy)
+      //  Act 2 (0.24..0.56): Healers lower stretcher, all 7 scattered components arc neatly onto stretcher bed
+      //  Act 3 (0.56..1.00): Healers lift & carry loaded stretcher briskly toward gate bound for House of Healing!
+      let stX = sc.cx;
+      let stY = sc.cy;
+      let stFacing = Math.atan2(sc.gateY - sc.cy, sc.gateX - sc.cx);
+      let bedHeight = 2.45;
+      let isWalking = false;
+
+      if (prog < 0.24) {
+        const f = clamp(prog / 0.24, 0, 1);
+        const ease = 1 - Math.pow(1 - f, 2);
+        stX = lerp(sc.gateX, sc.cx, ease);
+        stY = lerp(sc.gateY, sc.cy, ease);
+        stFacing = Math.atan2(sc.cy - sc.gateY, sc.cx - sc.gateX);
+        isWalking = f < 0.96;
+      } else if (prog < 0.56) {
+        const f = clamp((prog - 0.24) / 0.32, 0, 1);
+        stX = sc.cx;
+        stY = sc.cy;
+        // Smooth dip down to 1.48 ft while gathering components, then lift to 2.52 ft!
+        bedHeight = f < 0.65 ? lerp(2.45, 1.48, Math.sin((f / 0.65) * Math.PI * 0.5)) : lerp(1.48, 2.52, (f - 0.65) / 0.35);
+        stFacing = Math.atan2(sc.gateY - sc.cy, sc.gateX - sc.cx);
+        isWalking = false;
+      } else {
+        const f = clamp((prog - 0.56) / 0.44, 0, 1);
+        const ease = f * f * (3 - 2 * f);
+        stX = lerp(sc.cx, sc.gateX, ease);
+        stY = lerp(sc.cy, sc.gateY, ease);
+        bedHeight = 2.52;
+        stFacing = Math.atan2(sc.gateY - sc.cy, sc.gateX - sc.cx);
+        isWalking = true;
+      }
+
+      const cosF = Math.cos(stFacing);
+      const sinF = Math.sin(stFacing);
+      // Local resting slots on top of the 6.2 x 2.5 stretcher bed (+fwd toward front pillow, +lat across bed)
+      const bedSlots = {
+        head:  { fwd: 2.18,  lat: 0.0,   zOff: 0.66, rx: -0.25, rz: 0.0 },
+        torso: { fwd: 0.35,  lat: 0.0,   zOff: 0.62, rx: Math.PI * 0.5, rz: 0.0 },
+        armL:  { fwd: 0.30,  lat: -0.86, zOff: 0.46, rx: Math.PI * 0.5, rz: 0.15 },
+        armR:  { fwd: 0.30,  lat: 0.86,  zOff: 0.46, rx: Math.PI * 0.5, rz: -0.15 },
+        legL:  { fwd: -1.55, lat: -0.46, zOff: 0.48, rx: Math.PI * 0.5, rz: 0.05 },
+        legR:  { fwd: -1.55, lat: 0.46,  zOff: 0.48, rx: Math.PI * 0.5, rz: -0.05 },
+        stick: { fwd: -0.20, lat: 1.12,  zOff: 0.36, rx: 0.0, rz: Math.PI * 0.5 }
+      };
+
+      const loadFrac = clamp((prog - 0.22) / 0.30, 0, 1);
+      const smoothLoad = loadFrac * loadFrac * (3 - 2 * loadFrac);
+      const liftArc = Math.sin(smoothLoad * Math.PI) * 1.65;
+
+      const animatedPieces = sc.initialPieces.map(ip => {
+        const slot = bedSlots[ip.part] || bedSlots.torso;
+        const targetX = stX + cosF * slot.fwd - sinF * slot.lat;
+        const targetY = stY + sinF * slot.fwd + cosF * slot.lat;
+        const targetZ = (bedHeight / 1.12) + slot.zOff;
+        return {
+          part: ip.part,
+          x: lerp(ip.x, targetX, smoothLoad),
+          y: lerp(ip.y, targetY, smoothLoad),
+          z: lerp(ip.z || 0.5, targetZ, smoothLoad) + liftArc,
+          rx: lerp(ip.rx || 0, slot.rx, smoothLoad),
+          ry: lerp(ip.ry || 0, stFacing, smoothLoad),
+          rz: lerp(ip.rz || 0, slot.rz, smoothLoad)
+        };
+      });
+
+      // Keep bystanders respectfully cleared back 11+ ft from the stretcher path
+      clonedPlayers = clonedPlayers.map(p => {
+        if (p.id === sc.victimId) {
+          return {
+            ...p,
+            x: stX,
+            y: stY,
+            vx: 0,
+            vy: 0,
+            onStretcher: smoothLoad > 0.5,
+            shatteredState: 'on_ice',
+            shatterPieces: animatedPieces
+          };
+        }
+        const d = Math.hypot(p.x - stX, p.y - stY);
+        if (!p.isGoalie && d < 11.5 && d > 0.01) {
+          const push = (11.5 - d);
+          return {
+            ...p,
+            x: clamp(p.x + ((p.x - stX) / d) * push, 16, 184),
+            y: clamp(p.y + ((p.y - stY) / d) * push, 12, 88),
+            vx: 0,
+            vy: 0,
+            facing: Math.atan2(stY - p.y, stX - p.x)
+          };
+        }
+        return {
+          ...p,
+          vx: 0,
+          vy: 0,
+          facing: p.isGoalie ? p.facing : Math.atan2(stY - p.y, stX - p.x)
+        };
+      });
+
+      stretcherCutscene = {
+        active: true,
+        x: stX,
+        y: stY,
+        facing: stFacing,
+        bedHeight,
+        isWalking,
+        walkPhase: t * 11.5,
+        healerRobeHex: sc.destination.healerRobeHex || 0x3b82f6,
+        healerTrimHex: sc.destination.healerTrimHex || 0xe2e8f0,
+        auraHex: sc.destination.auraHex || 0x34d399
+      };
+
+      const camOffX = stX < 100 ? 15.5 : -15.5;
+      cutsceneCamera = {
+        cutKey,
+        pos: {
+          x: clamp(stX + camOffX, 16, 184),
+          y: lerp(12.2, 10.4, prog),
+          z: clamp(stY + 23.5, 28, 96)
+        },
+        look: {
+          x: stX,
+          y: 2.6,
+          z: stY
+        },
+        lerpSpeed: 5.8
+      };
+    }
+
     const isMascotCut = sc.kind === 'arena_mascot' || sc.kind === 'arena_mascot_food';
     const isCoachCut = sc.kind === 'coach_upset';
     const isFanCut = sc.kind === 'fan_reaction';
@@ -1506,6 +1704,7 @@ export class CutsceneController {
     return {
       ...state,
       isCutscene: true,
+      stretcherCutscene,
       isMascotSpotlight: isMascotCut,
       isVipSuiteSpotlight: sc.kind === 'vip_suite_cam',
       isFanSignSpotlight: isFanCut,

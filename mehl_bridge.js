@@ -1047,6 +1047,16 @@ export function buildMEHLGameLogText(state, result) {
   fmtBoxSide('away', away.name);
   fmtBoxSide('home', home.name);
 
+  if (Array.isArray(result.healingEvents) && result.healingEvents.length > 0) {
+    lines.push('HOUSE OF HEALING & EMERGENCY VILLAGER SUBS:');
+    for (const he of result.healingEvents) {
+      lines.push(
+        `  • P${he.period} (${formatClockMMSS(he.clock || 0)}): ${he.victimName} shattered by ${he.hitterName}'s clean hit -> ${he.destinationName}; 30-OVR ${he.villagerName} (${he.villagerOccupation}) subbed 10:00 -> ${he.buffLabel} (150% skill)`
+      );
+    }
+    lines.push('');
+  }
+
   if (result.threeStars && result.threeStars.length > 0) {
     lines.push('THREE STARS OF THE GAME:');
     for (const st of result.threeStars) {
@@ -1092,6 +1102,7 @@ export function buildMEHLGameResult(state) {
   const isShutout = winnerSide !== 'tie' && Math.min(awayGoals, homeGoals) === 0;
 
   const playerStats = state.players.map(p => {
+    const ident = p.originalIdentity || p;
     const gs = ensurePlayerGameStats(p);
     const sideLabel = isLeftSide(p.team) ? 'away' : 'home';
     const oppScore = isLeftSide(p.team) ? homeGoals : awayGoals;
@@ -1100,22 +1111,22 @@ export function buildMEHLGameResult(state) {
     const svPct = p.isGoalie && gs.shotsAgainst > 0
       ? Number((gs.saves / gs.shotsAgainst).toFixed(3))
       : (p.isGoalie ? 1.0 : null);
-    const pid = p.player_id || p.name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const pid = ident.player_id || ident.name.toLowerCase().replace(/[^a-z0-9]+/g, '');
     const turnovers = gs.turnovers || 0;
     const shotsAgainst = p.isGoalie ? gs.shotsAgainst : 0;
     return {
       player_id: pid,
       sim_id: p.id,
-      name: p.name,
-      player_name: p.name,
+      name: ident.name,
+      player_name: ident.name,
       team_id: p.teamId,
       team_name: isLeftSide(p.team) ? awayName : homeName,
       side: sideLabel,
       position: p.position || (p.role === 'C' ? 'captain' : (p.role === 'F' ? 'forward' : (p.role === 'D' ? 'defender' : 'goalie'))),
       role: p.role,
-      race: p.race || 'man',
-      rating: p.overall || p.ratings.overall || 85,
-      skills: p.skills ? { ...p.skills } : null,
+      race: ident.race || 'man',
+      rating: ident.overall || (ident.ratings && ident.ratings.overall) || 85,
+      skills: ident.skills ? { ...ident.skills } : null,
       goals: gs.goals,
       assists: gs.assists,
       primary_assists: gs.primaryAssists,
@@ -1214,6 +1225,7 @@ export function buildMEHLGameResult(state) {
     loserTeamId,
     otLossTeamId: wentToOT ? loserTeamId : null,
     isShutout,
+    healingEvents: Array.isArray(state.healingHistory) ? state.healingHistory.map(h => ({ ...h })) : [],
     referee: state.referee
       ? { name: state.referee.name, type: state.referee.type, race: state.referee.race }
       : null,

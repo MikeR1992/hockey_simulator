@@ -12,6 +12,8 @@ import {
   updateAIDecisions,
   recordTeamTouch,
   isPlayerPenalized,
+  isPlayerShatteredOnIce,
+  isPlayerUnavailable,
   resolvePlayerSkills,
   syncRatingsFromSkills,
   getEffectiveSkill,
@@ -22,16 +24,20 @@ import {
   resolveGoalCelebrationStyle,
   resolveBeatenGoalieReaction,
   ensureMatchJerseys,
-  updateAllSkaterStickSides
+  updateAllSkaterStickSides,
+  selectHealingDestination,
+  pickEmergencyVillagerSpec
 } from './ai.js';
 
 // Calibrates 1x live visual playback to authentic TV hockey broadcast pace (~18–20.5 mph skating
 // across the 200-ft rink, crisp trackable passes & shots) while keeping 100% identical game stats & balance.
 export const LIVE_BROADCAST_PACE = 0.75;
 
-// 5:00 minor penalty & 10:00 major brawl penalty on the accelerated game clock
+// 5:00 minor penalty, 10:00 major brawl penalty, 10:00 House of Healing villager sub & 10:00 150% healed boost
 export const PENALTY_GAME_CLOCK_SECONDS = 300;
 export const MAJOR_PENALTY_GAME_CLOCK_SECONDS = 600;
+export const HEALING_GAME_CLOCK_SECONDS = 600;
+export const HEALED_BOOST_GAME_CLOCK_SECONDS = 600;
 
 const STANDARD_REFEREE_BY_RACE = {
   man: [
@@ -207,8 +213,8 @@ export function applyPenaltyFaceoffOverrides(state) {
 
   for (const team of teams) {
     const center = state.players.find(p => p.team === team && p.role === 'C');
-    if (center && isPlayerPenalized(center)) {
-      const standIn = state.players.find(p => p.team === team && !p.isGoalie && !isPlayerPenalized(p));
+    if (center && isPlayerUnavailable(center)) {
+      const standIn = state.players.find(p => p.team === team && !p.isGoalie && !isPlayerUnavailable(p));
       if (standIn) {
         standIn.x = center.x;
         standIn.y = center.y;
@@ -242,6 +248,307 @@ export function applyPenaltyFaceoffOverrides(state) {
       p.aiDetail = `Immobilized on ice (${p.penaltyCall || 'Minor'})`;
     }
   }
+}
+
+export function createShatterPieces(victim, nx, ny, closingSpeed = 38) {
+  const lx = -ny;
+  const ly = nx;
+  const baseSpd = clamp(closingSpeed * 0.34, 9.5, 16.5);
+  const specs = [
+    { part: 'torso', offF: 0.15, offL: 0.0,   z: 3.1, spdM: 0.56, latM: 0.08,  vz: 5.2,  spin: 4.8,  radius: 0.92 },
+    { part: 'head',  offF: 0.55, offL: 0.22,  z: 4.9, spdM: 0.86, latM: 0.42,  vz: 10.4, spin: 9.6,  radius: 0.72 },
+    { part: 'armL',  offF: 0.05, offL: -1.35, z: 3.7, spdM: 0.76, latM: -0.78, vz: 8.2,  spin: 10.4, radius: 0.44 },
+    { part: 'armR',  offF: 0.05, offL: 1.35,  z: 3.7, spdM: 0.76, latM: 0.78,  vz: 8.2,  spin: 10.4, radius: 0.44 },
+    { part: 'legL',  offF: -0.35, offL: -0.85, z: 1.6, spdM: 0.62, latM: -0.58, vz: 4.8,  spin: 7.8,  radius: 0.50 },
+    { part: 'legR',  offF: -0.35, offL: 0.85,  z: 1.6, spdM: 0.62, latM: 0.58,  vz: 4.8,  spin: 7.8,  radius: 0.50 },
+    { part: 'stick', offF: 0.75, offL: 1.75,  z: 2.1, spdM: 1.08, latM: 0.88,  vz: 7.4,  spin: 12.2, radius: 0.22 }
+  ];
+  return specs.map(sp => {
+    const jitterAng = (Math.random() - 0.5) * 0.56;
+    const ca = Math.cos(jitterAng);
+    const sa = Math.sin(jitterAng);
+    const dirX = nx * ca - ny * sa;
+    const dirY = nx * sa + ny * ca;
+    const spd = baseSpd * sp.spdM * (0.86 + Math.random() * 0.28);
+    const latPush = baseSpd * sp.latM * (0.80 + Math.random() * 0.42);
+    return {
+      part: sp.part,
+      x: clamp(victim.x + nx * sp.offF + lx * sp.offL, 8, 192),
+      y: clamp(victim.y + ny * sp.offF + ly * sp.offL, 6, 94),
+      z: sp.z,
+      vx: dirX * spd + lx * latPush + (victim.vx || 0) * 0.14,
+      vy: dirY * spd + ly * latPush + (victim.vy || 0) * 0.14,
+      vz: sp.vz * (0.86 + Math.random() * 0.30),
+      rx: (Math.random() - 0.5) * 0.5,
+      ry: victim.facing || 0,
+      rz: (Math.random() - 0.5) * 0.5,
+      vrx: (Math.random() - 0.5) * 2 * sp.spin,
+      vry: (Math.random() - 0.5) * 2 * sp.spin,
+      vrz: (Math.random() - 0.5) * 2 * sp.spin,
+      radius: sp.radius
+    };
+  });
+}
+
+export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, state, onLog) {
+  if (!hitter || !victim || hitter.isGoalie || victim.isGoalie) return false;
+  if (isPlayerUnavailable(hitter) || isPlayerUnavailable(victim)) return false;
+  if (victim.isEmergencyVillager || (victim.healingClock || 0) > 0) return false;
+  if ((state.shatterCooldown || 0) > 0 || (state.cleanShatterCount || 0) >= 2) return false;
+  // Never allow two players shattered at the exact same moment, nor leave a team with < 2 active skaters
+  if (state.players.some(p => isPlayerShatteredOnIce(p))) return false;
+  const activeTeammatesAfter = state.players.filter(
+    p => p.team === victim.team && !p.isGoalie && p.id !== victim.id && !isPlayerUnavailable(p)
+  ).length;
+  if (activeTeammatesAfter < 2) return false;
+
+  state.shatterCooldown = 64.0;
+  state.cleanShatterCount = (state.cleanShatterCount || 0) + 1;
+  const destination = selectHealingDestination(victim);
+  const villagerSpec = pickEmergencyVillagerSpec(victim.teamId || victim.team, victim, state.cleanShatterCount);
+
+  addPlayerFeudHeat(state, hitter, victim, 22, { kind: 'clean_shatter_hit' });
+
+  victim.shatteredState = 'on_ice';
+  victim.shatteredOnIceTimer = 0;
+  victim._stoppageSequenceLaunched = false;
+  victim.knockdownTimer = 0;
+  victim.slapWindupTimer = 0;
+  victim.pickupCooldown = 2.0;
+  victim.vx = 0;
+  victim.vy = 0;
+  victim.shatterPieces = createShatterPieces(victim, nx, ny, closingSpeed);
+  victim.shatteredMeta = {
+    seq: state.cleanShatterCount,
+    hitterId: hitter.id,
+    hitterName: hitter.name,
+    hitterTeam: hitter.team,
+    victimId: victim.id,
+    victimName: victim.name,
+    victimNum: victim.num,
+    victimTeam: victim.team,
+    victimTeamName: (state.teamNames && state.teamNames[victim.team]) || victim.team,
+    hitterTeamName: (state.teamNames && state.teamNames[hitter.team]) || hitter.team,
+    impactX: victim.x,
+    impactY: victim.y,
+    closingSpeed: Math.round(closingSpeed),
+    destination,
+    villagerSpec
+  };
+  victim.aiTag = '💥 SHATTERED!';
+  victim.aiDetail = `Shattered into pieces by ${hitter.name}'s clean hit — out until stoppage!`;
+
+  hitter.vx *= 0.38;
+  hitter.vy *= 0.38;
+  hitter.hitAnimTimer = 0.55;
+  hitter.aiTag = '💥 MONSTER HIT!';
+  hitter.aiDetail = `Clean shoulder check shattered ${victim.name}!`;
+
+  if (state.stats) {
+    if (state.stats.hits) state.stats.hits[hitter.team] = (state.stats.hits[hitter.team] || 0) + 1;
+    if (state.puck && state.puck.owner === victim && state.stats.steals) {
+      state.stats.steals[hitter.team] = (state.stats.steals[hitter.team] || 0) + 1;
+    }
+  }
+  ensurePlayerGameStats(hitter).hits++;
+  if (state.puck && state.puck.owner === victim) {
+    ensurePlayerGameStats(hitter).takeaways++;
+    ensurePlayerGameStats(victim).turnovers++;
+    state.puck.owner = null;
+    const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 1.35;
+    state.puck.vx = Math.cos(popAng) * 42;
+    state.puck.vy = Math.sin(popAng) * 42;
+    state.puck.isShot = false;
+    state.puck.isSlapshot = false;
+    state.puck.passTargetId = null;
+  }
+
+  const nearBoards = victim.y < 15 || victim.y > 85 || victim.x < 19 || victim.x > 181;
+  if (state.sfx) state.sfx.bodyCheck(Math.max(closingSpeed, 46), nearBoards);
+  if (onLog) {
+    onLog(
+      `💥 EARTH-SHATTERING CLEAN HIT! ${hitter.name} levels ${victim.name} with a thunderous legal shoulder check — ${victim.name} breaks apart into head, torso, arms & legs across the ice while play continues!`,
+      hitter.team,
+      true
+    );
+  }
+  if (typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({
+      stage: 'live_hit',
+      hitter,
+      victim,
+      meta: victim.shatteredMeta
+    });
+  }
+  return true;
+}
+
+export function activateEmergencyVillagerSub(state, victim, onLog) {
+  if (!victim || !victim.shatteredMeta) {
+    if (victim) {
+      victim.shatteredState = null;
+      victim.shatterPieces = null;
+      victim._stoppageSequenceLaunched = false;
+    }
+    return false;
+  }
+  const meta = victim.shatteredMeta;
+  const dest = meta.destination || selectHealingDestination(victim);
+  const vSpec = meta.villagerSpec || pickEmergencyVillagerSpec(victim.teamId || victim.team, victim, 1);
+
+  if (!victim.originalIdentity) {
+    victim.originalIdentity = {
+      player_id: victim.player_id,
+      name: victim.name,
+      title: victim.title,
+      num: victim.num,
+      race: victim.race,
+      overall: victim.overall,
+      skills: victim.skills ? { ...victim.skills } : null,
+      ratings: victim.ratings ? { ...victim.ratings } : null,
+      build: victim.build ? { ...victim.build } : null,
+      hand: victim.hand,
+      style: victim.style,
+      model: victim.model || null,
+      isCaptain: Boolean(victim.isCaptain)
+    };
+  }
+  const orig = victim.originalIdentity;
+
+  victim.shatteredState = null;
+  victim.shatterPieces = null;
+  victim.shatteredOnIceTimer = 0;
+  victim._stoppageSequenceLaunched = false;
+
+  victim.isEmergencyVillager = true;
+  victim.name = vSpec.name;
+  victim.title = `${vSpec.occupation} (30 OVR Emergency Sub for ${orig.name})`;
+  victim.villagerOccupation = vSpec.occupation;
+  victim.villagerHatStyle = vSpec.hatStyle || 'straw';
+  victim.num = vSpec.num || 99;
+  victim.race = vSpec.race || 'man';
+  victim.overall = 30;
+  victim.build = { ...vSpec.build };
+  victim.style = 'balanced';
+  victim.model = null;
+  victim.isCaptain = false;
+  syncRatingsFromSkills(victim);
+
+  victim.healingClock = HEALING_GAME_CLOCK_SECONDS;
+  victim.healingTotalClock = HEALING_GAME_CLOCK_SECONDS;
+  victim.healingDestination = dest;
+  victim.healedBoostClock = 0;
+  victim.rattledTimer = 0;
+  victim.rattledBy = null;
+  victim.rattledOffenderId = null;
+  victim.knockdownTimer = 0;
+  victim.pickupCooldown = 0.25;
+  victim.vx = 0;
+  victim.vy = 0;
+  // Step onto ice from team bench side if not about to be placed by setupFaceoff
+  victim.x = isLeftSide(victim.team) ? 76.0 : 124.0;
+  victim.y = 8.5;
+  victim.aiTag = '🌾 30 OVR SUB';
+  victim.aiDetail = `${vSpec.occupation} filling in while ${orig.name} heals at ${dest.name}!`;
+
+  if (!Array.isArray(state.healingHistory)) state.healingHistory = [];
+  state.healingHistory.push({
+    period: state.period || 1,
+    clock: state.clock || 0,
+    hitterName: meta.hitterName,
+    victimName: orig.name,
+    villagerName: vSpec.name,
+    villagerOccupation: vSpec.occupation,
+    destinationName: dest.name,
+    buffLabel: dest.buffLabel
+  });
+
+  if (onLog) {
+    onLog(
+      `🏥 STRETCHER TO ${dest.shortName}! ${orig.name} is carried off to ${dest.name} (${dest.remedy}) — 30-OVR emergency villager ${vSpec.name} (${vSpec.occupation}) steps onto the ice for 10:00!`,
+      victim.team,
+      true
+    );
+  }
+  return true;
+}
+
+export function restoreHealedPlayerFromSub(state, player, onLog) {
+  if (!player || !player.originalIdentity) return false;
+  const orig = player.originalIdentity;
+  const villagerName = player.name;
+  const villagerJob = player.villagerOccupation || 'local villager';
+  const dest = player.healingDestination || {
+    name: "Elrond's House of Healing",
+    shortName: 'HOUSE OF HEALING',
+    buffLabel: 'Elven Renewal',
+    auraHex: 0x34d399
+  };
+
+  player.isEmergencyVillager = false;
+  player.villagerOccupation = null;
+  player.villagerHatStyle = null;
+  player.healingClock = 0;
+  player.healingTotalClock = 0;
+
+  player.player_id = orig.player_id;
+  player.name = orig.name;
+  player.title = orig.title;
+  player.num = orig.num;
+  player.race = orig.race;
+  player.overall = orig.overall;
+  player.build = orig.build ? { ...orig.build } : player.build;
+  player.hand = orig.hand;
+  player.style = orig.style;
+  player.model = orig.model;
+  player.isCaptain = Boolean(orig.isCaptain);
+  if (orig.skills) {
+    player.skills = { ...orig.skills };
+    syncRatingsFromSkills(player);
+  } else {
+    syncRatingsFromSkills(player);
+  }
+  player.originalIdentity = null;
+  player.shatteredMeta = null;
+
+  player.healedBoostClock = HEALED_BOOST_GAME_CLOCK_SECONDS;
+  player.healedBoostTotalClock = HEALED_BOOST_GAME_CLOCK_SECONDS;
+  player.healedBuffLabel = dest.buffLabel || 'Elven Renewal';
+  player.healedDestinationName = dest.name;
+  player.healedAuraHex = dest.auraHex || 0x34d399;
+  player.rattledTimer = 0;
+  player.rattledBy = null;
+  player.rattledOffenderId = null;
+
+  // If swap happens during live play and they don't currently hold the puck, burst over the bench boards!
+  if (state.phase === 'play' && state.puck && state.puck.owner !== player) {
+    player.x = isLeftSide(player.team) ? 80.0 : 120.0;
+    player.y = 5.2;
+    player.vx = getAttackDir(player.team) * 14;
+    player.vy = 20;
+    player.pickupCooldown = 0.20;
+  }
+
+  player.aiTag = '✨ 150% HEALED!';
+  player.aiDetail = `Back from ${dest.name} — ${player.healedBuffLabel} (150% skill for 10:00)!`;
+
+  if (onLog) {
+    onLog(
+      `✨ RESTORED FROM ${dest.shortName}! Emergency sub ${villagerName} (${villagerJob}) heads off as ${player.name} storms back onto the ice supercharged at 150% skill (${player.healedBuffLabel}) for the next 10:00!`,
+      player.team,
+      true
+    );
+  }
+  if (typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({
+      stage: 'healed_return',
+      player,
+      villagerName,
+      villagerJob,
+      destination: dest
+    });
+  }
+  return true;
 }
 
 export function releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog) {
@@ -310,7 +617,7 @@ export function initGoalCelebrationState(state, scoringSide, explicitScorerId = 
   if (!state || !Array.isArray(state.players)) return null;
   const side = scoringSide || state.statusTeam || 'left';
   const oppSide = isLeftSide(side) ? 'right' : 'left';
-  const scorers = state.players.filter(p => p.team === side && !p.isGoalie && !isPlayerPenalized(p));
+  const scorers = state.players.filter(p => p.team === side && !p.isGoalie && !isPlayerUnavailable(p));
 
   let scorer = explicitScorerId ? state.players.find(p => p.id === explicitScorerId) : null;
   if (!scorer && state.puck && Array.isArray(state.puck.assistChain) && state.puck.assistChain.length > 0) {
@@ -337,7 +644,7 @@ export function initGoalCelebrationState(state, scoringSide, explicitScorerId = 
     p.celebRole = null;
     p.celebStyle = null;
     p.concededReaction = null;
-    if (isPlayerPenalized(p)) continue;
+    if (isPlayerUnavailable(p)) continue;
 
     if (p.isGoalie) {
       p.facing = isLeftSide(p.team) ? 0 : Math.PI;
@@ -493,13 +800,13 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
 }
 
 export function callMinorPenalty(offender, callName, state, onLog) {
-  if (!offender || offender.isGoalie || isPlayerPenalized(offender)) return false;
+  if (!offender || offender.isGoalie || isPlayerUnavailable(offender)) return false;
   if ((state.penaltyCooldown || 0) > 0) return false;
   if (state.delayedPenalty) return false;
 
-  // Keep at most 1 penalized skater per team so 3v3 stays at least 2 skaters per side
-  const teamAlreadyPenalized = state.players.some(p => p.team === offender.team && isPlayerPenalized(p));
-  if (teamAlreadyPenalized) return false;
+  // Keep at most 1 unavailable skater per team so 3v3 stays at least 2 skaters per side
+  const teamAlreadyShort = state.players.some(p => p.team === offender.team && isPlayerUnavailable(p));
+  if (teamAlreadyShort) return false;
 
   ensureMatchReferee(state);
   let ref = state.referee;
@@ -794,9 +1101,9 @@ function buildBrawlJustification(attacker, victim, state, originKind) {
  */
 export function triggerMajorBrawl(attacker, victim, originKind, state, onLog) {
   if (!attacker || !victim || attacker.isGoalie || victim.isGoalie) return false;
-  if (isPlayerPenalized(attacker) || isPlayerPenalized(victim)) return false;
+  if (isPlayerUnavailable(attacker) || isPlayerUnavailable(victim)) return false;
   if (state.delayedPenalty) return false;
-  if (state.players.some(p => p.team === attacker.team && isPlayerPenalized(p))) return false;
+  if (state.players.some(p => p.team === attacker.team && isPlayerUnavailable(p))) return false;
   const atkProfile = getPlayerAggressionProfile(attacker);
   if (!atkProfile || atkProfile.weight <= 0) return false;
 
@@ -1160,6 +1467,115 @@ function updateRefereePosition(state, dt) {
   }
 }
 
+export function stepShatteredPieces(state, dt) {
+  if (!state || !Array.isArray(state.players) || dt <= 0) return;
+  for (const p of state.players) {
+    if (!Array.isArray(p.shatterPieces) || p.shatterPieces.length === 0) continue;
+    const pieces = p.shatterPieces;
+    for (const sp of pieces) {
+      sp.vz = (sp.vz || 0) - 34.0 * dt;
+      sp.x += (sp.vx || 0) * dt;
+      sp.y += (sp.vy || 0) * dt;
+      sp.z = (sp.z || sp.radius || 0.45) + sp.vz * dt;
+
+      sp.rx = (sp.rx || 0) + (sp.vrx || 0) * dt;
+      sp.ry = (sp.ry || 0) + (sp.vry || 0) * dt;
+      sp.rz = (sp.rz || 0) + (sp.vrz || 0) * dt;
+
+      const floorZ = sp.radius || 0.45;
+      if (sp.z <= floorZ) {
+        sp.z = floorZ;
+        if (sp.vz < -2.15) {
+          const rest = sp.part === 'head' ? 0.44 : (sp.part === 'stick' ? 0.40 : 0.34);
+          sp.vz = -sp.vz * rest;
+          sp.vx *= 0.80;
+          sp.vy *= 0.80;
+          sp.vrx *= 0.72;
+          sp.vry *= 0.76;
+          sp.vrz *= 0.72;
+        } else {
+          sp.vz = 0;
+          const iceSlide = Math.pow(0.19, dt);
+          sp.vx *= iceSlide;
+          sp.vy *= iceSlide;
+          const spinDamp = Math.pow(0.05, dt);
+          sp.vrx *= spinDamp;
+          sp.vry *= Math.pow(0.12, dt);
+          sp.vrz *= spinDamp;
+          // Gently settle limbs/torso closer to flat ice attitude rather than balancing on end
+          if (sp.part !== 'head' && Math.hypot(sp.vx, sp.vy) < 2.2) {
+            const flatTargetX = Math.round(sp.rx / (Math.PI * 0.5)) * (Math.PI * 0.5);
+            sp.rx = lerp(sp.rx, flatTargetX, clamp(dt * 4.5, 0, 1));
+          }
+        }
+      } else {
+        const airDrag = Math.pow(0.62, dt);
+        sp.vx *= airDrag;
+        sp.vy *= airDrag;
+      }
+
+      constrainCircleToRink(sp, 0.48, Math.max(0.45, sp.radius || 0.5));
+      // Keep scattered parts outside the inside of goal cages
+      if (sp.x > 8.8 && sp.x < 14.5 && sp.y > 42.4 && sp.y < 57.6) {
+        sp.x = 15.1;
+        sp.vx = Math.abs(sp.vx) * 0.45;
+      } else if (sp.x > 185.5 && sp.x < 191.2 && sp.y > 42.4 && sp.y < 57.6) {
+        sp.x = 184.9;
+        sp.vx = -Math.abs(sp.vx) * 0.45;
+      }
+
+      // Live skaters brushing past a loose limb/head on the ice gently kick it aside!
+      if (state.phase === 'play') {
+        for (const sk of state.players) {
+          if (sk === p || isPlayerUnavailable(sk)) continue;
+          const dx = sp.x - sk.x;
+          const dy = sp.y - sk.y;
+          const d = Math.hypot(dx, dy);
+          const kickDist = sk.r * 0.65 + (sp.radius || 0.5);
+          if (d > 0.01 && d < kickDist && sp.z < 2.2) {
+            const knx = dx / d;
+            const kny = dy / d;
+            const pushSpd = Math.max(10, Math.hypot(sk.vx || 0, sk.vy || 0) * 0.65);
+            sp.vx += knx * pushSpd * 0.55;
+            sp.vy += kny * pushSpd * 0.55;
+            sp.vry += (Math.random() - 0.5) * 6;
+            sp.x = sk.x + knx * (kickDist + 0.12);
+            sp.y = sk.y + kny * (kickDist + 0.12);
+          }
+        }
+      }
+    }
+
+    // Gentle piece-to-piece separation on the ice so all 7 detached parts spread into a readable debris field!
+    for (let i = 0; i < pieces.length; i++) {
+      for (let j = i + 1; j < pieces.length; j++) {
+        const a = pieces[i];
+        const b = pieces[j];
+        if (Math.abs(a.z - b.z) > 1.4) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        const minSep = (a.radius || 0.5) + (b.radius || 0.5) + 0.55;
+        if (d > 0.001 && d < minSep) {
+          const nx = dx / d;
+          const ny = dy / d;
+          const push = (minSep - d) * 0.5;
+          a.x -= nx * push;
+          a.y -= ny * push;
+          b.x += nx * push;
+          b.y += ny * push;
+        }
+      }
+    }
+
+    const torsoPiece = pieces.find(sp => sp.part === 'torso') || pieces[0];
+    if (torsoPiece) {
+      p.x = torsoPiece.x;
+      p.y = torsoPiece.y;
+    }
+  }
+}
+
 export function stepSimulation(state, dt, callbacks) {
   const {
     onLog,
@@ -1167,6 +1583,8 @@ export function stepSimulation(state, dt, callbacks) {
     onSignificantSave,
     onPenalty,
     onCutsceneEvent,
+    onShatterEvent,
+    onShatterStoppage,
     setupFaceoff,
     onPeriodEnd,
     onIntermissionEnd,
@@ -1174,6 +1592,24 @@ export function stepSimulation(state, dt, callbacks) {
   } = callbacks;
   state._onPenaltyHook = onPenalty || null;
   state._onCutsceneHook = onCutsceneEvent || null;
+  state._onShatterEventHook = onShatterEvent || null;
+  state._onShatterStoppageHook = onShatterStoppage || null;
+
+  const resolveShatteredBeforeResume = () => {
+    const shatteredPl = state.players.find(pl => isPlayerShatteredOnIce(pl));
+    if (!shatteredPl) return false;
+    if (typeof state._onShatterStoppageHook === 'function' && !shatteredPl._stoppageSequenceLaunched) {
+      shatteredPl._stoppageSequenceLaunched = true;
+      const handledVisually = state._onShatterStoppageHook(shatteredPl);
+      if (handledVisually) {
+        return true; // Pause phase exit while Stoppage Replay -> Stretcher Cutscene plays!
+      }
+    }
+    if (isPlayerShatteredOnIce(shatteredPl)) {
+      activateEmergencyVillagerSub(state, shatteredPl, onLog);
+    }
+    return false;
+  };
 
   const leftTeamKey = (state.players.find(pl => isLeftSide(pl.team)) || { team: 'left' }).team;
   const rightTeamKey = (state.players.find(pl => !isLeftSide(pl.team)) || { team: 'right' }).team;
@@ -1203,6 +1639,9 @@ export function stepSimulation(state, dt, callbacks) {
   if ((state.brawlCooldown || 0) > 0 && state.phase === 'play') {
     state.brawlCooldown = Math.max(0, state.brawlCooldown - dt);
   }
+  if ((state.shatterCooldown || 0) > 0 && state.phase === 'play') {
+    state.shatterCooldown = Math.max(0, state.shatterCooldown - dt);
+  }
   if ((state._mascotCooldown || 0) > 0 && state.phase !== 'final') {
     state._mascotCooldown = Math.max(0, state._mascotCooldown - dt);
   }
@@ -1222,15 +1661,20 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   if (state.phase === 'intermission') {
+    stepShatteredPieces(state, dt);
     state.phaseTimer -= dt;
     for (const p of state.players) {
-      if (isPlayerPenalized(p)) continue;
+      if (isPlayerUnavailable(p)) continue;
       p.vx *= 0.88;
       p.vy *= 0.88;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
     }
     if (state.phaseTimer <= 0) {
+      if (resolveShatteredBeforeResume()) {
+        state.phaseTimer = 0.25;
+        return;
+      }
       if (onIntermissionEnd) {
         onIntermissionEnd();
       } else {
@@ -1257,11 +1701,16 @@ export function stepSimulation(state, dt, callbacks) {
     if (state.sfx && state.sfx.whistle) state.sfx.whistle();
     onLog(`Whistle! ${goalie.name} holds onto the puck — faceoff at ${dot.name}.`, goalie.team);
 
+    // If a shattered player is lying in pieces on the ice, prioritize their Stoppage Replay + Stretcher to House of Healing!
+    if (state.players.some(pl => isPlayerShatteredOnIce(pl))) {
+      return;
+    }
+
     const attNearCrease = state.players.find(
-      pl => pl.team !== goalie.team && !pl.isGoalie && !isPlayerPenalized(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 18
+      pl => pl.team !== goalie.team && !pl.isGoalie && !isPlayerUnavailable(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 18
     );
     const defNearCrease = state.players.find(
-      pl => pl.team === goalie.team && !pl.isGoalie && !isPlayerPenalized(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 22
+      pl => pl.team === goalie.team && !pl.isGoalie && !isPlayerUnavailable(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 22
     );
 
     // Occasional post-whistle scrum escalates into a full-blown cartoonish 10:00 Major Brawl!
@@ -1359,16 +1808,26 @@ export function stepSimulation(state, dt, callbacks) {
   };
 
   if (state.phase === 'whistle') {
+    stepShatteredPieces(state, dt);
+    // Launch Stoppage Replay -> Stretcher to House of Healing right away upon whistle!
+    if (state.phaseTimer < 0.62 && resolveShatteredBeforeResume()) {
+      state.phaseTimer = Math.max(state.phaseTimer, 0.30);
+      return;
+    }
     state.phaseTimer -= dt;
     updateRefereePosition(state, dt);
     for (const p of state.players) {
-      if (isPlayerPenalized(p)) continue;
+      if (isPlayerUnavailable(p)) continue;
       p.vx *= 0.88;
       p.vy *= 0.88;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
     }
     if (state.phaseTimer <= 0) {
+      if (resolveShatteredBeforeResume()) {
+        state.phaseTimer = 0.25;
+        return;
+      }
       setupFaceoff(state.nextFaceoffDot || FACEOFF_DOTS.center);
       applyPenaltyFaceoffOverrides(state);
     }
@@ -1384,8 +1843,8 @@ export function stepSimulation(state, dt, callbacks) {
     state.phaseTimer -= dt;
     if (state.phaseTimer <= 0) {
       state.phase = 'play';
-      const leftActive = state.players.filter(p => isLeftSide(p.team) && !p.isGoalie && !isPlayerPenalized(p));
-      const rightActive = state.players.filter(p => !isLeftSide(p.team) && !p.isGoalie && !isPlayerPenalized(p));
+      const leftActive = state.players.filter(p => isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
+      const rightActive = state.players.filter(p => !isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
 
       const lC = leftActive.find(p => p.role === 'C') || leftActive[0] || state.players.find(p => isLeftSide(p.team) && !p.isGoalie);
       const rC = rightActive.find(p => !isLeftSide(p.team) && p.role === 'C') || rightActive[0] || state.players.find(p => !isLeftSide(p.team) && !p.isGoalie);
@@ -1463,6 +1922,7 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   if (state.phase === 'goal') {
+    stepShatteredPieces(state, dt);
     state.phaseTimer -= dt;
     updateRefereePosition(state, dt);
 
@@ -1588,7 +2048,7 @@ export function stepSimulation(state, dt, callbacks) {
     const scorerPl = gc && gc.scorerId ? state.players.find(p => p.id === gc.scorerId) : null;
     const skaterGlide = Math.pow(0.24, dt);
     for (const pl of state.players) {
-      if (isPlayerPenalized(pl)) continue;
+      if (isPlayerUnavailable(pl)) continue;
       if (pl.isGoalie) {
         pl.facing = isLeftSide(pl.team) ? 0 : Math.PI;
         pl.postHugMode = null;
@@ -1667,12 +2127,19 @@ export function stepSimulation(state, dt, callbacks) {
       clearGoalCelebrationState(state);
       if (state.pendingFinalAfterGoal) {
         state.pendingFinalAfterGoal = false;
+        for (const pl of state.players) {
+          if (isPlayerShatteredOnIce(pl)) activateEmergencyVillagerSub(state, pl, onLog);
+        }
         if (onGoalCelebrationEnd) {
           onGoalCelebrationEnd();
         } else {
           state.phase = 'final';
         }
       } else {
+        if (resolveShatteredBeforeResume()) {
+          state.phaseTimer = 0.25;
+          return;
+        }
         setupFaceoff(FACEOFF_DOTS.center);
         applyPenaltyFaceoffOverrides(state);
       }
@@ -1680,8 +2147,38 @@ export function stepSimulation(state, dt, callbacks) {
     return;
   }
 
+  stepShatteredPieces(state, dt);
+
+  // Safety Medical Whistle if play continues > 12.5 real sim-seconds with a player shattered on the ice!
+  for (const p of state.players) {
+    if (isPlayerShatteredOnIce(p)) {
+      p.shatteredOnIceTimer = (p.shatteredOnIceTimer || 0) + dt;
+      if (p.shatteredOnIceTimer >= 12.5) {
+        const nearLeft = p.x < 68;
+        const nearRight = p.x > 132;
+        const topHalf = p.y <= 50;
+        const dot = nearLeft
+          ? (topHalf ? FACEOFF_DOTS.leftTop : FACEOFF_DOTS.leftBot)
+          : (nearRight ? (topHalf ? FACEOFF_DOTS.rightTop : FACEOFF_DOTS.rightBot) : FACEOFF_DOTS.center);
+        state.nextFaceoffDot = dot;
+        state.phase = 'whistle';
+        state.phaseTimer = 0.72;
+        if (state.puck) {
+          state.puck.owner = null;
+          state.puck.vx *= 0.2;
+          state.puck.vy *= 0.2;
+          state.puck.isShot = false;
+          state.puck.isSlapshot = false;
+        }
+        if (state.sfx && state.sfx.whistle) state.sfx.whistle();
+        onLog(`Whistle! Referee stops play for the stretcher crew with ${p.name} scattered in pieces on the ice!`, p.team, true);
+        return;
+      }
+    }
+  }
+
   const clockRate = state.clockRate || 1;
-  // Tick active penalties AND temporary victim rattled timers in exact lockstep!
+  // Tick active penalties, 10:00 House of Healing villager subs, 10:00 150% healed boosts & rattled timers in exact lockstep!
   const effPenaltyRate = Math.max(clockRate, 16.5);
   for (const p of state.players) {
     if ((p.rattledTimer || 0) > 0) {
@@ -1690,6 +2187,23 @@ export function stepSimulation(state, dt, callbacks) {
         p.rattledBy = null;
         p.rattledOffenderId = null;
         onLog(`${p.name} shakes off the cobwebs from that cheap shot and is back to 100%!`, p.team);
+      }
+    }
+    if (p.isEmergencyVillager && (p.healingClock || 0) > 0) {
+      p.healingClock = Math.max(0, p.healingClock - dt * effPenaltyRate);
+      if (p.healingClock <= 0 && !isPlayerPenalized(p)) {
+        restoreHealedPlayerFromSub(state, p, onLog);
+      }
+    }
+    if ((p.healedBoostClock || 0) > 0) {
+      p.healedBoostClock = Math.max(0, p.healedBoostClock - dt * effPenaltyRate);
+      if (p.healedBoostClock <= 0) {
+        const destLabel = p.healedDestinationName || "Elrond's House of Healing";
+        p.healedBuffLabel = null;
+        p.healedDestinationName = null;
+        p.aiTag = 'BACK TO 100%';
+        p.aiDetail = '150% healing surge expired — back to normal 100% skill';
+        onLog(`The extra surge from ${destLabel} settles — ${p.name} returns from 150% to normal 100% skill.`, p.team);
       }
     }
     if (isPlayerPenalized(p)) {
@@ -1723,6 +2237,9 @@ export function stepSimulation(state, dt, callbacks) {
           p.aiDetail = 'Wizard lightning spell wore off!';
           onLog(`The lightning spell fades — ${p.name} can move again, back to full strength!`, p.team);
         }
+        if (p.isEmergencyVillager && (p.healingClock || 0) <= 0) {
+          restoreHealedPlayerFromSub(state, p, onLog);
+        }
       }
     }
   }
@@ -1745,6 +2262,10 @@ export function stepSimulation(state, dt, callbacks) {
         gs.penalties += 1;
         onLog(`🟨 PENALTY! ${offender.name} will start next period in the box — 5:00 for ${dp.callName}!`, offender.team, true);
       }
+    }
+    if (resolveShatteredBeforeResume()) {
+      state.clock = 0.05;
+      return;
     }
     if (onPeriodEnd) {
       onPeriodEnd();
@@ -1791,6 +2312,11 @@ export function stepSimulation(state, dt, callbacks) {
   if (state.phase === 'whistle') return;
 
   for (const p of state.players) {
+    if (isPlayerShatteredOnIce(p)) {
+      p.vx = 0;
+      p.vy = 0;
+      continue;
+    }
     // Keep Penalty Box & Wizard-Lightning skaters locked to their designated penalty coordinates!
     if (p.penaltyState === 'box' && p.penaltyClock > 0) {
       p.x = isLeftSide(p.team) ? 94.0 : 106.0;
@@ -2006,7 +2532,9 @@ export function stepSimulation(state, dt, callbacks) {
     } else {
       const windupGlide = p.slapWindupTimer > 0 ? 0.78 : (state.puck.owner === p ? 0.96 : 1.0);
       const spdSkill = getEffectiveSkill(p, 'speed', p.ratings.skating || 84);
-      const spdNorm = clamp((spdSkill - 60) / 39, 0.0, 1.0);
+      const spdNorm = spdSkill <= 99
+        ? clamp((spdSkill - 60) / 39, -0.65, 1.0)
+        : 1.0 + clamp((spdSkill - 99) / 51, 0, 0.68);
       const rattledDrag = (p.rattledTimer || 0) > 0 ? 0.89 : 1.0;
       const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag;
       const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag;
@@ -2064,7 +2592,7 @@ export function stepSimulation(state, dt, callbacks) {
     Math.random() < 0.0034 * dt
   ) {
     const activeSkaters = state.players.filter(
-      pl => !pl.isGoalie && !isPlayerPenalized(pl) && !(pl.knockdownTimer > 0)
+      pl => !pl.isGoalie && !isPlayerUnavailable(pl) && !(pl.knockdownTimer > 0)
     );
     const closePairs = [];
     for (let i = 0; i < activeSkaters.length; i++) {
@@ -2085,10 +2613,55 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
 
+  // Clean Finishing-Check / Loose-Puck Monster Shoulder Hit Opportunity (pairs with carrier big-hits to average ~1.0x/game!)
+  if (
+    state.phase === 'play' &&
+    (state.shatterCooldown || 0) <= 0 &&
+    Math.random() < 0.0145 * dt
+  ) {
+    const activeSkaters = state.players.filter(
+      pl => !pl.isGoalie && !isPlayerUnavailable(pl) && !(pl.knockdownTimer > 0)
+    );
+    let bestHit = null;
+    let bestScore = 0;
+    for (let i = 0; i < activeSkaters.length; i++) {
+      for (let j = 0; j < activeSkaters.length; j++) {
+        if (i === j) continue;
+        const hitter = activeSkaters[i];
+        const target = activeSkaters[j];
+        if (hitter.team === target.team || target.isEmergencyVillager) continue;
+        const dx = target.x - hitter.x;
+        const dy = target.y - hitter.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 0.1 || d > 8.6) continue;
+        // Must be legally contesting the puck or finishing a check near the play!
+        const distToPuck = Math.hypot(target.x - state.puck.x, target.y - state.puck.y);
+        const targetJustTouched = state.puck.owner === target || state.puck.lastPasserId === target.id || distToPuck <= 16.5;
+        if (!targetJustTouched) continue;
+        const nx = dx / d;
+        const ny = dy / d;
+        const hSpd = Math.hypot(hitter.vx, hitter.vy);
+        const closing = (hitter.vx - target.vx) * nx + (hitter.vy - target.vy) * ny;
+        if (hSpd < 16.5 || closing < 18.0) continue;
+        const hStr = getEffectiveSkill(hitter, 'strength', 82);
+        const hChk = getEffectiveSkill(hitter, 'checking', 82);
+        const styleMult = hitter.style === 'grinder' ? 1.35 : (hitter.style === 'aggressive' ? 1.25 : 1.0);
+        const sc = (hStr * 0.55 + hChk * 0.45) * styleMult * (0.7 + closing / 45);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestHit = { hitter, target, nx, ny, closing: Math.max(closing, 36) };
+        }
+      }
+    }
+    if (bestHit) {
+      triggerCleanShatterHit(bestHit.hitter, bestHit.target, bestHit.nx, bestHit.ny, bestHit.closing, state, onLog);
+    }
+  }
+
   updateAllSkaterStickSides(state, dt);
 
   let carrier = state.puck.owner;
-  if (carrier && !carrier.isGoalie && !(carrier.knockdownTimer > 0) && !isPlayerPenalized(carrier)) {
+  if (carrier && !carrier.isGoalie && !(carrier.knockdownTimer > 0) && !isPlayerUnavailable(carrier)) {
     const cReach = (carrier.build && carrier.build.reachScale) || 1.0;
     const cHandSign = carrier.hand === 'L' ? -1 : 1;
     const cHandleSide = carrier.puckHandleSide ?? 1.0;
@@ -2100,7 +2673,7 @@ export function stepSimulation(state, dt, callbacks) {
     const estPuckY = carrier.y + cFy * cFwd + cFx * cLat;
 
     const defenders = state.players.filter(
-      p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerPenalized(p)
+      p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerUnavailable(p)
     );
 
     const carPck = getEffectiveSkill(carrier, 'puckControl', carrier.ratings.passing || 84);
@@ -2147,6 +2720,20 @@ export function stepSimulation(state, dt, callbacks) {
 
           if (alignCos >= minAlign + 0.02 && closingSpeed >= minClosing + 1.5 && Math.random() < bigHitProb) {
             const victim = carrier;
+
+            // Check for 100% CLEAN Monster Shatter Hit (~1.0x per game total across carrier + open-ice checks; ZERO penalty!)
+            const shatterChance = clamp(
+              0.14 + ((defStr * 0.55 + defChk * 0.45) - 78) * 0.0055 + (isGrinder ? 0.05 : (isAggro ? 0.04 : 0)) + (heatedRivalry ? 0.04 : 0),
+              0.08,
+              0.32
+            );
+            if ((state.shatterCooldown || 0) <= 0 && !victim.isEmergencyVillager && Math.random() < shatterChance) {
+              if (triggerCleanShatterHit(def, victim, nx, ny, closingSpeed, state, onLog)) {
+                carrier = null;
+                break;
+              }
+            }
+
             addPlayerFeudHeat(state, def, victim, 26, { kind: 'big_hit' });
             victim.knockdownTimer = 1.35;
             victim.pickupCooldown = 1.50;
@@ -2263,7 +2850,7 @@ export function stepSimulation(state, dt, callbacks) {
       if (!carrier || state.phase !== 'play') break;
 
       // 2. STICK POKE-CHECK & REACH-IN STICK PENALTY RISK
-      const defAbility = clamp(defChk / 100, 0.25, 1.0);
+      const defAbility = clamp(defChk / 100, 0.25, 1.35);
       const reach = Math.max(5.85 + 2.25 * defAbility, carrier.r + def.r + 1.45);
       if (d < reach && def.checkCooldown <= 0) {
         def.checkCooldown = 1.35;
@@ -2279,7 +2866,7 @@ export function stepSimulation(state, dt, callbacks) {
 
         const atkPoise = carPck * 0.65 + (carrier.ratings.iq || 82) * 0.35;
         const stealChance =
-          clamp(0.16 + (defChk - atkPoise) * 0.006, 0.04, 0.44) *
+          clamp(0.16 + (defChk - atkPoise) * 0.006, 0.04, 0.58) *
           bodyShieldFactor *
           stickShieldFactor *
           windupFactor *
@@ -2340,10 +2927,10 @@ export function stepSimulation(state, dt, callbacks) {
   // Player-vs-Player Separation (prevent chest-pushing lockups & keep lightning statues immovable)
   for (let i = 0; i < state.players.length; i++) {
     const a = state.players[i];
-    if (a.penaltyState === 'box') continue;
+    if (a.penaltyState === 'box' || isPlayerShatteredOnIce(a)) continue;
     for (let j = i + 1; j < state.players.length; j++) {
       const b = state.players[j];
-      if (b.penaltyState === 'box') continue;
+      if (b.penaltyState === 'box' || isPlayerShatteredOnIce(b)) continue;
 
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -2397,7 +2984,7 @@ export function stepSimulation(state, dt, callbacks) {
   // Universal Live-Play Anti-Deadlock Watchdog: guarantees skaters & puck can NEVER freeze in place!
   let maxLiveSkaterSpd = 0;
   for (const pl of state.players) {
-    if (!pl.isGoalie && !isPlayerPenalized(pl)) {
+    if (!pl.isGoalie && !isPlayerUnavailable(pl)) {
       const s = Math.hypot(pl.vx || 0, pl.vy || 0);
       if (s > maxLiveSkaterSpd) maxLiveSkaterSpd = s;
     }
@@ -2423,7 +3010,7 @@ export function stepSimulation(state, dt, callbacks) {
       } else if (!puck.owner) {
         // Loose puck wedged along boards/post -> scoop by closest nearby skater or blow frozen-puck whistle!
         const candidates = state.players
-          .filter(pl => !pl.isGoalie && !isPlayerPenalized(pl) && !(pl.knockdownTimer > 0))
+          .filter(pl => !pl.isGoalie && !isPlayerUnavailable(pl) && !(pl.knockdownTimer > 0))
           .sort((a, b) => Math.hypot(a.x - puck.x, a.y - puck.y) - Math.hypot(b.x - puck.x, b.y - puck.y));
         const nearest = candidates[0];
         if (nearest && Math.hypot(nearest.x - puck.x, nearest.y - puck.y) <= 12.5) {
@@ -2686,7 +3273,7 @@ export function stepSimulation(state, dt, callbacks) {
 
     const puckSpeed = Math.hypot(puck.vx, puck.vy);
     for (const p of state.players) {
-      if (p.pickupCooldown > 0 || p.knockdownTimer > 0 || isPlayerPenalized(p)) continue;
+      if (p.pickupCooldown > 0 || p.knockdownTimer > 0 || isPlayerUnavailable(p)) continue;
 
       if (p.isGoalie) {
         if (puck.beatGoalieId === p.id) continue;
@@ -2935,8 +3522,8 @@ export function stepSimulation(state, dt, callbacks) {
         }
       } else {
         const isOpponentPassOrShot = Boolean(puck.lastTouchTeam && puck.lastTouchTeam !== p.team && puckSpeed > 22);
-        const chkSkill = (p.skills && p.skills.checking) || p.ratings.defense || 80;
-        const defAbility = clamp(chkSkill / 100, 0.25, 1.0);
+        const chkSkill = getEffectiveSkill(p, 'checking', p.ratings.defense || 80);
+        const defAbility = clamp(chkSkill / 100, 0.25, 1.35);
         const reach = isOpponentPassOrShot
           ? p.r + RINK.PUCK_R + 0.80 + 1.10 * defAbility
           : p.r + RINK.PUCK_R + 2.45;
@@ -2957,7 +3544,7 @@ export function stepSimulation(state, dt, callbacks) {
           }
 
           if (isOpponentPassOrShot && puckSpeed > 40) {
-            const intProb = clamp(0.52 * defAbility, 0.10, 0.52);
+            const intProb = clamp(0.52 * defAbility, 0.08, 0.72);
             if (Math.random() > intProb) {
               p.pickupCooldown = 0.32;
               continue;

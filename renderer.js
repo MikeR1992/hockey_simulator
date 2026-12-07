@@ -203,6 +203,35 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     const pal = getPlayerJerseyPalette(p, state);
     const drawR = (p.isGoalie && p.build && p.build.heightFt < 4.5) ? 2.90 : p.r;
 
+    if (Array.isArray(p.shatterPieces) && p.shatterPieces.length > 0) {
+      ctx.save();
+      for (const sp of p.shatterPieces) {
+        const pr = sp.part === 'torso' ? 1.85 : (sp.part === 'head' ? 1.25 : 0.95);
+        ctx.fillStyle = sp.part === 'head' ? '#f3d4be' : (sp.part === 'stick' ? '#7c4a21' : pal.hex);
+        ctx.strokeStyle = pal.secondaryHex || pal.strokeHex || '#0f172a';
+        ctx.lineWidth = 0.55;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, pr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      const nameFont = Math.max(2.5, 11.0 / scale);
+      ctx.font = `800 ${nameFont.toFixed(2)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#dc2626';
+      ctx.fillText(`💥 #${p.num ?? ''} ${p.name} (SHATTERED)`, p.x, p.y + 4.4);
+      ctx.restore();
+      continue;
+    }
+
+    if ((p.healedBoostClock || 0) > 0) {
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, drawR + 1.55, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     if (isZapped) {
       ctx.save();
       ctx.strokeStyle = '#38bdf8';
@@ -286,11 +315,14 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     ctx.fillText(dispName, p.x, ny);
 
     // Optional AI State Tag underneath name on ice
-    if (isZapped || (state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0))) {
+    const isHealed = (p.healedBoostClock || 0) > 0;
+    const isVill = Boolean(p.isEmergencyVillager && (p.healingClock || 0) > 0);
+    if (isZapped || isHealed || isVill || (state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0))) {
       const tagFont = Math.max(2.15, 9.5 / scale);
       ctx.font = `700 ${tagFont.toFixed(2)}px sans-serif`;
-      ctx.fillStyle = isZapped ? '#0284c7' : 'rgba(0, 0, 0, 0.68)';
-      ctx.fillText(isZapped ? '⚡ ZAPPED!' : p.aiTag, p.x, ny + tagFont + 0.4);
+      ctx.fillStyle = isZapped ? '#0284c7' : (isHealed ? '#047857' : (isVill ? '#7c2d12' : 'rgba(0, 0, 0, 0.68)'));
+      const tagTxt = isZapped ? '⚡ ZAPPED!' : (isHealed ? '✨ 150% HEALED!' : (isVill ? '🌾 30 OVR SUB' : p.aiTag));
+      ctx.fillText(tagTxt, p.x, ny + tagFont + 0.4);
     }
   }
 

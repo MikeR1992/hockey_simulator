@@ -1230,7 +1230,8 @@ function getModelSignature(player, hasCustomLoaded = false) {
   const charId = player.player_id || player.name || '';
   const hand = player.hand || 'R';
   const num = player.num || '';
-  return `${charId}|${num}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.isAlternate ? 1 : 0}|${pal.hex}|${pal.secondaryHex || ''}|${pal.trimHex || ''}|${pal.collarHex || ''}|${pal.jerseyPattern || ''}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
+  const villKey = player.isEmergencyVillager ? `V:${player.villagerHatStyle || 'straw'}` : 'P';
+  return `${charId}|${num}|${villKey}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.isAlternate ? 1 : 0}|${pal.hex}|${pal.secondaryHex || ''}|${pal.trimHex || ''}|${pal.collarHex || ''}|${pal.jerseyPattern || ''}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
 }
 
 /**
@@ -2322,7 +2323,97 @@ export class HockeyRenderer3D {
     this.resize();
   }
 
+  _disposeActorShatterRig(actor) {
+    if (actor && actor.shatterRig) {
+      if (actor.shatterRig.group && actor.shatterRig.group.parent) {
+        actor.shatterRig.group.parent.remove(actor.shatterRig.group);
+      }
+      actor.shatterRig = null;
+    }
+  }
+
+  _ensureShatterRig(actor) {
+    if (actor.shatterRig && actor.shatterRig.sig === actor.modelSig) {
+      return actor.shatterRig;
+    }
+    this._disposeActorShatterRig(actor);
+
+    const n = actor.nodes || {};
+    const inst = actor.modelInstance;
+    const baseScale = inst ? inst.scale.clone() : new THREE.Vector3(1, 1, 1);
+    const group = new THREE.Group();
+    group.visible = false;
+    this.scene.add(group);
+
+    const parts = {};
+    const stripNamedChildren = (rootObj, namesToRemove) => {
+      const toRemove = [];
+      rootObj.traverse(ch => {
+        if (ch !== rootObj && namesToRemove.has(ch.name)) {
+          toRemove.push(ch);
+        }
+      });
+      for (const rem of toRemove) {
+        if (rem.parent) rem.parent.remove(rem);
+      }
+    };
+
+    const buildCenteredPiece = (partKey, sourceNode, stripSet = null) => {
+      const wrapper = new THREE.Group();
+      if (sourceNode) {
+        const cloned = sourceNode.clone(true);
+        if (stripSet) stripNamedChildren(cloned, stripSet);
+        cloned.position.set(0, 0, 0);
+        cloned.rotation.set(0, 0, 0);
+        cloned.scale.copy(baseScale);
+        cloned.visible = true;
+        cloned.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(cloned);
+        if (!box.isEmpty()) {
+          const center = new THREE.Vector3();
+          box.getCenter(center);
+          cloned.position.sub(center);
+        }
+        wrapper.add(cloned);
+      } else {
+        const fallback = new THREE.Mesh(
+          new THREE.BoxGeometry(1.1, 0.7, 0.9),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5 })
+        );
+        wrapper.add(fallback);
+      }
+      // Subtle contact shadow disc on ice beneath each detached component
+      const pieceShadow = new THREE.Mesh(_SHARED_UNIT_PLANE_XZ, this.playerShadowMat);
+      pieceShadow.position.y = 0.021;
+      const shS = partKey === 'torso' ? 3.8 : (partKey === 'head' ? 2.6 : 2.2);
+      pieceShadow.scale.set(shS, shS * 0.85, 1);
+      group.add(pieceShadow);
+      group.add(wrapper);
+      parts[partKey] = { wrapper, shadow: pieceShadow };
+    };
+
+    buildCenteredPiece('head', n.head);
+    buildCenteredPiece(
+      'torso',
+      n.hip,
+      new Set(['HeadPivot', 'LegLeftPivot', 'LegRightPivot', 'ArmLeftPivot', 'ArmRightPivot'])
+    );
+    buildCenteredPiece('armL', n.armL, new Set(['StickPivot']));
+    buildCenteredPiece('armR', n.armR, new Set(['StickPivot']));
+    buildCenteredPiece('legL', n.legL);
+    buildCenteredPiece('legR', n.legR);
+    buildCenteredPiece('stick', n.stick || n.goalieStick);
+
+    actor.shatterRig = {
+      sig: actor.modelSig,
+      group,
+      parts
+    };
+    return actor.shatterRig;
+  }
+
   _populateActorModel(actor) {
+    this._disposeActorShatterRig(actor);
     actor.VisualMount.clear();
     actor.mixer = null;
 
@@ -2410,6 +2501,7 @@ export class HockeyRenderer3D {
     if (n.blocker) mergeStaticLeafMeshes(n.blocker);
 
     actor.VisualMount.add(instance);
+    actor.modelInstance = instance;
     actor.nodes = n;
     actor.baseHipY = n.hip ? n.hip.position.y : (actor.player.isGoalie ? 2.92 : 3.15);
     actor.modelSig = getModelSignature(actor.player, Boolean(customGltf));
@@ -2491,6 +2583,23 @@ export class HockeyRenderer3D {
     electricArcs.visible = false;
     root.add(electricArcs);
 
+    // Radiant House-of-Healing 150% Restoration Aura Ring beneath skates!
+    const healedRingGeo = new THREE.RingGeometry(player.r + 0.42, player.r + 1.48, 32);
+    healedRingGeo.rotateX(-Math.PI / 2);
+    const healedRing = new THREE.Mesh(
+      healedRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        toneMapped: false
+      })
+    );
+    healedRing.position.y = 0.056;
+    healedRing.visible = false;
+    root.add(healedRing);
+
     // Flat-on-ice black text nameplate underneath player (depth-tested so 3D models always occlude it)
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const iceLabel = createIceTextDecal(maxAniso, 22.0, 6.875, 512, 160);
@@ -2507,9 +2616,11 @@ export class HockeyRenderer3D {
       slapRing,
       electricRing,
       electricArcs,
+      healedRing,
       iceLabel,
       nodes: {},
       mixer: null,
+      shatterRig: null,
       stridePhase: Math.random() * Math.PI * 2,
       actionSwing: 0,
       prevFacing: player.facing,
@@ -2639,10 +2750,64 @@ export class HockeyRenderer3D {
 
     if (state.isExteriorSkyShot || (state.isLockerRoomShot && p.team !== state.lockerRoomTeamSide)) {
       actor.root.visible = false;
+      if (actor.shatterRig) actor.shatterRig.group.visible = false;
       if (actor.iceShadow) actor.iceShadow.visible = false;
       if (actor.iceLabel) actor.iceLabel.mesh.visible = false;
       return;
     }
+
+    // Detached 3D Body-Component Shatter Physics State (live on ice, slow-mo stoppage replay, OR loaded onto stretcher!)
+    if (Array.isArray(p.shatterPieces) && p.shatterPieces.length > 0 && !state.isLockerRoomShot) {
+      actor.root.visible = false;
+      if (actor.iceShadow) actor.iceShadow.visible = false;
+      const sRig = this._ensureShatterRig(actor);
+      sRig.group.visible = true;
+      let torsoX = p.x;
+      let torsoY = p.y;
+      for (const sp of p.shatterPieces) {
+        const entry = sRig.parts[sp.part];
+        if (!entry) continue;
+        const y3d = Math.max(0.20, (sp.z ?? 0.5) * 1.12);
+        entry.wrapper.position.set(sp.x, y3d, sp.y);
+        entry.wrapper.rotation.set(sp.rx || 0, -(sp.ry || 0), sp.rz || 0);
+        entry.shadow.visible = y3d < 4.5 && !p.onStretcher;
+        if (entry.shadow.visible) {
+          entry.shadow.position.set(sp.x + 0.32, 0.021, sp.y - 0.52);
+        }
+        if (sp.part === 'torso') {
+          torsoX = sp.x;
+          torsoY = sp.y;
+        }
+      }
+      const lbl = actor.iceLabel;
+      if (lbl && lbl.mesh) {
+        lbl.mesh.visible = !p.onStretcher && torsoY >= 0 && torsoY <= 100;
+        if (lbl.mesh.visible) {
+          const numPrefix = p.num !== undefined && p.num !== null ? `#${p.num} ` : '';
+          const dispName = `${numPrefix}${p.name}`;
+          const tagStr = '💥 SHATTERED!';
+          const cacheKey = `${dispName}|${tagStr}|9`;
+          lbl.mesh.position.set(clamp(torsoX, 12, RINK.W - 12), 0.035, clamp(torsoY + 4.4, 5.0, RINK.H - 3.0));
+          if (lbl.lastKey !== cacheKey) {
+            lbl.lastKey = cacheKey;
+            const { ctx, canvas, texture } = lbl;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#000000';
+            ctx.font = '800 42px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+            ctx.fillText(dispName, canvas.width / 2, 50);
+            ctx.fillStyle = '#dc2626';
+            ctx.font = '800 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+            ctx.fillText(tagStr, canvas.width / 2, 102);
+            texture.needsUpdate = true;
+          }
+        }
+      }
+      return;
+    }
+
+    if (actor.shatterRig) actor.shatterRig.group.visible = false;
     actor.root.visible = true;
 
     const animSec = performance.now() * 0.001;
@@ -3586,6 +3751,18 @@ export class HockeyRenderer3D {
     actor.selRing.visible = !inSinBin && !state.isLockerRoomShot && p.id === state.selectedId;
     actor.possRing.visible = !inSinBin && !state.isLockerRoomShot && hasPuck && !(p.slapWindupTimer > 0);
 
+    const isHealedBoosted = (p.healedBoostClock || 0) > 0;
+    const isVillagerSub = Boolean(p.isEmergencyVillager && (p.healingClock || 0) > 0);
+    if (actor.healedRing) {
+      actor.healedRing.visible = isHealedBoosted && !inSinBin && !state.isLockerRoomShot;
+      if (actor.healedRing.visible) {
+        actor.healedRing.material.color.setHex(p.healedAuraHex || 0x34d399);
+        const pulse = 0.94 + 0.14 * Math.sin(performance.now() * 0.008);
+        actor.healedRing.scale.setScalar(pulse);
+        actor.healedRing.material.opacity = 0.62 + 0.26 * Math.sin(performance.now() * 0.008);
+      }
+    }
+
     const lbl = actor.iceLabel;
     lbl.mesh.visible = !inSinBin && !state.isLockerRoomShot && p.y >= -2 && p.y <= 102;
     if (!lbl.mesh.visible) return;
@@ -3594,20 +3771,35 @@ export class HockeyRenderer3D {
     const numPrefix = p.num !== undefined && p.num !== null ? `#${p.num} ` : '';
     const dispName = `${numPrefix}${p.name}${p.isCaptain ? ' (C)' : ''}`;
     let tagStr = '';
+    let tagMode = 0;
     if (isZapped) {
       const rem = Math.max(0, Math.ceil(p.penaltyClock || 0));
       const mm = Math.floor(rem / 60);
       const ss = String(rem % 60).padStart(2, '0');
       tagStr = `⚡ ZAPPED! (${mm}:${ss})`;
+      tagMode = 1;
+    } else if (isHealedBoosted) {
+      const rem = Math.max(0, Math.ceil(p.healedBoostClock || 0));
+      const mm = Math.floor(rem / 60);
+      const ss = String(rem % 60).padStart(2, '0');
+      tagStr = `✨ 150% HEALED (${mm}:${ss})`;
+      tagMode = 3;
+    } else if (isVillagerSub) {
+      const rem = Math.max(0, Math.ceil(p.healingClock || 0));
+      const mm = Math.floor(rem / 60);
+      const ss = String(rem % 60).padStart(2, '0');
+      tagStr = `🌾 30 OVR SUB (${mm}:${ss})`;
+      tagMode = 4;
     } else if (isRattled) {
       const rem = Math.max(0, Math.ceil(p.rattledTimer || 0));
       const mm = Math.floor(rem / 60);
       const ss = String(rem % 60).padStart(2, '0');
       tagStr = `💫 RATTLED (${mm}:${ss})`;
+      tagMode = 2;
     } else if (state.showOverlay && (!p.isGoalie || hasPuck || p.saveTimer > 0)) {
       tagStr = p.aiTag;
     }
-    const cacheKey = `${dispName}|${tagStr}|${isZapped ? 1 : (isRattled ? 2 : 0)}`;
+    const cacheKey = `${dispName}|${tagStr}|${tagMode}`;
 
     const labelX = p.isGoalie
       ? (isLeftSide(p.team) ? p.x + 2.5 : p.x - 2.5)
@@ -3630,9 +3822,14 @@ export class HockeyRenderer3D {
       ctx.font = '800 42px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       ctx.fillText(dispName, canvas.width / 2, 50);
 
-      // Optional AI state tag, electric zapped timer, or rattled status underneath name on ice
+      // Optional AI state tag, electric zapped timer, healed boost, villager sub, or rattled status underneath name on ice
       if (tagStr) {
-        ctx.fillStyle = isZapped ? '#0369a1' : (isRattled ? '#b45309' : 'rgba(0, 0, 0, 0.68)');
+        ctx.fillStyle =
+          tagMode === 1 ? '#0369a1' :
+          tagMode === 3 ? '#047857' :
+          tagMode === 4 ? '#7c2d12' :
+          tagMode === 2 ? '#b45309' :
+          'rgba(0, 0, 0, 0.68)';
         ctx.font = '800 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
         ctx.fillText(tagStr, canvas.width / 2, 102);
       }
@@ -3881,7 +4078,22 @@ export class HockeyRenderer3D {
       let desiredPos;
       let desiredLook;
 
-      if (rc.angleIndex === 0) {
+      if (rc.kind === 'clean_shatter_hit') {
+        const hx = clamp(rc.impactX ?? puck.x ?? 100, 18, 182);
+        const hz = clamp(rc.impactY ?? puck.y ?? 50, 14, 86);
+        if (rc.angleIndex === 0) {
+          // Angle 1: Medium-wide broadcast Crunch Cam tracking collision & flying debris field
+          const sideX = hx < 100 ? hx + 22 : hx - 22;
+          desiredPos = new THREE.Vector3(clamp(sideX, 18, 182), 20.5, clamp(hz + 34, 38, 112));
+          desiredLook = new THREE.Vector3(hx, 2.5, hz);
+        } else {
+          // Angle 2: Low ice-level Impact Cam right on the exploding components!
+          const sideX = hx < 100 ? hx - 16 : hx + 16;
+          const sideZ = hz > 54 ? hz - 22 : hz + 22;
+          desiredPos = new THREE.Vector3(clamp(sideX, 12, 188), 9.4, clamp(sideZ, 12, 92));
+          desiredLook = new THREE.Vector3(hx, 2.2, hz);
+        }
+      } else if (rc.angleIndex === 0) {
         const puckDist = Math.abs(puck.x - goalX);
         const backDist = clamp(Math.max(74, puckDist + 24), 74, 108);
         const camX = clamp(goalX + inwardDir * backDist, 18, 182);
@@ -4037,6 +4249,153 @@ export class HockeyRenderer3D {
     }
   }
 
+  _ensureStretcherCrewRig() {
+    if (this.stretcherCrewRig) return this.stretcherCrewRig;
+
+    const root = new THREE.Group();
+    root.visible = false;
+    this.scene.add(root);
+
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.68, metalness: 0.05 });
+    const canvasMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.75, metalness: 0.02 });
+    const crossMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.45, metalness: 0.08 });
+    const robeMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.58, metalness: 0.06 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42, metalness: 0.20 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf3d4be, roughness: 0.52, metalness: 0.02 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.70, metalness: 0.05 });
+
+    // 1. 3D Wooden & White-Linen Stretcher Bed (centered at local origin, +X forward direction of travel!)
+    const bedGroup = new THREE.Group();
+    bedGroup.position.y = 2.45;
+    root.add(bedGroup);
+
+    const poleGeo = new THREE.CylinderGeometry(0.11, 0.11, 8.8, 10);
+    poleGeo.rotateZ(Math.PI / 2);
+    for (const sz of [-1.32, 1.32]) {
+      const pole = new THREE.Mesh(poleGeo, woodMat);
+      pole.position.set(0, 0, sz);
+      bedGroup.add(pole);
+    }
+    const crossBarGeo = new THREE.BoxGeometry(0.22, 0.18, 2.75);
+    for (const sx of [-3.1, 3.1]) {
+      const cb = new THREE.Mesh(crossBarGeo, woodMat);
+      cb.position.set(sx, -0.02, 0);
+      bedGroup.add(cb);
+    }
+    const bedMesh = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.14, 2.48), canvasMat);
+    bedMesh.position.set(0, 0.06, 0);
+    bedGroup.add(bedMesh);
+
+    const pillowMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.30, 1.85), canvasMat);
+    pillowMesh.position.set(2.25, 0.24, 0);
+    bedGroup.add(pillowMesh);
+
+    // House of Healing emerald emblem cross on stretcher blanket
+    const crossA = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.04, 0.38), crossMat);
+    crossA.position.set(-0.3, 0.15, 0);
+    const crossB = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.04, 1.35), crossMat);
+    crossB.position.set(-0.3, 0.15, 0);
+    bedGroup.add(crossA, crossB);
+
+    // 2. Front & Rear Robed Healers carrying the stretcher handles!
+    const buildHealer = (xOffset) => {
+      const hg = new THREE.Group();
+      hg.position.set(xOffset, 0, 0);
+
+      const shadow = new THREE.Mesh(_SHARED_UNIT_PLANE_XZ, this.playerShadowMat);
+      shadow.position.set(0.25, 0.021, -0.35);
+      shadow.scale.set(4.8, 4.2, 1);
+      hg.add(shadow);
+
+      const legL = new THREE.Group();
+      legL.position.set(0, 2.2, -0.45);
+      const legMeshL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.15, 0.55), bootMat);
+      legMeshL.position.y = -1.05;
+      legL.add(legMeshL);
+      hg.add(legL);
+
+      const legR = new THREE.Group();
+      legR.position.set(0, 2.2, 0.45);
+      const legMeshR = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.15, 0.55), bootMat);
+      legMeshR.position.y = -1.05;
+      legR.add(legMeshR);
+      hg.add(legR);
+
+      const robe = new THREE.Mesh(new THREE.ConeGeometry(1.22, 3.35, 12), robeMat);
+      robe.position.y = 2.65;
+      hg.add(robe);
+
+      const sash = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.36, 1.48), trimMat);
+      sash.position.y = 3.25;
+      hg.add(sash);
+
+      const shoulders = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.85, 2.15), robeMat);
+      shoulders.position.y = 4.05;
+      hg.add(shoulders);
+
+      // Arms reaching down/out to grip stretcher poles at z = ±1.32, y = 2.45
+      const reachDir = xOffset > 0 ? -1 : 1;
+      for (const sz of [-1, 1]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.42, 0.42), robeMat);
+        arm.position.set(reachDir * 0.48, 3.18, sz * 1.24);
+        arm.rotation.z = reachDir * -0.68;
+        hg.add(arm);
+        const hand = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), skinMat);
+        hand.position.set(reachDir * 0.92, 2.52, sz * 1.30);
+        hg.add(hand);
+      }
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.68, 12, 10), skinMat);
+      head.position.y = 5.08;
+      hg.add(head);
+
+      const hood = new THREE.Mesh(new THREE.ConeGeometry(0.76, 1.08, 10), trimMat);
+      hood.position.set(-0.08, 5.58, 0);
+      hood.rotation.z = 0.16;
+      hg.add(hood);
+
+      root.add(hg);
+      return { group: hg, legL, legR };
+    };
+
+    const healerFront = buildHealer(4.85);
+    const healerBack = buildHealer(-4.85);
+
+    this.stretcherCrewRig = {
+      root,
+      bedGroup,
+      robeMat,
+      trimMat,
+      crossMat,
+      healerFront,
+      healerBack
+    };
+    return this.stretcherCrewRig;
+  }
+
+  _updateStretcherCrew(state) {
+    const sc = state.stretcherCutscene;
+    if (!sc || !sc.active || state.isExteriorSkyShot || state.isLockerRoomShot) {
+      if (this.stretcherCrewRig) this.stretcherCrewRig.root.visible = false;
+      return;
+    }
+    const rig = this._ensureStretcherCrewRig();
+    rig.root.visible = true;
+    rig.robeMat.color.setHex(sc.healerRobeHex || 0x3b82f6);
+    rig.trimMat.color.setHex(sc.healerTrimHex || 0xe2e8f0);
+    rig.crossMat.color.setHex(sc.auraHex || 0x10b981);
+
+    rig.root.position.set(sc.x, 0, sc.y);
+    rig.root.rotation.y = -(sc.facing || 0);
+    rig.bedGroup.position.y = sc.bedHeight ?? 2.45;
+
+    const stride = Math.sin(sc.walkPhase || 0) * (sc.isWalking ? 0.52 : 0.06);
+    rig.healerFront.legL.rotation.z = stride;
+    rig.healerFront.legR.rotation.z = -stride;
+    rig.healerBack.legL.rotation.z = -stride;
+    rig.healerBack.legR.rotation.z = stride;
+  }
+
   render(state, dt, simDt = dt) {
     ensureMatchJerseys(state);
     this._simTime = (this._simTime || 0) + simDt;
@@ -4055,6 +4414,7 @@ export class HockeyRenderer3D {
       const actor = this._ensureActor(p);
       this._animateActor(actor, state, dt, simDt);
     }
+    this._updateStretcherCrew(state);
 
     if (!isSky && !isLocker && this.coachesBench) {
       this.coachesBench.update(state, simDt);

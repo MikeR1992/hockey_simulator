@@ -1197,7 +1197,10 @@ function normalizeMeanExact(baseOvr, deltas, lo = 46, hi = 99) {
 }
 
 export function resolvePlayerSkills(spec = {}) {
-  const ovr = clamp(Math.round(Number(spec.overall ?? spec.rating ?? 84)), 50, 99);
+  const isVillager = Boolean(spec && spec.isEmergencyVillager);
+  const minOvr = isVillager ? 20 : 50;
+  const minAttr = isVillager ? 18 : 46;
+  const ovr = clamp(Math.round(Number(spec.overall ?? spec.rating ?? 84)), minOvr, 99);
   const rawId = String(spec.player_id || spec.id || spec.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
   const rawName = String(spec.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
   const race = String(spec.race || 'man').toLowerCase().trim();
@@ -1210,8 +1213,19 @@ export function resolvePlayerSkills(spec = {}) {
       race === 'elf' ? [+2, +3, +1, -6] :
       [0, 0, 0, 0]
     );
-    const [reflexes, positioning, reboundCtrl, athleticism] = normalizeMeanExact(ovr, gDelta);
+    const [reflexes, positioning, reboundCtrl, athleticism] = normalizeMeanExact(ovr, gDelta, minAttr, 99);
     return { reflexes, positioning, reboundCtrl, athleticism };
+  }
+
+  if (isVillager) {
+    const vDeltas =
+      race === 'hobbit' ? [+3, -4, -3, +1, +4, -1] :
+      race === 'dwarf' ? [-3, +4, +2, -1, -4, +2] :
+      race === 'elf' ? [+3, -3, -1, +2, +2, -3] :
+      race === 'orc' ? [+1, +4, +2, -2, -6, +1] :
+      [+1, +1, -2, -1, +1, +0];
+    const [speed, strength, shotPower, shotAccuracy, puckControl, checking] = normalizeMeanExact(ovr, vDeltas, 22, 38);
+    return { speed, strength, shotPower, shotAccuracy, puckControl, checking };
   }
 
   const fallbackByRace =
@@ -1228,7 +1242,8 @@ export function resolvePlayerSkills(spec = {}) {
 
 export function syncRatingsFromSkills(p) {
   if (!p) return;
-  const ovr = clamp(Math.round(Number(p.overall || (p.ratings && p.ratings.overall) || 84)), 50, 99);
+  const minOvr = p.isEmergencyVillager ? 20 : 50;
+  const ovr = clamp(Math.round(Number(p.overall || (p.ratings && p.ratings.overall) || 84)), minOvr, 99);
   p.overall = ovr;
   p.skills = resolvePlayerSkills(p);
   if (p.isGoalie || p.role === 'G') {
@@ -1252,15 +1267,19 @@ export function syncRatingsFromSkills(p) {
 }
 
 /**
- * Returns a player's live effective skill, applying a ~24% temporary reduction
- * whenever `player.rattledTimer > 0` (after getting clobbered in a 10:00 Major Brawl!).
+ * Returns a player's live effective skill:
+ *  - +50% (`1.50x` original skill, up to 150!) for 10:00 after returning restored from Elrond's House of Healing (`healedBoostClock > 0`)
+ *  - ~24% temporary reduction (`0.76x`) whenever `player.rattledTimer > 0` after a 10:00 Major Brawl
  */
 export function getEffectiveSkill(p, skillName, fallback = 84) {
   const raw = (p && p.skills && typeof p.skills[skillName] === 'number')
     ? p.skills[skillName]
     : fallback;
+  if (p && (p.healedBoostClock || 0) > 0) {
+    return clamp(Math.round(raw * 1.50), 45, 150);
+  }
   if (p && (p.rattledTimer || 0) > 0) {
-    return clamp(Math.round(raw * 0.76), 38, 99);
+    return clamp(Math.round(raw * 0.76), 24, 99);
   }
   return raw;
 }
@@ -1375,6 +1394,14 @@ export function isPlayerPenalized(p) {
   return Boolean(p && p.penaltyState && (p.penaltyClock || 0) > 0);
 }
 
+export function isPlayerShatteredOnIce(p) {
+  return Boolean(p && p.shatteredState === 'on_ice');
+}
+
+export function isPlayerUnavailable(p) {
+  return Boolean(isPlayerPenalized(p) || isPlayerShatteredOnIce(p));
+}
+
 for (const teamKey of Object.keys(DEFAULT_TEAMS)) {
   for (const p of DEFAULT_TEAMS[teamKey].players) {
     const t = resolvePlayerTraits(p);
@@ -1471,7 +1498,7 @@ export function evaluateShotUtility(carrier, players) {
   const angleScore = angleFactor * 28;
 
   const defenders = players.filter(
-    p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerPenalized(p)
+    p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerUnavailable(p)
   );
   let blockPenalty = 0;
   let nearestDef = 999;
@@ -1494,8 +1521,8 @@ export function evaluateShotUtility(carrier, players) {
   const breakawayBonus = isBreakaway ? 26 : 0;
   const highDangerBonus = inHighDangerSlot ? 20 : (dist < 22 && angleCos > 0.72 ? 14 : 0);
 
-  const accSkill = (carrier.skills && carrier.skills.shotAccuracy) || carrier.ratings.shooting || 84;
-  const pwrSkill = (carrier.skills && carrier.skills.shotPower) || carrier.ratings.shooting || 84;
+  const accSkill = getEffectiveSkill(carrier, 'shotAccuracy', carrier.ratings.shooting || 84);
+  const pwrSkill = getEffectiveSkill(carrier, 'shotPower', carrier.ratings.shooting || 84);
   const sniperBonus = ((accSkill * 0.6 + pwrSkill * 0.4) - 75) * 0.36;
   const onForehandWing = isOnForehandFlank(carrier.x, carrier.y, carrier.team, hand);
   const forehandBonus = onForehandWing && Math.abs(dy) > 6 ? (carrier.justReceivedTimer > 0 ? 4 : 2.5) : 0;
@@ -1531,15 +1558,16 @@ export function evaluateShotUtility(carrier, players) {
 
 export function evaluatePassOptions(carrier, players) {
   const teammates = players.filter(
-    p => p.team === carrier.team && !p.isGoalie && p.id !== carrier.id && !(p.knockdownTimer > 0) && !isPlayerPenalized(p)
+    p => p.team === carrier.team && !p.isGoalie && p.id !== carrier.id && !(p.knockdownTimer > 0) && !isPlayerUnavailable(p)
   );
   const defenders = players.filter(
-    p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerPenalized(p)
+    p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerUnavailable(p)
   );
   const goalX = getOpponentGoalX(carrier.team);
   const attackDir = getAttackDir(carrier.team);
-  const pckSkill = (carrier.skills && carrier.skills.puckControl) || carrier.ratings.passing || 84;
-  const iqFactor = clamp(carrier.ratings.iq / 100, 0, 1);
+  const pckSkill = getEffectiveSkill(carrier, 'puckControl', carrier.ratings.passing || 84);
+  const effIq = (carrier.healedBoostClock || 0) > 0 ? Math.min(140, (carrier.ratings.iq || 84) * 1.5) : (carrier.ratings.iq || 84);
+  const iqFactor = clamp(effIq / 100, 0.25, 1.25);
   const carrierStyle = carrier.style || 'balanced';
 
   let minDefDist = 999;
@@ -1759,12 +1787,12 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const style = shooter.style || 'balanced';
   const hand = shooter.hand || 'R';
 
-  // Individual skill-based shot accuracy & shot power (reduced temporarily if rattled by a Major Brawl!)
+  // Individual skill-based shot accuracy & shot power (scales down for 30-OVR villager subs and up to 150% after House of Healing!)
   const accSkill = getEffectiveSkill(shooter, 'shotAccuracy', shooter.ratings.shooting || 84);
   const pwrSkill = getEffectiveSkill(shooter, 'shotPower', shooter.ratings.shooting || 84);
   const pckSkill = getEffectiveSkill(shooter, 'puckControl', shooter.ratings.passing || 84);
-  const accAbility = clamp((accSkill - 45) / 54, 0.08, 1.0);
-  const pwrAbility = clamp(pwrSkill / 100, 0.45, 1.0);
+  const accAbility = clamp((accSkill - 45) / 54, 0.05, 1.45);
+  const pwrAbility = clamp(pwrSkill / 100, 0.34, 1.32);
 
   // Decide shot elevation & corner intent BEFORE picking Y so top-corner snipes tuck tight inside the post!
   const isSharpShooter = style === 'sniper' || accSkill >= 88;
@@ -1826,13 +1854,15 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   // Close-range shots have low miss odds (~4–8%, still possible!), scaling up smoothly with distance!
   let nearestDef = 999;
   for (const p of state.players) {
-    if (p.team !== shooter.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerPenalized(p)) {
+    if (p.team !== shooter.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerUnavailable(p)) {
       nearestDef = Math.min(nearestDef, Math.hypot(p.x - shooter.x, p.y - shooter.y));
     }
   }
   const rawDist = Math.hypot(goalX - shooter.x, 50 - shooter.y);
   const shooterSpd = Math.hypot(shooter.vx, shooter.vy);
-  const accNorm = clamp((accSkill - 58) / 41, 0, 1);
+  const accNorm = accSkill <= 99
+    ? clamp((accSkill - 58) / 41, -0.58, 1.0)
+    : 1.0 + clamp((accSkill - 99) / 51, 0, 0.46);
   const distFactor = clamp(0.44 + Math.pow(rawDist / 38, 1.32) * 0.80, 0.52, 1.45);
   const pressureMult = nearestDef < 7.0 ? 1.28 : (nearestDef < 11.5 ? 1.10 : 1.0);
   const rushMult = shooterSpd > 30 ? 1.07 : 1.0;
@@ -1842,7 +1872,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const variantAcc = shotVariant === 'deke' ? 0.72 : (shotVariant === 'across' ? 0.80 : 1.0);
 
   // Triangular error distribution (`random() - random()`) clusters most shots near target while preserving realistic misses!
-  const baseSpreadY = lerp(6.6, 3.65, accNorm);
+  const baseSpreadY = Math.max(1.55, lerp(6.6, 3.65, accNorm));
   const maxErrorY = baseSpreadY * distFactor * pressureMult * rushMult * slapMult * styleAcc * forehandAcc * variantAcc;
   aimY += (Math.random() - Math.random()) * maxErrorY;
 
@@ -1853,7 +1883,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const variantSpd = shotVariant === 'deke' ? 0.84 : (shotVariant === 'across' ? 0.93 : 1.0);
   const shotSpeed = (isSlapshot ? 148.0 : 114.0) * pwrAbility * powerBoost * variantSpd;
 
-  const baseSpreadZ = lerp(0.96, 0.38, accNorm);
+  const baseSpreadZ = Math.max(0.16, lerp(0.96, 0.38, accNorm));
   const maxErrorZ = baseSpreadZ * clamp(0.46 + distFactor * 0.58, 0.54, 1.26) * pressureMult * (isSlapshot ? 1.14 : 1.0);
   const aimZ = Math.max(0.10, baseAimZ + (Math.random() - Math.random()) * maxErrorZ);
 
@@ -1871,7 +1901,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   let screenSeverity = 0;
   if (oppGoalie) {
     for (const other of state.players) {
-      if (other === shooter || other === oppGoalie || other.isGoalie || isPlayerPenalized(other)) continue;
+      if (other === shooter || other === oppGoalie || other.isGoalie || isPlayerUnavailable(other)) continue;
       const distToGoalie = Math.hypot(other.x - oppGoalie.x, other.y - oppGoalie.y);
       if (distToGoalie < 16.5) {
         const rayOff = pointToSegmentDist(other.x, other.y, shooter.x, shooter.y, oppGoalie.x, oppGoalie.y);
@@ -1902,7 +1932,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.isSlapshot = Boolean(isSlapshot);
   puck.shotVariant = shotVariant || null;
   puck.dekeQuality = shotVariant === 'deke'
-    ? 0.17 * clamp((pckSkill - 60) / 38, 0.35, 1.15)
+    ? 0.17 * clamp((pckSkill - 60) / 38, 0.20, 1.45)
     : (shotVariant === 'across' ? 0.14 : 0);
   puck.shotTeam = shooter.team;
   puck.sogCountedForShot = false;
@@ -1957,7 +1987,7 @@ export function executePenaltyKillClear(clearer, state, onLog) {
   const oppGoalX = getOpponentGoalX(clearer.team);
   const attackDir = getAttackDir(clearer.team);
   // Aim down the boards / far corner away from opposing goalie so the PK kills maximum clock!
-  const opponents = state.players.filter(p => p.team !== clearer.team && !p.isGoalie && !isPlayerPenalized(p));
+  const opponents = state.players.filter(p => p.team !== clearer.team && !p.isGoalie && !isPlayerUnavailable(p));
   const testCorners = [14.5, 85.5];
   let bestCornerY = clearer.y < 50 ? 14.5 : 85.5;
   let bestClearance = -1;
@@ -1975,7 +2005,7 @@ export function executePenaltyKillClear(clearer, state, onLog) {
   const dy = bestCornerY - clearer.y;
   const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.08;
   const pwrSkill = getEffectiveSkill(clearer, 'shotPower', clearer.ratings.shooting || 84);
-  const clearSpeed = lerp(96.0, 118.0, clamp((pwrSkill - 55) / 44, 0, 1));
+  const clearSpeed = lerp(90.0, 128.0, clamp((pwrSkill - 45) / 80, 0, 1));
 
   const puck = state.puck;
   puck.owner = null;
@@ -2013,7 +2043,7 @@ export function executePass(passer, option, state, onLog) {
   const attackDir = getAttackDir(passer.team);
   const fromBehindNet = (goalX - passer.x) * attackDir < 2.2 && Math.abs(passer.x - goalX) < 13;
   const pckSkill = getEffectiveSkill(passer, 'puckControl', passer.ratings.passing || 84);
-  const passAbility = clamp(pckSkill / 100, 0.25, 1.0);
+  const passAbility = clamp(pckSkill / 100, 0.30, 1.32);
   const passSpeed = 98.0 * passAbility;
   const flightTime = dist / passSpeed;
 
@@ -2021,7 +2051,7 @@ export function executePass(passer, option, state, onLog) {
   const leadY = clamp(tm.y + tm.vy * flightTime * 0.65, 9, 91);
 
   let angle = Math.atan2(leadY - passer.y, leadX - passer.x);
-  const maxAngleErr = lerp(0.15, 0.008, passAbility) * (style === 'playmaker' ? 0.80 : 1.0);
+  const maxAngleErr = Math.max(0.002, lerp(0.18, 0.008, clamp((passAbility - 0.25) / 0.85, 0, 1.15))) * (style === 'playmaker' ? 0.80 : 1.0);
   angle += (Math.random() - 0.5) * 2 * maxAngleErr;
 
   const puck = state.puck;
@@ -2407,7 +2437,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
   if (owner && owner.isGoalie) {
     for (const s of state.players.filter(p => !p.isGoalie)) {
-      if (s.knockdownTimer > 0 || isPlayerPenalized(s)) continue;
+      if (s.knockdownTimer > 0 || isPlayerUnavailable(s)) continue;
       s.targetX = s.x + s.vx * 0.1;
       s.targetY = s.y + s.vy * 0.1;
       s.aiTag = 'HOLD UP';
@@ -2421,8 +2451,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
   const lightningStatues = state.players.filter(p => p.penaltyState === 'lightning' && (p.penaltyClock || 0) > 0);
 
   for (const team of activeSides) {
-    const skaters = state.players.filter(p => p.team === team && !p.isGoalie && !isPlayerPenalized(p));
-    const opponents = state.players.filter(p => p.team !== team && !p.isGoalie && !isPlayerPenalized(p));
+    const skaters = state.players.filter(p => p.team === team && !p.isGoalie && !isPlayerUnavailable(p));
+    const opponents = state.players.filter(p => p.team !== team && !p.isGoalie && !isPlayerUnavailable(p));
     const activeOpponents = opponents.filter(p => !(p.knockdownTimer > 0));
     const iceObstacles = [...activeOpponents, ...lightningStatues];
     const oppGoalie = state.players.find(p => p.team !== team && p.isGoalie);
@@ -2467,7 +2497,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
     // ========================================================================
     // CASE A: OFFENSE — Clear-Path Net Drives, Possession Retention & Breakaways
     // ========================================================================
-    if (owner && owner.team === team && !owner.isGoalie && !isPlayerPenalized(owner)) {
+    if (owner && owner.team === team && !owner.isGoalie && !isPlayerUnavailable(owner)) {
       const offPuck = skaters.filter(p => p.id !== owner.id);
       let pointPlayer = offPuck.find(p => p.role === 'D') || offPuck[1];
       let weakSideWing = offPuck.find(p => p.id !== (pointPlayer && pointPlayer.id)) || offPuck[0];
@@ -3270,7 +3300,7 @@ export function updateAllSkaterStickSides(state, dt) {
     if (p.isGoalie) continue;
     const handSign = p.hand === 'L' ? -1 : 1;
 
-    if (carrier !== p || isPlayerPenalized(p) || p.knockdownTimer > 0) {
+    if (carrier !== p || isPlayerUnavailable(p) || p.knockdownTimer > 0) {
       p.isShieldingPuck = false;
       p.puckHandleSide = lerp(p.puckHandleSide ?? 1.0, 1.0, clamp(dt * 7.5, 0, 1));
       continue;
@@ -3301,7 +3331,7 @@ export function updateAllSkaterStickSides(state, dt) {
     let closestDef = null;
     let closestDist = 999;
     for (const other of state.players) {
-      if (other.team === p.team || other.isGoalie || isPlayerPenalized(other) || other.knockdownTimer > 0) continue;
+      if (other.team === p.team || other.isGoalie || isPlayerUnavailable(other) || other.knockdownTimer > 0) continue;
       const d = Math.hypot(other.x - p.x, other.y - p.y);
       if (d < closestDist) {
         closestDist = d;
@@ -3336,7 +3366,7 @@ export function updateAllSkaterStickSides(state, dt) {
         const dekeWave = Math.sin(clock * 8.2 + (p.num || 7));
         targetSide = dekeWave >= 0 ? 1.0 : -1.0;
       } else if (spd > 6.5) {
-        const pckSkill = (p.skills && p.skills.puckControl) || (p.ratings && p.ratings.passing) || 84;
+        const pckSkill = getEffectiveSkill(p, 'puckControl', (p.ratings && p.ratings.passing) || 84);
         const handleFreq = lerp(4.4, 6.2, clamp((pckSkill - 60) / 38, 0, 1));
         const wave = Math.sin(clock * handleFreq + (p.num || 3) * 1.9);
         // Natural hockey stickhandling cradle: ~62% forehand, ~38% quick backhand touch across body
@@ -3357,4 +3387,183 @@ export function updateAllSkaterStickSides(state, dt) {
     p.puckHandleSide = clamp(lerp(p.puckHandleSide ?? 1.0, targetSide, clamp(dt * slewRate, 0, 1)), -1.0, 1.0);
   }
 }
+
+// ============================================================================
+// Clean Monster Hit -> House of Healing Destinations & 30-OVR Emergency Villagers
+// ============================================================================
+export const HEALING_DESTINATIONS = [
+  {
+    id: 'elrond_house',
+    name: "Elrond's House of Healing",
+    shortName: 'HOUSE OF HEALING',
+    remedy: 'steaming Kingsfoil athelas & Elven restoration song',
+    buffLabel: 'Elven Renewal',
+    healerRobeHex: 0x3b82f6,
+    healerTrimHex: 0xe2e8f0,
+    auraHex: 0x34d399,
+    weight: 0.56
+  },
+  {
+    id: 'galadhrim_miruvor',
+    name: "Lothlórien Miruvor Infirmary",
+    shortName: 'MIRUVOR INFIRMARY',
+    remedy: 'golden Galadhrim miruvor cordial & starlight mending',
+    buffLabel: 'Starlight Vigor',
+    healerRobeHex: 0xd97706,
+    healerTrimHex: 0xfef08a,
+    auraHex: 0xfbbf24,
+    weight: 0.16
+  },
+  {
+    id: 'erebor_mithril',
+    name: 'Erebor Mithril Forge-Surgeons',
+    shortName: 'MITHRIL SURGEONS',
+    remedy: 'Dwarven Mithril joint-rivets & roaring Khazad forge-tonic',
+    buffLabel: 'Mithril-Forged Might',
+    healerRobeHex: 0x991b1b,
+    healerTrimHex: 0xf59e0b,
+    auraHex: 0x38bdf8,
+    weight: 0.14
+  },
+  {
+    id: 'fangorn_entdraught',
+    name: 'Fangorn Ent-Draught Apothecary',
+    shortName: 'ENT-DRAUGHT WARD',
+    remedy: 'pure bubbling Ent-draught spring water from Methedras',
+    buffLabel: 'Ent-Draught Surge',
+    healerRobeHex: 0x15803d,
+    healerTrimHex: 0xbef264,
+    auraHex: 0x4ade80,
+    weight: 0.14
+  }
+];
+
+export function selectHealingDestination(victim = null) {
+  const race = String((victim && victim.race) || 'man').toLowerCase();
+  const r = Math.random();
+  // Keep Elrond's House of Healing as the signature ~56%+ baseline while offering lore-fitting variations!
+  if (r < 0.58) return HEALING_DESTINATIONS[0];
+  if (race === 'dwarf' && Math.random() < 0.60) return HEALING_DESTINATIONS[2];
+  if (race === 'elf' && Math.random() < 0.55) return HEALING_DESTINATIONS[1];
+  const sub = r - 0.58;
+  if (sub < 0.15) return HEALING_DESTINATIONS[1];
+  if (sub < 0.29) return HEALING_DESTINATIONS[2];
+  return HEALING_DESTINATIONS[3];
+}
+
+export const FRANCHISE_EMERGENCY_VILLAGERS = {
+  buckland: [
+    { name: 'Hob Hayseed', occupation: 'Buckland Turnip-Farmer', race: 'hobbit', hatStyle: 'straw', num: 99 },
+    { name: 'Rory Ferry-Rope', occupation: 'Brandywine Dockhand', race: 'hobbit', hatStyle: 'cap', num: 98 }
+  ],
+  shire: [
+    { name: 'Gaffer Turnipseed', occupation: 'Hobbiton Tater-Digger', race: 'hobbit', hatStyle: 'straw', num: 99 },
+    { name: 'Milo Applebarrel', occupation: 'Bywater Cider-Presser', race: 'hobbit', hatStyle: 'cap', num: 98 }
+  ],
+  micheldelving: [
+    { name: 'Nob Flour-Sack', occupation: 'Michel Delving Pie-Baker', race: 'hobbit', hatStyle: 'baker', num: 99 },
+    { name: 'bingo Chalk-Dust'.replace(/^b/, 'B'), occupation: 'Mathom-House Broom-Boy', race: 'hobbit', hatStyle: 'cap', num: 98 }
+  ],
+  bree: [
+    { name: 'Tom Applethwaite', occupation: 'Prancing Pony Stableboy', race: 'man', hatStyle: 'cap', num: 99 },
+    { name: 'Willem Oat-Sack', occupation: 'Bree-Hill Cart-Driver', race: 'man', hatStyle: 'straw', num: 98 }
+  ],
+  rivendell: [
+    { name: 'Erestil Dish-Rinser', occupation: 'Imladris Scullery Helper', race: 'elf', hatStyle: 'linen', num: 99 },
+    { name: 'Calenor Scroll-Duster', occupation: 'Rivendell Library Clerk', race: 'elf', hatStyle: 'linen', num: 98 }
+  ],
+  lindon: [
+    { name: 'Tathar Net-Mender', occupation: 'Grey Havens Rope-Coiler', race: 'elf', hatStyle: 'linen', num: 99 },
+    { name: 'Nellas Sail-Patcher', occupation: 'Mithlond Pier Sweep', race: 'elf', hatStyle: 'linen', num: 98 }
+  ],
+  lothlorien: [
+    { name: 'Orophil Leaf-Raker', occupation: 'Mallorn Courtyard Sweep', race: 'elf', hatStyle: 'linen', num: 99 },
+    { name: 'Nimrodel Loom-Boy', occupation: 'Galadhrim Yarn-Spooler', race: 'elf', hatStyle: 'linen', num: 98 }
+  ],
+  mirkwood: [
+    { name: 'Bregil Barrel-Cooper', occupation: 'Elvenking Cellar-Boy', race: 'elf', hatStyle: 'hood', num: 99 },
+    { name: 'Galion Acorn-Picker', occupation: 'Woodland Pantry Clerk', race: 'elf', hatStyle: 'hood', num: 98 }
+  ],
+  minastirith: [
+    { name: 'Perrin Cobblestone', occupation: 'First-Circle Bread-Vendor', race: 'man', hatStyle: 'baker', num: 99 },
+    { name: 'Aldor Bucket-Carrier', occupation: 'Citadel Cistern Hauler', race: 'man', hatStyle: 'cap', num: 98 }
+  ],
+  gondor: [
+    { name: 'Targon Olive-Presser', occupation: 'Pelargir Quay Porter', race: 'man', hatStyle: 'cap', num: 99 },
+    { name: 'Halbar Turnip-Cart', occupation: 'Lossarnach Hay-Pitcher', race: 'man', hatStyle: 'straw', num: 98 }
+  ],
+  numenor: [
+    { name: 'Aratan Barnacle-Scraper', occupation: 'Rómenna Hull-Scrubber', race: 'man', hatStyle: 'cap', num: 99 },
+    { name: 'Valandor Salt-Hauler', occupation: 'Harbor Fish-Barrel Roller', race: 'man', hatStyle: 'baker', num: 98 }
+  ],
+  rohan: [
+    { name: 'Wulfgar Hay-Fork', occupation: 'Edoras Stable-Shoveler', race: 'man', hatStyle: 'straw', num: 99 },
+    { name: 'Cenric Thatch-Mender', occupation: 'Westfold Barn-Sweeper', race: 'man', hatStyle: 'cap', num: 98 }
+  ],
+  dale: [
+    { name: 'Oswin Tin-Whistle', occupation: 'Dale Toymaker Apprentice', race: 'man', hatStyle: 'cap', num: 99 },
+    { name: 'corwin Herring-Net'.replace(/^c/, 'C'), occupation: 'Long-Lake Oar-Whittler', race: 'man', hatStyle: 'straw', num: 98 }
+  ],
+  erebor: [
+    { name: 'Bramli Coal-Bucket', occupation: 'Erebor Bellows-Pumper', race: 'dwarf', hatStyle: 'miner', num: 99 },
+    { name: 'Grundi Slag-Shovel', occupation: 'Lonely Mountain Soot-Sweep', race: 'dwarf', hatStyle: 'miner', num: 98 }
+  ],
+  ironhills: [
+    { name: 'Mardin Pig-Trough', occupation: 'Iron Hills Boar-Herder', race: 'dwarf', hatStyle: 'miner', num: 99 },
+    { name: 'Dror Gravel-Sifter', occupation: 'Quarry Wheelbarrow Boy', race: 'dwarf', hatStyle: 'miner', num: 98 }
+  ],
+  moria: [
+    { name: 'Narli Mushroom-Picker', occupation: 'Khazad-dûm Fungus-Farmer', race: 'dwarf', hatStyle: 'miner', num: 99 },
+    { name: 'Flosi Lamp-Oiler', occupation: 'Deep-Delving Wick-Trimmer', race: 'dwarf', hatStyle: 'miner', num: 98 }
+  ],
+  thorinshall: [
+    { name: 'Borin Ale-Tapper', occupation: 'Blue Mountains Keg-Roller', race: 'dwarf', hatStyle: 'miner', num: 99 },
+    { name: 'Kori Anvil-Wiper', occupation: 'Ered Luin Charcoal-Boy', race: 'dwarf', hatStyle: 'miner', num: 98 }
+  ],
+  isengard: [
+    { name: 'Lugdush Mud-Shoveler', occupation: 'Isengard Slag-Pit Hauler', race: 'orc', hatStyle: 'hood', num: 99 },
+    { name: 'Mauhur Soot-Rag', occupation: 'Orthanc Furnace Stoker', race: 'orc', hatStyle: 'hood', num: 98 }
+  ],
+  mordor: [
+    { name: 'Muzgash Grub-Cook', occupation: 'Gorgoroth Kettle-Scraper', race: 'orc', hatStyle: 'hood', num: 99 },
+    { name: 'Radbug Ash-Sweeper', occupation: 'Barad-dûr Latrine-Digger', race: 'orc', hatStyle: 'hood', num: 98 }
+  ]
+};
+
+export function pickEmergencyVillagerSpec(teamId, victimPlayer = null, seq = 0) {
+  const rawKey = String(teamId || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  let pool = FRANCHISE_EMERGENCY_VILLAGERS[rawKey];
+  if (!pool) {
+    for (const [k, list] of Object.entries(FRANCHISE_EMERGENCY_VILLAGERS)) {
+      if (rawKey.includes(k) || k.includes(rawKey)) {
+        pool = list;
+        break;
+      }
+    }
+  }
+  if (!pool) {
+    const vRace = String((victimPlayer && victimPlayer.race) || 'man').toLowerCase();
+    pool =
+      vRace === 'hobbit' ? FRANCHISE_EMERGENCY_VILLAGERS.buckland :
+      vRace === 'dwarf' ? FRANCHISE_EMERGENCY_VILLAGERS.erebor :
+      vRace === 'elf' ? FRANCHISE_EMERGENCY_VILLAGERS.rivendell :
+      vRace === 'orc' ? FRANCHISE_EMERGENCY_VILLAGERS.mordor :
+      FRANCHISE_EMERGENCY_VILLAGERS.bree;
+  }
+  const chosen = pool[Math.abs(seq) % pool.length];
+  const race = chosen.race || 'man';
+  const build =
+    race === 'hobbit' ? { heightFt: 3.7, widthScale: 0.94, reachScale: 0.80, mass: 0.66 } :
+    race === 'dwarf' ? { heightFt: 4.5, widthScale: 1.14, reachScale: 0.86, mass: 1.02 } :
+    race === 'elf' ? { heightFt: 5.9, widthScale: 0.86, reachScale: 0.96, mass: 0.82 } :
+    race === 'orc' ? { heightFt: 5.5, widthScale: 0.96, reachScale: 0.92, mass: 0.88 } :
+    { heightFt: 5.7, widthScale: 0.92, reachScale: 0.92, mass: 0.86 };
+  return {
+    ...chosen,
+    overall: 30,
+    build,
+    style: 'balanced'
+  };
+}
+
 

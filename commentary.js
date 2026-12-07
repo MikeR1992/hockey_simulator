@@ -1696,6 +1696,136 @@ export class CommentaryDirector {
     }
   }
 
+  onShatterEvent(state, info) {
+    if (this.mode === 'off' || !info) return;
+    const stage = info.stage;
+
+    if (stage === 'live_hit') {
+      const meta = info.meta || {};
+      const hitterName = (info.hitter && info.hitter.name) || meta.hitterName || 'The defender';
+      const victimName = (info.victim && info.victim.name) || meta.victimName || 'the skater';
+      const vicTeam = meta.victimTeamName || ((state.teamNames && info.victim && state.teamNames[info.victim.team]) || 'their team');
+
+      const pbpLine = pick([
+        `OH MY GOODNESS!! ${hitterName} just detonated ${victimName} with a monster shoulder check — ${victimName} literally broke apart into head, torso, arms, and legs across the ice!`,
+        `KABOOM!! What an earth-shattering hit by ${hitterName}! ${victimName} just exploded into separate pieces sliding all over the ice!`,
+        `MERCIFUL VALAR!! ${hitterName} steps up and levels ${victimName} so hard that ${victimName}'s head, torso, and limbs have come completely apart on the ice!`,
+        `THUNDEROUS COLLISION! ${hitterName} obliterates ${victimName} in open ice — ${victimName} has shattered like armor plates across the rink!`
+      ]);
+      const colorLine = pick([
+        `And look at the referees — neither arm is up! That looked completely clean, so play keeps rolling while ${vicTeam} is down a skater until the next whistle!`,
+        `No whistle and no penalty! ${victimName} is in pieces on the ice and completely out of the play until we get a stoppage!`,
+        `Play continues right around ${victimName}'s scattered gear and limbs — the officials saw a clean shoulder check, so we play on until the whistle!`
+      ]);
+
+      this.pbpExciteCooldown = 4.5;
+      this.banterCooldown = Math.max(this.banterCooldown, 12.0);
+      this._stopCurrentAudioOnly();
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 185 },
+          { speaker: 'color', text: colorLine }
+        ],
+        4,
+        false,
+        { majorInterrupt: true }
+      );
+      return;
+    }
+
+    if (stage === 'stoppage_replay') {
+      const meta = info.meta || {};
+      const hitterName = meta.hitterName || 'the hitter';
+      const victimName = meta.victimName || 'the puck carrier';
+
+      const pbpLine = pick([
+        `Now that we have a whistle, take another look on the replay at the freight-train collision where ${hitterName} shattered ${victimName}!`,
+        `Stoppage in play — let's roll the replay of that seismic hit by ${hitterName} that left ${victimName} scattered across the ice!`,
+        `Here is the slow-motion replay of ${hitterName} stepping into ${victimName} — watch the moment of impact!`
+      ]);
+      const colorLine = pick([
+        `Watch the skates and the shoulder — elbow tucked, blades flat on the ice, shoulder straight through the chest! That is a one hundred percent textbook, totally legal hit.`,
+        `As violent as the aftermath looks with ${victimName} in pieces, that is completely clean hockey! Glided into contact, no charge, no head contact — totally legal check by ${hitterName}.`,
+        `You cannot draw up a cleaner heavy body check than that — ${hitterName} timed it to perfection, stayed completely within the rules, and simply rattled ${victimName} apart!`
+      ]);
+
+      this._stopCurrentAudioOnly();
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 180 },
+          { speaker: 'color', text: colorLine }
+        ],
+        4,
+        false,
+        { majorInterrupt: true }
+      );
+      return;
+    }
+
+    if (stage === 'stretcher_and_villager') {
+      const meta = info.meta || {};
+      const victimName = meta.victimName || 'the injured star';
+      const vicTeam = meta.victimTeamName || 'the bench';
+      const dest = meta.destination || { name: "Elrond's House of Healing", remedy: 'Kingsfoil athelas and Elven song' };
+      const vSpec = meta.villagerSpec || { name: 'Hob Hayseed', occupation: 'local turnip-farmer' };
+
+      const pbpLine = pick([
+        `Out comes the stretcher crew! They are stacking ${victimName}'s head, torso, and limbs onto the stretcher to rush them straight to ${dest.name}!`,
+        `The healers have gathered all of ${victimName}'s components onto the stretcher — off to ${dest.name} for ten minutes of ${dest.remedy}!`,
+        `Careful with the head on the pillow there — ${victimName} is being carried off on a stretcher to ${dest.name} to be put back together!`
+      ]);
+      const colorLine = pick([
+        `And for the next ten minutes, ${vicTeam} has pulled emergency backup villager ${vSpec.name} — a thirty-overall ${vSpec.occupation} — right out of town! Hang on tight, ${vSpec.name}!`,
+        `Look who just hopped over the boards in an oversized sweater: ${vSpec.name}, a local ${vSpec.occupation}! Thirty overall skill, barely able to stop on both edges, filling in for ten minutes!`,
+        `Emergency villager rule in effect! ${vSpec.name}, a thirty-overall ${vSpec.occupation} from ${vicTeam} territory, has to survive ten minutes of pro hockey while ${victimName} heals!`
+      ]);
+
+      this.banterCooldown = Math.max(this.banterCooldown, 14.0);
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 190 },
+          { speaker: 'color', text: colorLine }
+        ],
+        3,
+        false
+      );
+      return;
+    }
+
+    if (stage === 'healed_return') {
+      const pl = info.player;
+      if (!pl) return;
+      const heroName = pl.name;
+      const villagerName = info.villagerName || 'the emergency villager';
+      const destName = (info.destination && info.destination.name) || "Elrond's House of Healing";
+      const buffLabel = (info.destination && info.destination.buffLabel) || 'Elven Renewal';
+
+      const pbpLine = pick([
+        `LOOK WHO IS BACK! Ten minutes are up — ${villagerName} scrambles off to the bench and ${heroName} storms back onto the ice fresh from ${destName}!`,
+        `THE RETURN OF ${heroName.toUpperCase()}! ${villagerName}'s emergency shift is over, and ${heroName} is reassembled and flying back onto the ice from ${destName}!`,
+        `ROAR FROM THE BENCH! ${villagerName} heads off in relief as ${heroName} leaps back onto the ice completely restored from ${destName}!`
+      ]);
+      const colorLine = pick([
+        `Whatever ${destName} gave them worked wonders — ${heroName} is glowing with ${buffLabel}, skating and shooting at a hundred and fifty percent of their normal skill for the next ten minutes!`,
+        `Not just healed, supercharged! After ten minutes in ${destName}, ${heroName}'s speed, shot power, and strength are boosted to one hundred fifty percent for the next ten minutes!`,
+        `Watch the burst on those strides — ${destName} restored ${heroName} beyond full health, giving them a fifty percent skill boost across the board for the next ten minutes!`
+      ]);
+
+      this.pbpExciteCooldown = 4.5;
+      this.banterCooldown = Math.max(this.banterCooldown, 12.0);
+      this._stopCurrentAudioOnly();
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 185 },
+          { speaker: 'color', text: colorLine }
+        ],
+        4,
+        false,
+        { majorInterrupt: true }
+      );
+    }
+  }
+
   onPeriodEnd(state, endedPeriodNum, regPeriods = 3) {
     if (this.mode === 'off') return;
     const away = state.teamNames.left;

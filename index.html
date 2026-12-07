@@ -504,7 +504,10 @@
       resolvePlayerNumber,
       resolvePlayerSkills,
       syncRatingsFromSkills,
+      getEffectiveSkill,
       isPlayerPenalized,
+      isPlayerShatteredOnIce,
+      isPlayerUnavailable,
       isLeftSide
     } from './ai.js';
     import {
@@ -515,6 +518,8 @@
       releasePowerPlayPenaltyOnGoal,
       initGoalCelebrationState,
       clearGoalCelebrationState,
+      activateEmergencyVillagerSub,
+      triggerCleanShatterHit,
       LIVE_BROADCAST_PACE
     } from './physics.js';
     import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
@@ -561,6 +566,34 @@
         document.getElementById('boothText').textContent = line.text;
       }
     });
+
+    function launchStretcherAndVillagerForVictim(vic, metaOverride = null) {
+      if (!vic) return false;
+      const meta = metaOverride || vic.shatteredMeta || {};
+      const finishVillagerSwap = () => {
+        if (isPlayerShatteredOnIce(vic)) {
+          activateEmergencyVillagerSub(state, vic, onLog);
+          updateScoreboardHeaderVisuals();
+          renderRosterPills();
+          renderInspectorSliders();
+          updateUI(true);
+        }
+      };
+      if (isFastSimming || appMode === 'menu') {
+        finishVillagerSwap();
+        return false;
+      }
+      commentary.onShatterEvent(state, { stage: 'stretcher_and_villager', meta });
+      const didCut = cutscenes.trigger(state, {
+        kind: 'stretcher_healing',
+        victim: vic,
+        meta,
+        onFinish: finishVillagerSwap
+      });
+      if (!didCut) finishVillagerSwap();
+      return didCut;
+    }
+
     const replay = new InstantReplayController({
       onHudChange: hud => {
         const wrap = document.getElementById('replayHud');
@@ -576,6 +609,13 @@
       },
       onAngle2Start: meta => commentary.onReplayAngle2(meta),
       onReplayComplete: rep => {
+        if (rep && rep.kind === 'clean_shatter_hit') {
+          const vic = state.players.find(pl => pl.id === rep.shatterVictimId || isPlayerShatteredOnIce(pl));
+          if (vic) {
+            launchStretcherAndVillagerForVictim(vic, rep.shatterMeta || vic.shatteredMeta);
+          }
+          return;
+        }
         if (rep && rep.kind === 'goal' && !isFastSimming && appMode !== 'menu' && !state.pendingFinalAfterGoal) {
           const roll = Math.random();
           if (roll < 0.28) {
@@ -947,6 +987,10 @@
       state.delayedPenalty = null;
       state.lightningBolt = null;
       state.penaltyCooldown = 0;
+      state.brawlCooldown = 0;
+      state.shatterCooldown = 0;
+      state.cleanShatterCount = 0;
+      state.healingHistory = [];
       lastGameResult = null;
 
       for (const p of state.players) {
@@ -954,6 +998,11 @@
         p.penaltyState = null;
         p.penaltyClock = 0;
         p.penaltyCall = null;
+        p.shatteredState = null;
+        p.shatterPieces = null;
+        p.shatteredMeta = null;
+        p.healingClock = 0;
+        p.healedBoostClock = 0;
         ensurePlayerGameStats(p);
       }
       ensureMatchReferee(state);
@@ -1535,9 +1584,12 @@
         setTextIfChanged('periodBadge', 'TEST SANDBOX');
       }
 
-      const leftActiveCnt = state.players.filter(pl => isLeftSide(pl.team) && !pl.isGoalie && !isPlayerPenalized(pl)).length;
-      const rightActiveCnt = state.players.filter(pl => !isLeftSide(pl.team) && !pl.isGoalie && !isPlayerPenalized(pl)).length;
-      const liveStrength = leftActiveCnt !== rightActiveCnt ? `${Math.max(leftActiveCnt, rightActiveCnt)}v${Math.min(leftActiveCnt, rightActiveCnt)} POWER PLAY` : `${leftActiveCnt}v${rightActiveCnt} LIVE`;
+      const leftActiveCnt = state.players.filter(pl => isLeftSide(pl.team) && !pl.isGoalie && !isPlayerUnavailable(pl)).length;
+      const rightActiveCnt = state.players.filter(pl => !isLeftSide(pl.team) && !pl.isGoalie && !isPlayerUnavailable(pl)).length;
+      const anyShatteredLive = state.players.some(pl => isPlayerShatteredOnIce(pl));
+      const liveStrength = leftActiveCnt !== rightActiveCnt
+        ? `${Math.max(leftActiveCnt, rightActiveCnt)}v${Math.min(leftActiveCnt, rightActiveCnt)} ${anyShatteredLive ? 'PLAYER SHATTERED' : 'POWER PLAY'}`
+        : `${leftActiveCnt}v${rightActiveCnt} LIVE`;
       const phaseStr = pregame.isActive
         ? 'WARMUPS'
         : (state.phase === 'play' ? liveStrength : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
@@ -1559,10 +1611,17 @@
       const penEl = document.getElementById('penaltyBanner');
       if (penEl) {
         const activePen = state.players.filter(pl => isPlayerPenalized(pl));
+        const shatteredPl = state.players.find(pl => isPlayerShatteredOnIce(pl));
+        const villagerPl = state.players.find(pl => pl.isEmergencyVillager && (pl.healingClock || 0) > 0);
+        const healedPl = state.players.find(pl => (pl.healedBoostClock || 0) > 0);
+
         if (state.delayedPenalty) {
           const dpPl = state.players.find(pl => pl.id === state.delayedPenalty.playerId);
           penEl.classList.remove('hidden', 'wizard-zap');
           setTextIfChanged('penaltyBanner', `✋ DELAYED PENALTY: ${dpPl ? dpPl.name : ''} (${state.delayedPenalty.callName})`);
+        } else if (shatteredPl) {
+          penEl.classList.remove('hidden', 'wizard-zap');
+          setTextIfChanged('penaltyBanner', `💥 CLEAN MONSTER HIT: ${shatteredPl.name.toUpperCase()} SHATTERED ON ICE (OUT UNTIL WHISTLE!)`);
         } else if (activePen.length > 0) {
           const ap = activePen[0];
           const isZap = ap.penaltyState === 'lightning';
@@ -1576,6 +1635,21 @@
           setTextIfChanged(
             'penaltyBanner',
             `${prefix}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})${rattledSuffix}`
+          );
+        } else if (villagerPl) {
+          const origName = (villagerPl.originalIdentity && villagerPl.originalIdentity.name) || 'Star';
+          const destShort = (villagerPl.healingDestination && villagerPl.healingDestination.shortName) || 'HOUSE OF HEALING';
+          penEl.classList.remove('hidden', 'wizard-zap');
+          setTextIfChanged(
+            'penaltyBanner',
+            `🏥 ${destShort}: ${origName} • 🌾 SUB #${villagerPl.num} ${villagerPl.name.toUpperCase()} (30 OVR) • ${formatClockMMSS(villagerPl.healingClock || 0)}`
+          );
+        } else if (healedPl) {
+          penEl.classList.remove('hidden');
+          penEl.classList.add('wizard-zap');
+          setTextIfChanged(
+            'penaltyBanner',
+            `✨ 150% RESTORED (${(healedPl.healedBuffLabel || 'ELVEN RENEWAL').toUpperCase()}): ${healedPl.name.toUpperCase()} • ${formatClockMMSS(healedPl.healedBoostClock || 0)}`
           );
         } else {
           penEl.classList.add('hidden');
@@ -1593,16 +1667,21 @@
         const activeDef = defPref === 'auto'
           ? `AUTO (${((state.activeDefenseScheme && state.activeDefenseScheme[p.team]) || 'man').toUpperCase()})`
           : defPref.toUpperCase();
+        const boostSuffix = (p.healedBoostClock || 0) > 0
+          ? ` • ✨ 150% (${p.healedBuffLabel || 'Healed'})`
+          : (p.isEmergencyVillager ? ` • 🌾 30 OVR Villager` : '');
         const traitStr = p.isGoalie
           ? `Goalie • Post-Seal Tracking • Team Def: ${activeDef}`
-          : `Shoots: ${p.hand || 'R'} • ${PLAYER_STYLE_LABELS[p.style] || p.style || 'Balanced'} • Team Def: ${activeDef}`;
+          : `Shoots: ${p.hand || 'R'} • ${PLAYER_STYLE_LABELS[p.style] || p.style || 'Balanced'}${boostSuffix} • Team Def: ${activeDef}`;
         setTextIfChanged('selTraitSummary', traitStr);
         const hasPuck = state.puck.owner === p;
         setTextIfChanged(
           'selPossessionTag',
-          isPlayerPenalized(p)
-            ? (p.penaltyState === 'lightning' ? '⚡ IMMOBILIZED' : '🟨 IN PENALTY BOX')
-            : (hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role'))
+          isPlayerShatteredOnIce(p)
+            ? '💥 SHATTERED ON ICE'
+            : (isPlayerPenalized(p)
+                ? (p.penaltyState === 'lightning' ? '⚡ IMMOBILIZED' : '🟨 IN PENALTY BOX')
+                : (hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role')))
         );
         const sc = p.debugScores || { shoot: 0, pass: 0, carry: 0 };
         setTextIfChanged('valUtilShoot', sc.shoot);
@@ -2181,6 +2260,8 @@
       launchTestMode,
       launchGameMode: launchGameModeFromConfig,
       simToFinal: simRemainingGameInstant,
+      triggerCleanShatterHit: (hitter, victim, nx = 1, ny = 0, closing = 42) =>
+        triggerCleanShatterHit(hitter, victim, nx, ny, closing, state, onLog),
       openMainMenu
     };
 
@@ -2247,6 +2328,29 @@
               },
               onCutsceneEvent: ev => {
                 if (!isFastSimming) cutscenes.trigger(state, ev);
+              },
+              onShatterEvent: info => {
+                if (!isFastSimming) {
+                  commentary.onShatterEvent(state, info);
+                  if (info.stage === 'live_hit') {
+                    replay.captureDeferredShatterHit(state, info.meta);
+                  } else if (info.stage === 'healed_return') {
+                    updateScoreboardHeaderVisuals();
+                    renderRosterPills();
+                    renderInspectorSliders();
+                    updateUI(true);
+                  }
+                }
+              },
+              onShatterStoppage: victim => {
+                if (isFastSimming || appMode === 'menu') return false;
+                const meta = victim.shatteredMeta || {};
+                const didReplay = replay.launchDeferredShatterReplay(state, victim);
+                if (didReplay) {
+                  commentary.onShatterEvent(state, { stage: 'stoppage_replay', meta });
+                  return true;
+                }
+                return launchStretcherAndVillagerForVictim(victim, meta);
               },
               onSignificantSave: info => {
                 if (!isFastSimming) replay.triggerSaveReplay(state, info);
