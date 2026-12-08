@@ -599,16 +599,42 @@ function buildFallbackPlayerMesh(isGoalie) {
       hip.add(lp);
     }
   } else {
-    const legGeo = new THREE.BoxGeometry(0.85, 2.5, 0.75);
-    for (const [side, zOff] of [['Left', -0.7], ['Right', 0.7]]) {
+    const thighGeo = new THREE.CylinderGeometry(0.45, 0.50, 1.24, 14);
+    const shinGeo = new THREE.CylinderGeometry(0.38, 0.45, 1.30, 14);
+    const bootGeo = new THREE.BoxGeometry(1.30, 0.60, 0.62);
+    const bladeGeo = new THREE.BoxGeometry(1.50, 0.24, 0.12);
+    const bladeMat = new THREE.MeshStandardMaterial({ name: 'MetalBlade', color: 0xe2e8f0, metalness: 0.45, roughness: 0.22 });
+    const equipMat = new THREE.MeshStandardMaterial({ name: 'EquipmentDark', color: 0x111827, roughness: 0.45 });
+    for (const [side, zOff] of [['Left', -0.68], ['Right', 0.68]]) {
       const lp = new THREE.Group();
       lp.name = `Leg${side}Pivot`;
       lp.position.set(0, -0.15, zOff);
-      const leg = new THREE.Mesh(legGeo, darkMat);
-      leg.position.set(0, -1.35, 0);
-      leg.castShadow = true;
-      lp.add(leg);
+      const thigh = new THREE.Mesh(thighGeo, darkMat);
+      thigh.name = `Thigh${side}`;
+      thigh.position.set(0, -0.62, 0);
+      const shin = new THREE.Mesh(shinGeo, jerseyMat);
+      shin.name = `ShinSock${side}`;
+      shin.position.set(0, -1.78, 0);
+      const boot = new THREE.Mesh(bootGeo, equipMat);
+      boot.name = `SkateBoot${side}`;
+      boot.position.set(0.20, -2.58, 0);
+      const blade = new THREE.Mesh(bladeGeo, bladeMat);
+      blade.name = `SkateBlade${side}`;
+      blade.position.set(0.22, -2.92, 0);
+      lp.add(thigh, shin, boot, blade);
       hip.add(lp);
+
+      const ap = new THREE.Group();
+      ap.name = `Arm${side}Pivot`;
+      ap.position.set(0.20, 2.36, zOff < 0 ? -1.46 : 1.46);
+      const ua = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.40, 1.15, 12), jerseyMat);
+      ua.name = `UpperArm${side}`;
+      ua.position.set(0, -0.56, 0);
+      const gl = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.60, 0.58), equipMat);
+      gl.name = `Glove${side}`;
+      gl.position.set(0, -1.24, 0);
+      ap.add(ua, gl);
+      hip.add(ap);
     }
   }
   return root;
@@ -1277,6 +1303,363 @@ function mirrorSubtreeAcrossZ(rootNode) {
       node.geometry = g;
     }
   });
+}
+
+const SKATER_UPPER_ARM_LEN = 1.28;
+const SKATER_FOREARM_LEN = 1.40;
+const SKATER_STICK_SHAFT_LEN = 4.90;
+
+const _ikVecA = new THREE.Vector3();
+const _ikVecB = new THREE.Vector3();
+const _ikVecC = new THREE.Vector3();
+const _ikVecD = new THREE.Vector3();
+const _ikVecE = new THREE.Vector3();
+const _ikVecF = new THREE.Vector3();
+const _ikDownAxis = new THREE.Vector3(0, -1, 0);
+const _ikFwdAxis = new THREE.Vector3(1, 0, 0);
+const _ikQuatA = new THREE.Quaternion();
+const _ikQuatB = new THREE.Quaternion();
+const _ikQuatC = new THREE.Quaternion();
+const _ikMat4 = new THREE.Matrix4();
+
+function setQuaternionFromBasis(outQuat, xAxis, upHint) {
+  _ikVecD.copy(xAxis).normalize();
+  _ikVecE.crossVectors(_ikVecD, upHint);
+  if (_ikVecE.lengthSq() < 1e-6) {
+    _ikVecE.set(0, 0, 1);
+    _ikVecE.addScaledVector(_ikVecD, -_ikVecE.dot(_ikVecD));
+  }
+  _ikVecE.normalize(); // Z = normalize(X x upHint)
+  _ikVecF.crossVectors(_ikVecE, _ikVecD).normalize(); // Y = Z x X
+  _ikMat4.makeBasis(_ikVecD, _ikVecF, _ikVecE);
+  outQuat.setFromRotationMatrix(_ikMat4);
+}
+
+/**
+ * Resolves each goalie's signature athletic crouch style:
+ *  - 'low_athletic': deep wide crouch, aggressive active hands extended out & forward (Fili, Nori, Merry, Theodred, Smeagol)
+ *  - 'hybrid_balanced': modern pro butterfly ready crouch with projected catcher & blocker (Sam, Gloin, Hama, Gamling, Bifur, Shagrat)
+ *  - 'tall_positional': compact positional crouch — still clearly crouched with bent knees & extended hands, slightly taller chest (Celeborn, Durin IV, Beregrond, Dori, Bombur, Mouth of Sauron, Gothmog)
+ */
+const GOALIE_STANCE_BY_ID = {
+  fili: 'low_athletic',
+  nori: 'low_athletic',
+  merry: 'low_athletic',
+  merrybrandybuck: 'low_athletic',
+  theodred: 'low_athletic',
+  smeagol: 'low_athletic',
+  sam: 'hybrid_balanced',
+  samwise: 'hybrid_balanced',
+  samgamgee: 'hybrid_balanced',
+  gloin: 'hybrid_balanced',
+  hama: 'hybrid_balanced',
+  gamling: 'hybrid_balanced',
+  bifur: 'hybrid_balanced',
+  shagrat: 'hybrid_balanced',
+  bilbo: 'hybrid_balanced',
+  celeborn: 'tall_positional',
+  duriniv: 'tall_positional',
+  beregrond: 'tall_positional',
+  dori: 'tall_positional',
+  bombur: 'tall_positional',
+  mouthofsauron: 'tall_positional',
+  gothmog: 'tall_positional'
+};
+
+const GOALIE_STANCE_PROFILES = {
+  low_athletic: {
+    style: 'low_athletic',
+    drop: 0.74,
+    hipPitch: -0.34,
+    headUp: 0.28,
+    thighPitch: 0.98,
+    thighRoll: 0.36,
+    kneeBend: -1.34,
+    kneeFlare: 0.20,
+    gloveZ: 0.76,
+    gloveX: 0.30,
+    gloveY: 0.16,
+    blockerZ: 0.56,
+    blockerX: -0.24,
+    blockerY: -0.14
+  },
+  hybrid_balanced: {
+    style: 'hybrid_balanced',
+    drop: 0.58,
+    hipPitch: -0.28,
+    headUp: 0.22,
+    thighPitch: 0.86,
+    thighRoll: 0.30,
+    kneeBend: -1.20,
+    kneeFlare: 0.16,
+    gloveZ: 0.64,
+    gloveX: 0.24,
+    gloveY: 0.13,
+    blockerZ: 0.48,
+    blockerX: -0.19,
+    blockerY: -0.11
+  },
+  tall_positional: {
+    style: 'tall_positional',
+    drop: 0.45,
+    hipPitch: -0.22,
+    headUp: 0.18,
+    thighPitch: 0.74,
+    thighRoll: 0.24,
+    kneeBend: -1.04,
+    kneeFlare: 0.13,
+    gloveZ: 0.54,
+    gloveX: 0.18,
+    gloveY: 0.10,
+    blockerZ: 0.40,
+    blockerX: -0.15,
+    blockerY: -0.08
+  }
+};
+
+function resolveGoalieStanceProfile(player) {
+  const rawId = String((player && (player.player_id || player.name)) || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+  let key = GOALIE_STANCE_BY_ID[rawId];
+  if (!key) {
+    const sk = (player && player.skills) || (player && player.ratings) || {};
+    const ath = sk.athleticism || sk.reflexes || 84;
+    const pos = sk.positioning || 84;
+    key = ath - pos >= 5 ? 'low_athletic' : (pos - ath >= 4 ? 'tall_positional' : 'hybrid_balanced');
+  }
+  return GOALIE_STANCE_PROFILES[key] || GOALIE_STANCE_PROFILES.hybrid_balanced;
+}
+
+/**
+ * Exact closed-form 2-bone analytical arm IK in `HipPivot` local space.
+ * Places `armPivot` (shoulder, length `L1` along `-Y`) and `forearmPivot` (elbow, length `L2` along `-Y`)
+ * so the hockey glove palm lands directly on `targetInHip` while bending the elbow naturally toward `poleHint`.
+ */
+function solveTwoBoneArmInHipSpace(armPivot, forearmPivot, targetInHip, poleHint, L1 = SKATER_UPPER_ARM_LEN, L2 = SKATER_FOREARM_LEN) {
+  if (!armPivot || !forearmPivot) return;
+  const S = armPivot.position;
+  _ikVecA.subVectors(targetInHip, S);
+  const rawDist = _ikVecA.length();
+  if (rawDist < 1e-4) return;
+
+  const maxReach = L1 + L2 - 0.015;
+  const d = clamp(rawDist, 0.34, maxReach);
+  _ikVecA.multiplyScalar(1 / rawDist); // u_dir (unit vector S -> T)
+
+  // Orthogonalize poleHint against u_dir to get elbow bend plane normal
+  const proj = poleHint.dot(_ikVecA);
+  _ikVecB.copy(poleHint).addScaledVector(_ikVecA, -proj);
+  if (_ikVecB.lengthSq() < 1e-5) {
+    _ikVecB.set(-1, -0.2, S.z < 0 ? -1 : 1);
+    _ikVecB.addScaledVector(_ikVecA, -_ikVecB.dot(_ikVecA));
+  }
+  _ikVecB.normalize(); // u_pole
+
+  const cosAlpha = clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1);
+  const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+
+  // Upper-arm unit direction d1: S -> Elbow
+  _ikVecC.copy(_ikVecA).multiplyScalar(cosAlpha).addScaledVector(_ikVecB, sinAlpha).normalize();
+  _ikQuatA.setFromUnitVectors(_ikDownAxis, _ikVecC);
+  armPivot.quaternion.copy(_ikQuatA);
+
+  // Elbow position E = S + L1 * d1; forearm direction d2 = normalize(clampedTarget - E)
+  const clampedTargetX = S.x + _ikVecA.x * d;
+  const clampedTargetY = S.y + _ikVecA.y * d;
+  const clampedTargetZ = S.z + _ikVecA.z * d;
+  const elbowX = S.x + _ikVecC.x * L1;
+  const elbowY = S.y + _ikVecC.y * L1;
+  const elbowZ = S.z + _ikVecC.z * L1;
+
+  _ikVecB.set(clampedTargetX - elbowX, clampedTargetY - elbowY, clampedTargetZ - elbowZ);
+  if (_ikVecB.lengthSq() > 1e-6) {
+    _ikVecB.normalize();
+    _ikQuatB.copy(_ikQuatA).invert();
+    _ikVecB.applyQuaternion(_ikQuatB);
+    forearmPivot.quaternion.setFromUnitVectors(_ikDownAxis, _ikVecB);
+  } else {
+    forearmPivot.quaternion.identity();
+  }
+}
+
+/**
+ * Upgrades any skater model (`.glb` or fallback) with:
+ *  1. Articulated Knee (`SkaterKneeLeftPivot` / `SkaterKneeRightPivot`) & Skate Ankle (`SkaterAnkleLeftPivot` / `SkaterAnkleRightPivot`) joints
+ *     for realistic bent-knee crouched skating, wide V-stride push-offs, heel recovery, crossovers & hockey stops.
+ *  2. 2-bone Articulated Arms (`ArmLeftPivot` -> `ForearmLeftPivot`, `ArmRightPivot` -> `ForearmRightPivot`) with team-striped sleeves & padded gloves.
+ *  3. `HipPivot`-mounted Two-Handed Pro Hockey Stick (`StickPivot` + `StickBladePivot`) gripped simultaneously by both top and bottom hands!
+ */
+function upgradeSkaterBiomechanicsRig(modelRoot, player) {
+  if (!modelRoot || (player && player.isGoalie)) return;
+  const hip = modelRoot.getObjectByName('HipPivot');
+  if (!hip) return;
+
+  // Extract team-styled materials already prepared by applyTeamStyleAndNormalize
+  const torsoObj = modelRoot.getObjectByName('TorsoJersey');
+  const oldUpperL = modelRoot.getObjectByName('UpperArmLeft');
+  const oldGloveL = modelRoot.getObjectByName('GloveLeft');
+  const oldThighL = modelRoot.getObjectByName('ThighLeft');
+  const oldShaft = modelRoot.getObjectByName('StickShaft');
+  const oldBlade = modelRoot.getObjectByName('StickBlade');
+
+  const sleeveMat = (oldUpperL && oldUpperL.material) || (torsoObj && torsoObj.material) ||
+    new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.55 });
+  const pantsMat = (oldThighL && oldThighL.material) ||
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65 });
+  const gloveMat = (oldGloveL && oldGloveL.material) ||
+    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45 });
+  const stickMat = (oldShaft && oldShaft.material) ||
+    new THREE.MeshStandardMaterial({ color: 0x1e242d, metalness: 0.35, roughness: 0.30 });
+  const tapeMat = (oldBlade && oldBlade.material) ||
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.78 });
+
+  // 1. Inject Knee & Ankle Pivots into Left & Right Skater Legs
+  for (const side of ['Left', 'Right']) {
+    const legPiv = hip.getObjectByName(`Leg${side}Pivot`);
+    if (!legPiv || legPiv.getObjectByName(`SkaterKnee${side}Pivot`)) continue;
+
+    const shinMesh = legPiv.getObjectByName(`ShinSock${side}`);
+    const bootMesh = legPiv.getObjectByName(`SkateBoot${side}`);
+    const bladeMesh = legPiv.getObjectByName(`SkateBlade${side}`);
+
+    const kneeY = -1.16;
+    const ankleRelY = -1.20; // total -2.36 below LegPivot
+
+    const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.43, 12, 10), pantsMat);
+    kneeCap.name = `KneeJoint${side}`;
+    kneeCap.position.set(0.04, kneeY, 0);
+    kneeCap.castShadow = true;
+    legPiv.add(kneeCap);
+
+    const kneePiv = new THREE.Group();
+    kneePiv.name = `SkaterKnee${side}Pivot`;
+    kneePiv.position.set(0, kneeY, 0);
+    legPiv.add(kneePiv);
+
+    if (shinMesh) {
+      legPiv.remove(shinMesh);
+      shinMesh.position.y -= kneeY;
+      kneePiv.add(shinMesh);
+    }
+
+    const anklePiv = new THREE.Group();
+    anklePiv.name = `SkaterAnkle${side}Pivot`;
+    anklePiv.position.set(0, ankleRelY, 0);
+    kneePiv.add(anklePiv);
+
+    for (const footPart of [bootMesh, bladeMesh]) {
+      if (footPart) {
+        legPiv.remove(footPart);
+        footPart.position.y -= (kneeY + ankleRelY);
+        anklePiv.add(footPart);
+      }
+    }
+  }
+
+  // 2. Rebuild Articulated 2-Bone Arms (Shoulder -> Elbow/Forearm -> Padded Hockey Glove) along local -Y
+  for (const [side, defaultZ] of [['Left', -1.36], ['Right', 1.36]]) {
+    let armPiv = hip.getObjectByName(`Arm${side}Pivot`);
+    const shZ = armPiv ? clamp(armPiv.position.z, -1.62, 1.62) * 0.90 : defaultZ;
+    if (!armPiv) {
+      armPiv = new THREE.Group();
+      armPiv.name = `Arm${side}Pivot`;
+      hip.add(armPiv);
+    } else {
+      armPiv.clear();
+    }
+    armPiv.position.set(0.24, 2.32, shZ);
+    armPiv.rotation.set(0, 0, 0);
+
+    const shCap = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), sleeveMat);
+    shCap.position.set(0, -0.04, 0);
+    shCap.castShadow = true;
+    armPiv.add(shCap);
+
+    const uaGeo = applyCylindricalTorsoUVs(new THREE.CylinderGeometry(0.40, 0.36, SKATER_UPPER_ARM_LEN, 14));
+    const uaMesh = new THREE.Mesh(uaGeo, sleeveMat);
+    uaMesh.name = `UpperArm${side}`;
+    uaMesh.position.set(0, -SKATER_UPPER_ARM_LEN * 0.5, 0);
+    uaMesh.castShadow = true;
+    armPiv.add(uaMesh);
+
+    const forearmPiv = new THREE.Group();
+    forearmPiv.name = `Forearm${side}Pivot`;
+    forearmPiv.position.set(0, -SKATER_UPPER_ARM_LEN, 0);
+    armPiv.add(forearmPiv);
+
+    const elbowSphere = new THREE.Mesh(new THREE.SphereGeometry(0.35, 10, 8), sleeveMat);
+    elbowSphere.castShadow = true;
+    forearmPiv.add(elbowSphere);
+
+    const faLen = 1.02;
+    const faGeo = applyCylindricalTorsoUVs(new THREE.CylinderGeometry(0.35, 0.31, faLen, 14));
+    const faMesh = new THREE.Mesh(faGeo, sleeveMat);
+    faMesh.name = `Forearm${side}`;
+    faMesh.position.set(0, -faLen * 0.5, 0);
+    faMesh.castShadow = true;
+    forearmPiv.add(faMesh);
+
+    const gloveCuff = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.42, 0.60), gloveMat);
+    gloveCuff.name = `GloveCuff${side}`;
+    gloveCuff.position.set(0.02, -1.08, 0);
+    gloveCuff.castShadow = true;
+    forearmPiv.add(gloveCuff);
+
+    const glovePalm = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.54, 0.54), gloveMat);
+    glovePalm.name = `Glove${side}`;
+    glovePalm.position.set(0.05, -SKATER_FOREARM_LEN, 0);
+    glovePalm.castShadow = true;
+    forearmPiv.add(glovePalm);
+  }
+
+  // 3. Build HipPivot-Mounted Two-Handed Pro Hockey Stick (`StickPivot` at Top-Hand Grip -> `+X` shaft to heel at +4.62)
+  const staleStick = hip.getObjectByName('StickPivot');
+  if (staleStick && staleStick.parent) staleStick.parent.remove(staleStick);
+
+  const stickPiv = new THREE.Group();
+  stickPiv.name = 'StickPivot';
+  stickPiv.position.set(0.95, 0.72, -0.82);
+
+  const knobMesh = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.22), tapeMat);
+  knobMesh.position.set(-0.22, 0, 0);
+  stickPiv.add(knobMesh);
+
+  const gripTape = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.15, 0.13), tapeMat);
+  gripTape.position.set(0.02, 0, 0);
+  stickPiv.add(gripTape);
+
+  const shaftTotal = SKATER_STICK_SHAFT_LEN + 0.18;
+  const shaftMesh = new THREE.Mesh(new THREE.BoxGeometry(shaftTotal, 0.13, 0.105), stickMat);
+  shaftMesh.name = 'StickShaft';
+  shaftMesh.position.set(SKATER_STICK_SHAFT_LEN * 0.5 - 0.09, 0, 0);
+  shaftMesh.castShadow = true;
+  stickPiv.add(shaftMesh);
+
+  const bladePiv = new THREE.Group();
+  bladePiv.name = 'StickBladePivot';
+  bladePiv.position.set(SKATER_STICK_SHAFT_LEN, 0, 0);
+  stickPiv.add(bladePiv);
+
+  const handSign = (player && player.hand === 'L') ? -1 : 1;
+  const heelJoint = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.11), stickMat);
+  heelJoint.position.set(0.10, 0.06, 0);
+  bladePiv.add(heelJoint);
+
+  const bladeBody = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.36, 0.11), stickMat);
+  bladeBody.position.set(0.56, 0.14, -handSign * 0.02);
+  bladeBody.rotation.y = handSign * 0.06;
+  bladeBody.castShadow = true;
+  bladePiv.add(bladeBody);
+
+  const bladeTape = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.37, 0.125), tapeMat);
+  bladeTape.name = 'StickBlade';
+  bladeTape.position.set(0.76, 0.145, -handSign * 0.06);
+  bladeTape.rotation.y = handSign * 0.14;
+  bladeTape.castShadow = true;
+  bladePiv.add(bladeTape);
+
+  hip.add(stickPiv);
 }
 
 function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
@@ -2396,7 +2779,7 @@ export class HockeyRenderer3D {
     buildCenteredPiece(
       'torso',
       n.hip,
-      new Set(['HeadPivot', 'LegLeftPivot', 'LegRightPivot', 'ArmLeftPivot', 'ArmRightPivot'])
+      new Set(['HeadPivot', 'LegLeftPivot', 'LegRightPivot', 'ArmLeftPivot', 'ArmRightPivot', 'StickPivot'])
     );
     buildCenteredPiece('armL', n.armL, new Set(['StickPivot']));
     buildCenteredPiece('armR', n.armR, new Set(['StickPivot']));
@@ -2439,6 +2822,7 @@ export class HockeyRenderer3D {
     const crestTex = this._getLogoTexture(teamKey);
     applyTeamStyleAndNormalize(instance, actor.player, crestTex);
     applyProceduralPlayerCustomization(instance, actor.player);
+    upgradeSkaterBiomechanicsRig(instance, actor.player);
 
     // Cache named articulation pivots for real-time procedural skating/stick/save animation
     const n = {
@@ -2447,9 +2831,16 @@ export class HockeyRenderer3D {
       torsoProps: instance.getObjectByName('CustomTorsoProps'),
       legL: instance.getObjectByName('LegLeftPivot'),
       legR: instance.getObjectByName('LegRightPivot'),
+      skaterKneeL: instance.getObjectByName('SkaterKneeLeftPivot'),
+      skaterKneeR: instance.getObjectByName('SkaterKneeRightPivot'),
+      skaterAnkleL: instance.getObjectByName('SkaterAnkleLeftPivot'),
+      skaterAnkleR: instance.getObjectByName('SkaterAnkleRightPivot'),
       armL: instance.getObjectByName('ArmLeftPivot'),
       armR: instance.getObjectByName('ArmRightPivot'),
+      forearmL: instance.getObjectByName('ForearmLeftPivot'),
+      forearmR: instance.getObjectByName('ForearmRightPivot'),
       stick: instance.getObjectByName('StickPivot'),
+      stickBladePiv: instance.getObjectByName('StickBladePivot'),
       goalieStick: instance.getObjectByName('GoalieStickPivot'),
       padL: instance.getObjectByName('PadLeftPivot'),
       padR: instance.getObjectByName('PadRightPivot'),
@@ -2459,12 +2850,6 @@ export class HockeyRenderer3D {
       blocker: instance.getObjectByName('BlockerArmPivot'),
       captainBadge: instance.getObjectByName('CaptainBadge')
     };
-
-    // Left-handed ('L') skaters (Elves, Faramir, Eowyn, etc.) hold the stick on their left side!
-    if (!actor.player.isGoalie && actor.player.hand === 'L') {
-      mirrorSubtreeAcrossZ(n.armL);
-      mirrorSubtreeAcrossZ(n.armR);
-    }
 
     // Batch static leaf sub-meshes per articulated joint (~5x fewer draw calls, 100% identical joint animation!)
     // Back + L/R Shoulder jersey numbers share `numMat` and now merge into 1 single draw call per player!
@@ -2479,7 +2864,7 @@ export class HockeyRenderer3D {
         n.hip,
         new Set([
           'HeadPivot', 'CustomTorsoProps',
-          'LegLeftPivot', 'LegRightPivot', 'ArmLeftPivot', 'ArmRightPivot',
+          'LegLeftPivot', 'LegRightPivot', 'ArmLeftPivot', 'ArmRightPivot', 'StickPivot',
           'PadLeftPivot', 'PadRightPivot', 'GloveArmPivot', 'BlockerArmPivot'
         ]),
         excludeBadges
@@ -2487,11 +2872,18 @@ export class HockeyRenderer3D {
     }
     if (n.torsoProps) mergeStaticLeafMeshes(n.torsoProps, undefined, excludeBadges);
     if (n.head) mergeStaticLeafMeshes(n.head);
-    if (n.legL) mergeStaticLeafMeshes(n.legL);
-    if (n.legR) mergeStaticLeafMeshes(n.legR);
-    if (n.armL) mergeStaticLeafMeshes(n.armL);
-    if (n.armR) mergeStaticLeafMeshes(n.armR, new Set(['StickPivot']));
-    if (n.stick) mergeStaticLeafMeshes(n.stick);
+    if (n.legL) mergeStaticLeafMeshes(n.legL, new Set(['SkaterKneeLeftPivot']));
+    if (n.skaterKneeL) mergeStaticLeafMeshes(n.skaterKneeL, new Set(['SkaterAnkleLeftPivot']));
+    if (n.skaterAnkleL) mergeStaticLeafMeshes(n.skaterAnkleL);
+    if (n.legR) mergeStaticLeafMeshes(n.legR, new Set(['SkaterKneeRightPivot']));
+    if (n.skaterKneeR) mergeStaticLeafMeshes(n.skaterKneeR, new Set(['SkaterAnkleRightPivot']));
+    if (n.skaterAnkleR) mergeStaticLeafMeshes(n.skaterAnkleR);
+    if (n.armL) mergeStaticLeafMeshes(n.armL, new Set(['ForearmLeftPivot']));
+    if (n.forearmL) mergeStaticLeafMeshes(n.forearmL);
+    if (n.armR) mergeStaticLeafMeshes(n.armR, new Set(['ForearmRightPivot', 'StickPivot']));
+    if (n.forearmR) mergeStaticLeafMeshes(n.forearmR);
+    if (n.stick) mergeStaticLeafMeshes(n.stick, new Set(['StickBladePivot']));
+    if (n.stickBladePiv) mergeStaticLeafMeshes(n.stickBladePiv);
     if (n.goalieStick) mergeStaticLeafMeshes(n.goalieStick);
     if (n.padL) mergeStaticLeafMeshes(n.padL, new Set(['KneeLeftPivot']));
     if (n.kneeL) mergeStaticLeafMeshes(n.kneeL);
@@ -2606,6 +2998,9 @@ export class HockeyRenderer3D {
     this.scene.add(iceLabel.mesh);
     this.scene.add(root);
 
+    const gProf = player.isGoalie ? resolveGoalieStanceProfile(player) : null;
+    const hSign = player.hand === 'L' ? -1 : 1;
+
     actor = {
       player,
       root,
@@ -2624,22 +3019,37 @@ export class HockeyRenderer3D {
       stridePhase: Math.random() * Math.PI * 2,
       actionSwing: 0,
       prevFacing: player.facing,
+      prevSpeed: 0,
+      smoothAccel: 0,
+      smoothCut: 0,
       smoothBank: 0,
       knockdownTilt: 0,
-      saveDrop: player.isGoalie ? 0.34 : 0,
-      hipPitch: player.isGoalie ? -0.10 : 0,
+      smoothHeelX: 3.85,
+      smoothHeelY: 0.11,
+      smoothHeelZ: 1.48 * hSign,
+      smoothTopX: 1.24,
+      smoothTopY: 3.68,
+      smoothTopZ: -0.34 * hSign,
+      shotReleaseTimer: 0,
+      prevHasPuck: false,
+      saveDrop: gProf ? gProf.drop : 0,
+      hipPitch: gProf ? gProf.hipPitch : 0,
       saveSprawl: 0,
       saveYaw: 0,
-      thighPitchL: player.isGoalie ? 0.52 : 0,
-      thighPitchR: player.isGoalie ? 0.52 : 0,
-      thighRollL: player.isGoalie ? 0.18 : 0,
-      thighRollR: player.isGoalie ? -0.18 : 0,
-      kneeBendL: player.isGoalie ? -0.78 : 0,
-      kneeBendR: player.isGoalie ? -0.78 : 0,
-      kneeFlareL: player.isGoalie ? -0.10 : 0,
-      kneeFlareR: player.isGoalie ? 0.10 : 0,
-      saveGlove: player.isGoalie ? 0.18 : 0,
-      saveBlocker: player.isGoalie ? 0.14 : 0,
+      thighPitchL: gProf ? gProf.thighPitch : 0,
+      thighPitchR: gProf ? gProf.thighPitch : 0,
+      thighRollL: gProf ? gProf.thighRoll : 0,
+      thighRollR: gProf ? -gProf.thighRoll : 0,
+      kneeBendL: gProf ? gProf.kneeBend : 0,
+      kneeBendR: gProf ? gProf.kneeBend : 0,
+      kneeFlareL: gProf ? -gProf.kneeFlare : 0,
+      kneeFlareR: gProf ? gProf.kneeFlare : 0,
+      saveGlove: gProf ? gProf.gloveZ : 0,
+      saveGloveX: gProf ? gProf.gloveX : 0,
+      saveGloveY: gProf ? gProf.gloveY : 0,
+      saveBlocker: gProf ? gProf.blockerZ : 0,
+      saveBlockerX: gProf ? gProf.blockerX : 0,
+      saveBlockerY: gProf ? gProf.blockerY : 0,
       baseHipY: player.isGoalie ? 2.92 : 3.15
     };
     this._populateActorModel(actor);
@@ -2930,6 +3340,7 @@ export class HockeyRenderer3D {
     }
 
     if (p.isGoalie) {
+      const prof = resolveGoalieStanceProfile(p);
       const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
       const shotIncoming = !state.isLockerRoomShot && state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 26;
       const activeSave = state.isLockerRoomShot
@@ -2937,30 +3348,52 @@ export class HockeyRenderer3D {
         : ((p.saveTimer > 0 && p.saveType) ? p.saveType : (shotIncoming ? 'butterfly' : null));
       const side = p.saveSide || 1;
 
-      const crouchSway = Math.sin(performance.now() * 0.006) * 0.025 + clamp(speed / 22, 0, 1) * 0.06;
+      // Local lateral velocity (+ = sliding toward Goalie's Right / Blocker +Z; - = sliding toward Goalie's Left / Glove -Z)
+      const lateralVel = -p.vx * Math.sin(effectiveFacing) + p.vy * Math.cos(effectiveFacing);
+      const absLatVel = Math.abs(lateralVel);
+      const slideAmt = clamp((absLatVel - 2.0) / 9.5, 0, 1);
+      const autoLateralButterfly =
+        !state.isLockerRoomShot && !goalieConceded && state.phase !== 'goal' &&
+        !activeSave && !p.postHugMode && absLatVel > 6.4 && puckDist < 72;
 
-      let wantDrop = 0.35 + crouchSway;
-      let wantHipPitch = -0.10;
+      // Goalies coil slightly deeper into their signature crouch as the puck enters scoring range
+      const threatLoad = (!state.isLockerRoomShot && !goalieConceded && state.phase !== 'goal')
+        ? clamp((62 - puckDist) / 42, 0, 1) * 0.12
+        : 0;
+      const crouchSway = Math.sin(performance.now() * 0.0055) * 0.020 + clamp(speed / 24, 0, 1) * 0.04;
+
+      let wantDrop = prof.drop + threatLoad + crouchSway;
+      let wantHipPitch = prof.hipPitch - threatLoad * 0.20;
       let wantSprawl = 0;
       let wantYaw = 0;
-      let wantThighPitchL = 0.54;
-      let wantThighPitchR = 0.54;
-      let wantThighRollL = 0.20;
-      let wantThighRollR = -0.20;
-      let wantKneeBendL = -0.82;
-      let wantKneeBendR = -0.82;
-      let wantKneeFlareL = -0.12;
-      let wantKneeFlareR = 0.12;
-      let wantGlove = 0.20;
-      let wantBlocker = 0.15;
+      let wantThighPitchL = prof.thighPitch + threatLoad * 0.22;
+      let wantThighPitchR = prof.thighPitch + threatLoad * 0.22;
+      let wantThighRollL = prof.thighRoll;
+      let wantThighRollR = -prof.thighRoll;
+      let wantKneeBendL = prof.kneeBend - threatLoad * 0.28;
+      let wantKneeBendR = prof.kneeBend - threatLoad * 0.28;
+      let wantKneeFlareL = -prof.kneeFlare;
+      let wantKneeFlareR = prof.kneeFlare;
+      let wantGlove = prof.gloveZ + threatLoad * 0.16;
+      let wantGloveX = prof.gloveX;
+      let wantGloveY = prof.gloveY;
+      let wantBlocker = prof.blockerZ + threatLoad * 0.12;
+      let wantBlockerX = prof.blockerX;
+      let wantBlockerY = prof.blockerY;
       let stickSlamChop = 0;
+      let isAsymSlide = false;
+      let slideLeadRight = lateralVel >= 0;
 
       if (state.isLockerRoomShot && p.lockerPose) {
+        wantGloveX = 0;
+        wantGloveY = 0;
+        wantBlockerX = 0;
+        wantBlockerY = 0;
         if (p.lockerPose === 'postgame_victory') {
           const hop = Math.abs(Math.sin(animSec * 8.5 + 1.2));
           actor.root.position.y += hop * 0.72;
-          wantDrop = 0.14;
-          wantHipPitch = 0.08;
+          wantDrop = 0.18;
+          wantHipPitch = 0.06;
           wantGlove = 1.58 + Math.sin(animSec * 12) * 0.25;
           wantBlocker = 1.32 - Math.sin(animSec * 12) * 0.25;
           if (n.head) {
@@ -2968,7 +3401,7 @@ export class HockeyRenderer3D {
             n.head.rotation.z = 0.10;
           }
         } else if (p.lockerPose === 'postgame_defeat') {
-          wantDrop = 0.72;
+          wantDrop = 0.74;
           wantHipPitch = -0.44;
           wantGlove = -0.22;
           wantBlocker = -0.20;
@@ -2978,10 +3411,10 @@ export class HockeyRenderer3D {
           }
         } else {
           // Pre-Game Locker Room Focus
-          wantDrop = 0.44;
-          wantHipPitch = -0.12;
-          wantGlove = 0.24;
-          wantBlocker = 0.20 + Math.abs(Math.sin(animSec * 6.5)) * 0.18;
+          wantDrop = 0.52;
+          wantHipPitch = -0.18;
+          wantGlove = 0.34;
+          wantBlocker = 0.26 + Math.abs(Math.sin(animSec * 6.5)) * 0.18;
           if (n.head) {
             n.head.rotation.y = Math.sin(animSec * 1.8) * 0.16;
             n.head.rotation.z = Math.sin(animSec * 4.6) * 0.10;
@@ -2989,17 +3422,19 @@ export class HockeyRenderer3D {
         }
       } else if (goalieConceded) {
         // 4 Distinct Beaten Goalie Reactions (facing strictly forward out of the crease!)
+        wantGloveX = 0.06;
+        wantGloveY = 0;
+        wantBlockerX = -0.06;
+        wantBlockerY = 0;
         const reactKind = p.concededReaction || 'disappointed_sky';
         if (reactKind === 'frustrated_slam') {
-          // Goalie angrily chops goalie stick against the ice!
           const slamWave = Math.sin(animSec * 10.5);
           stickSlamChop = slamWave;
-          wantDrop = 0.42;
-          wantHipPitch = slamWave > 0 ? 0.08 : -0.32;
+          wantDrop = 0.48;
+          wantHipPitch = slamWave > 0 ? 0.08 : -0.34;
           wantGlove = 0.48 + Math.sin(animSec * 9.0) * 0.25;
           wantBlocker = slamWave > 0 ? 1.15 : -0.25;
         } else if (reactKind === 'distraught_slump') {
-          // Drops onto both knees in butterfly, slumped deep toward the ice in agony!
           wantDrop = 1.34;
           wantHipPitch = -0.48;
           wantThighPitchL = 0.08;
@@ -3013,101 +3448,146 @@ export class HockeyRenderer3D {
           wantGlove = -0.28;
           wantBlocker = -0.24;
         } else if (reactKind === 'shake_it_off') {
-          // Composed veteran reset: stands tall, taps glove once, shakes head & resets!
-          wantDrop = 0.16;
-          wantHipPitch = -0.02;
-          wantThighPitchL = 0.26;
-          wantThighPitchR = 0.26;
-          wantKneeBendL = -0.38;
-          wantKneeBendR = -0.38;
-          wantGlove = 0.36 + Math.sin(animSec * 7.5) * 0.18;
-          wantBlocker = 0.22;
-        } else {
-          // 'disappointed_sky': Sagging shoulders, looking up to the rafters in disbelief
           wantDrop = 0.30;
-          wantHipPitch = 0.14;
-          wantGlove = -0.24;
-          wantBlocker = -0.22;
+          wantHipPitch = -0.10;
+          wantThighPitchL = 0.46;
+          wantThighPitchR = 0.46;
+          wantKneeBendL = -0.66;
+          wantKneeBendR = -0.66;
+          wantGlove = 0.42 + Math.sin(animSec * 7.5) * 0.18;
+          wantBlocker = 0.28;
+        } else {
+          wantDrop = 0.38;
+          wantHipPitch = 0.12;
+          wantGlove = -0.22;
+          wantBlocker = -0.20;
         }
       } else if (state.phase === 'goal' && !goalieConceded) {
         // Scoring team's goalie pumps catching glove in celebration down at the other end!
-        wantDrop = 0.18;
-        wantHipPitch = 0.04;
-        wantGlove = 1.35 + Math.sin(animSec * 9.5) * 0.32;
-        wantBlocker = 0.35;
+        wantDrop = 0.34;
+        wantHipPitch = -0.06;
+        wantThighPitchL = 0.52;
+        wantThighPitchR = 0.52;
+        wantKneeBendL = -0.76;
+        wantKneeBendR = -0.76;
+        wantGlove = 1.38 + Math.sin(animSec * 9.5) * 0.32;
+        wantBlocker = 0.42;
       } else if (!activeSave && p.postHugMode === 'stand') {
         const leadLeft = isLeftGoalie ? (p.postHugSide < 0) : (p.postHugSide > 0);
-        wantDrop = 0.14;
-        wantHipPitch = -0.04;
+        wantDrop = 0.38;
+        wantHipPitch = -0.16;
         wantYaw = leadLeft ? 0.22 : -0.22;
         if (leadLeft) {
-          wantThighPitchL = 0.18;
-          wantThighRollL = 0.04;
-          wantKneeBendL = -0.20;
+          wantThighPitchL = 0.42;
+          wantThighRollL = 0.08;
+          wantKneeBendL = -0.58;
           wantKneeFlareL = 0.06;
-          wantThighPitchR = 0.54;
-          wantThighRollR = -0.24;
-          wantKneeBendR = -0.82;
-          wantKneeFlareR = 0.14;
-          wantGlove = 0.62;
-          wantBlocker = 0.16;
+          wantThighPitchR = 0.78;
+          wantThighRollR = -0.30;
+          wantKneeBendR = -1.08;
+          wantKneeFlareR = 0.16;
+          wantGlove = 0.74;
+          wantBlocker = 0.38;
         } else {
-          wantThighPitchR = 0.18;
-          wantThighRollR = -0.04;
-          wantKneeBendR = -0.20;
+          wantThighPitchR = 0.42;
+          wantThighRollR = -0.08;
+          wantKneeBendR = -0.58;
           wantKneeFlareR = -0.06;
-          wantThighPitchL = 0.54;
-          wantThighRollL = 0.24;
-          wantKneeBendL = -0.82;
-          wantKneeFlareL = -0.14;
-          wantBlocker = 0.56;
-          wantGlove = 0.22;
+          wantThighPitchL = 0.78;
+          wantThighRollL = 0.30;
+          wantKneeBendL = -1.08;
+          wantKneeFlareL = -0.16;
+          wantBlocker = 0.68;
+          wantGlove = 0.48;
         }
       } else if (!activeSave && p.postHugMode === 'rvh') {
         const leadLeft = isLeftGoalie ? (p.postHugSide < 0) : (p.postHugSide > 0);
-        wantDrop = 1.18;
-        wantHipPitch = 0.04;
+        wantDrop = 1.20;
+        wantHipPitch = -0.10;
         wantYaw = leadLeft ? 0.24 : -0.24;
         if (leadLeft) {
           wantThighPitchL = 0.08;
           wantThighRollL = 0.06;
           wantKneeBendL = 0.0;
           wantKneeFlareL = 1.48;
-          wantThighPitchR = 0.42;
-          wantThighRollR = -0.54;
-          wantKneeBendR = -0.58;
-          wantKneeFlareR = -0.42;
-          wantGlove = 0.64;
-          wantBlocker = 0.28;
+          wantThighPitchR = 0.50;
+          wantThighRollR = -0.56;
+          wantKneeBendR = -0.72;
+          wantKneeFlareR = -0.28;
+          wantGlove = 0.76;
+          wantBlocker = 0.46;
         } else {
           wantThighPitchR = 0.08;
           wantThighRollR = -0.06;
           wantKneeBendR = 0.0;
           wantKneeFlareR = -1.48;
-          wantThighPitchL = 0.42;
-          wantThighRollL = 0.54;
-          wantKneeBendL = -0.58;
-          wantKneeFlareL = 0.42;
-          wantBlocker = 0.58;
-          wantGlove = 0.34;
+          wantThighPitchL = 0.50;
+          wantThighRollL = 0.56;
+          wantKneeBendL = -0.72;
+          wantKneeFlareL = 0.28;
+          wantBlocker = 0.70;
+          wantGlove = 0.52;
         }
-      } else if (activeSave === 'butterfly') {
-        const slidePush = clamp(speed / 15, 0, 1) * Math.sin(performance.now() * 0.015) * 0.10;
-        wantDrop = 1.34;
-        wantHipPitch = 0.05;
-        wantThighPitchL = 0.08;
-        wantThighPitchR = 0.08;
-        wantThighRollL = 0.06 + slidePush;
-        wantThighRollR = -0.06 + slidePush;
-        wantKneeBendL = 0.0;
-        wantKneeBendR = 0.0;
-        wantKneeFlareL = 1.48;
-        wantKneeFlareR = -1.48;
-        wantGlove = 0.38;
-        wantBlocker = 0.22;
+      } else if (activeSave === 'butterfly' || autoLateralButterfly) {
+        // Real-life butterfly lateral mechanics:
+        // When sliding laterally (`slideAmt > 0.08`), the LEADING pad drops flat onto the ice FIRST to seal the bottom corner
+        // while the TRAILING leg stays loaded up on its inside skate blade edge pushing off, settling flat as the slide finishes!
+        wantGlove = Math.max(prof.gloveZ, 0.68);
+        wantGloveX = prof.gloveX + 0.08;
+        wantBlocker = Math.max(prof.blockerZ, 0.52);
+        wantBlockerX = prof.blockerX - 0.06;
+
+        if (slideAmt > 0.08) {
+          isAsymSlide = true;
+          slideLeadRight = lateralVel >= 0;
+          wantDrop = lerp(1.34, 1.16, slideAmt);
+          wantHipPitch = lerp(-0.14, -0.24, slideAmt);
+          wantYaw = (slideLeadRight ? -1 : 1) * 0.14 * slideAmt;
+
+          if (slideLeadRight) {
+            // Sliding RIGHT (+Z / Blocker side): Right pad seals the ice first; Left skate pushes off on inside edge!
+            wantThighPitchR = 0.06;
+            wantThighRollR = -0.10;
+            wantKneeBendR = 0.0;
+            wantKneeFlareR = -1.52;
+
+            wantThighPitchL = lerp(0.08, 0.64, slideAmt);
+            wantThighRollL = lerp(0.06, 0.62, slideAmt);
+            wantKneeBendL = lerp(0.0, -0.88, slideAmt);
+            wantKneeFlareL = lerp(1.48, 0.18, slideAmt);
+
+            wantBlockerX -= 0.12 * slideAmt;
+            wantBlocker += 0.12 * slideAmt;
+          } else {
+            // Sliding LEFT (-Z / Glove side): Left pad seals the ice first; Right skate pushes off on inside edge!
+            wantThighPitchL = 0.06;
+            wantThighRollL = 0.10;
+            wantKneeBendL = 0.0;
+            wantKneeFlareL = 1.52;
+
+            wantThighPitchR = lerp(0.08, 0.64, slideAmt);
+            wantThighRollR = lerp(-0.06, -0.62, slideAmt);
+            wantKneeBendR = lerp(0.0, -0.88, slideAmt);
+            wantKneeFlareR = lerp(-1.48, -0.18, slideAmt);
+
+            wantGloveX += 0.14 * slideAmt;
+            wantGlove += 0.14 * slideAmt;
+          }
+        } else {
+          wantDrop = 1.34;
+          wantHipPitch = -0.14;
+          wantThighPitchL = 0.08;
+          wantThighPitchR = 0.08;
+          wantThighRollL = 0.06;
+          wantThighRollR = -0.06;
+          wantKneeBendL = 0.0;
+          wantKneeBendR = 0.0;
+          wantKneeFlareL = 1.48;
+          wantKneeFlareR = -1.48;
+        }
       } else if (activeSave === 'sprawl') {
         wantDrop = 1.44;
-        wantHipPitch = -0.22;
+        wantHipPitch = -0.24;
         wantSprawl = side * 1.32;
         wantYaw = side * 0.24;
         wantThighPitchL = -0.32;
@@ -3119,10 +3599,12 @@ export class HockeyRenderer3D {
         wantKneeFlareL = 0.45;
         wantKneeFlareR = -0.45;
         wantGlove = 1.58;
+        wantGloveX = 0.36;
         wantBlocker = 1.22;
+        wantBlockerX = -0.30;
       } else if (activeSave === 'stack') {
         wantDrop = 1.36;
-        wantHipPitch = 0.08;
+        wantHipPitch = 0.06;
         wantSprawl = side * 1.46;
         wantYaw = -side * 0.22;
         wantThighPitchL = 0.64;
@@ -3137,7 +3619,7 @@ export class HockeyRenderer3D {
         wantBlocker = 0.65;
       } else if (activeSave === 'windmill') {
         wantDrop = 1.48;
-        wantHipPitch = 0.16;
+        wantHipPitch = 0.14;
         wantThighPitchL = 0.10;
         wantThighPitchR = 0.10;
         wantThighRollL = 1.28;
@@ -3147,10 +3629,11 @@ export class HockeyRenderer3D {
         wantKneeFlareL = 0.26;
         wantKneeFlareR = -0.26;
         wantGlove = 1.68;
+        wantGloveX = 0.42;
         wantBlocker = 0.85;
       } else if (activeSave === 'kick') {
         wantDrop = 1.18;
-        wantHipPitch = 0.04;
+        wantHipPitch = -0.08;
         if (side < 0) {
           wantThighPitchL = 0.22;
           wantThighRollL = 1.12;
@@ -3170,48 +3653,59 @@ export class HockeyRenderer3D {
           wantKneeBendR = 0.0;
           wantKneeFlareR = -0.38;
         }
-        wantGlove = 0.55;
+        wantGlove = 0.78;
+        wantBlocker = 0.62;
       } else if (activeSave === 'glove') {
-        wantDrop = 0.74;
-        wantHipPitch = -0.04;
-        wantThighPitchL = 0.56;
-        wantThighPitchR = 0.56;
-        wantThighRollL = 0.05;
-        wantThighRollR = -0.05;
-        wantKneeBendL = -0.62;
-        wantKneeBendR = -0.62;
+        wantDrop = Math.max(0.82, prof.drop + 0.16);
+        wantHipPitch = -0.18;
+        wantThighPitchL = 0.64;
+        wantThighPitchR = 0.64;
+        wantThighRollL = 0.14;
+        wantThighRollR = -0.14;
+        wantKneeBendL = -0.78;
+        wantKneeBendR = -0.78;
         wantKneeFlareL = 0.68;
         wantKneeFlareR = -0.68;
-        wantGlove = 1.28;
+        wantGlove = 1.34;
+        wantGloveX = 0.38;
       } else if (activeSave === 'blocker') {
-        wantDrop = 0.70;
-        wantHipPitch = -0.04;
-        wantThighPitchL = 0.56;
-        wantThighPitchR = 0.56;
-        wantThighRollL = 0.05;
-        wantThighRollR = -0.05;
-        wantKneeBendL = -0.62;
-        wantKneeBendR = -0.62;
+        wantDrop = Math.max(0.78, prof.drop + 0.14);
+        wantHipPitch = -0.18;
+        wantThighPitchL = 0.64;
+        wantThighPitchR = 0.64;
+        wantThighRollL = 0.14;
+        wantThighRollR = -0.14;
+        wantKneeBendL = -0.78;
+        wantKneeBendR = -0.78;
         wantKneeFlareL = 0.62;
         wantKneeFlareR = -0.62;
-        wantBlocker = 1.08;
+        wantBlocker = 1.16;
+        wantBlockerX = -0.34;
       }
 
       const blend = clamp(dt * 20, 0, 1);
+      // During lateral butterfly slides, the leading leg snaps down onto the ice faster than the trailing push leg!
+      const blendL = isAsymSlide ? clamp(dt * (slideLeadRight ? 14 : 32), 0, 1) : blend;
+      const blendR = isAsymSlide ? clamp(dt * (slideLeadRight ? 32 : 14), 0, 1) : blend;
+
       actor.saveDrop = lerp(actor.saveDrop, wantDrop, blend);
       actor.hipPitch = lerp(actor.hipPitch, wantHipPitch, blend);
       actor.saveSprawl = lerp(actor.saveSprawl, wantSprawl, blend);
       actor.saveYaw = lerp(actor.saveYaw, wantYaw, blend);
-      actor.thighPitchL = lerp(actor.thighPitchL, wantThighPitchL, blend);
-      actor.thighPitchR = lerp(actor.thighPitchR, wantThighPitchR, blend);
-      actor.thighRollL = lerp(actor.thighRollL, wantThighRollL, blend);
-      actor.thighRollR = lerp(actor.thighRollR, wantThighRollR, blend);
-      actor.kneeBendL = lerp(actor.kneeBendL, wantKneeBendL, blend);
-      actor.kneeBendR = lerp(actor.kneeBendR, wantKneeBendR, blend);
-      actor.kneeFlareL = lerp(actor.kneeFlareL, wantKneeFlareL, blend);
-      actor.kneeFlareR = lerp(actor.kneeFlareR, wantKneeFlareR, blend);
+      actor.thighPitchL = lerp(actor.thighPitchL, wantThighPitchL, blendL);
+      actor.thighPitchR = lerp(actor.thighPitchR, wantThighPitchR, blendR);
+      actor.thighRollL = lerp(actor.thighRollL, wantThighRollL, blendL);
+      actor.thighRollR = lerp(actor.thighRollR, wantThighRollR, blendR);
+      actor.kneeBendL = lerp(actor.kneeBendL, wantKneeBendL, blendL);
+      actor.kneeBendR = lerp(actor.kneeBendR, wantKneeBendR, blendR);
+      actor.kneeFlareL = lerp(actor.kneeFlareL, wantKneeFlareL, blendL);
+      actor.kneeFlareR = lerp(actor.kneeFlareR, wantKneeFlareR, blendR);
       actor.saveGlove = lerp(actor.saveGlove, wantGlove, blend);
+      actor.saveGloveX = lerp(actor.saveGloveX ?? prof.gloveX, wantGloveX, blend);
+      actor.saveGloveY = lerp(actor.saveGloveY ?? prof.gloveY, wantGloveY, blend);
       actor.saveBlocker = lerp(actor.saveBlocker, wantBlocker, blend);
+      actor.saveBlockerX = lerp(actor.saveBlockerX ?? prof.blockerX, wantBlockerX, blend);
+      actor.saveBlockerY = lerp(actor.saveBlockerY ?? prof.blockerY, wantBlockerY, blend);
 
       const gHScale = ((p.build && p.build.heightFt) || 6.0) / 6.0;
       actor.VisualMount.rotation.x = actor.saveSprawl;
@@ -3222,6 +3716,11 @@ export class HockeyRenderer3D {
       if (n.hip) {
         n.hip.position.y = actor.baseHipY - actor.saveDrop;
         n.hip.rotation.z = actor.hipPitch;
+      }
+      // Keep crouched goalie's mask up and eyes square to the shooter!
+      if (n.head && !goalieConceded && !state.isLockerRoomShot && !(p.knockdownTimer > 0) && !isZapped) {
+        const headsUpPitch = clamp(-actor.hipPitch * 0.82, 0.04, 0.34);
+        n.head.rotation.z = lerp(n.head.rotation.z || 0, headsUpPitch, clamp(dt * 12, 0, 1));
       }
       if (n.padL) {
         n.padL.rotation.x = actor.thighRollL;
@@ -3239,23 +3738,27 @@ export class HockeyRenderer3D {
         n.kneeR.rotation.x = actor.kneeFlareR;
         n.kneeR.rotation.z = actor.kneeBendR;
       }
-      if (n.glove) n.glove.rotation.z = actor.saveGlove;
-      if (n.blocker) n.blocker.rotation.z = actor.saveBlocker;
+      if (n.glove) {
+        n.glove.rotation.set(actor.saveGloveX, actor.saveGloveY, actor.saveGlove);
+      }
+      if (n.blocker) {
+        n.blocker.rotation.set(actor.saveBlockerX, actor.saveBlockerY, actor.saveBlocker);
+      }
       if (n.goalieStick) {
         const crouchDelta = actor.saveDrop - 0.35;
         if (stickSlamChop !== 0) {
           const lift = Math.max(0, stickSlamChop);
-          n.goalieStick.position.set(1.76, -0.04 + lift * 1.35, 0.40);
+          n.goalieStick.position.set(1.86, -0.04 + lift * 1.35, 0.46);
           n.goalieStick.rotation.set(0, 0, -lift * 0.72);
         } else {
           n.goalieStick.position.set(
-            p.postHugMode ? 1.55 : 1.76,
+            p.postHugMode ? 1.62 : (1.88 + clamp(crouchDelta, 0, 0.9) * 0.24),
             -0.04,
-            p.postHugMode ? 0.25 : 0.40
+            p.postHugMode ? 0.28 : (0.48 - actor.saveBlockerX * 0.35)
           );
-          n.goalieStick.rotation.x = -crouchDelta * 0.24;
-          n.goalieStick.rotation.y = p.postHugMode ? 0.18 : 0.0;
-          n.goalieStick.rotation.z = crouchDelta * 0.08 - (actor.saveBlocker - 0.15) * 0.15;
+          n.goalieStick.rotation.x = -crouchDelta * 0.26;
+          n.goalieStick.rotation.y = p.postHugMode ? 0.18 : 0.04;
+          n.goalieStick.rotation.z = crouchDelta * 0.12 - (actor.saveBlocker - 0.35) * 0.16;
         }
       }
       actor.slapRing.visible = false;
@@ -3277,11 +3780,30 @@ export class HockeyRenderer3D {
           ? Math.max(Math.sin(Math.abs(effRoll)), Math.sin(Math.abs(brawlPitch))) * 0.95 * hScale
           : 0;
 
-      const strideRatio = isKnockedDown ? 0 : clamp(speed / 36, 0, 1);
-      if (speed > 1.2 && !isKnockedDown && !(p.slapWindupTimer > 0)) {
-        actor.stridePhase += simDt * (4.2 + strideRatio * 7.8) * cadenceMult;
-      } else if (simDt > 0) {
-        actor.stridePhase = lerp(actor.stridePhase, 0, clamp(simDt * 6, 0, 1));
+      // Local forward & lateral velocity in skater's facing frame
+      const fwdCos = Math.cos(effectiveFacing);
+      const fwdSin = Math.sin(effectiveFacing);
+      const fwdVel = p.vx * fwdCos + p.vy * fwdSin;
+      const latVel = -p.vx * fwdSin + p.vy * fwdCos;
+      const isBackwardSkating = fwdVel < -2.6;
+
+      const rawAccel = simDt > 1e-4 ? clamp((speed - (actor.prevSpeed || 0)) / simDt, -55, 55) : 0;
+      actor.prevSpeed = speed;
+      actor.smoothAccel = lerp(actor.smoothAccel || 0, rawAccel, clamp(dt * 9, 0, 1));
+      actor.smoothCut = lerp(actor.smoothCut || 0, clamp(Math.abs(latVel) / 15, 0, 1), clamp(dt * 11, 0, 1));
+
+      // Detect shot/pass release so wrist shots, snap shots, screened D shots & passes play a full follow-through!
+      if ((actor.prevHasPuck && !hasPuck && p.pickupCooldown > 0.14) || p.slapFollowTimer > 0) {
+        actor.shotReleaseTimer = Math.max(actor.shotReleaseTimer || 0, p.slapFollowTimer > 0 ? 0.34 : 0.28);
+      } else if ((actor.shotReleaseTimer || 0) > 0) {
+        actor.shotReleaseTimer = Math.max(0, actor.shotReleaseTimer - (simDt > 0 ? simDt : dt * 0.5));
+      }
+      actor.prevHasPuck = hasPuck;
+
+      const strideRatio = isKnockedDown ? 0 : clamp(speed / 35, 0, 1);
+      if (speed > 1.0 && !isKnockedDown && !(p.slapWindupTimer > 0)) {
+        const dirSign = isBackwardSkating ? -0.85 : 1.0;
+        actor.stridePhase += simDt * (4.6 + strideRatio * 8.2) * cadenceMult * dirSign;
       }
 
       const handSign = p.hand === 'L' ? -1 : 1;
@@ -3289,106 +3811,385 @@ export class HockeyRenderer3D {
         state.isLockerRoomShot || p.celebRole || p.cutsceneEmote || isKnockedDown || p.introSalute
       );
       const wantHandleSide = hasPuck ? (p.puckHandleSide ?? 1.0) : 1.0;
-      actor.smoothHandleSide = lerp(actor.smoothHandleSide ?? 1.0, wantHandleSide, clamp(dt * 12.5, 0, 1));
+      actor.smoothHandleSide = lerp(actor.smoothHandleSide ?? 1.0, wantHandleSide, clamp(dt * 13.5, 0, 1));
       const hs = actor.smoothHandleSide; // +1 = Forehand on handSign side, -1 = Backhand across body
       const backhandFrac = clamp((1.0 - hs) * 0.5, 0, 1);
-
-      const swing = Math.sin(actor.stridePhase) * 0.54 * strideRatio;
-      const flare = Math.max(0, Math.cos(actor.stridePhase)) * 0.16 * strideRatio;
-      // Slight athletic knee/hip counter-bend (+0.17) balances the forward hockey torso crouch while keeping skates on the ice!
-      const crouchLegBias = inSpecialPose ? 0 : (0.15 + 0.05 * strideRatio);
-      if (n.legL) {
-        n.legL.rotation.z = crouchLegBias + swing;
-        n.legL.rotation.x = -flare - (inSpecialPose ? 0 : 0.04);
-      }
-      if (n.legR) {
-        n.legR.rotation.z = crouchLegBias - swing;
-        n.legR.rotation.x = Math.max(0, -Math.cos(actor.stridePhase)) * 0.16 * strideRatio + (inSpecialPose ? 0 : 0.04);
-      }
 
       const isWindingSlap = p.slapWindupTimer > 0 && hasPuck;
       const slapCharge = isWindingSlap
         ? clamp(1 - p.slapWindupTimer / (p.slapWindupTotal || 0.45), 0, 1)
         : 0;
       const isCheckingLunge = p.hitAnimTimer > 0;
-      const crouchDrop = inSpecialPose ? 0 : (0.21 + 0.09 * strideRatio + (hasPuck ? 0.04 : 0));
-      const crouchPitch = inSpecialPose ? 0 : (-0.21 - 0.11 * strideRatio - (hasPuck ? 0.03 : 0));
+      const relTimer = actor.shotReleaseTimer || 0;
+      const isReleasingShot = relTimer > 0 && !hasPuck && !isWindingSlap;
+      const relProg = isReleasingShot ? (1.0 - clamp(relTimer / 0.30, 0, 1)) : 0;
+      const followArc = isReleasingShot ? Math.sin(clamp(relProg * 1.35, 0, 1) * Math.PI * 0.5) : 0;
 
-      if (n.hip) {
-        n.hip.position.y =
-          actor.baseHipY -
-          crouchDrop +
-          Math.abs(Math.sin(actor.stridePhase)) * 0.14 * strideRatio -
-          (isWindingSlap ? 0.22 : 0);
-        n.hip.rotation.z = isCheckingLunge ? -0.46 : (crouchPitch - slapCharge * 0.16);
-        const stickTwistY = (!inSpecialPose && !isWindingSlap)
-          ? lerp(-0.10, 0.22, backhandFrac) * handSign
+      if (!inSpecialPose && !isZapped) {
+        // 1. ATHLETIC CROUCH & ARTICULATED 3-SEGMENT SKATING BIOMECHANICS (Hip -> Knee -> Skate Ankle)
+        const accelLean = clamp(actor.smoothAccel / 38, -0.10, 0.18);
+        const stopDig = (actor.smoothCut > 0.26 && actor.smoothAccel < -7)
+          ? clamp((-actor.smoothAccel - 7) / 26, 0, 1) * actor.smoothCut
           : 0;
-        n.hip.rotation.y = isWindingSlap
-          ? slapCharge * 0.42 * handSign
-          : (p.slapFollowTimer > 0 ? -0.34 * handSign : (isCheckingLunge ? 0.36 : stickTwistY));
-      }
+        const turnRate = (!isBackwardSkating && speed > 6.5)
+          ? clamp(angVel * (speed / 28), -1.0, 1.0)
+          : 0;
 
-      let targetSwing = 0;
-      if (isWindingSlap) {
-        targetSwing = -0.35 - slapCharge * 1.18;
-      } else if (p.slapFollowTimer > 0) {
-        targetSwing = 1.12;
-      } else if (p.pickupCooldown > 0.22 && (p.aiTag === 'SHOOT!' || p.aiTag === 'TOP CORNER!' || p.aiTag.startsWith('PASS'))) {
-        targetSwing = 0.92;
-      } else if (p.checkCooldown > 1.05) {
-        targetSwing = 0.54;
-      }
-      actor.actionSwing = lerp(actor.actionSwing, targetSwing, clamp(dt * 16, 0, 1));
+        const baseHipPitch = isCheckingLunge
+          ? -0.48
+          : (isBackwardSkating
+              ? (-0.24 - 0.08 * strideRatio)
+              : (-0.31 - 0.14 * strideRatio - accelLean * 0.35 - (hasPuck ? 0.04 : 0) - slapCharge * 0.12 + followArc * 0.10));
 
-      const weavePhase = (this._simTime || 0) * 11.0;
-      const holdingTwoHands = !inSpecialPose && !Boolean(p.hideStick) && !isCheckingLunge && !(p.slapFollowTimer > 0);
+        const computeLegPose = (ph, sideSign) => {
+          // sideSign: -1 for Left leg (-Z), +1 for Right leg (+Z)
+          const s = Math.sin(ph); // +1 = front glide load, -1 = rear-lateral V-stride extension
+          const c = Math.cos(ph); // < 0 = power push stroke, > 0 = heel-to-glute recovery
+          const pushAmt = Math.max(0, -s) * strideRatio;
+          const pushDrive = Math.max(0, -c) * strideRatio;
+          const recoverAmt = Math.max(0, c) * clamp(0.65 - 0.35 * s, 0, 1) * strideRatio;
 
-      if (n.armL) {
-        if (holdingTwoHands) {
-          // Off-side top hand reaches forward and across the chest onto the upper stick shaft!
-          n.armL.rotation.z = 0.48 + backhandFrac * 0.14 - slapCharge * 0.30;
-          n.armL.rotation.x = lerp(-0.50, -0.26, backhandFrac) * handSign;
-          n.armL.rotation.y = lerp(-0.36, -0.14, backhandFrac) * handSign;
-        } else {
-          n.armL.rotation.x = 0;
-          n.armL.rotation.y = 0;
-          n.armL.rotation.z = isCheckingLunge ? 0.65 : (-swing * 0.50);
+          // Bent-knee athletic base stance (even stationary) + full hip/knee drive & extension on push-off!
+          let legZ = lerp(0.58, 0.86, strideRatio) + stopDig * 0.18;
+          let kneeZ = lerp(-0.80, -1.10, strideRatio) - stopDig * 0.24;
+
+          if (isBackwardSkating) {
+            // Backward C-cut surfing (defensemen maintaining gap control!)
+            legZ = lerp(0.62, 0.78, strideRatio) + s * 0.28 * strideRatio;
+            kneeZ = lerp(-0.84, -1.06, strideRatio) + pushAmt * 0.42 - recoverAmt * 0.20;
+          } else {
+            // Forward V-stride: front glide loads deep over toe, rear push extends hip & straightens knee cleanly!
+            legZ += Math.max(0, s) * 0.14 * strideRatio - pushAmt * 1.08;
+            kneeZ = lerp(kneeZ, -0.14, pushAmt) - recoverAmt * 0.36;
+          }
+
+          // Shot release weight transfer: front leg plants & flexes while back leg counter-kicks!
+          if (isReleasingShot) {
+            const isFrontLeg = (sideSign * handSign) < 0;
+            if (isFrontLeg) {
+              legZ = lerp(legZ, 0.84, followArc * 0.65);
+              kneeZ = lerp(kneeZ, -0.96, followArc * 0.65);
+            } else {
+              legZ = lerp(legZ, -0.22, followArc * 0.70);
+              kneeZ = lerp(kneeZ, -0.34, followArc * 0.70);
+            }
+          }
+
+          // Outward V-stride lateral push-off (around +X: +rotX -> -Z Left, -rotX -> +Z Right => -sideSign * outwardAngle)
+          const vFlare = 0.09 + (0.36 * Math.max(pushAmt, pushDrive * 0.82)) + stopDig * 0.14;
+          let legX = -sideSign * vFlare;
+
+          // High-speed turn crossovers: outside skate tucks across inside knee during forward recovery!
+          // turnRate > 0 = turning Left (-Z, outside leg = Right sideSign +1); turnRate < 0 = turning Right (+Z, outside leg = Left sideSign -1)
+          const isOutsideLeg = (turnRate * sideSign) > 0.08;
+          if (isOutsideLeg) {
+            const crossTuck = Math.abs(turnRate) * Math.max(0, s) * 0.44;
+            legX += sideSign * crossTuck; // Adducts across midline in front of inside leg!
+          }
+
+          // Skate blade toe-out angle during V-stride edge push (+rotY -> -Z Left, -rotY -> +Z Right => -sideSign * toeOut)
+          const legY = -sideSign * (0.06 + 0.25 * Math.max(pushAmt, pushDrive * 0.70));
+
+          // Ankle dorsiflexion keeps glide blade level with the ice, then snaps into plantarflexion at peak push!
+          const worldShin = baseHipPitch + legZ + kneeZ;
+          const toeSnap = pushAmt * 0.44 + recoverAmt * 0.22;
+          const ankleZ = clamp(-worldShin - toeSnap, -0.52, 0.86);
+
+          // Exact vertical reach from HipPivot to skate blade bottom so supporting skate always contacts y = 0 on the ice!
+          const thighW = baseHipPitch + legZ;
+          const shinW = thighW + kneeZ;
+          const footW = shinW + ankleZ;
+          const cosRoll = Math.cos(legX);
+          const reachY = 0.15 + (1.16 * Math.cos(thighW) + 1.20 * Math.cos(shinW)) * cosRoll + 0.64 * Math.cos(footW);
+
+          return { legX, legY, legZ, kneeZ, ankleZ, reachY };
+        };
+
+        const poseL = computeLegPose(actor.stridePhase, -1);
+        const poseR = computeLegPose(actor.stridePhase + Math.PI, 1);
+
+        if (n.legL) n.legL.rotation.set(poseL.legX, poseL.legY, poseL.legZ);
+        if (n.skaterKneeL) n.skaterKneeL.rotation.set(0, 0, poseL.kneeZ);
+        if (n.skaterAnkleL) n.skaterAnkleL.rotation.set(0, 0, poseL.ankleZ);
+
+        if (n.legR) n.legR.rotation.set(poseR.legX, poseR.legY, poseR.legZ);
+        if (n.skaterKneeR) n.skaterKneeR.rotation.set(0, 0, poseR.kneeZ);
+        if (n.skaterAnkleR) n.skaterAnkleR.rotation.set(0, 0, poseR.ankleZ);
+
+        const plantedHipY = clamp(Math.max(poseL.reachY, poseR.reachY) - (isWindingSlap ? 0.08 : 0), 2.15, actor.baseHipY);
+        const stopHipYaw = stopDig * clamp(latVel / 14, -0.32, 0.32);
+        const stickTwistY = lerp(-0.18, 0.26, backhandFrac) * handSign;
+        const hipYaw = isWindingSlap
+          ? (0.16 + slapCharge * 0.42) * handSign
+          : (isReleasingShot
+              ? -0.38 * followArc * handSign
+              : (isCheckingLunge ? 0.36 : (stickTwistY + stopHipYaw)));
+
+        if (n.hip) {
+          n.hip.position.y = plantedHipY;
+          n.hip.rotation.set(0, hipYaw, baseHipPitch);
         }
-      }
 
-      if (n.armR) {
-        const carryCradle = (hasPuck && !isWindingSlap) ? Math.sin(weavePhase) * 0.05 : 0;
-        if (!inSpecialPose && !Boolean(p.hideStick)) {
-          // Counter-lift armR.z (+0.28) to keep blade skimming level on the ice despite forward torso crouch,
-          // and angle armR out to the handedness forehand side (or sweep across chest on backhand)!
-          n.armR.rotation.z = 0.28 + actor.actionSwing + carryCradle + swing * 0.10;
-          n.armR.rotation.x = isWindingSlap ? 0 : lerp(0.10, -0.24, backhandFrac) * handSign;
-          n.armR.rotation.y = isWindingSlap ? 0 : lerp(-0.10, 0.38, backhandFrac) * handSign;
-        } else {
-          n.armR.rotation.x = 0;
-          n.armR.rotation.y = 0;
-          n.armR.rotation.z = actor.actionSwing + carryCradle + swing * 0.18;
+        // Heads-up counter-pitch so crouched skaters scan up-ice while preserving puck-tracking head yaw!
+        if (n.head) {
+          n.head.rotation.z = clamp(-baseHipPitch * 0.74, 0.14, 0.42);
         }
-      }
-      if (n.stick) {
-        n.stick.visible = !Boolean(p.hideStick);
-        if (!inSpecialPose && !isWindingSlap && !(p.slapFollowTimer > 0)) {
-          const microCradle = hasPuck ? Math.sin(weavePhase) * 0.05 : 0;
-          // Angle stick clearly out to the skater's handedness side on Forehand, and sweep across skates on Backhand!
-          n.stick.rotation.x = lerp(0.32, -0.34, backhandFrac) * handSign;
-          n.stick.rotation.y = lerp(-0.24, 0.34, backhandFrac) * handSign + microCradle;
-          n.stick.rotation.z = -0.04;
+
+        // 2. CLOSED-CHAIN TWO-HANDED STICK KINEMATICS & 2-BONE ANALYTICAL ARM IK
+        const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
+        const weavePhase = (this._simTime || 0) * 11.5 + (Number(p.num) || 0) * 1.7;
+        const hipY = n.hip ? n.hip.position.y : 2.78;
+
+        let wantHeelX = 4.22;
+        let wantHeelY = 0.10;
+        let wantHeelZ = 1.46 * handSign;
+        let wantTopX = 1.62;
+        let wantTopY = hipY + 0.90;
+        let wantTopZ = -0.74 * handSign;
+        let gripDist = 1.44;
+        let twoHandWeight = 1.0;
+        let bladeOnIceFrac = 1.0;
+
+        const isPokeChecking = !hasPuck && p.checkCooldown > 0.92 && !isCheckingLunge;
+
+        if (isWindingSlap) {
+          // Two-handed slapshot windup: torso coiled, both hands hoist stick behind back shoulder!
+          wantTopX = 0.88 - 0.14 * slapCharge;
+          wantTopY = hipY + 1.18 + 0.24 * slapCharge;
+          wantTopZ = 0.62 * handSign;
+          wantHeelX = -2.35 - 0.95 * slapCharge;
+          wantHeelY = 2.75 + 2.25 * slapCharge;
+          wantHeelZ = 2.15 * handSign;
+          gripDist = 1.66;
+          twoHandWeight = 1.0;
+          bladeOnIceFrac = 0.0;
+        } else if (isReleasingShot) {
+          // Wrist / Snap / Slap / Pass Follow-Through: hands drive out front & whip blade upward toward target!
+          wantTopX = 1.78 + 0.30 * followArc;
+          wantTopY = hipY + 1.08 + 0.22 * followArc;
+          wantTopZ = -0.58 * handSign;
+          wantHeelX = 4.88;
+          wantHeelY = 0.25 + 2.30 * followArc;
+          wantHeelZ = lerp(0.88, -0.45, followArc) * handSign;
+          gripDist = 1.62;
+          twoHandWeight = 1.0;
+          bladeOnIceFrac = clamp(1.0 - followArc * 1.35, 0, 1);
+        } else if (hasPuck) {
+          // Live Two-Handed Puck-Handling: blade cups the 3D puck on the ice across Forehand <-> Center <-> Backhand!
+          const dxP = state.puck.x - p.x;
+          const dyP = state.puck.y - p.y;
+          const puckFwd = clamp(dxP * fwdCos + dyP * fwdSin, 3.05, 4.65);
+          const puckLat = clamp(-dxP * fwdSin + dyP * fwdCos, -1.95, 1.95);
+          const dribbleZ = Math.sin(weavePhase) * (0.16 + 0.10 * strideRatio);
+          const dribbleX = Math.cos(weavePhase * 0.5) * 0.10;
+
+          wantHeelX = clamp(puckFwd - 0.32 + dribbleX, 3.10, 4.48);
+          wantHeelY = 0.10;
+          wantHeelZ = clamp(puckLat + dribbleZ + 0.24 * hs * handSign, -1.92, 1.92);
+
+          wantTopX = 1.64 + 0.14 * backhandFrac;
+          wantTopY = hipY + 0.92;
+          wantTopZ = lerp(-0.74, 0.24, backhandFrac) * handSign;
+          gripDist = 1.46;
+          twoHandWeight = 1.0;
+          bladeOnIceFrac = 1.0;
+        } else if (isPokeChecking) {
+          // Aggressive one-handed defensive poke-check lunging stick blade out along the ice!
+          wantTopX = 1.98;
+          wantTopY = hipY + 0.78;
+          wantTopZ = -0.42 * handSign;
+          wantHeelX = 6.35;
+          wantHeelY = 0.10;
+          wantHeelZ = 0.12 * handSign;
+          twoHandWeight = 0.0;
+          bladeOnIceFrac = 1.0;
+        } else if (isCheckingLunge) {
+          // Braced two-handed body-check drive!
+          wantTopX = 1.56;
+          wantTopY = hipY + 1.04;
+          wantTopZ = -0.82 * handSign;
+          wantHeelX = 3.65;
+          wantHeelY = 1.55;
+          wantHeelZ = 1.58 * handSign;
+          gripDist = 1.52;
+          twoHandWeight = 1.0;
+          bladeOnIceFrac = 0.0;
         } else {
-          n.stick.rotation.x = 0;
-          n.stick.rotation.y = 0;
-          n.stick.rotation.z = 0;
+          // Off-Puck Skating: Two-handed active stick-on-ice ready stance; blends to one-handed top-hand carry ONLY on open-ice sprints far from puck!
+          const sprintOneHand = (speed > 31.0 && puckDist > 34.0 && !isBackwardSkating)
+            ? clamp((speed - 31.0) / 4.5, 0, 1) * clamp((puckDist - 34.0) / 14.0, 0, 1)
+            : 0;
+          const strideSway = Math.sin(actor.stridePhase) * 0.18 * strideRatio;
+          wantHeelX = lerp(4.22 + strideSway * 0.5, 3.65, sprintOneHand);
+          wantHeelY = lerp(0.10, 0.48, sprintOneHand);
+          wantHeelZ = lerp(1.42, -1.68, sprintOneHand) * handSign;
+          wantTopX = lerp(1.60, 1.38 - strideSway * 0.25, sprintOneHand);
+          wantTopY = hipY + 0.90;
+          wantTopZ = lerp(-0.74, -1.12, sprintOneHand) * handSign;
+          gripDist = 1.42;
+          twoHandWeight = 1.0 - sprintOneHand;
+          bladeOnIceFrac = 1.0 - sprintOneHand;
         }
-      }
-      if (n.head) {
-        n.head.rotation.y = (!inSpecialPose && hasPuck) ? lerp(-0.05, 0.12, backhandFrac) * handSign : 0;
-        // Heads-up counter-pitch so the crouched skater looks straight up-ice rather than down at their skates!
-        n.head.rotation.z = inSpecialPose ? 0 : (0.18 + 0.08 * strideRatio);
+
+        const stickBlend = clamp(dt * (hasPuck || isReleasingShot ? 26 : 18), 0, 1);
+        actor.smoothHeelX = lerp(actor.smoothHeelX ?? wantHeelX, wantHeelX, stickBlend);
+        actor.smoothHeelY = lerp(actor.smoothHeelY ?? wantHeelY, wantHeelY, stickBlend);
+        actor.smoothHeelZ = lerp(actor.smoothHeelZ ?? wantHeelZ, wantHeelZ, stickBlend);
+        actor.smoothTopX = lerp(actor.smoothTopX ?? wantTopX, wantTopX, stickBlend);
+        actor.smoothTopY = lerp(actor.smoothTopY ?? wantTopY, wantTopY, stickBlend);
+        actor.smoothTopZ = lerp(actor.smoothTopZ ?? wantTopZ, wantTopZ, stickBlend);
+
+        // Enforce exact rigid shaft length (SKATER_STICK_SHAFT_LEN) between Top-Hand Grip & Blade Heel in VisualMount space
+        let topRootX = actor.smoothTopX;
+        let topRootY = actor.smoothTopY;
+        let topRootZ = actor.smoothTopZ;
+        let heelRootX = actor.smoothHeelX;
+        let heelRootY = actor.smoothHeelY;
+        let heelRootZ = actor.smoothHeelZ;
+
+        let dxS = heelRootX - topRootX;
+        let dyS = heelRootY - topRootY;
+        let dzS = heelRootZ - topRootZ;
+        const rawStickLen = Math.hypot(dxS, dyS, dzS) || 1.0;
+        dxS /= rawStickLen;
+        dyS /= rawStickLen;
+        dzS /= rawStickLen;
+
+        if (bladeOnIceFrac > 0.5) {
+          // Pin blade heel flush to the ice and place Top-Hand knob along the rigid shaft
+          topRootX = heelRootX - dxS * SKATER_STICK_SHAFT_LEN;
+          topRootY = heelRootY - dyS * SKATER_STICK_SHAFT_LEN;
+          topRootZ = heelRootZ - dzS * SKATER_STICK_SHAFT_LEN;
+        } else {
+          // Pin Top-Hand knob and project elevated blade heel along rigid shaft (slapshot windup / shot follow-through)
+          heelRootX = topRootX + dxS * SKATER_STICK_SHAFT_LEN;
+          heelRootY = topRootY + dyS * SKATER_STICK_SHAFT_LEN;
+          heelRootZ = topRootZ + dzS * SKATER_STICK_SHAFT_LEN;
+        }
+
+        // Transform Top-Hand, Bottom-Hand & Stick Axis from VisualMount space into HipPivot local space
+        const topArm = handSign > 0 ? n.armL : n.armR;
+        const topForearm = handSign > 0 ? n.forearmL : n.forearmR;
+        const botArm = handSign > 0 ? n.armR : n.armL;
+        const botForearm = handSign > 0 ? n.forearmR : n.forearmL;
+
+        if (n.hip && n.stick) {
+          n.stick.visible = !Boolean(p.hideStick);
+          _ikQuatC.copy(n.hip.quaternion).invert(); // VisualMount -> HipPivot rotation
+
+          const topHip = new THREE.Vector3(
+            topRootX - n.hip.position.x,
+            topRootY - n.hip.position.y,
+            topRootZ - n.hip.position.z
+          ).applyQuaternion(_ikQuatC);
+
+          const heelHip = new THREE.Vector3(
+            heelRootX - n.hip.position.x,
+            heelRootY - n.hip.position.y,
+            heelRootZ - n.hip.position.z
+          ).applyQuaternion(_ikQuatC);
+
+          // Keep Top-Hand glove & stick knob cleanly in front of TorsoJersey (never clipping inside waist/ribs!)
+          if (!isWindingSlap && topHip.x < 1.04 && Math.abs(topHip.z) < 1.08) {
+            topHip.x = 1.04;
+            if (bladeOnIceFrac > 0.5) {
+              const dxH = heelHip.x - topHip.x;
+              const dzH = heelHip.z - topHip.z;
+              const remSq = SKATER_STICK_SHAFT_LEN * SKATER_STICK_SHAFT_LEN - dxH * dxH - dzH * dzH;
+              if (remSq > 0.64) {
+                topHip.y = heelHip.y + Math.sqrt(remSq);
+              }
+            }
+          }
+
+          // Clamp Top-Hand within comfortable 2-bone reach of topArm shoulder so hands never separate from shaft
+          if (topArm) {
+            const toTop = _ikVecA.subVectors(topHip, topArm.position);
+            const maxTopReach = SKATER_UPPER_ARM_LEN + SKATER_FOREARM_LEN - 0.05;
+            if (toTop.length() > maxTopReach) {
+              toTop.setLength(maxTopReach);
+              topHip.copy(topArm.position).add(toTop);
+            }
+          }
+
+          const stickDirHip = heelHip.clone().sub(topHip).normalize();
+
+          n.stick.position.copy(topHip);
+          const upInHip = new THREE.Vector3(0, 1, 0).applyQuaternion(_ikQuatC);
+          setQuaternionFromBasis(n.stick.quaternion, stickDirHip, upInHip);
+
+          // Orient StickBladePivot so the blade glides parallel to the ice surface cupping the puck!
+          if (n.stickBladePiv) {
+            if (bladeOnIceFrac > 0.05) {
+              // On Forehand (hs = +1), blade angles inward across body (-handSign); on Backhand (hs = -1), angles back toward center (+handSign)
+              const bladeInwardZ = lerp(-0.48, 0.44, backhandFrac) * handSign;
+              const bladeDirRoot = new THREE.Vector3(0.88, 0, bladeInwardZ).normalize();
+              const cupRoll = hasPuck ? (-0.14 * hs * handSign) : 0;
+              const bladeUpRoot = new THREE.Vector3(cupRoll, 1.0, 0).normalize();
+
+              const invStickInRoot = n.hip.quaternion.clone().multiply(n.stick.quaternion).invert();
+              bladeDirRoot.applyQuaternion(invStickInRoot);
+              bladeUpRoot.applyQuaternion(invStickInRoot);
+
+              const iceBladeQuat = new THREE.Quaternion();
+              setQuaternionFromBasis(iceBladeQuat, bladeDirRoot, bladeUpRoot);
+
+              if (bladeOnIceFrac < 0.99) {
+                const airLieQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0.62));
+                n.stickBladePiv.quaternion.copy(airLieQuat).slerp(iceBladeQuat, bladeOnIceFrac);
+              } else {
+                n.stickBladePiv.quaternion.copy(iceBladeQuat);
+              }
+            } else {
+              n.stickBladePiv.rotation.set(0, 0, 0.62);
+            }
+          }
+
+          // Solve 2-Bone Analytical Arm IK for Top Hand (on butt-end knob) & Bottom Hand (sliding naturally along shaft within reach)!
+          const topPole = new THREE.Vector3(-0.55, -0.35, -0.95 * handSign);
+          solveTwoBoneArmInHipSpace(topArm, topForearm, topHip, topPole);
+
+          let effGrip = gripDist;
+          if (twoHandWeight >= 0.99 && botArm) {
+            const maxBotReach = SKATER_UPPER_ARM_LEN + SKATER_FOREARM_LEN - 0.04;
+            while (effGrip > 0.88 && _ikVecA.copy(topHip).addScaledVector(stickDirHip, effGrip).distanceTo(botArm.position) > maxBotReach) {
+              effGrip -= 0.07;
+            }
+          }
+          const botGripHip = topHip.clone().addScaledVector(stickDirHip, effGrip);
+          if (twoHandWeight < 0.99) {
+            const pumpSwing = Math.sin(actor.stridePhase) * 0.65 * strideRatio * handSign;
+            const sprintPumpHip = new THREE.Vector3(
+              0.72 + pumpSwing * 0.85,
+              1.18 + Math.abs(pumpSwing) * 0.25,
+              1.48 * handSign
+            );
+            botGripHip.lerp(sprintPumpHip, 1.0 - twoHandWeight);
+          }
+          const botPole = new THREE.Vector3(-0.62, -0.25, 0.98 * handSign);
+          solveTwoBoneArmInHipSpace(botArm, botForearm, botGripHip, botPole);
+        }
+      } else {
+        // Reset sub-pivots cleanly for celebrations, locker-room poses, spotlight salutes, knocked-down & brawl cutscenes!
+        if (n.hip) n.hip.rotation.set(0, 0, 0);
+        if (n.legL) n.legL.rotation.set(0, 0, 0);
+        if (n.legR) n.legR.rotation.set(0, 0, 0);
+        if (n.skaterKneeL) n.skaterKneeL.rotation.set(0, 0, -0.10);
+        if (n.skaterKneeR) n.skaterKneeR.rotation.set(0, 0, -0.10);
+        if (n.skaterAnkleL) n.skaterAnkleL.rotation.set(0, 0, 0.08);
+        if (n.skaterAnkleR) n.skaterAnkleR.rotation.set(0, 0, 0.08);
+        if (n.armL) n.armL.rotation.set(0, 0, 0);
+        if (n.armR) n.armR.rotation.set(0, 0, 0);
+        if (n.forearmL) n.forearmL.rotation.set(0, 0, 0.24);
+        if (n.forearmR) n.forearmR.rotation.set(0, 0, 0.24);
+        if (n.stick) {
+          n.stick.visible = !Boolean(p.hideStick);
+          n.stick.position.set(0.95, 1.15, 1.18 * handSign);
+          n.stick.rotation.set(0.18 * handSign, -0.12 * handSign, -0.72);
+        }
+        if (n.stickBladePiv) {
+          n.stickBladePiv.rotation.set(0, 0, 0.58);
+        }
       }
 
       // Hometown Starting Lineup Spotlight Salute at Center Ice!
