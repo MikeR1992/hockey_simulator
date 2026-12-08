@@ -1792,7 +1792,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const pwrSkill = getEffectiveSkill(shooter, 'shotPower', shooter.ratings.shooting || 84);
   const pckSkill = getEffectiveSkill(shooter, 'puckControl', shooter.ratings.passing || 84);
   const accAbility = clamp((accSkill - 45) / 54, 0.05, 1.45);
-  const pwrAbility = clamp(pwrSkill / 100, 0.34, 1.32);
+  const pwrAbility = clamp(pwrSkill / 100, 0.34, 1.22);
 
   // Decide shot elevation & corner intent BEFORE picking Y so top-corner snipes tuck tight inside the post!
   const isSharpShooter = style === 'sniper' || accSkill >= 88;
@@ -1880,8 +1880,8 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const dy = aimY - shooter.y;
   const angle = Math.atan2(dy, dx);
   const powerBoost = style === 'aggressive' ? 1.04 : 1.0;
-  const variantSpd = shotVariant === 'deke' ? 0.84 : (shotVariant === 'across' ? 0.93 : 1.0);
-  const shotSpeed = (isSlapshot ? 148.0 : 114.0) * pwrAbility * powerBoost * variantSpd;
+  const variantSpd = shotVariant === 'deke' ? 0.83 : (shotVariant === 'across' ? 0.91 : 1.0);
+  const shotSpeed = (isSlapshot ? 143.0 : 110.0) * pwrAbility * powerBoost * variantSpd;
 
   const baseSpreadZ = Math.max(0.16, lerp(0.96, 0.38, accNorm));
   const maxErrorZ = baseSpreadZ * clamp(0.46 + distFactor * 0.58, 0.54, 1.26) * pressureMult * (isSlapshot ? 1.14 : 1.0);
@@ -1932,8 +1932,8 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.isSlapshot = Boolean(isSlapshot);
   puck.shotVariant = shotVariant || null;
   puck.dekeQuality = shotVariant === 'deke'
-    ? 0.17 * clamp((pckSkill - 60) / 38, 0.20, 1.45)
-    : (shotVariant === 'across' ? 0.14 : 0);
+    ? 0.15 * clamp((pckSkill - 60) / 38, 0.20, 1.40)
+    : (shotVariant === 'across' ? 0.115 : 0);
   puck.shotTeam = shooter.team;
   puck.sogCountedForShot = false;
   puck.missedWideLogged = false;
@@ -2370,22 +2370,22 @@ export function updateGoalieAI(g, state, onWhistle) {
     const athRating = (g.skills && g.skills.athleticism) || g.ratings.reflexes || 80;
     const posAbility = clamp(posRating / 100, 0.25, 1.0);
     // Athletic, speed-based goalies with weaker positioning (e.g. Fili: 99 ATH / 78 POS)
-    // challenge aggressively & occasionally drift/over-commit off square angles, relying on blinding recovery speed!
-    const posInconsistency = clamp((86 - posRating) / 18, 0, 1);
-    g.posDriftPhase = (g.posDriftPhase ?? ((g.num || 1) * 1.73)) + 0.036;
+    // challenge aggressively & occasionally drift slightly off square angles, relying on blinding recovery speed!
+    const posInconsistency = clamp((85 - posRating) / 22, 0, 0.75);
+    g.posDriftPhase = (g.posDriftPhase ?? ((g.num || 1) * 1.73)) + 0.032;
     const wanderY = posInconsistency > 0.02
-      ? (Math.sin(g.posDriftPhase) * 1.55 + clamp((puck.vy || 0) * 0.055, -1.1, 1.1)) * posInconsistency
+      ? (Math.sin(g.posDriftPhase) * 0.62 + clamp((puck.vy || 0) * 0.024, -0.45, 0.45)) * posInconsistency
       : 0;
     const wanderDepth = posInconsistency > 0.02
-      ? Math.cos(g.posDriftPhase * 0.72) * 0.85 * posInconsistency + (athRating >= 94 ? 0.65 : 0)
+      ? Math.cos(g.posDriftPhase * 0.72) * 0.55 * posInconsistency + (athRating >= 94 ? 0.45 : 0)
       : 0;
 
-    const creaseDepth = clamp(lerp(2.9, 5.5, posAbility) + wanderDepth, 2.5, 6.2);
+    const creaseDepth = clamp(lerp(3.4, 5.7, posAbility) + wanderDepth, 2.9, 6.2);
     g.targetX = homeX + Math.cos(clampedAngle) * creaseDepth;
     g.targetY = clamp(
-      50 + Math.sin(clampedAngle) * (creaseDepth * 1.15) + wanderY,
-      RINK.GOAL_Y_MIN + 1.4,
-      RINK.GOAL_Y_MAX - 1.4
+      50 + Math.sin(clampedAngle) * (creaseDepth * 1.24) + wanderY,
+      RINK.GOAL_Y_MIN + 1.45,
+      RINK.GOAL_Y_MAX - 1.45
     );
 
     // Goalies NEVER turn around backward to track a puck once it gets past them!
@@ -2560,27 +2560,33 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         const pStyle = pointPlayer.style || 'balanced';
         const pHand = pointPlayer.hand || 'R';
         if (!inOffZone) {
-          // Strong-side wall breakout option in own zone (keeps breakout out of high-danger center slot!)
+          // Strong-side wall breakout outlet in own zone; responsible trailing hinge through neutral zone!
           const baseSupportY = inOwnDefZoneForRoutes
             ? (carrierTop ? 17 : 83)
             : (50 + (carrierTop ? 13 : -13));
           const baseY = clamp(baseSupportY + (pointPlayer.routeBiasY || 0) * 0.45, 13, 87);
-          const pointX = clamp(owner.x + attackDir * ((inOwnDefZoneForRoutes ? 20 : 14) + (pointPlayer.routeBiasX || 0) * 0.6), 30, 170);
+          const rushLead = inOwnDefZoneForRoutes ? 15 : -6;
+          const pointX = clamp(owner.x + attackDir * (rushLead + (pointPlayer.routeBiasX || 0) * 0.5), 28, 172);
           const spaced = adjustTargetForOpenIce(pointX, baseY, pointPlayer, skaters, iceObstacles, 14, 24);
           pointPlayer.targetX = spaced.x;
           pointPlayer.targetY = spaced.y;
-          pointPlayer.aiTag = inOwnDefZoneForRoutes ? 'WALL BREAKOUT' : 'SUPPORT RUSH';
+          pointPlayer.aiTag = inOwnDefZoneForRoutes ? 'WALL BREAKOUT' : 'HIGH SUPPORT';
           pointPlayer.aiDetail = inOwnDefZoneForRoutes
             ? 'Supporting breakout up the side wall'
-            : 'Joining rush with speed';
+            : 'Trailing rush as safety hinge & outlet';
         } else {
           const favoredPointY = (pHand === 'L')
             ? (attackDir === 1 ? 59 : 41)
             : (attackDir === 1 ? 41 : 59);
+          const onPowerPlay = activeOpponents.length < skaters.length;
+          const highThreatOpponent = activeOpponents.some(
+            d => (oppGoalX - d.x) * attackDir > 44
+          );
+          const canPinchCreep = onPowerPlay || (!highThreatOpponent && (pStyle === 'aggressive' || carrierBehindNet));
           const candidates = [
-            { x: oppGoalX - attackDir * 40, y: favoredPointY, priority: pStyle === 'sniper' ? 18 : 15, tag: 'HIGH SLOT', detail: `Walking blue line to ${pHand}-shot lane` },
-            { x: oppGoalX - attackDir * 44, y: carrierTop ? 66 : 34, priority: 14, tag: 'WIDE OUTLET', detail: 'Sliding wide away from pressure for reset pass' },
-            { x: oppGoalX - attackDir * 29, y: 50 + (carrierTop ? 9 : -9), priority: (pStyle === 'aggressive' || carrierBehindNet) ? 17 : 11, tag: 'CREEP IN', detail: 'Creeping down into high slot for one-timer' }
+            { x: oppGoalX - attackDir * 44, y: favoredPointY, priority: pStyle === 'sniper' ? 18 : 16, tag: 'BLUE LINE', detail: `Holding blue line in ${pHand}-shot lane` },
+            { x: oppGoalX - attackDir * 48, y: carrierTop ? 66 : 34, priority: highThreatOpponent ? 18 : 15, tag: 'POINT SAFETY', detail: 'Holding high point for reset & transition safety' },
+            { x: oppGoalX - attackDir * 32, y: 50 + (carrierTop ? 9 : -9), priority: canPinchCreep ? 17 : 9, tag: 'CREEP IN', detail: 'Pinching down into high slot for one-timer' }
           ];
           const chosen = findBestOpenOffensiveSpot(candidates, pointPlayer, owner, skaters, activeOpponents);
           const spaced = adjustTargetForOpenIce(chosen.x, chosen.y, pointPlayer, skaters, iceObstacles, 13, 23);
@@ -2950,11 +2956,11 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
         const angleCos = Math.abs(oppGoalX - owner.x) / Math.max(distToGoal, 1);
         const isHighDangerShot =
-          !carrierBehindNet && distToGoal < 29 && angleCos > 0.72 && shootScore >= 56;
+          !carrierBehindNet && distToGoal < 29 && angleCos > 0.72 && shootScore >= 54;
         const isWraparoundFinish =
           !carrierBehindNet && (owner.recentWrapTimer || 0) > 0 && distToGoal <= 23 && shootScore >= 44;
 
-        if (isWraparoundFinish || isHighDangerShot || (!carrierBehindNet && effShoot >= effPass && effShoot >= carryScore && shootScore >= 52)) {
+        if (isWraparoundFinish || isHighDangerShot || (!carrierBehindNet && effShoot >= effPass && effShoot >= carryScore && shootScore >= 49)) {
           const slapDistMin = ownerStyle === 'aggressive' ? 21 : 23;
           const canWindupSlap =
             !onBreakaway &&
