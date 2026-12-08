@@ -635,8 +635,8 @@ export class CommentaryDirector {
     this.voiceGain = null;
     this.activeSource = null;
 
-    // Neural TTS status: null = unknown, true = verified, false = fallback to speechSynthesis
-    this.neuralAvailable = null;
+    // Neural TTS status: defaults to false until /api/tts/status explicitly responds 200 OK
+    this.neuralAvailable = false;
     this.bufferCache = new Map();
     this.inflightFetches = new Map();
 
@@ -711,6 +711,14 @@ export class CommentaryDirector {
 
   async _probeNeuralTTS() {
     if (typeof fetch === 'undefined') {
+      this.neuralAvailable = false;
+      return;
+    }
+    if (
+      typeof window !== 'undefined' &&
+      this.ttsEndpoint === '/api/tts' &&
+      (window.location.protocol === 'file:' || /\.github\.io$/i.test(window.location.hostname))
+    ) {
       this.neuralAvailable = false;
       return;
     }

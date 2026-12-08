@@ -10,8 +10,8 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+        "three": "./vendor/three.module.js",
+        "three/addons/": "./vendor/addons/"
       }
     }
   </script>
@@ -1024,7 +1024,9 @@
       }
       state.logs.unshift({ timeStr: timePrefix, text, dotColor, isHighlight });
       if (state.logs.length > 60) state.logs.pop();
-      renderLogs();
+      if (!isFastSimming) {
+        renderLogs();
+      }
       if (!isFastSimming && appMode !== 'menu') {
         commentary.onLogEvent(state, text, side, isHighlight);
       }
@@ -1230,6 +1232,7 @@
           state.pendingFinalAfterGoal = false;
           state.sfx = prevSfx;
           isFastSimming = false;
+          renderLogs();
           finalizeGameMode();
           return;
         } else {
@@ -1241,6 +1244,7 @@
             onIntermissionEnd,
             onGoalCelebrationEnd: () => {
               isFastSimming = false;
+              renderLogs();
               finalizeGameMode();
             }
           });
@@ -1249,6 +1253,7 @@
       }
       isFastSimming = false;
       state.sfx = prevSfx;
+      renderLogs();
       updateUI(true);
     }
 
