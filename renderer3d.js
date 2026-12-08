@@ -1117,46 +1117,85 @@ function mixHex(hexA, hexB, t) {
   return rgb01ToHex(lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t));
 }
 
+function rgbToHsl01(r, g, b) {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) * 0.5;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  return [h, s, l];
+}
+
+function hsl01ToHex(h, s, l) {
+  let r;
+  let g;
+  let b;
+  if (s === 0) {
+    r = g = b = l;
+  } else {
+    const hue2rgb = (p, q, tOrig) => {
+      let t = tOrig;
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    r = hue2rgb(p, q, h + 1 / 3);
+    g = hue2rgb(p, q, h);
+    b = hue2rgb(p, q, h - 1 / 3);
+  }
+  return rgb01ToHex(r, g, b);
+}
+
 /**
- * Picks rich team-colored / secondary-colored goalie pad colors that look authentic
- * while guaranteeing clear contrast against BOTH the white ice AND the goalie's sweater!
+ * Computes bright, vivid primary-team-colored goalie pads (`padMain`) with crisp
+ * team secondary/trim accents (`padAccent`, `padTrim`) so every team's goalie wears
+ * unmistakable bright primary team pads with clean edge/pocket accents.
  */
 function resolveGoaliePadColors(palette) {
   const pri = palette.skater ?? 0x2563eb;
   const sec = palette.secondary !== undefined ? palette.secondary : 0xfacc15;
-  const trm = palette.trim !== undefined ? palette.trim : 0xe2e8f0;
+  const trm = palette.trim !== undefined ? palette.trim : 0xf8fafc;
 
   const priRgb = hexToRgb01(pri);
   const secRgb = hexToRgb01(sec);
   const trmRgb = hexToRgb01(trm);
-  const priLum = 0.299 * priRgb[0] + 0.587 * priRgb[1] + 0.114 * priRgb[2];
-  const secLum = 0.299 * secRgb[0] + 0.587 * secRgb[1] + 0.114 * secRgb[2];
-  const trmLum = 0.299 * trmRgb[0] + 0.587 * trmRgb[1] + 0.114 * trmRgb[2];
+  const [h, s, l] = rgbToHsl01(priRgb[0], priRgb[1], priRgb[2]);
 
-  // Candidate 1: secondary color if not stark white and distinct from sweater
-  let padMain = sec;
-  const secDistinct = rgbDist01(secRgb, priRgb) >= 0.24 && secLum < 0.88 && !(priLum < 0.22 && secLum < 0.16);
-  const trmDistinct = rgbDist01(trmRgb, priRgb) >= 0.24 && trmLum < 0.88 && !(priLum < 0.22 && trmLum < 0.16);
-
-  if (secDistinct) {
-    padMain = secLum < 0.18 && priLum < 0.35
-      ? mixHex(sec, 0xd6b47c, 0.38)
-      : (secLum < 0.48 && priLum < 0.35 ? mixHex(sec, 0xf8fafc, 0.22) : sec);
-  } else if (trmDistinct) {
-    padMain = trm;
-  } else if (priLum > 0.62) {
-    // Light sweater (e.g. Minas Tirith white/stone, Rivendell cyan, Lothlórien gold):
-    // use a rich dark slate/secondary tone tinted with the team color so pads pop crisply!
-    padMain = secLum < 0.65 ? mixHex(sec, 0x1e293b, 0.35) : mixHex(pri, 0x1e293b, 0.68);
+  let padMain;
+  if (s >= 0.18 && l <= 0.74) {
+    // Chromatic primary team color: keep exact primary hue (0 deg shift) and ensure bright, vivid saturation & lightness!
+    const sPad = clamp(Math.max(s, s + 0.12), 0.48, 0.94);
+    const lPad = clamp(Math.max(l + 0.05, 0.40 + l * 0.28), 0.40, 0.61);
+    padMain = hsl01ToHex(h, sPad, lPad);
+  } else if (l > 0.60) {
+    // Light silver / stone-ivory primary (e.g. Lindon, Minas Tirith, alternate white/cream kits): crisp bright primary!
+    padMain = hsl01ToHex(h, clamp(s * 1.1, 0, 0.36), clamp(l + 0.05, 0.75, 0.91));
   } else {
-    // Dark/saturated sweater where secondary was white or too close to primary:
-    // blend team color with warm vintage buckskin/gold/ivory so pads aren't plain white yet contrast sharply!
-    padMain = secLum >= 0.88 ? mixHex(pri, 0xe8dcc4, 0.66) : mixHex(sec, 0xe2c792, 0.52);
+    // Sleek charcoal/black primary (e.g. Buckland): clean lifted obsidian primary so 3D pad contours read clearly
+    padMain = hsl01ToHex(h, clamp(s, 0, 0.18), clamp(Math.max(l + 0.08, 0.17), 0.17, 0.25));
   }
 
   const mainRgb = hexToRgb01(padMain);
-  const padAccent = rgbDist01(mainRgb, priRgb) >= 0.24 ? pri : (rgbDist01(mainRgb, trmRgb) >= 0.24 ? trm : 0x0f172a);
-  const padTrim = rgbDist01(mainRgb, trmRgb) >= 0.18 ? trm : 0xf8fafc;
+  const padAccent = rgbDist01(mainRgb, secRgb) >= 0.22
+    ? sec
+    : (rgbDist01(mainRgb, trmRgb) >= 0.22 ? trm : (l > 0.52 ? 0x0f172a : 0xf8fafc));
+  const padTrim = rgbDist01(mainRgb, trmRgb) >= 0.18 && trm !== padAccent
+    ? trm
+    : (rgbDist01(mainRgb, secRgb) >= 0.18 ? sec : 0xf8fafc);
+
   return { padMain, padAccent, padTrim };
 }
 
@@ -1179,17 +1218,10 @@ function applyPlanarPadUVs(geom) {
   return cloned;
 }
 
-function isPatternedGoaliePadTeam(teamKey, palette) {
-  const k = String(teamKey || '').toLowerCase();
-  // Keep Dale Traders & Minas Tirith Citadel main-kit goalie pads 100% unchanged!
-  return !Boolean(palette && palette.isAlternate) && (k === 'dale' || k === 'minastirith');
-}
-
-function getGoaliePadTexture(palette, teamKey = '') {
+function getGoaliePadTexture(palette) {
   if (typeof document === 'undefined') return null;
   const { padMain, padAccent, padTrim } = resolveGoaliePadColors(palette);
-  const keepPattern = isPatternedGoaliePadTeam(teamKey, palette);
-  const key = `${keepPattern ? 'pat' : 'solid'}|${padMain}|${padAccent}|${padTrim}`;
+  const key = `solidpri|${padMain}|${padAccent}|${padTrim}`;
   if (_goaliePadTexCache.has(key)) return _goaliePadTexCache.get(key);
 
   const hexCss = h => `#${h.toString(16).padStart(6, '0')}`;
@@ -1198,46 +1230,22 @@ function getGoaliePadTexture(palette, teamKey = '') {
   c.height = 256;
   const ctx = c.getContext('2d');
 
-  // Rich team/secondary pad base
+  // Predominantly one bright solid primary team color across the pad face
   ctx.fillStyle = hexCss(padMain);
   ctx.fillRect(0, 0, 256, 256);
 
-  if (keepPattern) {
-    // Preserved graphic pattern for Dale Traders & Minas Tirith Citadel
-    ctx.fillStyle = hexCss(padAccent);
-    ctx.fillRect(0, 0, 44, 256);
-    ctx.fillRect(212, 0, 44, 256);
-    ctx.fillStyle = hexCss(padTrim);
-    ctx.fillRect(44, 0, 10, 256);
-    ctx.fillRect(202, 0, 10, 256);
+  // Clean, subtle outer leather binding accent & inner roll highlight
+  const edgeAccent = mixHex(padMain, padAccent, 0.55);
+  ctx.fillStyle = hexCss(edgeAccent);
+  ctx.fillRect(0, 0, 8, 256);
+  ctx.fillRect(248, 0, 8, 256);
 
-    const drawDiagBand = (y0, h, col) => {
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.moveTo(44, y0);
-      ctx.lineTo(212, y0 + 28);
-      ctx.lineTo(212, y0 + 28 + h);
-      ctx.lineTo(44, y0 + h);
-      ctx.closePath();
-      ctx.fill();
-    };
-    drawDiagBand(54, 28, hexCss(padAccent));
-    drawDiagBand(82, 9, hexCss(padTrim));
-    drawDiagBand(164, 26, hexCss(padAccent));
-    drawDiagBand(155, 9, hexCss(padTrim));
-  } else {
-    // Clean, mostly solid pads for all other teams: subtle outer leather binding & vertical roll crease
-    const subtleEdge = mixHex(padMain, padAccent, 0.28);
-    ctx.fillStyle = hexCss(subtleEdge);
-    ctx.fillRect(0, 0, 9, 256);
-    ctx.fillRect(247, 0, 9, 256);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.fillRect(28, 0, 3, 256);
-    ctx.fillRect(225, 0, 3, 256);
-  }
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.11)';
+  ctx.fillRect(26, 0, 3, 256);
+  ctx.fillRect(227, 0, 3, 256);
 
   // Subtle horizontal knee-roll stitch lines for padded 3D depth
-  ctx.fillStyle = keepPattern ? 'rgba(15, 23, 42, 0.22)' : 'rgba(15, 23, 42, 0.16)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.15)';
   for (const sy of [42, 118, 198]) {
     ctx.fillRect(0, sy, 256, 3);
   }
@@ -1796,14 +1804,13 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
     const prevStick = modelRoot.getObjectByName('GoalieStickPivot');
     if (prevStick && prevStick.parent) prevStick.parent.remove(prevStick);
 
-    const keepPadPattern = isPatternedGoaliePadTeam(colorKey, palette);
-    const padTex = getGoaliePadTexture(palette, colorKey);
+    const padTex = getGoaliePadTexture(palette);
     if (padTex && goaliePadMeshes.length > 0) {
       const padGraphicMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         map: padTex,
-        roughness: 0.36,
-        metalness: 0.08
+        roughness: 0.34,
+        metalness: 0.07
       });
       for (const gpm of goaliePadMeshes) {
         gpm.geometry = applyPlanarPadUVs(gpm.geometry);
@@ -1813,18 +1820,21 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
     if (goalieAccentMeshes.length > 0) {
       const padAccentMat = new THREE.MeshStandardMaterial({
         color: goalieGearCols.padAccent,
-        roughness: 0.38,
+        roughness: 0.36,
         metalness: 0.10
       });
-      const padSolidTonalMat = keepPadPattern
-        ? padAccentMat
-        : new THREE.MeshStandardMaterial({
-            color: mixHex(goalieGearCols.padMain, goalieGearCols.padAccent, 0.12),
-            roughness: 0.37,
-            metalness: 0.08
-          });
+      const padSolidBodyMat = new THREE.MeshStandardMaterial({
+        color: mixHex(goalieGearCols.padMain, goalieGearCols.padAccent, 0.06),
+        roughness: 0.35,
+        metalness: 0.07
+      });
       for (const gam of goalieAccentMeshes) {
-        gam.material = gam.name === 'TrapperPocket' ? padAccentMat : padSolidTonalMat;
+        const isSmallAccent =
+          gam.name === 'TrapperPocket' ||
+          gam.name === 'BlockerStripe' ||
+          gam.name === 'LegPadStripeLeft' ||
+          gam.name === 'LegPadStripeRight';
+        gam.material = isSmallAccent ? padAccentMat : padSolidBodyMat;
       }
     }
 
