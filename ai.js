@@ -2515,6 +2515,14 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         s.breakawayAnnounced = false;
         s._breakawayVoiceCalled = false;
         s.carrierStallTimer = 0;
+        s._stallAnchorX = undefined;
+        s._stallAnchorY = undefined;
+        s.evadeLockTimer = 0;
+        s.evadeDirY = 0;
+        s.evadeMode = null;
+        s.qbWalkTimer = 0;
+        s.qbWalkSide = 0;
+        s.closeContactTimer = 0;
       }
       s.routeTimer = (s.routeTimer || 0) - dt;
       if (s.routeTimer <= 0) {
@@ -2748,12 +2756,28 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       }
 
       const ownerSpeedNow = Math.hypot(owner.vx || 0, owner.vy || 0);
-      if (ownerSpeedNow < 4.8 && owner.holdTimer > 0.25) {
+      if (typeof owner._stallAnchorX !== 'number' || typeof owner._stallAnchorY !== 'number') {
+        owner._stallAnchorX = owner.x;
+        owner._stallAnchorY = owner.y;
+      }
+      const stallAnchorDisp = Math.hypot(owner.x - owner._stallAnchorX, owner.y - owner._stallAnchorY);
+      if (stallAnchorDisp >= 7.2) {
+        owner._stallAnchorX = owner.x;
+        owner._stallAnchorY = owner.y;
+        owner.carrierStallTimer = Math.max(0, (owner.carrierStallTimer || 0) - dt * 1.6);
+      } else if (owner.holdTimer > 0.22 && (ownerSpeedNow < 8.5 || nearestDef < 9.5)) {
         owner.carrierStallTimer = (owner.carrierStallTimer || 0) + dt;
       } else {
-        owner.carrierStallTimer = Math.max(0, (owner.carrierStallTimer || 0) - dt * 2.0);
+        owner.carrierStallTimer = Math.max(0, (owner.carrierStallTimer || 0) - dt * 0.9);
       }
-      const carrierStalled = (owner.carrierStallTimer || 0) > 0.80;
+      const carrierStalled = (owner.carrierStallTimer || 0) > 0.62;
+
+      if ((owner.evadeLockTimer || 0) > 0) {
+        owner.evadeLockTimer = Math.max(0, owner.evadeLockTimer - dt);
+      }
+      if ((owner.qbWalkTimer || 0) > 0) {
+        owner.qbWalkTimer = Math.max(0, owner.qbWalkTimer - dt);
+      }
 
       const onBreakaway =
         !carrierBehindNet &&
@@ -2815,11 +2839,24 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             Math.abs(owner.y - 50) > 12 &&
             shootScore < 55));
 
+      const rawProtectTrigger =
+        defenderBlockingDrive ||
+        statueBlockingDrive ||
+        carrierStalled ||
+        (nearestDef < 8.2 && shotLaneBlocked) ||
+        (inOffZone && owner.maneuverMode === 'curl' && owner.holdTimer < 1.2 && shootScore < 48);
+
       const wantsPossessionProtect =
         !onBreakaway &&
-        !hasClearPathToNet &&
+        !(hasClearPathToNet && nearestDef > 11.0) &&
         !wantsBehindNet &&
-        (defenderBlockingDrive || statueBlockingDrive || carrierStalled || (nearestDef < 8.2 && shotLaneBlocked) || (inOffZone && owner.maneuverMode === 'curl' && owner.holdTimer < 1.2 && shootScore < 48));
+        (rawProtectTrigger || (owner.evadeLockTimer || 0) > 0);
+
+      if (!wantsPossessionProtect) {
+        owner.evadeLockTimer = 0;
+        owner.evadeDirY = 0;
+        owner.evadeMode = null;
+      }
 
       if (!wantsBehindNet && !carrierBehindNet && forwardGoalDist > 5.0) {
         owner.behindNetExitSide = null;
@@ -2865,7 +2902,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           : { x: bx, y: by };
         owner.targetX = safeBreak.x;
         owner.targetY = safeBreak.y;
-      } else if (owner.role === 'D' && inOffZone && !carrierBehindNet && forwardGoalDist > 24) {
+      } else if (owner.role === 'D' && inOffZone && !carrierBehindNet && forwardGoalDist > 24 && !wantsPossessionProtect) {
         const isOffQB = isOffensiveMindedDefenseman(owner);
         const highThreatOpponent = activeOpponents.some(
           d => (oppGoalX - d.x) * attackDir > 43
@@ -2888,16 +2925,30 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           carryTag = 'QB DIVE IN!';
           carryDetail = 'Offensive D diving into open circle to create danger!';
         } else {
-          // Walk the blue line laterally away from nearest high checker to open passing & screened-shot seams!
+          // Walk the blue line laterally with committed hysteresis so D never twitches at y = 50!
           const walkDepth = isOffQB ? 39.5 : 44.5;
-          let walkY = 50;
-          if (closestDefObj && Math.hypot(closestDefObj.x - owner.x, closestDefObj.y - owner.y) < 22) {
-            walkY = closestDefObj.y >= 50 ? 34 : 66;
-          } else {
-            walkY = owner.y < 46 ? 57 : (owner.y > 54 ? 43 : (ownerHand === 'L' ? 56 : 44));
-          }
           const qbX = oppGoalX - attackDir * walkDepth;
-          const spaced = adjustTargetForOpenIce(qbX, clamp(walkY, 22, 78), owner, skaters, iceObstacles, 15, 22);
+          const reachedWalkEnd =
+            (owner.qbWalkSide < 0 && owner.y < 31) ||
+            (owner.qbWalkSide > 0 && owner.y > 69);
+          if ((owner.qbWalkTimer || 0) <= 0 || !owner.qbWalkSide || reachedWalkEnd) {
+            let topClear = 999;
+            let botClear = 999;
+            for (const d of iceObstacles) {
+              topClear = Math.min(topClear, Math.hypot(d.x - qbX, d.y - 33));
+              botClear = Math.min(botClear, Math.hypot(d.x - qbX, d.y - 67));
+            }
+            if (reachedWalkEnd) {
+              owner.qbWalkSide = -owner.qbWalkSide;
+            } else if (Math.abs(botClear - topClear) > 3.5) {
+              owner.qbWalkSide = botClear >= topClear ? 1 : -1;
+            } else {
+              owner.qbWalkSide = owner.y < 48 ? 1 : (owner.y > 52 ? -1 : (ownerHand === 'L' ? 1 : -1));
+            }
+            owner.qbWalkTimer = 0.95;
+          }
+          const walkY = owner.qbWalkSide > 0 ? 67 : 33;
+          const spaced = adjustTargetForOpenIce(qbX, walkY, owner, skaters, lightningStatues, 12, 18);
           owner.targetX = spaced.x;
           owner.targetY = spaced.y;
           carryTag = isOffQB ? 'QB WALK LINE' : 'HOLD POINT';
@@ -2905,7 +2956,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             ? 'Walking the blue line to create space & look for screens/lanes'
             : 'Controlling the point & staying ready for defensive transition';
         }
-      } else if (hasClearPathToNet) {
+      } else if (hasClearPathToNet && !wantsPossessionProtect) {
         // Clear lane to the net — forwards take full advantage and drive hard!
         const clearTargetX = oppGoalX - attackDir * 15.2;
         const clearTargetY = clamp(lerp(owner.y, 50, 0.74), 40, 60);
@@ -2951,28 +3002,75 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           carryDetail = 'Curling out from behind the net to attack the front!';
         }
       } else if (wantsPossessionProtect) {
-        // Avoid skating chest-first into defenders — cut laterally or curl back to retain possession!
-        const refDef = blockingDefObj || closestDefObj;
-        let escapeDirY;
-        if (owner.y < 23) escapeDirY = 1;
-        else if (owner.y > 77) escapeDirY = -1;
-        else if (refDef) escapeDirY = owner.y >= refDef.y ? 1 : -1;
-        else escapeDirY = carrierTop ? 1 : -1;
+        // Committed evasion maneuver with hysteresis: evaluates open-ice cut vs button-hook curl
+        // waypoints and locks (evadeDirY, evadeMode) for ~0.82s so carriers NEVER oscillate at board/depth thresholds!
+        const hitBoardWall =
+          (owner.y < 14.5 && (owner.evadeDirY || 0) < 0) ||
+          (owner.y > 85.5 && (owner.evadeDirY || 0) > 0);
+        if ((owner.evadeLockTimer || 0) <= 0 || !owner.evadeDirY || !owner.evadeMode || hitBoardWall) {
+          const allowCurl = (inOffZone && forwardGoalDist < 28) || nearestDef < 8.2;
+          const modes = allowCurl ? ['cut', 'curl'] : ['cut'];
+          let bestCand = null;
+          let bestVal = -999;
 
-        const lateralCutY = clamp(owner.y + escapeDirY * 18.0, 16, 84);
-        let safeX;
-        if (inOffZone && forwardGoalDist < 22 && nearestDef < 8.5) {
-          // Button-hook / cycle slightly higher toward open circle to keep possession alive!
-          safeX = clamp(owner.x - attackDir * 4.5, 32, 168);
-          carryTag = 'CURL & PROTECT';
-          carryDetail = 'Curling away from defender to keep possession';
-        } else {
-          // Lateral cut into open ice around the defender rather than pushing into them!
-          safeX = clamp(owner.x + attackDir * 11.5, 24, 176);
-          carryTag = 'LATERAL CUT';
-          carryDetail = 'Cutting laterally into open ice to avoid defender';
+          for (const dirY of [-1, 1]) {
+            if (owner.y < 15.5 && dirY < 0) continue;
+            if (owner.y > 84.5 && dirY > 0) continue;
+            for (const mode of modes) {
+              const candX = mode === 'curl'
+                ? clamp(owner.x - attackDir * 11.5, 24, 176)
+                : clamp(owner.x + attackDir * 13.5, 22, 178);
+              const candY = clamp(owner.y + dirY * 18.5, 13.5, 86.5);
+              const stepDist = Math.hypot(candX - owner.x, candY - owner.y);
+              if (stepDist < 7.0) continue;
+
+              let minPathD = 999;
+              let minEndD = 999;
+              for (const obs of iceObstacles) {
+                minPathD = Math.min(minPathD, pointToSegmentDist(obs.x, obs.y, owner.x, owner.y, candX, candY));
+                minEndD = Math.min(minEndD, Math.hypot(obs.x - candX, obs.y - candY));
+              }
+              const boardMargin = Math.min(candY - 10, 90 - candY);
+              const modeBias = mode === 'cut'
+                ? (forwardGoalDist >= 20 ? 3.2 : 0.8)
+                : (forwardGoalDist < 20 && nearestDef < 8.2 ? 3.4 : 0);
+              const momentumBias = (owner.vy || 0) * dirY > 1.5 ? 2.0 : 0;
+              const val =
+                clamp(minPathD, 0, 15) * 1.65 +
+                clamp(minEndD, 0, 18) * 0.85 +
+                clamp(boardMargin, 0, 14) * 0.35 +
+                modeBias +
+                momentumBias;
+              if (val > bestVal) {
+                bestVal = val;
+                bestCand = { dirY, mode };
+              }
+            }
+          }
+
+          if (!bestCand) {
+            bestCand = { dirY: owner.y < 50 ? 1 : -1, mode: 'cut' };
+          }
+          owner.evadeDirY = bestCand.dirY;
+          owner.evadeMode = bestCand.mode;
+          owner.evadeLockTimer = 0.82;
         }
-        const spaced = adjustTargetForOpenIce(safeX, lateralCutY, owner, skaters, iceObstacles, 16, 22);
+
+        const escapeDirY = owner.evadeDirY;
+        const lateralCutY = clamp(owner.y + escapeDirY * 18.5, 13.5, 86.5);
+        let safeX;
+        if (owner.evadeMode === 'curl') {
+          safeX = clamp(owner.x - attackDir * 11.5, 24, 176);
+          carryTag = 'CURL & PROTECT';
+          carryDetail = 'Curling away from defender into open space';
+        } else {
+          safeX = clamp(owner.x + attackDir * 13.5, 22, 178);
+          carryTag = 'LATERAL CUT';
+          carryDetail = 'Cutting laterally around defender at full stride';
+        }
+        // Only space against teammates & frozen lightning statues so live opponent repulsion
+        // never pushes the committed evasion target backward onto the carrier's own skates!
+        const spaced = adjustTargetForOpenIce(safeX, lateralCutY, owner, skaters, lightningStatues, 12, 16);
         owner.targetX = spaced.x;
         owner.targetY = spaced.y;
       } else if (inOffZone && ownerStyle === 'sniper' && owner.maneuverMode === 'flank_snipe' && distToGoal > 24) {
@@ -3069,6 +3167,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         const jitterP = (Math.random() - 0.5) * 8;
         const effShoot = shootScore + jitterS;
         const effPass = bestPass.score + jitterP;
+        const underHeavyPin = carrierStalled || (owner.holdTimer > 1.45 && nearestDef < 8.8);
+        const passMinScore = underHeavyPin ? 38 : 51;
 
         const angleCos = Math.abs(oppGoalX - owner.x) / Math.max(distToGoal, 1);
         const isHighDangerShot =
@@ -3099,11 +3199,38 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           !bestPass.blocked &&
           !onBreakaway &&
           !(hasClearPathToNet && bestPass.isBackward) &&
-          (effPass >= carryScore || carrierBehindNet || (defenderBlockingDrive && bestPass.score >= 51)) &&
-          bestPass.score >= 51 &&
-          (owner.holdTimer >= 0.34 || nearestDef < 10.5 || defenderBlockingDrive || carrierBehindNet)
+          (effPass >= carryScore || carrierBehindNet || underHeavyPin || (defenderBlockingDrive && bestPass.score >= passMinScore)) &&
+          bestPass.score >= passMinScore &&
+          (owner.holdTimer >= 0.34 || nearestDef < 10.5 || defenderBlockingDrive || carrierBehindNet || underHeavyPin)
         ) {
           executePass(owner, bestPass, state, onLog);
+        } else if ((owner.carrierStallTimer || 0) >= 0.88 && offPuck.length > 0) {
+          // Pinned / stalled carrier escape valve: move the puck decisively rather than standing locked with a checker!
+          if (bestPass.target && !bestPass.blocked && bestPass.score >= 33) {
+            executePass(owner, bestPass, state, onLog);
+          } else if (inOffZone && !carrierBehindNet && distToGoal < 52 && shootScore >= 33) {
+            executeShot(owner, state, onLog, false);
+          } else {
+            const openMate = [...offPuck].sort((a, b) => {
+              const dA = activeOpponents.reduce((m, o) => Math.min(m, Math.hypot(o.x - a.x, o.y - a.y)), 99);
+              const dB = activeOpponents.reduce((m, o) => Math.min(m, Math.hypot(o.x - b.x, o.y - b.y)), 99);
+              return dB - dA;
+            })[0] || offPuck[0];
+            const boardSideY = openMate.y <= 50 ? 16 : 84;
+            executePass(
+              owner,
+              {
+                target: openMate,
+                leadX: clamp(lerp(owner.x + attackDir * 18, openMate.x, 0.65), 18, 182),
+                leadY: clamp(lerp(openMate.y, boardSideY, 0.38), 13, 87),
+                score: 46,
+                blocked: false
+              },
+              state,
+              onLog
+            );
+          }
+          owner.carrierStallTimer = 0;
         } else if (carrierBehindNet && (owner.behindNetTimer || 0) >= 1.85 && offPuck.length > 0) {
           // Escape valve: never stay trapped behind the cage — rim/feed puck out to open corner/point!
           const fallbackMate = (bestPass && bestPass.target) || pointPlayer || offPuck[0];

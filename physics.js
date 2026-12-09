@@ -2809,24 +2809,31 @@ export function stepSimulation(state, dt, callbacks) {
         }
 
         // Skating directly forward into a defender: stop continuous chest-pushing & decent chance of losing puck!
-        if (carrier && d <= carrier.r + def.r + 0.22) {
+        if (carrier && d <= carrier.r + def.r + 0.35) {
           const toDefX = -nx;
           const toDefY = -ny;
           const carrierSpd = Math.hypot(carrier.vx, carrier.vy);
           const carrierIntoDefSpeed = carrier.vx * toDefX + carrier.vy * toDefY;
           const intoDefCos = carrierSpd > 1 ? carrierIntoDefSpeed / carrierSpd : 0;
-          if (carrierSpd > 11.5 && intoDefCos >= 0.70 && (carrier.trafficCheckCooldown || 0) <= 0) {
-            carrier.trafficCheckCooldown = 0.78;
-            // Deflect carrier laterally off the defender so they never continuously push straight through!
-            const latSign = (carrier.vx * (-toDefY) + carrier.vy * toDefX) >= 0 ? 1 : -1;
+          if (carrierSpd > 7.6 && intoDefCos >= 0.60 && (carrier.trafficCheckCooldown || 0) <= 0) {
+            carrier.trafficCheckCooldown = 0.72;
+            // Deflect carrier laterally off the defender into open ice so they never continuously push straight through!
+            const candSignA = 1;
+            const candSignB = -1;
+            const yA = carrier.y + toDefX * candSignA * 10;
+            const yB = carrier.y + toDefX * candSignB * 10;
+            const marginA = Math.min(yA - 8, 92 - yA);
+            const marginB = Math.min(yB - 8, 92 - yB);
+            const velPref = (carrier.vx * (-toDefY) + carrier.vy * toDefX) >= 0 ? 1 : -1;
+            const latSign = Math.abs(marginA - marginB) > 6 ? (marginA >= marginB ? 1 : -1) : velPref;
             const tx = -toDefY * latSign;
             const ty = toDefX * latSign;
-            carrier.vx = tx * 16.5 - toDefX * 5.5;
-            carrier.vy = ty * 16.5 - toDefY * 5.5;
+            carrier.vx = tx * 17.5 - toDefX * 6.0;
+            carrier.vy = ty * 17.5 - toDefY * 6.0;
             if (state.sfx) state.sfx.bump();
 
             const losePuckProb = clamp(
-              0.44 + (intoDefCos - 0.70) * 0.55 + ((defChk + defStr) * 0.5 - (carPck + carStr) * 0.5) * 0.006,
+              0.44 + Math.max(0, intoDefCos - 0.60) * 0.50 + ((defChk + defStr) * 0.5 - (carPck + carStr) * 0.5) * 0.006,
               0.24,
               0.72
             );
@@ -2933,6 +2940,96 @@ export function stepSimulation(state, dt, callbacks) {
             }
           }
         }
+      }
+    }
+
+    // 3. SUSTAINED CLOSE-CONTACT 1-ON-1 PUCK BATTLE / TIE-UP RESOLUTION:
+    // Prevents a carrier and checker from ever standing glued together in a prolonged stalemate!
+    if (carrier && state.phase === 'play' && defenders.length > 0) {
+      let closestDef = null;
+      let minDefD = 999;
+      for (const def of defenders) {
+        const dd = Math.hypot(carrier.x - def.x, carrier.y - def.y);
+        if (dd < minDefD) {
+          minDefD = dd;
+          closestDef = def;
+        }
+      }
+      if (closestDef && minDefD <= carrier.r + closestDef.r + 1.65) {
+        carrier.closeContactTimer = (carrier.closeContactTimer || 0) + dt;
+        if (carrier.closeContactTimer >= 0.85) {
+          carrier.closeContactTimer = 0;
+          const defChk = getEffectiveSkill(closestDef, 'checking', closestDef.ratings.defense || 82);
+          const defStr = getEffectiveSkill(closestDef, 'strength', 82);
+          const carSpd = getEffectiveSkill(carrier, 'speed', carrier.ratings.skating || 84);
+          const defScore = defChk * 0.55 + defStr * 0.45;
+          const atkScore = carPck * 0.48 + carStr * 0.34 + carSpd * 0.18;
+          const stripProb = clamp(0.50 + (defScore - atkScore) * 0.008, 0.25, 0.78);
+
+          const awayDx = carrier.x - closestDef.x;
+          const awayDy = carrier.y - closestDef.y;
+          const awayLen = Math.max(0.01, Math.hypot(awayDx, awayDy));
+          const ux = awayDx / awayLen;
+          const uy = awayDy / awayLen;
+          // Pick tangent direction that steers away from the nearest side board into open ice
+          const tanAx = -uy, tanAy = ux;
+          const tanBx = uy, tanBy = -ux;
+          const testAy = carrier.y + tanAy * 12;
+          const testBy = carrier.y + tanBy * 12;
+          const clearA = Math.min(testAy - 10, 90 - testAy);
+          const clearB = Math.min(testBy - 10, 90 - testBy);
+          const sx = clearA >= clearB ? tanAx : tanBx;
+          const sy = clearA >= clearB ? tanAy : tanBy;
+
+          if (Math.random() < stripProb) {
+            const lostBy = carrier;
+            addPlayerFeudHeat(state, closestDef, lostBy, 10, { kind: 'puck_strip' });
+            lostBy.pickupCooldown = 0.85;
+            lostBy.slapWindupTimer = 0;
+            state.stats.steals[closestDef.team]++;
+            ensurePlayerGameStats(closestDef).takeaways++;
+            ensurePlayerGameStats(lostBy).turnovers++;
+            if (state.sfx) state.sfx.stickTap();
+
+            if (Math.random() < 0.50) {
+              assignPuckTo(closestDef, state, onLog);
+              closestDef.vx = -sx * 16.5 - ux * 6.5;
+              closestDef.vy = -sy * 16.5 - uy * 6.5;
+              closestDef.aiTag = 'TIE-UP WIN!';
+              closestDef.aiDetail = `Muscled puck away from ${lostBy.name}!`;
+              onLog(`${closestDef.name} muscles ${lostBy.name} off the puck in a tight battle!`, closestDef.team);
+            } else {
+              state.puck.owner = null;
+              closestDef.pickupCooldown = Math.max(closestDef.pickupCooldown || 0, 0.28);
+              const openAng = Math.atan2(50 - lostBy.y, 100 - lostBy.x) + (Math.random() - 0.5) * 0.85;
+              state.puck.vx = Math.cos(openAng) * 36;
+              state.puck.vy = Math.sin(openAng) * 36;
+              state.puck.isShot = false;
+              state.puck.isSlapshot = false;
+              state.puck.passTargetId = null;
+              onLog(`${closestDef.name} battles ${lostBy.name} and pokes the puck free into open ice!`, closestDef.team);
+            }
+            carrier = null;
+          } else {
+            // Skilled/strong carrier spins off the defender cleanly into open space!
+            const spinVx = sx * 21.5 + ux * 7.5;
+            const spinVy = sy * 21.5 + uy * 7.5;
+            carrier.vx = spinVx;
+            carrier.vy = spinVy;
+            carrier.facing = Math.atan2(spinVy, spinVx);
+            carrier.evadeDirY = spinVy >= 0 ? 1 : -1;
+            carrier.evadeMode = 'cut';
+            carrier.evadeLockTimer = 0.75;
+            closestDef.vx *= 0.32;
+            closestDef.vy *= 0.32;
+            closestDef.checkCooldown = Math.max(closestDef.checkCooldown || 0, 0.85);
+            carrier.aiTag = 'SPIN OFF!';
+            carrier.aiDetail = `Spun off ${closestDef.name}'s check into open ice!`;
+            if (state.sfx) state.sfx.bump();
+          }
+        }
+      } else {
+        carrier.closeContactTimer = Math.max(0, (carrier.closeContactTimer || 0) - dt * 1.35);
       }
     }
   }
@@ -3056,39 +3153,70 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   // Sliding-Window Net-Displacement Oscillation Watchdog:
-  // Catches back-and-forth oscillations (where instantaneous speed > 2.8 ft/s so liveStallTimer stays 0,
-  // yet net displacement over 2.35s is < 6.2 ft — e.g., behind-the-net or post-boundary chatter!).
+  // Tracks carrier body center (not stick-blade puck position, which can swing 7+ ft while stationary!)
+  // so neither a pinned carrier nor a wedged loose puck can ever stall or oscillate in place!
   if (!(puck.owner && puck.owner.isGoalie)) {
-    if (typeof state._puckAnchorX !== 'number' || typeof state._puckAnchorY !== 'number') {
-      state._puckAnchorX = puck.x;
-      state._puckAnchorY = puck.y;
+    const activeCarrier = puck.owner && !puck.owner.isGoalie ? puck.owner : null;
+    const curOwnerKey = activeCarrier ? activeCarrier.id : '__loose__';
+    const refX = activeCarrier ? activeCarrier.x : puck.x;
+    const refY = activeCarrier ? activeCarrier.y : puck.y;
+    const radiusThresh = activeCarrier ? 7.4 : 6.2;
+    const timeThresh = activeCarrier ? 1.38 : 2.15;
+
+    if (
+      state._anchorOwnerKey !== curOwnerKey ||
+      typeof state._puckAnchorX !== 'number' ||
+      typeof state._puckAnchorY !== 'number'
+    ) {
+      state._anchorOwnerKey = curOwnerKey;
+      state._puckAnchorX = refX;
+      state._puckAnchorY = refY;
       state._puckAnchorTimer = 0;
-    } else if (Math.hypot(puck.x - state._puckAnchorX, puck.y - state._puckAnchorY) < 6.2) {
+    } else if (Math.hypot(refX - state._puckAnchorX, refY - state._puckAnchorY) < radiusThresh) {
       state._puckAnchorTimer = (state._puckAnchorTimer || 0) + dt;
-      if (state._puckAnchorTimer >= 2.35) {
+      if (state._puckAnchorTimer >= timeThresh) {
         state._puckAnchorTimer = 0;
-        const exitTopSide = puck.y <= 50 ? -1 : 1;
-        const nearBehindCage = puck.x < 18.0 || puck.x > 182.0;
-        if (puck.owner && !puck.owner.isGoalie) {
-          const carrier = puck.owner;
-          carrier.pickupCooldown = 0.65;
+        const exitTopSide = refY <= 50 ? -1 : 1;
+        const nearBehindCage = refX < 18.0 || refX > 182.0;
+        if (activeCarrier) {
+          const carrier = activeCarrier;
+          const mates = state.players.filter(
+            pl => pl.team === carrier.team && pl.id !== carrier.id && !pl.isGoalie && !isPlayerUnavailable(pl)
+          );
+          const opps = state.players.filter(
+            pl => pl.team !== carrier.team && !pl.isGoalie && !isPlayerUnavailable(pl)
+          );
+          let outX = 100;
+          let outY = exitTopSide < 0 ? 64 : 36;
+          if (nearBehindCage) {
+            outX = refX < 100 ? 30.0 : 170.0;
+            outY = exitTopSide < 0 ? 18.0 : 82.0;
+          } else if (mates.length > 0) {
+            const bestMate = [...mates].sort((a, b) => {
+              const clearA = opps.reduce((m, o) => Math.min(m, Math.hypot(o.x - a.x, o.y - a.y)), 99);
+              const clearB = opps.reduce((m, o) => Math.min(m, Math.hypot(o.x - b.x, o.y - b.y)), 99);
+              return clearB - clearA;
+            })[0];
+            outX = bestMate.x;
+            outY = bestMate.y;
+          }
+          carrier.pickupCooldown = 0.72;
           carrier.behindNetTimer = 2.5;
           carrier.behindNetExitSide = exitTopSide;
           puck.owner = null;
           puck.lastPasserId = carrier.id;
           puck.lastTouchTeam = carrier.team;
-          const outX = puck.x < 100 ? 28.0 : 172.0;
-          const outY = exitTopSide < 0 ? 18.0 : 82.0;
           const outAng = Math.atan2(outY - puck.y, outX - puck.x);
-          puck.vx = Math.cos(outAng) * (nearBehindCage ? 52 : 42);
-          puck.vy = Math.sin(outAng) * (nearBehindCage ? 52 : 42);
+          const chipSpeed = nearBehindCage ? 50 : 46;
+          puck.vx = Math.cos(outAng) * chipSpeed;
+          puck.vy = Math.sin(outAng) * chipSpeed;
           puck.isShot = false;
           puck.isSlapshot = false;
-          if (state.sfx) state.sfx.pass(50);
-          onLog(`${carrier.name} rims the puck around the corner boards to break free!`, carrier.team);
-        } else if (!puck.owner) {
-          const outX = puck.x < 100 ? 30.0 : 170.0;
-          const outY = exitTopSide < 0 ? 20.0 : 80.0;
+          if (state.sfx) state.sfx.pass(chipSpeed);
+          onLog(`${carrier.name} chips the puck free out of heavy pressure!`, carrier.team);
+        } else {
+          const outX = puck.x < 100 ? Math.max(42.0, puck.x + 18.0) : Math.min(158.0, puck.x - 18.0);
+          const outY = exitTopSide < 0 ? 24.0 : 76.0;
           const outAng = Math.atan2(outY - puck.y, outX - puck.x);
           puck.vx = Math.cos(outAng) * 44;
           puck.vy = Math.sin(outAng) * 44;
@@ -3096,12 +3224,11 @@ export function stepSimulation(state, dt, callbacks) {
           puck.isSlapshot = false;
           if (state.sfx) state.sfx.stickTap();
         }
-        state._puckAnchorX = puck.x;
-        state._puckAnchorY = puck.y;
+        state._anchorOwnerKey = '__reset__';
       }
     } else {
-      state._puckAnchorX = puck.x;
-      state._puckAnchorY = puck.y;
+      state._puckAnchorX = refX;
+      state._puckAnchorY = refY;
       state._puckAnchorTimer = 0;
     }
   } else {
