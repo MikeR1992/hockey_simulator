@@ -2392,6 +2392,9 @@ export function stepSimulation(state, dt, callbacks) {
     } else {
       p.holdTimer = 0;
       p.slapWindupTimer = 0;
+      if ((p.backcheckPressure || 0) > 0) {
+        p.backcheckPressure = Math.max(0, p.backcheckPressure - dt * 4.5);
+      }
     }
   }
 
@@ -2625,8 +2628,11 @@ export function stepSimulation(state, dt, callbacks) {
         ? clamp((spdSkill - 60) / 39, -0.65, 1.0)
         : 1.0 + clamp((spdSkill - 99) / 51, 0, 0.68);
       const rattledDrag = (p.rattledTimer || 0) > 0 ? 0.89 : 1.0;
-      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag;
-      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag;
+      const bp = state.puck.owner === p ? clamp(p.backcheckPressure || 0, 0, 1) : 0;
+      const backcheckSpeedMult = 1.0 - bp * 0.14;
+      const backcheckAccelMult = 1.0 - bp * 0.10;
+      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * backcheckSpeedMult;
+      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * backcheckAccelMult;
       const arriveFactor = dist < 4.2 ? clamp(dist / 4.2, 0.22, 1) : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
       const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
@@ -2771,6 +2777,7 @@ export function stepSimulation(state, dt, callbacks) {
 
     const carPck = getEffectiveSkill(carrier, 'puckControl', carrier.ratings.passing || 84);
     const carStr = getEffectiveSkill(carrier, 'strength', 84);
+    let maxBackcheckPressure = 0;
 
     for (const def of defenders) {
       const dx = carrier.x - def.x;
@@ -2949,26 +2956,53 @@ export function stepSimulation(state, dt, callbacks) {
 
       if (!carrier || state.phase !== 'play') break;
 
-      // 2. STICK POKE-CHECK & REACH-IN STICK PENALTY RISK
+      // 2. TRUE STICK-TO-PUCK POKE-CHECK vs. BACKCHECK / OVERTAKING HARASSMENT
       const defAbility = clamp(defChk / 100, 0.25, 1.35);
-      const reach = Math.max(5.85 + 2.25 * defAbility, carrier.r + def.r + 1.45);
-      if (d < reach && def.checkCooldown <= 0) {
+      const defReachScale = (def.build && def.build.reachScale) || 1.0;
+      const relDx = def.x - carrier.x;
+      const relDy = def.y - carrier.y;
+      // Longitudinal position of defender in carrier's facing frame (+ = ahead of carrier, - = behind carrier)
+      const fwdProj = relDx * cFx + relDy * cFy;
+      const defToPuckDist = Math.hypot(def.x - estPuckX, def.y - estPuckY);
+      const bodyBlockDist = pointToSegmentDist(carrier.x, carrier.y, def.x, def.y, estPuckX, estPuckY);
+      // Actual physical stick reach from defender's center to the PUCK itself (~6.4–7.1 ft)
+      const maxPuckPokeReach = (5.25 + 1.55 * defAbility) * defReachScale;
+
+      // A. Backcheck & Overtaking Disruption:
+      // When a defender trails or overtakes from behind (`fwdProj < 1.6`), they are too far behind the puck
+      // (and blocked by the carrier's body) to cleanly steal it — instead they ride the hip, lift the stick,
+      // slow the carrier down, disrupt shot power/accuracy, and (only when truly overtaking shoulder-to-shoulder) can jar a forward bobble!
+      if (fwdProj < 1.6 && d <= carrier.r + def.r + 3.2) {
+        const prox = clamp(1 - (d - (carrier.r + def.r)) / 3.2, 0.12, 1.0);
+        const overtakeFactor = fwdProj >= -2.4 ? 1.16 : 0.76;
+        const skillRatio = clamp(
+          0.88 + ((defChk * 0.55 + defStr * 0.45) - (carStr * 0.55 + carPck * 0.45)) * 0.008,
+          0.48,
+          1.34
+        );
+        const bpHere = clamp(prox * overtakeFactor * skillRatio, 0, 1.0);
+        if (bpHere > maxBackcheckPressure) maxBackcheckPressure = bpHere;
+      }
+
+      const canPhysicallyReachPuck =
+        defToPuckDist <= maxPuckPokeReach &&
+        fwdProj >= -0.55 &&
+        !(fwdProj < 0.85 && bodyBlockDist < carrier.r * 0.62);
+
+      if (canPhysicallyReachPuck && def.checkCooldown <= 0) {
+        // Defender is genuinely in front of or alongside the puck with an unobstructed stick lane!
         def.checkCooldown = 1.35;
 
-        const toDefAngle = Math.atan2(def.y - carrier.y, def.x - carrier.x);
-        const angleDiff = Math.abs(Math.atan2(Math.sin(toDefAngle - carrier.facing), Math.cos(toDefAngle - carrier.facing)));
-        const bodyShieldFactor = angleDiff > Math.PI * 0.58 ? 0.42 : 1.0;
-        // Forehand/Backhand puck protection: if the carrier pulled the puck to the far side of their body away from the checker!
-        const defToPuckDist = Math.hypot(def.x - estPuckX, def.y - estPuckY);
-        const stickShieldFactor = defToPuckDist > d + 1.05 ? 0.54 : (defToPuckDist < d - 1.15 ? 1.12 : 1.0);
         const windupFactor = carrier.slapWindupTimer > 0 ? 1.35 : 1.0;
         const elusiveFactor = carrierStyle === 'elusive' ? 0.82 : 1.0;
+        const angleQuality = fwdProj >= 1.25 ? 1.0 : 0.62; // Side-angle pokes are harder than head-on gap pokes
+        const stickDistFactor = clamp(1.14 - (defToPuckDist / Math.max(maxPuckPokeReach, 1)) * 0.36, 0.72, 1.12);
 
         const atkPoise = carPck * 0.65 + (carrier.ratings.iq || 82) * 0.35;
         const stealChance =
-          clamp(0.16 + (defChk - atkPoise) * 0.006, 0.04, 0.58) *
-          bodyShieldFactor *
-          stickShieldFactor *
+          clamp(0.17 + (defChk - atkPoise) * 0.006, 0.04, 0.56) *
+          angleQuality *
+          stickDistFactor *
           windupFactor *
           elusiveFactor;
 
@@ -2982,10 +3016,11 @@ export function stepSimulation(state, dt, callbacks) {
           ensurePlayerGameStats(def).takeaways++;
           ensurePlayerGameStats(strippedCarrier).turnovers++;
           if (state.sfx) state.sfx.stickTap();
-          if (Math.random() < 0.65) {
+          // Clean stick-to-stick takeaway only when defender is genuinely in front of the carrier (`fwdProj >= 1.2`)
+          if (fwdProj >= 1.2 && Math.random() < 0.64) {
             assignPuckTo(def, state, onLog);
             def.aiTag = 'STEAL!';
-            def.aiDetail = `Stripped puck from ${strippedCarrier.name}!`;
+            def.aiDetail = `Poke-checked puck cleanly from ${strippedCarrier.name}!`;
             onLog(
               wasWindingUp
                 ? `${def.name} strips ${strippedCarrier.name} mid-slapshot windup!`
@@ -2994,41 +3029,82 @@ export function stepSimulation(state, dt, callbacks) {
             );
           } else {
             state.puck.owner = null;
-            const popAngle = Math.atan2(strippedCarrier.y - def.y, strippedCarrier.x - def.x) + (Math.random() - 0.5) * 1.3;
-            state.puck.vx = Math.cos(popAngle) * 34;
-            state.puck.vy = Math.sin(popAngle) * 34;
+            const popAngle = Math.atan2(estPuckY - def.y, estPuckX - def.x) + (Math.random() - 0.5) * 0.95;
+            state.puck.vx = Math.cos(popAngle) * 33;
+            state.puck.vy = Math.sin(popAngle) * 33;
             state.puck.isShot = false;
             state.puck.isSlapshot = false;
             state.puck.passTargetId = null;
-            onLog(`${def.name} knocks the puck loose from ${strippedCarrier.name}!`, def.team);
+            onLog(`${def.name} pokes the puck off ${strippedCarrier.name}'s blade!`, def.team);
           }
           carrier = null;
           break;
-        } else {
-          // Missed reach-in check — if defender is trailing / beaten, risk of Hooking / Tripping / Slashing!
-          const atkDir = getAttackDir(carrier.team);
-          const defenderTrailing = (carrier.x - def.x) * atkDir > 1.2;
-          const carrierSpeed = Math.hypot(carrier.vx, carrier.vy);
-          if (defenderTrailing && carrierSpeed > 18) {
-            const foulProb = 0.058 + (isAggro ? 0.022 : 0);
-            if (Math.random() < foulProb) {
-              const callName = STICK_PENALTY_CALLS[Math.floor(Math.random() * STICK_PENALTY_CALLS.length)];
-              callMinorPenalty(def, callName, state, onLog, carrier);
-              if (state.phase !== 'play') break;
-            }
+        }
+      } else if (!canPhysicallyReachPuck && d < carrier.r + def.r + 1.35 && def.checkCooldown <= 0) {
+        // Trailing / overtaking backchecker CANNOT steal the puck from behind!
+        def.checkCooldown = 1.30;
+        const carrierSpeed = Math.hypot(carrier.vx, carrier.vy);
+
+        // 1) If backchecker has overtaken shoulder-to-shoulder onto the hip (`fwdProj >= -1.75` and tight contact),
+        //    stick-lift / body lean can occasionally cause the carrier to bobble the puck FORWARD (never stolen backward!).
+        const overtakenHip = fwdProj >= -1.75 && d <= carrier.r + def.r + 0.85;
+        const atkControl = carPck * 0.62 + carStr * 0.38;
+        const bobbleProb = overtakenHip
+          ? clamp(0.09 + (defChk - atkControl) * 0.0045, 0.025, 0.19)
+          : 0;
+
+        if (bobbleProb > 0 && Math.random() < bobbleProb) {
+          const harassed = carrier;
+          harassed.pickupCooldown = 0.50;
+          harassed.slapWindupTimer = 0;
+          def.pickupCooldown = Math.max(def.pickupCooldown || 0, 0.38);
+          if (state.sfx) state.sfx.stickTap();
+          state.puck.owner = null;
+          // Puck slips FORWARD off the carrier's stick in their skating direction — never backward onto the trailing checker!
+          const fwdAng = (harassed.facing || 0) + (Math.random() - 0.5) * 0.68;
+          const slipSpd = clamp(carrierSpeed * 0.82 + 9.0, 18, 34);
+          state.puck.vx = Math.cos(fwdAng) * slipSpd;
+          state.puck.vy = Math.sin(fwdAng) * slipSpd;
+          state.puck.isShot = false;
+          state.puck.isSlapshot = false;
+          state.puck.passTargetId = null;
+          def.aiTag = 'STICK LIFT!';
+          def.aiDetail = `Backcheck pressure disrupted ${harassed.name}'s handle!`;
+          onLog(`${def.name} overtakes ${harassed.name} on the backcheck and disrupts their handle on the puck!`, def.team);
+          carrier = null;
+          break;
+        }
+
+        // 2) Beaten defender reaching in illegally from behind at speed risks Hooking / Tripping / Slashing!
+        const atkDir = getAttackDir(carrier.team);
+        const defenderTrailing = fwdProj < -0.9 || (carrier.x - def.x) * atkDir > 1.2;
+        if (defenderTrailing && carrierSpeed > 18) {
+          const foulProb = 0.058 + (isAggro ? 0.022 : 0);
+          if (Math.random() < foulProb) {
+            const callName = STICK_PENALTY_CALLS[Math.floor(Math.random() * STICK_PENALTY_CALLS.length)];
+            callMinorPenalty(def, callName, state, onLog, carrier);
+            if (state.phase !== 'play') break;
           }
         }
       }
     }
 
+    if (carrier) {
+      const bpRate = maxBackcheckPressure > (carrier.backcheckPressure || 0) ? 11.5 : 3.4;
+      carrier.backcheckPressure = lerp(carrier.backcheckPressure || 0, maxBackcheckPressure, clamp(dt * bpRate, 0, 1));
+    }
+
     // 3. SUSTAINED CLOSE-CONTACT 1-ON-1 PUCK BATTLE / TIE-UP RESOLUTION:
-    // Prevents a carrier and checker from ever standing glued together in a prolonged stalemate!
+    // Only applies when a defender is genuinely in front of or shoulder-to-shoulder with the carrier (`fwdProj >= -0.65`)
+    // and within physical reach of the puck — NEVER to a defender chasing from behind!
     if (carrier && state.phase === 'play' && defenders.length > 0) {
       let closestDef = null;
       let minDefD = 999;
       for (const def of defenders) {
         const dd = Math.hypot(carrier.x - def.x, carrier.y - def.y);
-        if (dd < minDefD) {
+        const defFwdProj = (def.x - carrier.x) * cFx + (def.y - carrier.y) * cFy;
+        const defPuckD = Math.hypot(def.x - estPuckX, def.y - estPuckY);
+        if (defFwdProj >= -0.65 && defPuckD <= 7.8 && dd < minDefD) {
           minDefD = dd;
           closestDef = def;
         }
@@ -3059,6 +3135,7 @@ export function stepSimulation(state, dt, callbacks) {
           const sx = clearA >= clearB ? tanAx : tanBx;
           const sy = clearA >= clearB ? tanAy : tanBy;
 
+          const closeDefFwdProj = (closestDef.x - carrier.x) * cFx + (closestDef.y - carrier.y) * cFy;
           if (Math.random() < stripProb) {
             const lostBy = carrier;
             addPlayerFeudHeat(state, closestDef, lostBy, 10, { kind: 'puck_strip' });
@@ -3069,7 +3146,7 @@ export function stepSimulation(state, dt, callbacks) {
             ensurePlayerGameStats(lostBy).turnovers++;
             if (state.sfx) state.sfx.stickTap();
 
-            if (Math.random() < 0.50) {
+            if (closeDefFwdProj >= 1.0 && Math.random() < 0.50) {
               assignPuckTo(closestDef, state, onLog);
               closestDef.vx = -sx * 16.5 - ux * 6.5;
               closestDef.vy = -sy * 16.5 - uy * 6.5;

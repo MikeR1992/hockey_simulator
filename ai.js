@@ -1982,9 +1982,13 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const forehandAcc = isOnForehandFlank(shooter.x, shooter.y, shooter.team, hand) ? 0.93 : 1.0;
   const variantAcc = shotVariant === 'deke' ? 0.72 : (shotVariant === 'across' ? 0.80 : 1.0);
 
+  const backPress = clamp(shooter.backcheckPressure || 0, 0, 1);
+  const backcheckAccMult = 1.0 + backPress * 0.58;
+  const backcheckPwrMult = 1.0 - backPress * 0.19;
+
   // Triangular error distribution (`random() - random()`) clusters most shots near target while preserving realistic misses!
   const baseSpreadY = Math.max(1.55, lerp(6.6, 3.65, accNorm));
-  const maxErrorY = baseSpreadY * distFactor * pressureMult * rushMult * slapMult * styleAcc * forehandAcc * variantAcc;
+  const maxErrorY = baseSpreadY * distFactor * pressureMult * rushMult * slapMult * styleAcc * forehandAcc * variantAcc * backcheckAccMult;
   aimY += (Math.random() - Math.random()) * maxErrorY;
 
   const dx = goalX - shooter.x;
@@ -1992,10 +1996,10 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const angle = Math.atan2(dy, dx);
   const powerBoost = style === 'aggressive' ? 1.04 : 1.0;
   const variantSpd = shotVariant === 'deke' ? 0.83 : (shotVariant === 'across' ? 0.91 : 1.0);
-  const shotSpeed = (isSlapshot ? 143.0 : 110.0) * pwrAbility * powerBoost * variantSpd;
+  const shotSpeed = (isSlapshot ? 143.0 : 110.0) * pwrAbility * powerBoost * variantSpd * backcheckPwrMult;
 
   const baseSpreadZ = Math.max(0.16, lerp(0.96, 0.38, accNorm));
-  const maxErrorZ = baseSpreadZ * clamp(0.46 + distFactor * 0.58, 0.54, 1.26) * pressureMult * (isSlapshot ? 1.14 : 1.0);
+  const maxErrorZ = baseSpreadZ * clamp(0.46 + distFactor * 0.58, 0.54, 1.26) * pressureMult * (isSlapshot ? 1.14 : 1.0) * (1.0 + backPress * 0.50);
   const aimZ = Math.max(0.10, baseAimZ + (Math.random() - Math.random()) * maxErrorZ);
 
   // Exact analytical flight time accounting for exponential air drag (`drag = 0.58^dt`, k = -ln(0.58) ≈ 0.5447)
@@ -2042,9 +2046,9 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.isShot = true;
   puck.isSlapshot = Boolean(isSlapshot);
   puck.shotVariant = shotVariant || null;
-  puck.dekeQuality = shotVariant === 'deke'
+  puck.dekeQuality = (shotVariant === 'deke'
     ? 0.15 * clamp((pckSkill - 60) / 38, 0.20, 1.40)
-    : (shotVariant === 'across' ? 0.115 : 0);
+    : (shotVariant === 'across' ? 0.115 : 0)) * (1.0 - backPress * 0.65);
   puck.shotTeam = shooter.team;
   puck.sogCountedForShot = false;
   puck.missedWideLogged = false;
@@ -2155,14 +2159,18 @@ export function executePass(passer, option, state, onLog) {
   const fromBehindNet = (goalX - passer.x) * attackDir < 2.2 && Math.abs(passer.x - goalX) < 13;
   const pckSkill = getEffectiveSkill(passer, 'puckControl', passer.ratings.passing || 84);
   const passAbility = clamp(pckSkill / 100, 0.30, 1.32);
-  const passSpeed = 98.0 * passAbility;
+  const backPress = clamp(passer.backcheckPressure || 0, 0, 1);
+  const passSpeed = 98.0 * passAbility * (1.0 - backPress * 0.12);
   const flightTime = dist / passSpeed;
 
   const leadX = clamp(tm.x + tm.vx * flightTime * 0.65, 14, 186);
   const leadY = clamp(tm.y + tm.vy * flightTime * 0.65, 9, 91);
 
   let angle = Math.atan2(leadY - passer.y, leadX - passer.x);
-  const maxAngleErr = Math.max(0.002, lerp(0.18, 0.008, clamp((passAbility - 0.25) / 0.85, 0, 1.15))) * (style === 'playmaker' ? 0.80 : 1.0);
+  const maxAngleErr =
+    Math.max(0.002, lerp(0.18, 0.008, clamp((passAbility - 0.25) / 0.85, 0, 1.15))) *
+    (style === 'playmaker' ? 0.80 : 1.0) *
+    (1.0 + backPress * 0.65);
   angle += (Math.random() - 0.5) * 2 * maxAngleErr;
 
   const puck = state.puck;
@@ -3247,6 +3255,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             !(owner.recentWrapTimer > 0) &&
             distToGoal >= slapDistMin &&
             nearestDef > 8.8 &&
+            (owner.backcheckPressure || 0) < 0.42 &&
             !(owner.justReceivedTimer > 0 && distToGoal < 30);
           if (canWindupSlap) {
             const shootAbility = clamp(owner.ratings.shooting / 100, 0.25, 1.0);

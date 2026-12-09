@@ -576,24 +576,30 @@ function buildFallbackPlayerMesh(isGoalie) {
   hip.add(headPiv);
 
   if (isGoalie) {
-    const thighGeo = new THREE.BoxGeometry(0.85, 1.25, 1.05);
-    const shinGeo = new THREE.BoxGeometry(0.80, 1.65, 1.12);
+    const thighGeo = new THREE.BoxGeometry(1.16, 1.02, 1.16);
+    const calfGeo = new THREE.CylinderGeometry(0.36, 0.32, 1.32, 12);
+    const shinPadGeo = new THREE.BoxGeometry(0.42, 2.38, 1.12);
+    const legWrapMat = new THREE.MeshStandardMaterial({ color: 0x141922, roughness: 0.80 });
     for (const [side, zOff] of [['Left', -0.95], ['Right', 0.95]]) {
       const lp = new THREE.Group();
       lp.name = `Pad${side}Pivot`;
       lp.position.set(0.08, -0.04, zOff);
       const thigh = new THREE.Mesh(thighGeo, darkMat);
-      thigh.position.set(0, -0.62, 0);
+      thigh.name = `GoalieThigh${side}`;
+      thigh.position.set(0.04, -0.48, 0);
       thigh.castShadow = true;
       lp.add(thigh);
 
       const kp = new THREE.Group();
       kp.name = `Knee${side}Pivot`;
       kp.position.set(0, -1.26, 0);
-      const shin = new THREE.Mesh(shinGeo, new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
-      shin.position.set(0.25, -0.72, 0);
+      const calf = new THREE.Mesh(calfGeo, legWrapMat);
+      calf.position.set(0.0, -0.70, 0);
+      const shin = new THREE.Mesh(shinPadGeo, new THREE.MeshStandardMaterial({ name: 'GoaliePadPrimary', color: 0xf8fafc, roughness: 0.34 }));
+      shin.name = `LegPad${side}`;
+      shin.position.set(0.60, -0.34, 0);
       shin.castShadow = true;
-      kp.add(shin);
+      kp.add(calf, shin);
 
       lp.add(kp);
       hip.add(lp);
@@ -1196,7 +1202,35 @@ function resolveGoaliePadColors(palette) {
     ? trm
     : (rgbDist01(mainRgb, secRgb) >= 0.18 ? sec : 0xf8fafc);
 
-  return { padMain, padAccent, padTrim };
+  // Modern NHL Goalie Breezers / Pants (covering waist & upper thighs above the knees):
+  // Dark black/charcoal or deep dark muted secondary nylon shell so the upper-leg pants
+  // clearly contrast with the bright solid team-colored leg pads strapped over the shins & knees!
+  const [, , lPadOut] = rgbToHsl01(mainRgb[0], mainRgb[1], mainRgb[2]);
+  const [hSec, sSec, lSec] = rgbToHsl01(secRgb[0], secRgb[1], secRgb[2]);
+  let pantMain;
+  if (lPadOut < 0.28) {
+    // Dark/black leg pads (e.g. Buckland): use a dark muted secondary / slate-navy pant shell for subtle pro contrast
+    const baseHue = sSec >= 0.14 ? hSec : h;
+    const baseSat = sSec >= 0.14 ? clamp(sSec * 0.48, 0.14, 0.36) : 0.14;
+    pantMain = hsl01ToHex(baseHue, baseSat, 0.21);
+  } else if (palette.pants !== undefined) {
+    const pRgb = hexToRgb01(palette.pants);
+    const [hp, sp, lp] = rgbToHsl01(pRgb[0], pRgb[1], pRgb[2]);
+    // Keep pants dark & muted even if palette.pants was moderately bright
+    const useSec = rgbDist01(pRgb, mainRgb) < 0.18 && sSec >= 0.12 && lSec < 0.55;
+    const hueUse = useSec ? hSec : hp;
+    const satUse = clamp((useSec ? sSec : sp) * 0.52, 0.05, 0.34);
+    const litUse = clamp(Math.min(lp, 0.17), 0.10, 0.18);
+    pantMain = hsl01ToHex(hueUse, satUse, litUse);
+  } else if (lSec <= 0.42) {
+    pantMain = hsl01ToHex(hSec, clamp(sSec * 0.50, 0.05, 0.34), clamp(lSec * 0.48, 0.10, 0.18));
+  } else {
+    // Default pro black/charcoal nylon shell tinted subtly with secondary/primary hue
+    pantMain = mixHex(0x121720, sec, 0.14);
+  }
+  const pantPiping = mixHex(pantMain, padAccent, 0.58);
+
+  return { padMain, padAccent, padTrim, pantMain, pantPiping };
 }
 
 function applyPlanarPadUVs(geom) {
@@ -1718,7 +1752,13 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       obj.position.set(0.775, 0.84, 0.88);
       obj.scale.set(0.60, 0.60, 0.60);
     }
-    if (player.isGoalie && (obj.name === 'GoaliePaddle' || obj.name === 'GoalieStickBlade')) {
+    if (
+      player.isGoalie &&
+      (obj.name === 'GoaliePaddle' ||
+        obj.name === 'GoalieStickBlade' ||
+        obj.name === 'ThighPadFaceLeft' ||
+        obj.name === 'ThighPadFaceRight')
+    ) {
       staleGoalieStickParts.push(obj);
       return;
     }
@@ -1738,8 +1778,6 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       player.isGoalie &&
       (obj.name === 'LegPadLeft' ||
         obj.name === 'LegPadRight' ||
-        obj.name === 'ThighPadFaceLeft' ||
-        obj.name === 'ThighPadFaceRight' ||
         obj.name === 'BlockerBoard' ||
         obj.name === 'TrapperGlove')
     ) {
@@ -1779,8 +1817,14 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
         cloned.color.setHex(palette.skater);
       } else if (mName.includes('helmetprimary') || mName === 'helmet') {
         cloned.color.setHex(player.isGoalie ? palette.skater : palette.helmet);
-      } else if (mName.includes('pantsdark') && palette.pants) {
-        cloned.color.setHex(palette.pants);
+      } else if (mName.includes('pantsdark')) {
+        if (player.isGoalie && goalieGearCols) {
+          cloned.color.setHex(goalieGearCols.pantMain);
+          cloned.roughness = 0.78;
+          cloned.metalness = 0.02;
+        } else if (palette.pants) {
+          cloned.color.setHex(palette.pants);
+        }
       } else if (mName.includes('captaingold') && (colorKey === 'yellow' || colorKey === 'lothlorien')) {
         cloned.color.setHex(0x232d36);
       }
@@ -1795,14 +1839,136 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
     }
   });
 
-  // Remove crooked baked goalie stick parts from BlockerArmPivot and attach a properly aligned
-  // ice-planted GoalieStickPivot (blade flat on ice across five-hole, paddle rising to blocker hand!)
+  // Upgrade Goalie 3D Equipment Anatomy:
+  //  1. Dark/muted boxy padded Goalie Breezers/Pants protecting waist & upper thighs (`PadLeftPivot` / `PadRightPivot`)
+  //  2. Dark inner leg/calf channel, medial knee landing blocks & calf straps behind the pads
+  //  3. Bright solid team-colored flat-face Leg Pads strapped to the shins (`KneeLeftPivot` / `KneeRightPivot`),
+  //     sticking out forward away from the legs and extending up OVER the knees (`LegPadThighRise`)!
   if (player.isGoalie && goalieGearCols) {
     for (const part of staleGoalieStickParts) {
       if (part.parent) part.parent.remove(part);
     }
     const prevStick = modelRoot.getObjectByName('GoalieStickPivot');
     if (prevStick && prevStick.parent) prevStick.parent.remove(prevStick);
+
+    const goaliePantMat = new THREE.MeshStandardMaterial({
+      color: goalieGearCols.pantMain,
+      roughness: 0.78,
+      metalness: 0.02
+    });
+    const goaliePantHemMat = new THREE.MeshStandardMaterial({
+      color: mixHex(goalieGearCols.pantMain, 0x070a10, 0.32),
+      roughness: 0.82,
+      metalness: 0.02
+    });
+    const goaliePantPipeMat = new THREE.MeshStandardMaterial({
+      color: goalieGearCols.pantPiping,
+      roughness: 0.55,
+      metalness: 0.06
+    });
+    const innerLegWrapMat = new THREE.MeshStandardMaterial({
+      color: 0x141922,
+      roughness: 0.80,
+      metalness: 0.03
+    });
+    const strapDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x0d1118,
+      roughness: 0.68,
+      metalness: 0.08
+    });
+    const kneeStackMat = new THREE.MeshStandardMaterial({
+      color: 0x1d2432,
+      roughness: 0.66,
+      metalness: 0.05
+    });
+    const padSolidMainMat = new THREE.MeshStandardMaterial({
+      color: goalieGearCols.padMain,
+      roughness: 0.34,
+      metalness: 0.07
+    });
+
+    const waistPants = modelRoot.getObjectByName('GoaliePants');
+    if (waistPants && waistPants.isMesh) {
+      waistPants.material = goaliePantMat;
+      waistPants.scale.set(1.08, 1.06, 1.06);
+    }
+
+    for (const [side, sideSign] of [['Left', -1], ['Right', 1]]) {
+      const padPiv = modelRoot.getObjectByName(`Pad${side}Pivot`);
+      const kneePiv = modelRoot.getObjectByName(`Knee${side}Pivot`);
+      const thighMesh = modelRoot.getObjectByName(`GoalieThigh${side}`);
+      if (thighMesh && thighMesh.isMesh) {
+        thighMesh.material = goaliePantMat;
+      }
+
+      // 1. Boxy Padded Goalie Breezer Thigh Barrel on upper leg (`PadPivot`)
+      if (padPiv && !padPiv.getObjectByName(`GoaliePantShell${side}`)) {
+        const shell = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.96, 1.18), goaliePantMat);
+        shell.name = `GoaliePantShell${side}`;
+        shell.position.set(0.03, -0.46, 0);
+        shell.castShadow = true;
+        padPiv.add(shell);
+
+        const cuff = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.15, 1.24), goaliePantHemMat);
+        cuff.name = `GoaliePantCuff${side}`;
+        cuff.position.set(0.04, -0.90, 0);
+        padPiv.add(cuff);
+
+        const pipe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.92, 0.06), goaliePantPipeMat);
+        pipe.name = `GoaliePantPipe${side}`;
+        pipe.position.set(0.05, -0.46, sideSign * 0.60);
+        padPiv.add(pipe);
+      }
+
+      // 2. Inner Shin/Calf Leg Channel + Straps + Seamless Protruding Over-the-Knee Flat-Face Leg Pad (`KneePivot`)
+      if (kneePiv && !kneePiv.getObjectByName(`GoalieLegChannel${side}`)) {
+        // Dark padded calf/shin wrap sitting BEHIND the leg pad so leg & pad separation is clearly visible!
+        const legChan = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.33, 1.36, 12), innerLegWrapMat);
+        legChan.name = `GoalieLegChannel${side}`;
+        legChan.position.set(0.00, -0.68, 0);
+        legChan.castShadow = true;
+        kneePiv.add(legChan);
+
+        for (const sy of [-0.16, -0.82]) {
+          const strap = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.11, 0.80), strapDarkMat);
+          strap.position.set(0.23, sy, 0);
+          kneePiv.add(strap);
+        }
+
+        // Extend & offset the flat-face leg pad outward (+X) away from the shin and seamlessly up OVER the knee (+0.85 above KneePivot)!
+        const shinPad = kneePiv.getObjectByName(`LegPad${side}`);
+        if (shinPad) {
+          shinPad.scale.set(0.56, 1.24, 1.02);
+          shinPad.position.set(0.63, -0.43, 0);
+          shinPad.rotation.z = -0.035;
+        }
+        const padStripe = kneePiv.getObjectByName(`LegPadStripe${side}`);
+        if (padStripe) {
+          padStripe.scale.set(0.56, 1.24, 0.92);
+          padStripe.position.set(0.645, -0.43, sideSign * 0.44);
+          padStripe.rotation.z = -0.035;
+        }
+        const padBoot = kneePiv.getObjectByName(`LegPadBoot${side}`);
+        if (padBoot) {
+          padBoot.scale.set(0.88, 0.95, 1.02);
+          padBoot.position.set(0.76, -1.50, 0);
+          padBoot.rotation.z = 0.15;
+        }
+        const kneeBlk = kneePiv.getObjectByName(`KneeBlock${side}`);
+        if (kneeBlk) {
+          kneeBlk.position.set(0.24, 0.06, -sideSign * 0.20);
+          kneeBlk.scale.set(1.12, 1.18, 1.05);
+        }
+
+        // Continuous raised vertical outer roll from boot break all the way up past the knee to top of thigh-rise
+        const outerRoll = new THREE.Mesh(new THREE.BoxGeometry(0.46, 2.54, 0.15), padSolidMainMat);
+        outerRoll.name = `LegPadOuterRoll${side}`;
+        outerRoll.position.set(0.64, -0.43, sideSign * 0.51);
+        outerRoll.rotation.z = -0.035;
+        outerRoll.castShadow = true;
+        kneePiv.add(outerRoll);
+      }
+    }
 
     const padTex = getGoaliePadTexture(palette);
     if (padTex && goaliePadMeshes.length > 0) {
@@ -1824,11 +1990,15 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
         metalness: 0.10
       });
       const padSolidBodyMat = new THREE.MeshStandardMaterial({
-        color: mixHex(goalieGearCols.padMain, goalieGearCols.padAccent, 0.06),
+        color: mixHex(goalieGearCols.padMain, goalieGearCols.padAccent, 0.04),
         roughness: 0.35,
         metalness: 0.07
       });
       for (const gam of goalieAccentMeshes) {
+        if (gam.name === 'KneeBlockLeft' || gam.name === 'KneeBlockRight') {
+          gam.material = kneeStackMat;
+          continue;
+        }
         const isSmallAccent =
           gam.name === 'TrapperPocket' ||
           gam.name === 'BlockerStripe' ||
