@@ -890,6 +890,9 @@ export const PLAYER_TEMPERAMENTS = {
 
 export function getPlayerAggressionProfile(p) {
   if (!p) return { weight: 0.5, archetype: 'balanced', mode: 'auto' };
+  if (p.isEmergencyVillager) {
+    return { weight: 0.0, archetype: 'villager', mode: 'none' };
+  }
   const rawId = String(p.player_id || p.id || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
   const rawName = String(p.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
   const preset = PLAYER_TEMPERAMENTS[rawId] || PLAYER_TEMPERAMENTS[rawName];
@@ -922,22 +925,43 @@ function makeFeudKey(idA, idB) {
 
 export function getPairFeud(state, pA, pB) {
   if (!state || !pA || !pB || !pA.id || !pB.id || pA.id === pB.id) {
-    return { heat: 0, hitsBy: {}, stealsBy: {}, scrums: 0, lastReason: null, lastAggressorId: null };
+    return { heat: 0, hitsBy: {}, penaltiesBy: {}, stealsBy: {}, scrums: 0, lastReason: null, lastAggressorId: null };
   }
   if (!state.feuds) state.feuds = {};
   const key = makeFeudKey(pA.id, pB.id);
-  return state.feuds[key] || { heat: 0, hitsBy: {}, stealsBy: {}, scrums: 0, lastReason: null, lastAggressorId: null };
+  return state.feuds[key] || { heat: 0, hitsBy: {}, penaltiesBy: {}, stealsBy: {}, scrums: 0, lastReason: null, lastAggressorId: null };
 }
 
 export function addPlayerFeudHeat(state, actorA, actorB, delta, meta = {}) {
   if (!state || !actorA || !actorB || !actorA.id || !actorB.id || actorA.id === actorB.id) return null;
   if (actorA.team === actorB.team) return null;
+
+  // Accumulate match-wide bad blood primarily from real hits, penalties, and scrums!
+  const gameHeatDelta = typeof meta.gameHeat === 'number'
+    ? meta.gameHeat
+    : (
+        meta.kind === 'dirty_penalty' ? 11.5 :
+        meta.kind === 'penalty_foul' ? 8.5 :
+        meta.kind === 'clean_shatter_hit' ? 11.0 :
+        meta.kind === 'big_hit' ? 7.5 :
+        meta.kind === 'whistle_argument' ? 5.5 :
+        meta.kind === 'major_brawl' ? 14.0 :
+        0.15
+      );
+  state.gameAggression = clamp((state.gameAggression || 0) + gameHeatDelta, 0, 100);
+
+  // Temporary 30-OVR emergency villagers do not carry personal season/game blood feuds
+  if (actorA.isEmergencyVillager || actorB.isEmergencyVillager) return null;
+
   if (!state.feuds) state.feuds = {};
   const key = makeFeudKey(actorA.id, actorB.id);
   if (!state.feuds[key]) {
     state.feuds[key] = {
+      aId: actorA.id < actorB.id ? actorA.id : actorB.id,
+      bId: actorA.id < actorB.id ? actorB.id : actorA.id,
       heat: 0,
       hitsBy: {},
+      penaltiesBy: {},
       stealsBy: {},
       scrums: 0,
       lastReason: null,
@@ -948,12 +972,19 @@ export function addPlayerFeudHeat(state, actorA, actorB, delta, meta = {}) {
   }
   const f = state.feuds[key];
   f.heat = clamp((f.heat || 0) + delta, 0, 100);
-  if (meta.kind === 'big_hit') {
+  if (meta.kind === 'big_hit' || meta.kind === 'clean_shatter_hit') {
     f.hitsBy[actorA.id] = (f.hitsBy[actorA.id] || 0) + 1;
     f.lastAggressorId = actorA.id;
     f.lastAggressorName = actorA.name;
     f.lastVictimName = actorB.name;
     f.lastReason = 'big_hit';
+  } else if (meta.kind === 'penalty_foul' || meta.kind === 'dirty_penalty') {
+    if (!f.penaltiesBy) f.penaltiesBy = {};
+    f.penaltiesBy[actorA.id] = (f.penaltiesBy[actorA.id] || 0) + 1;
+    f.lastAggressorId = actorA.id;
+    f.lastAggressorName = actorA.name;
+    f.lastVictimName = actorB.name;
+    f.lastReason = 'penalty_foul';
   } else if (meta.kind === 'puck_strip') {
     f.stealsBy[actorA.id] = (f.stealsBy[actorA.id] || 0) + 1;
     f.lastReason = f.lastReason || 'puck_strip';
@@ -964,6 +995,39 @@ export function addPlayerFeudHeat(state, actorA, actorB, delta, meta = {}) {
     f.lastReason = f.lastReason || meta.kind;
   }
   return f;
+}
+
+/**
+ * Computes normalized match progression (`0.0` at opening puck drop -> `1.0` late 3rd / OT)
+ * alongside accumulated physical/penalty animosity (`gameAggression`) so early periods play
+ * disciplined & clean while simmering bad blood makes late-game scrums and 10:00 majors escalate naturally!
+ */
+export function getGameTensionProfile(state) {
+  const regPeriods = Math.max(1, (state && state.gameRules && state.gameRules.regulationPeriods) || 3);
+  const periodDur = Math.max(
+    60,
+    (state && state.gameRules && state.gameRules.periodDurationSec) ||
+      ((state && state.clock > 305) ? 1200 : 300)
+  );
+  const periodNum = Math.max(1, (state && state.period) || 1);
+  const isOT = Boolean((state && state.isOvertime) || periodNum > regPeriods);
+  const withinPeriod = clamp(1 - ((state && state.clock) || 0) / periodDur, 0, 1);
+  const progress = isOT ? 1.0 : clamp(((periodNum - 1) + withinPeriod) / regPeriods, 0, 1);
+  const gameAggression = clamp((state && state.gameAggression) || 0, 0, 100);
+  const aggNorm = clamp(gameAggression / 40, 0, 1.5);
+  // Almost zero unprovoked 10-minute majors early in P1; rises steeply as periods & animosity progress!
+  const brawlTimeFactor = progress < 0.18 ? 0.0 : Math.pow((progress - 0.14) / 0.86, 1.50);
+  // Post-whistle shoving starts rare in P1 and grows modestly later when real grudges exist
+  const scrumTimeFactor = progress < 0.22 ? 0.08 : lerp(0.32, 1.0, (progress - 0.22) / 0.78);
+  return {
+    progress,
+    isOT,
+    periodNum,
+    gameAggression,
+    aggNorm,
+    brawlTimeFactor,
+    scrumTimeFactor
+  };
 }
 
 const GOAL_CELEBRATION_BY_PLAYER = {

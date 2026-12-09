@@ -21,6 +21,7 @@ import {
   getPlayerAggressionProfile,
   getPairFeud,
   addPlayerFeudHeat,
+  getGameTensionProfile,
   resolveGoalCelebrationStyle,
   resolveBeatenGoalieReaction,
   ensureMatchJerseys,
@@ -420,7 +421,11 @@ export function activateEmergencyVillagerSub(state, victim, onLog) {
   victim.shatteredOnIceTimer = 0;
   victim._stoppageSequenceLaunched = false;
 
+  const villagerSlug = String(vSpec.name || 'villager').toLowerCase().replace(/[^a-z0-9]+/g, '');
   victim.isEmergencyVillager = true;
+  victim.player_id = `villager_${villagerSlug}`;
+  victim.replacedPlayerName = orig.name;
+  victim.replacedPlayerId = orig.player_id;
   victim.name = vSpec.name;
   victim.title = `${vSpec.occupation} (30 OVR Emergency Sub for ${orig.name})`;
   victim.villagerOccupation = vSpec.occupation;
@@ -488,6 +493,8 @@ export function restoreHealedPlayerFromSub(state, player, onLog) {
   player.isEmergencyVillager = false;
   player.villagerOccupation = null;
   player.villagerHatStyle = null;
+  player.replacedPlayerName = null;
+  player.replacedPlayerId = null;
   player.healingClock = 0;
   player.healingTotalClock = 0;
 
@@ -799,7 +806,7 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
   return true;
 }
 
-export function callMinorPenalty(offender, callName, state, onLog) {
+export function callMinorPenalty(offender, callName, state, onLog, victim = null) {
   if (!offender || offender.isGoalie || isPlayerUnavailable(offender)) return false;
   if ((state.penaltyCooldown || 0) > 0) return false;
   if (state.delayedPenalty) return false;
@@ -807,6 +814,22 @@ export function callMinorPenalty(offender, callName, state, onLog) {
   // Keep at most 1 unavailable skater per team so 3v3 stays at least 2 skaters per side
   const teamAlreadyShort = state.players.some(p => p.team === offender.team && isPlayerUnavailable(p));
   if (teamAlreadyShort) return false;
+
+  // Minor penalties build real animosity between the fouled skater and the offender!
+  const fouledVictim = victim ||
+    (state.puck && state.puck.owner && state.puck.owner.team !== offender.team && !state.puck.owner.isGoalie
+      ? state.puck.owner
+      : state.players
+          .filter(p => p.team !== offender.team && !p.isGoalie && !isPlayerUnavailable(p))
+          .sort((a, b) => Math.hypot(a.x - offender.x, a.y - offender.y) - Math.hypot(b.x - offender.x, b.y - offender.y))[0]);
+  const isDirtyPhysical = /board|charg|cross|rough|elbow|slas/i.test(String(callName || ''));
+  if (fouledVictim) {
+    addPlayerFeudHeat(state, offender, fouledVictim, isDirtyPhysical ? 26 : 20, {
+      kind: isDirtyPhysical ? 'dirty_penalty' : 'penalty_foul'
+    });
+  } else {
+    state.gameAggression = clamp((state.gameAggression || 0) + (isDirtyPhysical ? 9.5 : 7.5), 0, 100);
+  }
 
   ensureMatchReferee(state);
   let ref = state.referee;
@@ -1013,25 +1036,29 @@ export function selectComedicBrawlMove(attacker, victim) {
  * Noble characters (e.g., Elrond, Aragorn, Arwen, Faramir, Samwise) have weight 0 and are NEVER selected!
  */
 function pickBelievableBrawlPair(pairs, state) {
+  const tension = getGameTensionProfile(state);
   const weighted = [];
   let totalW = 0;
   for (const [p1, p2] of pairs) {
     for (const [inst, targ] of [[p1, p2], [p2, p1]]) {
+      if (inst.isEmergencyVillager || targ.isEmergencyVillager) continue;
       const prof = getPlayerAggressionProfile(inst);
       if (!prof || prof.weight <= 0) continue;
       const feud = getPairFeud(state, inst, targ);
-      // Fiery proud warriors (Éomer, Thorin, Boromir, Dáin) mainly snap when provoked or trailing,
-      // while sneaky schemers (Wormtongue, Sméagol) & ruthless Orcs can strike unprovoked OR in feuds!
       const mySide = isLeftSide(inst.team) ? 'left' : 'right';
       const oppSide = mySide === 'left' ? 'right' : 'left';
       const trailing = Math.max(0, ((state.score && state.score[oppSide]) || 0) - ((state.score && state.score[mySide]) || 0));
       const targPts = ((targ.gameStats && targ.gameStats.goals) || 0) + ((targ.gameStats && targ.gameStats.assists) || 0);
       let w = prof.weight;
       if (prof.archetype === 'fiery') {
-        const provokedMult = feud.heat >= 22 ? (1.35 + feud.heat / 24) : (trailing >= 2 ? 0.95 : 0.38);
+        const provokedMult = feud.heat >= 20 ? (1.45 + feud.heat / 18) : (trailing >= 2 && tension.progress >= 0.55 ? 0.85 : 0.16);
         w *= provokedMult;
       } else {
-        w *= 1.0 + feud.heat / 22 + (targPts >= 2 ? 0.35 : 0);
+        w *= 0.45 + (feud.heat / 15) + (targPts >= 2 && tension.progress >= 0.50 ? 0.40 : 0);
+      }
+      // Early and mid-game 10-minute majors should almost exclusively involve pairs who have already traded hits or penalties!
+      if (tension.progress < 0.52 && feud.heat < 20) {
+        w *= 0.10;
       }
       if (w > 0.01) {
         weighted.push({ instigator: inst, target: targ, weight: w, feudHeat: feud.heat });
@@ -1052,6 +1079,7 @@ function buildBrawlJustification(attacker, victim, state, originKind) {
   const prof = getPlayerAggressionProfile(attacker);
   const feud = getPairFeud(state, attacker, victim);
   const hitsOnAttacker = (feud.hitsBy && feud.hitsBy[victim.id]) || 0;
+  const penaltiesOnAttacker = (feud.penaltiesBy && feud.penaltiesBy[victim.id]) || 0;
   const stealsOnAttacker = (feud.stealsBy && feud.stealsBy[victim.id]) || 0;
   const scrums = feud.scrums || 0;
   const mySide = isLeftSide(attacker.team) ? 'left' : 'right';
@@ -1064,9 +1092,11 @@ function buildBrawlJustification(attacker, victim, state, originKind) {
   const victimPoints = victimGoals + (vicGs.assists || 0);
 
   let reasonKind = 'agitator_chaos';
-  if (hitsOnAttacker >= 1) {
+  if (penaltiesOnAttacker >= 1 && (penaltiesOnAttacker >= hitsOnAttacker || feud.lastReason === 'penalty_foul')) {
+    reasonKind = 'payback_for_penalties';
+  } else if (hitsOnAttacker >= 1) {
     reasonKind = 'payback_for_hits';
-  } else if (scrums >= 1 || feud.heat >= 34) {
+  } else if (scrums >= 1 || feud.heat >= 32) {
     reasonKind = 'boiling_feud';
   } else if (stealsOnAttacker >= 2) {
     reasonKind = 'pocket_picked_rage';
@@ -1085,6 +1115,7 @@ function buildBrawlJustification(attacker, victim, state, originKind) {
     archetype: prof.archetype || 'brute',
     feudHeat: feud.heat || 0,
     hitsOnAttacker,
+    penaltiesOnAttacker,
     stealsOnAttacker,
     scrums,
     trailingBy,
@@ -1123,6 +1154,8 @@ export function triggerMajorBrawl(attacker, victim, originKind, state, onLog) {
   state.brawlCooldown = 62.0; // Prevents back-to-back brawls while preserving ~1.0x/game Poisson average
   state.penaltyCooldown = 22.0;
   state.majorBrawlCount = (state.majorBrawlCount || 0) + 1;
+  if (!Array.isArray(state._majorBrawlPeriods)) state._majorBrawlPeriods = [];
+  state._majorBrawlPeriods.push(state.period || 1);
 
   const brawlX = clamp((attacker.x + victim.x) * 0.5, 28, 172);
   // Stage over-the-glass toss closer to the far boards so victim visibly sails over the glass into the cheering crowd!
@@ -1664,6 +1697,9 @@ export function stepSimulation(state, dt, callbacks) {
   if ((state._fanSignCooldown || 0) > 0 && state.phase !== 'final') {
     state._fanSignCooldown = Math.max(0, state._fanSignCooldown - dt);
   }
+  if ((state._scrumCooldown || 0) > 0 && state.phase !== 'final') {
+    state._scrumCooldown = Math.max(0, state._scrumCooldown - dt);
+  }
   if ((state.coachUpsetTimer || 0) > 0) {
     state.coachUpsetTimer = Math.max(0, state.coachUpsetTimer - dt);
     if (state.coachUpsetTimer <= 0) state.coachUpsetSide = null;
@@ -1726,13 +1762,28 @@ export function stepSimulation(state, dt, callbacks) {
       pl => pl.team === goalie.team && !pl.isGoalie && !isPlayerUnavailable(pl) && Math.hypot(pl.x - goalie.x, pl.y - goalie.y) < 22
     );
 
-    // Occasional post-whistle scrum escalates into a full-blown cartoonish 10:00 Major Brawl!
-    const scrumFeudHeat = (attNearCrease && defNearCrease) ? getPairFeud(state, attNearCrease, defNearCrease).heat : 0;
-    const scrumBrawlChance = (state.lastHeavyHit ? 0.14 : 0.075) + clamp(scrumFeudHeat * 0.0022, 0, 0.10);
-    if (
+    const tension = getGameTensionProfile(state);
+    const pairEligible = Boolean(
       attNearCrease &&
       defNearCrease &&
+      !attNearCrease.isEmergencyVillager &&
+      !defNearCrease.isEmergencyVillager
+    );
+
+    // Post-whistle crease scrum escalating into a 10:00 Major Brawl:
+    // Very unlikely early in the game; grows naturally as hits, penalties & personal feuds accumulate!
+    const scrumFeudHeat = pairEligible ? getPairFeud(state, attNearCrease, defNearCrease).heat : 0;
+    const extremeEarlyFeud = scrumFeudHeat >= 48 && tension.progress >= 0.14;
+    const brawlAggFactor = 0.22 + 0.95 * tension.aggNorm + clamp(scrumFeudHeat / 34, 0, 1.30);
+    const rawScrumBrawl = (state.lastHeavyHit ? 0.14 : 0.068) + clamp(scrumFeudHeat * 0.0034, 0, 0.17);
+    const scrumBrawlChance = extremeEarlyFeud
+      ? rawScrumBrawl * 0.55
+      : rawScrumBrawl * tension.brawlTimeFactor * brawlAggFactor;
+
+    if (
+      pairEligible &&
       (state.brawlCooldown || 0) <= 0 &&
+      scrumBrawlChance > 0 &&
       Math.random() < scrumBrawlChance
     ) {
       const picked = pickBelievableBrawlPair([[attNearCrease, defNearCrease]], state);
@@ -1744,11 +1795,32 @@ export function stepSimulation(state, dt, callbacks) {
       }
     }
 
+    // Post-whistle shoving (`ice_argument`): kept rare overall (~0.65-0.85/game, capped at 2/game with 78s cooldown)
+    // and earned by real animosity from hits/penalties rather than happening randomly in early Period 1!
+    const hasRealGrudge =
+      scrumFeudHeat >= 26 ||
+      (Boolean(state.lastHeavyHit) && (scrumFeudHeat >= 16 || tension.gameAggression >= 18));
+    const shoveProb = pairEligible
+      ? (hasRealGrudge
+          ? tension.scrumTimeFactor * clamp(0.10 + scrumFeudHeat * 0.0036 + (state.lastHeavyHit ? 0.09 : 0), 0.03, 0.28)
+          : (tension.progress >= 0.60 && tension.gameAggression >= 26 ? 0.018 + 0.020 * tension.progress : 0))
+      : 0;
+    const wantsPostWhistleShove =
+      pairEligible &&
+      (state._iceArgumentCount || 0) < 2 &&
+      (state._scrumCooldown || 0) <= 0 &&
+      shoveProb > 0 &&
+      Math.random() < shoveProb;
+
     // Trigger post-whistle on-ice argument/scrum, bad-play frustration, VIP luxury suite visit, Superfan Sign Cam, OR mascot routine!
-    if (typeof state._onCutsceneHook === 'function') {
-      if (attNearCrease && defNearCrease && (state.lastHeavyHit || scrumFeudHeat >= 28 || Math.random() < 0.34)) {
-        state.lastHeavyHit = null;
-        const updatedFeud = addPlayerFeudHeat(state, attNearCrease, defNearCrease, 18, { kind: 'whistle_argument' });
+    if (wantsPostWhistleShove) {
+      state.lastHeavyHit = null;
+      const updatedFeud = addPlayerFeudHeat(state, attNearCrease, defNearCrease, 16, { kind: 'whistle_argument' });
+      state._iceArgumentCount = (state._iceArgumentCount || 0) + 1;
+      state._scrumCooldown = 78.0;
+      if (!Array.isArray(state._iceArgumentPeriods)) state._iceArgumentPeriods = [];
+      state._iceArgumentPeriods.push(state.period || 1);
+      if (typeof state._onCutsceneHook === 'function') {
         state._onCutsceneHook({
           kind: 'ice_argument',
           playerA: attNearCrease,
@@ -1758,7 +1830,9 @@ export function stepSimulation(state, dt, callbacks) {
           iceX: clamp((attNearCrease.x + defNearCrease.x) * 0.5, 22, 178),
           iceY: clamp((attNearCrease.y + defNearCrease.y) * 0.5, 22, 78)
         });
-      } else if (state.lastFrustration && state.lastFrustration.player) {
+      }
+    } else if (typeof state._onCutsceneHook === 'function') {
+      if (state.lastFrustration && state.lastFrustration.player) {
         const fp = state.lastFrustration.player;
         const reason = state.lastFrustration.reason;
         state.lastFrustration = null;
@@ -2599,15 +2673,19 @@ export function stepSimulation(state, dt, callbacks) {
     collideSkaterWithGoalExterior(p);
   }
 
-  // Occasional Unexpected Open-Ice Ambush / Escalated Clash (~1.0 total Major Brawls per game on average!)
+  // Open-Ice Escalated Clash / Ambush 10:00 Major:
+  // Almost never happens early in Period 1; becomes progressively more likely in late Period 2, Period 3 & OT as hits & penalties pile up!
+  const openTension = getGameTensionProfile(state);
+  const openBrawlRate = 0.0054 * openTension.brawlTimeFactor * (0.24 + 1.05 * openTension.aggNorm);
   if (
     state.phase === 'play' &&
     (state.brawlCooldown || 0) <= 0 &&
     !state.delayedPenalty &&
-    Math.random() < 0.0034 * dt
+    openBrawlRate > 0 &&
+    Math.random() < openBrawlRate * dt
   ) {
     const activeSkaters = state.players.filter(
-      pl => !pl.isGoalie && !isPlayerUnavailable(pl) && !(pl.knockdownTimer > 0)
+      pl => !pl.isGoalie && !isPlayerUnavailable(pl) && !(pl.knockdownTimer > 0) && !pl.isEmergencyVillager
     );
     const closePairs = [];
     for (let i = 0; i < activeSkaters.length; i++) {
@@ -2792,7 +2870,7 @@ export function stepSimulation(state, dt, callbacks) {
               const callName = nearBoards
                 ? 'Boarding'
                 : PHYSICAL_PENALTY_CALLS[Math.floor(Math.random() * PHYSICAL_PENALTY_CALLS.length)];
-              callMinorPenalty(def, callName, state, onLog);
+              callMinorPenalty(def, callName, state, onLog, victim);
             }
 
             carrier = null;
@@ -2935,7 +3013,7 @@ export function stepSimulation(state, dt, callbacks) {
             const foulProb = 0.058 + (isAggro ? 0.022 : 0);
             if (Math.random() < foulProb) {
               const callName = STICK_PENALTY_CALLS[Math.floor(Math.random() * STICK_PENALTY_CALLS.length)];
-              callMinorPenalty(def, callName, state, onLog);
+              callMinorPenalty(def, callName, state, onLog, carrier);
               if (state.phase !== 'play') break;
             }
           }

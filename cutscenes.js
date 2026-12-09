@@ -405,11 +405,17 @@ export class CutsceneController {
       return true;
     }
 
-    if (event.kind === 'ice_argument' && event.playerA && event.playerB) {
+    if (
+      event.kind === 'ice_argument' &&
+      event.playerA &&
+      event.playerB &&
+      !event.playerA.isEmergencyVillager &&
+      !event.playerB.isEmergencyVillager
+    ) {
       const pA = event.playerA;
       const pB = event.playerB;
       const feudHeat = Number(event.feudHeat) || 0;
-      this.cooldown = 24.0;
+      this.cooldown = 36.0;
       this._argIdx = (this._argIdx || 0) + 1;
       const argTitles = [
         `#${pA.num || ''} ${pA.name} & #${pB.num || ''} ${pB.name} jaw nose-to-nose as officials step in!`,

@@ -556,6 +556,7 @@ export function findRelationshipTopics(state, usedTopics = new Set()) {
   const results = [];
   const byNorm = new Map();
   for (const p of state.players) {
+    if (p.isEmergencyVillager) continue;
     const k = normRelKey(p.player_id || p.name);
     if (k) byNorm.set(k, p);
   }
@@ -1265,7 +1266,8 @@ export class CommentaryDirector {
         ]);
 
     const scorerObj = state.players.find(p => p.id === ev.scorer.id || p.name === scorerName);
-    const playerGoalsTonight = scorerObj && scorerObj.gameStats ? scorerObj.gameStats.goals : 1;
+    const isVillagerScorer = Boolean(scorerObj && scorerObj.isEmergencyVillager);
+    const playerGoalsTonight = (!isVillagerScorer && scorerObj && scorerObj.gameStats) ? scorerObj.gameStats.goals : 1;
     const style = (scorerObj && scorerObj.style) || 'balanced';
     const goalElev = (state.puck && typeof state.puck.lastGoalElevation === 'number') ? state.puck.lastGoalElevation : 0;
 
@@ -1340,9 +1342,16 @@ export class CommentaryDirector {
     const scorerOvr = (scorerObj && scorerObj.overall) || 84;
     const oppGoalie = state.players.find(p => p.isGoalie && p.team !== scoringSide);
     const oppGoalieOvr = (oppGoalie && oppGoalie.overall) || 84;
+    const villJob = (scorerObj && scorerObj.villagerOccupation) || 'local villager';
 
     let colorLine;
-    if (state.isOvertime || ev.isOTWinner) {
+    if (isVillagerScorer) {
+      colorLine = pick([
+        `DO YOU BELIEVE IN MIRACLES?! ${scorerName} — an emergency substitute ${villJob} pulled straight out of town — just scored a goal in the M. E. H. L.!`,
+        `HOLD EVERYTHING! ${scorerName} isn't even on the season roster — that's the temporary emergency ${villJob} cashing in while filling in off the street!`,
+        `Every tavern back home is going to tell this story forever — emergency backup ${scorerName} the ${villJob} just beat ${oppGoalie ? oppGoalie.name : 'a pro goaltender'}!`
+      ]);
+    } else if (state.isOvertime || ev.isOTWinner) {
       colorLine = isComebackLead
         ? pick([
             `From down ${defWordLow} goals earlier in regulation all the way to an overtime victory — an unforgettable comeback by ${teamName}!`,
@@ -1542,7 +1551,13 @@ export class CommentaryDirector {
       }
 
       let whyLine;
-      if (reasonKind === 'payback_for_hits') {
+      if (reasonKind === 'payback_for_penalties') {
+        whyLine = pick([
+          `That bad blood has been simmering ever since ${victimName} took a penalty on ${offenderName} earlier — ${offenderName} kept a mental receipt and finally came to collect!`,
+          `${offenderName} was still seething over getting fouled by ${victimName} earlier in the game, and that simmering resentment just boiled right over!`,
+          `Remember that penalty ${victimName} committed on ${offenderName} earlier? ${offenderName} never let it go and waited for the chance to retaliate!`
+        ]);
+      } else if (reasonKind === 'payback_for_hits') {
         whyLine = pick([
           `You could feel that retaliation coming — ${victimName} rocked ${offenderName} earlier in the game, and ${offenderName} has been hunting payback ever since!`,
           `That was pure score-settling! ${offenderName} never forgot taking a heavy body check from ${victimName} earlier and finally lost all composure.`,
@@ -2405,6 +2420,7 @@ export class CommentaryDirector {
     // 1. Individual Player Season Storylines from MEHL `roster.csv`!
     if (ctx.playerSeasonStats) {
       for (const p of skaters) {
+        if (p.isEmergencyVillager) continue;
         const st = ctx.playerSeasonStats[p.player_id];
         if (!st || st.gp <= 0) continue;
         const tid = `season_form_${p.player_id}`;
@@ -2441,6 +2457,38 @@ export class CommentaryDirector {
       }
     }
 
+    // 1b. Active Emergency Villager Substitute Storyline (never confused with a season player!)
+    for (const p of skaters) {
+      if (!p.isEmergencyVillager) continue;
+      const vTopicId = `villager_sub_story_${p.id}_${p.player_id || p.name}`;
+      if (this.usedTopics.has(vTopicId)) continue;
+      const tName = state.teamNames[p.team];
+      const job = p.villagerOccupation || 'local villager';
+      const starName = p.replacedPlayerName || (p.originalIdentity && p.originalIdentity.name) || 'their injured regular';
+      const destName = (p.healingDestination && p.healingDestination.name) || "Elrond's House of Healing";
+      candidates.push({
+        id: vTopicId,
+        weight: 12,
+        turns: [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `Keep an eye on emergency substitute ${p.name} — the local ${job} filling in for ${tName} while ${starName} recovers at ${destName}.`,
+              `Still surreal seeing ${p.name} the ${job} taking regular shifts out there as ${tName}'s temporary emergency backup for ${starName}!`
+            ]),
+            delayAfter: 250
+          },
+          {
+            speaker: 'color',
+            text: pick([
+              `${p.name} wasn't even on a league roster this morning — just keep two hands on the stick, chip the puck to safety, and survive until ${starName} gets back!`,
+              `Going from working as a ${job} straight into three-on-three pro hockey is a tall order, so every simple clear by ${p.name} feels like a victory for the bench.`
+            ])
+          }
+        ]
+      });
+    }
+
     // 2. League-Wide Scoring Race & Out-of-Town Headlines (`pointLeaders`, `recentHeadlines`)
     if (!this.usedTopics.has('league_leaders') && Array.isArray(ctx.pointLeaders) && ctx.pointLeaders.length > 0) {
       const top = ctx.pointLeaders[0];
@@ -2468,6 +2516,7 @@ export class CommentaryDirector {
 
     // 3. Character Lore & Middle-earth Scouting Spotlights
     for (const p of state.players) {
+      if (p.isEmergencyVillager) continue;
       const lore = CHARACTER_SPOTLIGHTS[p.player_id];
       const tid = `lore_${p.player_id}`;
       if (lore && !this.usedTopics.has(tid)) {
@@ -2483,7 +2532,7 @@ export class CommentaryDirector {
     }
 
     // 4. Tactical Style, Left/Right Handedness & Zone Defense Observations
-    const leftShooters = skaters.filter(p => p.hand === 'L');
+    const leftShooters = skaters.filter(p => p.hand === 'L' && !p.isEmergencyVillager);
     if (leftShooters.length > 0 && !this.usedTopics.has('handedness_read')) {
       const lp = pick(leftShooters);
       candidates.push({
@@ -2566,6 +2615,7 @@ export class CommentaryDirector {
 
     // 6. Player Skill Reputation vs. Expected / Unexpected Performance (Never Speaking Raw Rating Numbers!)
     for (const p of skaters) {
+      if (p.isEmergencyVillager) continue;
       const gs = p.gameStats || {};
       const ovr = p.overall || 84;
       const ptsTonight = (gs.goals || 0) + (gs.assists || 0);
@@ -2992,7 +3042,7 @@ export class CommentaryDirector {
       if (hottest && feudTopicId && !this.usedTopics.has(feudTopicId)) {
         const pA = skaters.find(p => p.id === hottest.aId);
         const pB = skaters.find(p => p.id === hottest.bId);
-        if (pA && pB) {
+        if (pA && pB && !pA.isEmergencyVillager && !pB.isEmergencyVillager) {
           candidates.push({
             id: feudTopicId,
             weight: 13,
@@ -3008,8 +3058,8 @@ export class CommentaryDirector {
               {
                 speaker: 'color',
                 text: pick([
-                  `After trading heavy checks and poke-checks earlier, they are actively hunting each other every time their blades touch the ice!`,
-                  `You can see them locking onto each other on defense — if nobody cools them down, sparks are going to fly!`
+                  `After trading heavy checks and penalties earlier, they are actively hunting each other every time their blades touch the ice!`,
+                  `You can see the dislike growing shift by shift — if nobody cools them down, sparks are going to fly later in this game!`
                 ])
               }
             ]
