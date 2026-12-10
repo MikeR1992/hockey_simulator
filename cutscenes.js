@@ -361,9 +361,9 @@ export class CutsceneController {
       this.activeScene = {
         kind: 'vip_suite_cam',
         timer: 0,
-        duration: 3.65,
-        kicker: `👑 ROYAL LUXURY SUITE • ${vip.badge}`,
-        title: `${vip.title} spotted watching tonight's action from the upper-deck luxury box!`
+        duration: 3.85,
+        kicker: `🎥 SPOTTED IN THE CROWD • ${vip.badge}`,
+        title: `${vip.title} — caught in the stands taking in tonight's game`
       };
       if (
         this.commentary &&
@@ -1484,15 +1484,21 @@ export class CutsceneController {
       };
     } else if (sc.kind === 'vip_suite_cam') {
       crowdExcitement = 0.72;
+      // Organic broadcast find: camera pans across the upper crowd and zooms in once the cameraman spots them!
+      const easeFind = 1 - Math.pow(1 - clamp(prog * 1.15, 0, 1), 2.2);
       cutsceneCamera = {
         cutKey,
         pos: {
-          x: lerp(93.5, 106.5, prog),
-          y: lerp(20.6, 19.6, prog),
-          z: lerp(-8.5, -13.2, prog)
+          x: lerp(83.0, 102.0, easeFind),
+          y: lerp(18.0, 19.6, easeFind),
+          z: lerp(3.5, -13.6, easeFind)
         },
-        look: { x: 100.0, y: 19.5, z: -36.0 },
-        lerpSpeed: 5.8
+        look: {
+          x: lerp(87.5, 100.0, easeFind),
+          y: lerp(17.8, 19.4, easeFind),
+          z: -36.0
+        },
+        lerpSpeed: 6.4
       };
     } else if (sc.kind === 'fan_reaction') {
       crowdExcitement = sc.mood === 'away_goal' ? 0.55 : 0.92;

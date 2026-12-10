@@ -1448,32 +1448,32 @@ function buildVipLuxurySuite(theme, homePalette, vipSpec) {
   frontGlass.position.set(0, 6.0, 3.72);
   root.add(frontGlass);
 
-  // Overhead Illuminated VIP Suite Fascia Sign
+  // Subtle Architectural Upper-Deck Section Sign (arena-branded, NOT advertising guests)
   if (typeof document !== 'undefined') {
     const c = document.createElement('canvas');
     c.width = 512;
-    c.height = 104;
+    c.height = 96;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, 512, 104);
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(4, 4, 504, 96);
+    ctx.fillStyle = '#18202c';
+    ctx.fillRect(0, 0, 512, 96);
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, 4, 504, 88);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fde68a';
-    ctx.font = '900 24px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText(vipSpec ? vipSpec.badge : 'ROYAL LUXURY SUITE', 256, 34, 484);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 26px system-ui, -apple-system, "Segoe UI", sans-serif';
-    ctx.fillText(vipSpec ? vipSpec.title.toUpperCase() : 'CLUB LEVEL SKYBOX', 256, 72, 484);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '700 20px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText(theme && theme.arenaName ? theme.arenaName.toUpperCase() : 'UPPER DECK', 256, 33, 480);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 18px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillText('CLUB LEVEL  •  SECTION 204', 256, 66, 480);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     const signMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(18.6, 3.2),
+      new THREE.PlaneGeometry(16.0, 2.4),
       new THREE.MeshBasicMaterial({ map: tex, toneMapped: false })
     );
-    signMesh.position.set(0, 12.45, 4.0);
+    signMesh.position.set(0, 12.1, 4.0);
     root.add(signMesh);
   }
 

@@ -1186,47 +1186,94 @@ export class PreGameShowController {
     const aRec = (ctx.teamRecords && ctx.teamRecords[awayId]) || null;
     const hRec = (ctx.teamRecords && ctx.teamRecords[homeId]) || null;
 
-    // Chapter 1: Aerial Sky-Cam Outside the Home Stadium & Fan Arrival Plaza!
+    // 1. Aerial Sky-Cam Outside the Home Stadium & Fan Arrival Plaza (Always First!)
     const chSky = this._buildSkyViewChapter(state, awayId, homeId, awayName, homeName);
 
-    // Chapter 2: Inside-the-Arena Home Mascot, Fans Filing to Seats & Signature Concourse Food!
-    const chInterior = this._buildArenaInteriorChapter(state, homeId, homeName);
-
-    // Occasional (~45% of games) Pre-Game Locker Room All-Access Pep Talk ("sometimes before the game, not always")!
-    const showPreLocker = Boolean(state._forcePreGameLockerRoom) || Math.random() < 0.45;
-    const lockerSide = state._forcePreGameLockerSide || (Math.random() < 0.55 ? 'right' : 'left');
-    const chLocker = showPreLocker
-      ? this._buildLockerRoomChapter(
+    // 2. One Rotating Pregame Flavor Chapter (keeps intro crisp & varied instead of playing all 3 every game!)
+    let chFlavor;
+    if (state._forcePreGameLockerRoom) {
+      const lockerSide = state._forcePreGameLockerSide || (Math.random() < 0.55 ? 'right' : 'left');
+      chFlavor = this._buildLockerRoomChapter(
+        state,
+        lockerSide,
+        lockerSide === 'left' ? awayId : homeId,
+        lockerSide === 'left' ? awayName : homeName,
+        lockerSide === 'left' ? awayCoach : homeCoach
+      );
+    } else {
+      const flavorRoll = Math.random();
+      if (flavorRoll < 0.42) {
+        chFlavor = this._buildArenaInteriorChapter(state, homeId, homeName);
+      } else if (flavorRoll < 0.72) {
+        chFlavor = this._buildCoachesChapter(state, awayName, homeName, awayCoach, homeCoach, aRec, hRec);
+      } else {
+        const lockerSide = Math.random() < 0.55 ? 'right' : 'left';
+        chFlavor = this._buildLockerRoomChapter(
           state,
           lockerSide,
           lockerSide === 'left' ? awayId : homeId,
           lockerSide === 'left' ? awayName : homeName,
           lockerSide === 'left' ? awayCoach : homeCoach
-        )
-      : null;
+        );
+      }
+    }
 
-    // Wide Indoor Warmups & Matchup Tale of the Tape
-    const ch1 = this._buildMatchupChapter(state, awayId, homeId, awayName, homeName, aRec, hRec);
+    // 3. Wide Indoor Warmups & Matchup Tale of the Tape (Records, Scoring & Recent Form)
+    const chMatchup = this._buildMatchupChapter(state, awayId, homeId, awayName, homeName, aRec, hRec);
 
-    // Behind the Benches (Away Coach & Home Coach)
-    const ch2 = this._buildCoachesChapter(state, awayName, homeName, awayCoach, homeCoach, aRec, hRec);
+    // 4. Dynamic, Unpredictable Stat & Recent-Form Spotlight Package (Replaces the long non-stat Shooting Gallery!)
+    //    Randomly selects 1 of 4 distinct broadcast formats so every game spotlights different players & stats:
+    //      - 'goalie_duel_plus_skater': Head-to-head BOTH goalies stat comparison + 1 featured skater
+    //      - 'three_skaters': 3 different skaters across both teams (snipers, playmakers, defensemen)
+    //      - 'home_goalie_first': Home goalie spotlight + 2 contrasting skaters (away & home)
+    //      - 'away_goalie_plus_two': Away goalie spotlight + 2 contrasting skaters (home & away)
+    const packages = [
+      'goalie_duel_plus_skater',
+      'three_skaters',
+      'home_goalie_first',
+      'away_goalie_plus_two'
+    ];
+    const pkg = packages[Math.floor(Math.random() * packages.length)];
+    const spotlightChapters = [];
+    const usedIds = new Set();
 
-    // Away Spotlight + Home Spotlight
-    const awayPick = this._pickTeamSpotlight(state, 'left', null);
-    const homePick = this._pickTeamSpotlight(state, 'right', awayPick);
+    const addSpot = (side, roleFilter, otherPick = null) => {
+      const pick = this._pickTeamSpotlight(state, side, otherPick, { roleFilter, excludeIds: usedIds });
+      if (pick) {
+        if (pick.spotlightPlayer && pick.spotlightPlayer.id) usedIds.add(pick.spotlightPlayer.id);
+        spotlightChapters.push(pick);
+      }
+      return pick;
+    };
 
-    // Shooting Gallery & Crease Practice Drills
-    const ch5 = this._buildShootingDrillsChapter(state, awayId, homeId, awayName, homeName);
+    if (pkg === 'goalie_duel_plus_skater') {
+      spotlightChapters.push(this._buildGoalieDuelChapter(state, awayId, homeId, awayName, homeName));
+      const firstSide = Math.random() < 0.5 ? 'left' : 'right';
+      const s1 = addSpot(firstSide, 'skater', null);
+      addSpot(firstSide === 'left' ? 'right' : 'left', 'skater', s1);
+    } else if (pkg === 'three_skaters') {
+      const firstSide = Math.random() < 0.5 ? 'left' : 'right';
+      const secondSide = firstSide === 'left' ? 'right' : 'left';
+      const s1 = addSpot(firstSide, 'skater', null);
+      const s2 = addSpot(secondSide, 'skater', s1);
+      addSpot(Math.random() < 0.5 ? firstSide : secondSide, 'skater', s2);
+    } else if (pkg === 'home_goalie_first') {
+      const gHome = addSpot('right', 'goalie', null);
+      const sAway = addSpot('left', 'skater', gHome);
+      addSpot('right', 'skater', sAway);
+    } else {
+      const gAway = addSpot('left', 'goalie', null);
+      const sHome = addSpot('right', 'skater', gAway);
+      addSpot('left', 'skater', sHome);
+    }
 
-    // Brief Hometown Starting Lineup Player Introductions on the Arena Scoreboard!
+    // 5. Brief Hometown Starting Lineup Player Introductions on the Arena Scoreboard!
     const chHometown = this._buildHometownIntrosChapter(state, homeId, homeName);
 
-    // Starting Lineups, Two-Official Crew & Skate-In to Center Ice
-    const ch6 = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
+    // 6. Quick Skate-In to Center Ice & Opening Faceoff
+    const chLineups = this._buildLineupsChapter(state, awayId, homeId, awayName, homeName);
 
-    const chapters = [chSky, chInterior];
-    if (chLocker) chapters.push(chLocker);
-    chapters.push(ch1, ch2, awayPick, homePick, ch5, chHometown, ch6);
+    const chapters = [chSky, chFlavor, chMatchup, ...spotlightChapters, chHometown, chLineups];
 
     // Renumber CHAPTER X/N labels cleanly across all active chapters!
     const total = chapters.length;
@@ -1273,7 +1320,7 @@ export class PreGameShowController {
       focusSide: 'right',
       introOrder,
       chapterLabel: 'CHAPTER 8/9 • HOMETOWN PLAYER INTROS',
-      minDuration: 9.2,
+      minDuration: 7.6,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 180 },
         { speaker: 'color', text: colorText, delayAfter: 200 }
@@ -1305,7 +1352,7 @@ export class PreGameShowController {
       kind: 'locker_room_pre',
       focusSide: side,
       chapterLabel: 'CHAPTER 3/9 • ALL-ACCESS LOCKER ROOM',
-      minDuration: 9.6,
+      minDuration: 7.8,
       turns: [
         {
           speaker: 'pbp',
@@ -1347,7 +1394,7 @@ export class PreGameShowController {
       kind: 'arena_skyview',
       focusSide: 'right',
       chapterLabel: 'CHAPTER 1/8 • ARENA SKY-CAM & FAN ARRIVALS',
-      minDuration: 9.8,
+      minDuration: 7.8,
       turns: [
         { speaker: 'pbp', text: theme.skyIntroPbp, delayAfter: 220 },
         { speaker: 'color', text: `${arrivalTail} ${theme.skyIntroColor}`, delayAfter: 260 }
@@ -1378,7 +1425,7 @@ export class PreGameShowController {
       kind: 'arena_interior',
       focusSide: 'right',
       chapterLabel: 'CHAPTER 2/8 • FANS TO SEATS, MASCOT & FARE',
-      minDuration: 9.8,
+      minDuration: 7.4,
       turns: [
         { speaker: 'pbp', text: pbpLine, delayAfter: 220 },
         { speaker: 'color', text: colorLine, delayAfter: 260 }
@@ -1486,7 +1533,7 @@ export class PreGameShowController {
       kind: 'wide',
       focusSide: 'left',
       chapterLabel: 'CHAPTER 3/8 • ARENA WARMUPS',
-      minDuration: 10.6,
+      minDuration: 8.2,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
         { speaker: 'color', text: colorText, delayAfter: 260 }
@@ -1555,7 +1602,7 @@ export class PreGameShowController {
       kind: 'coaches',
       focusSide: 'right',
       chapterLabel: 'CHAPTER 4/8 • BEHIND THE BENCHES',
-      minDuration: 10.6,
+      minDuration: 8.0,
       turns: [
         { speaker: 'pbp', text: pbpText, delayAfter: 220 },
         { speaker: 'color', text: colorText, delayAfter: 260 }
@@ -1584,15 +1631,39 @@ export class PreGameShowController {
     };
   }
 
-  _pickTeamSpotlight(state, side, otherPick) {
+  _pickTeamSpotlight(state, side, otherPick, opts = {}) {
     const ctx = (state.gameMeta && state.gameMeta.commentaryContext) || {};
     const curStatsMap = ctx.playerSeasonStats || {};
     const priorStatsMap = ctx.priorSeasonStats || {};
     const priorLabel = ctx.priorSeasonLabel || 'Prior Season';
+    const recentHeadlines = Array.isArray(ctx.recentHeadlines) ? ctx.recentHeadlines : [];
 
     const teamId = state.matchup[side];
     const teamName = state.teamNames[side];
-    const players = state.players.filter(p => p.team === side);
+    const roleFilter = opts.roleFilter || 'any';
+    const excludeIds = opts.excludeIds || new Set();
+    let players = state.players.filter(p => p.team === side && !excludeIds.has(p.id));
+    if (roleFilter === 'goalie') {
+      players = players.filter(p => p.isGoalie);
+    } else if (roleFilter === 'skater') {
+      players = players.filter(p => !p.isGoalie);
+    }
+    if (players.length === 0) {
+      players = state.players.filter(p => p.team === side);
+    }
+
+    // Check recent game headlines for this club so announcers can reference recent play naturally
+    const clubTokens = teamName.toLowerCase().split(/\s+/).filter(w => w.length >= 4);
+    const recentClubLine = recentHeadlines.slice().reverse().find(ln => {
+      const low = String(ln).toLowerCase();
+      return clubTokens.some(tok => low.includes(tok));
+    }) || '';
+    const clubWonRecent = Boolean(recentClubLine) && clubTokens.some(tok => {
+      const low = recentClubLine.toLowerCase();
+      const idxW = low.indexOf('wins');
+      const idxT = low.indexOf(tok);
+      return idxT >= 0 && idxW >= 0 && idxT < idxW;
+    });
 
     const otherWasGoalie = Boolean(otherPick && otherPick.spotlightPlayer && otherPick.spotlightPlayer.isGoalie);
     const otherTone = otherPick && otherPick.card ? otherPick.card.tone : null;
@@ -1805,9 +1876,21 @@ export class PreGameShowController {
           } else {
             score = 8.4;
             tone = ptsPg >= 1.5 ? 'good' : 'neutral';
-            badge = `${activeSt.goals}G ${activeSt.assists}A • ${styleLbl.toUpperCase()}`;
-            pbpText = `Spotlighting ${p.name} for ${teamName} — ${pl(activeSt.goals, 'goal', 'goals')} and ${pl(activeSt.assists, 'assist', 'assists')} across ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}.`;
-            colorText = `Playing that ${styleLbl.toLowerCase()} game with a ${p.hand === 'L' ? 'left' : 'right'}-handed stick, right in line with what ${teamName} expects.`;
+            badge = `${activeSt.goals}G ${activeSt.assists}A • ${ptsPg.toFixed(2)} PPG`;
+            pbpText = `Spotlighting ${p.name} for ${teamName} — ${pl(activeSt.goals, 'goal', 'goals')}, ${pl(activeSt.assists, 'assist', 'assists')}, and ${pl(activeSt.shots || 0, 'shot', 'shots')} across ${pl(activeSt.gp, 'game', 'games')} ${scopePhrase}.`;
+            colorText = `Averaging ${ptsPg.toFixed(2)} points a night with a ${p.hand === 'L' ? 'left' : 'right'}-handed ${styleLbl.toLowerCase()} game${recentClubLine ? (clubWonRecent ? ` — riding strong momentum off ${teamName}'s recent win.` : ` — looking to spark a bounce-back tonight.`) : '.'}`;
+          }
+          // Append a 5th rich tile or prior-season trajectory when available
+          if (statsTiles.length >= 4 && activeSt.gp > 0) {
+            statsTiles[3] = { label: 'PPG / SH%', value: `${ptsPg.toFixed(2)} • ${fmtPct(shPct)}` };
+          }
+          if (!isPrior && prior && prior.gp > 0 && cur && cur.gp >= 2) {
+            const prevPpg = prior.points / prior.gp;
+            if (ptsPg - prevPpg >= 0.45) {
+              colorText += ` That scoring pace is well up from ${priorLabel}'s ${prevPpg.toFixed(2)} points per game!`;
+            } else if (prevPpg - ptsPg >= 0.45) {
+              colorText += ` Still chasing ${priorLabel}'s ${prevPpg.toFixed(2)} point-per-game clip.`;
+            }
           }
         } else {
           statsTiles = [
@@ -1835,8 +1918,8 @@ export class PreGameShowController {
           }
         }
 
-        if (otherWasGoalie) score += 1.5;
-        if (otherTone && tone !== 'neutral' && tone !== otherTone) score += 1.4;
+        if (otherWasGoalie) score += 0.8;
+        if (otherTone && tone !== 'neutral' && tone !== otherTone) score += 1.2;
 
         candidates.push({
           player: p,
@@ -1851,10 +1934,13 @@ export class PreGameShowController {
       }
     }
 
-    candidates.sort((a, b) => (b.score + Math.random() * 1.6) - (a.score + Math.random() * 1.6));
+    // Wide randomization jitter so broadcasts rotate naturally across goalies, captains, forwards, and defensemen!
+    for (const c of candidates) {
+      c._roll = c.score + Math.random() * 6.5;
+    }
+    candidates.sort((a, b) => b._roll - a._roll);
     const chosen = candidates[0];
-    const chNum = side === 'left' ? 5 : 6;
-    const sideTitle = side === 'left' ? 'AWAY WARMUP SPOTLIGHT' : 'HOME WARMUP SPOTLIGHT';
+    const sideTitle = side === 'left' ? 'AWAY PLAYER SPOTLIGHT' : 'HOME PLAYER SPOTLIGHT';
     const roleLabel = chosen.player.isGoalie
       ? `#${chosen.player.num || 1} Goalie`
       : `#${chosen.player.num || 9} ${chosen.player.role} • Shoots ${chosen.player.hand === 'L' ? 'L' : 'R'} • ${PLAYER_STYLE_LABELS[chosen.player.style] || 'Balanced'}`;
@@ -1863,11 +1949,11 @@ export class PreGameShowController {
       kind: 'spotlight',
       focusSide: side,
       spotlightPlayer: chosen.player,
-      chapterLabel: `CHAPTER ${chNum}/8 • ${sideTitle}`,
-      minDuration: 11.2,
+      chapterLabel: `CHAPTER 4/8 • ${sideTitle}`,
+      minDuration: 8.6,
       turns: [
-        { speaker: 'pbp', text: chosen.pbpText, delayAfter: 220 },
-        { speaker: 'color', text: chosen.colorText, delayAfter: 260 }
+        { speaker: 'pbp', text: chosen.pbpText, delayAfter: 190 },
+        { speaker: 'color', text: chosen.colorText, delayAfter: 210 }
       ],
       card: {
         type: 'spotlight',
@@ -1883,59 +1969,96 @@ export class PreGameShowController {
     };
   }
 
-  _buildShootingDrillsChapter(state, awayId, homeId, awayName, homeName) {
-    const awaySkaters = state.players.filter(p => p.team === 'left' && !p.isGoalie);
-    const homeSkaters = state.players.filter(p => p.team === 'right' && !p.isGoalie);
+  _buildGoalieDuelChapter(state, awayId, homeId, awayName, homeName) {
+    const ctx = (state.gameMeta && state.gameMeta.commentaryContext) || {};
+    const curStatsMap = ctx.playerSeasonStats || {};
+    const priorStatsMap = ctx.priorSeasonStats || {};
     const awayGoalie = state.players.find(p => p.team === 'left' && p.isGoalie);
     const homeGoalie = state.players.find(p => p.team === 'right' && p.isGoalie);
 
-    const bestShooter = arr =>
-      arr
-        .slice()
-        .sort(
-          (a, b) =>
-            (((b.skills && (b.skills.shotPower + b.skills.shotAccuracy)) || (b.overall || 84) * 2) -
-              ((a.skills && (a.skills.shotPower + a.skills.shotAccuracy)) || (a.overall || 84) * 2))
-        )[0];
+    const resolveG = g => {
+      if (!g) return { name: 'Goalie', svStr: '.900', gaaStr: '2.50', gp: 0, so: 0, svPct: 0.9, hasStats: false };
+      const pid = String(g.player_id || '').toLowerCase();
+      const cur = curStatsMap[pid];
+      const prior = priorStatsMap[pid];
+      const st = (cur && cur.gp > 0) ? cur : ((prior && prior.gp > 0) ? prior : null);
+      if (st && st.gp > 0) {
+        const svPct = Number(st.savePct) || (st.shotsAgainst > 0 ? st.saves / st.shotsAgainst : 0);
+        const gaa = Number(st.gaa) || (st.gp > 0 ? st.goalsAgainst / st.gp : 0);
+        return {
+          name: `#${g.num || 1} ${g.name}`,
+          rawName: g.name,
+          svStr: fmtSvPct(svPct),
+          gaaStr: gaa.toFixed(2),
+          gp: st.gp,
+          so: st.shutouts || 0,
+          saves: st.saves || 0,
+          sa: st.shotsAgainst || 0,
+          svPct,
+          hasStats: true,
+          isPrior: !(cur && cur.gp > 0)
+        };
+      }
+      return {
+        name: `#${g.num || 1} ${g.name}`,
+        rawName: g.name,
+        svStr: `${g.overall || 85} OVR`,
+        gaaStr: 'READY',
+        gp: 0,
+        so: 0,
+        svPct: (g.overall || 85) / 100,
+        hasStats: false,
+        isPrior: false
+      };
+    };
 
-    const aGun = bestShooter(awaySkaters) || awaySkaters[0];
-    const hGun = bestShooter(homeSkaters) || homeSkaters[0];
-    const aPwr = (aGun && aGun.skills && aGun.skills.shotPower) || (aGun && aGun.overall) || 85;
-    const hPwr = (hGun && hGun.skills && hGun.skills.shotPower) || (hGun && hGun.overall) || 85;
-    const aAcc = (aGun && aGun.skills && aGun.skills.shotAccuracy) || (aGun && aGun.overall) || 85;
-    const hAcc = (hGun && hGun.skills && hGun.skills.shotAccuracy) || (hGun && hGun.overall) || 85;
+    const ag = resolveG(awayGoalie);
+    const hg = resolveG(homeGoalie);
 
-    const pbpText = `Look at the shooting gallery in final warmups — ${aGun ? aGun.name : awayName} and ${hGun ? hGun.name : homeName} hammering practice shots on ${awayGoalie ? awayGoalie.name : 'the away goalie'} and ${homeGoalie ? homeGoalie.name : 'the home goalie'}!`;
-    const colorText = `Watch the elevation on those warmup releases — shooters testing high glove and bar-down corners while both goalies dial in their lateral push.`;
+    let pbpText;
+    let colorText;
+    if (ag.hasStats && hg.hasStats) {
+      pbpText = `Goaltending matchup to watch tonight — ${ag.rawName} at ${ag.svStr} with a ${ag.gaaStr} goals-against average facing ${hg.rawName} at ${hg.svStr} and ${hg.gaaStr}!`;
+      if (Math.abs(ag.svPct - hg.svPct) >= 0.025) {
+        const edge = ag.svPct > hg.svPct ? ag : hg;
+        const chase = ag.svPct > hg.svPct ? hg : ag;
+        colorText = `${edge.rawName} owns the stronger numbers coming in${edge.so > 0 ? ` with ${edge.so} shutout${edge.so === 1 ? '' : 's'} already` : ''}, so ${chase.rawName} will need sharp rebound control early.`;
+      } else {
+        colorText = `Virtually neck-and-neck statistically between the pipes — expect every screened point shot and cross-crease pass to be huge tonight.`;
+      }
+    } else {
+      pbpText = `Crease check at both ends — ${ag.rawName} guarding the ${awayName} net against ${hg.rawName} for ${homeName}!`;
+      colorText = `Both netminders looking crisp tracking pucks through warmups — whichever goalie settles in first could steal two points tonight.`;
+    }
 
     return {
       kind: 'shooting_drills',
       focusSide: 'left',
-      chapterLabel: 'CHAPTER 7/8 • SHOOTING GALLERY DRILLS',
-      minDuration: 11.6,
+      chapterLabel: 'CHAPTER 4/8 • GOALTENDING MATCHUP',
+      minDuration: 8.8,
       turns: [
-        { speaker: 'pbp', text: pbpText, delayAfter: 220 },
-        { speaker: 'color', text: colorText, delayAfter: 260 }
+        { speaker: 'pbp', text: pbpText, delayAfter: 190 },
+        { speaker: 'color', text: colorText, delayAfter: 210 }
       ],
       card: {
         type: 'matchup',
-        kicker: 'FINAL WARMUP SHOOTING DRILLS',
-        title: 'TOP SHOOTERS & CREASE WARMUP',
+        kicker: 'BETWEEN THE PIPES • HEAD-TO-HEAD GOALIE STATS',
+        title: 'GOALTENDING DUEL',
         away: {
           teamId: awayId,
-          name: aGun ? `#${aGun.num} ${aGun.name}` : awayName,
-          primaryStat: `PWR ${aPwr} • ACC ${aAcc}`,
-          secondaryStat: `Testing ${awayGoalie ? `#${awayGoalie.num} ${awayGoalie.name}` : 'Goalie'}`,
-          badge: 'PRACTICE SHOTS',
-          tone: 'good'
+          name: ag.name,
+          primaryStat: ag.hasStats ? `${ag.svStr} SV% • ${ag.gaaStr} GAA` : ag.svStr,
+          secondaryStat: ag.hasStats ? `${ag.gp} GP • ${ag.saves}/${ag.sa} SV${ag.so > 0 ? ` • ${ag.so} SO` : ''}` : awayName,
+          badge: ag.hasStats && ag.svPct >= 0.915 ? 'HOT CREASE' : 'STARTER',
+          tone: ag.hasStats ? (ag.svPct >= 0.910 ? 'good' : (ag.svPct < 0.880 ? 'bad' : 'neutral')) : 'neutral'
         },
         home: {
           teamId: homeId,
-          name: hGun ? `#${hGun.num} ${hGun.name}` : homeName,
-          primaryStat: `PWR ${hPwr} • ACC ${hAcc}`,
-          secondaryStat: `Testing ${homeGoalie ? `#${homeGoalie.num} ${homeGoalie.name}` : 'Goalie'}`,
-          badge: 'PRACTICE SHOTS',
-          tone: 'good'
+          name: hg.name,
+          primaryStat: hg.hasStats ? `${hg.svStr} SV% • ${hg.gaaStr} GAA` : hg.svStr,
+          secondaryStat: hg.hasStats ? `${hg.gp} GP • ${hg.saves}/${hg.sa} SV${hg.so > 0 ? ` • ${hg.so} SO` : ''}` : homeName,
+          badge: hg.hasStats && hg.svPct >= 0.915 ? 'HOT CREASE' : 'STARTER',
+          tone: hg.hasStats ? (hg.svPct >= 0.910 ? 'good' : (hg.svPct < 0.880 ? 'bad' : 'neutral')) : 'neutral'
         }
       }
     };
@@ -1962,7 +2085,7 @@ export class PreGameShowController {
       kind: 'lineups',
       focusSide: 'left',
       chapterLabel: 'CHAPTER 8/8 • STARTING LINEUPS',
-      minDuration: 8.8,
+      minDuration: 6.6,
       turns: [
         { speaker: 'pbp', text: `Warmups are complete — ${awayName} and ${homeName} gliding to center ice for the opening faceoff!`, delayAfter: 200 },
         { speaker: 'color', text: colorLine, delayAfter: 200 }

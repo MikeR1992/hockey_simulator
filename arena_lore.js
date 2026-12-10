@@ -555,44 +555,44 @@ export const VIP_SUITE_CANDIDATES = [
     title: 'Tom Bombadil & Goldberry',
     guestA: 'Tom Bombadil',
     guestB: 'Goldberry',
-    badge: 'VIP GUESTS • OLD FOREST',
-    pbp: 'Look who is up in the Royal Luxury Suite tonight — Tom Bombadil himself alongside Goldberry, Daughter of the River!',
-    color: 'Bright blue coat, feathered hat, and a front-row glass view — Old Tom is clapping and singing along to every rush on the ice!'
+    badge: 'IN ATTENDANCE TONIGHT',
+    pbp: 'Hold on — our camera crew just caught a familiar sight up in the crowd! Is that Tom Bombadil and Goldberry up in Section 204?',
+    color: 'Bright blue coat, feathered hat, and clapping along to every rush — Old Tom just wandered in from the Old Forest to catch a hockey game!'
   },
   {
     id: 'thorin_dwalin',
     title: 'Thorin Oakenshield & Dwalin',
     guestA: 'Thorin Oakenshield',
     guestB: 'Dwalin',
-    badge: 'OFF-DUTY MEHL STARS SCOUTING',
-    pbp: 'Checking in on the upper-deck luxury box — Thorin Oakenshield and Dwalin are taking in tonight’s matchup on their off-night!',
-    color: 'Pure business from those two — arms crossed behind the glass, scouting tendencies ahead of their next game on the schedule.'
+    badge: 'OFF-DUTY SCOUTING',
+    pbp: 'Wait a second — look who our cameraman just spotted up in the upper deck: Thorin Oakenshield and Dwalin taking in tonight’s matchup on their off-night!',
+    color: 'Pure business from those two — arms crossed watching the neutral zone, quietly scouting tendencies ahead of their next game.'
   },
   {
     id: 'elrond_legolas',
     title: 'Lord Elrond & Legolas',
     guestA: 'Elrond',
     guestB: 'Legolas',
-    badge: 'ELVEN LORDS IN THE SUITE',
-    pbp: 'Look up in the center-ice luxury suite — Lord Elrond and Legolas have a panoramic view high above the bowl tonight!',
-    color: 'With Elven eyesight from up there, they do not miss a single stick-lift or cross-ice seam pass.'
+    badge: 'UPPER DECK',
+    pbp: 'Well look who slipped into the stands tonight — our cameras just found Lord Elrond and Legolas watching from up high above center ice!',
+    color: 'With Elven eyesight from way up there, they do not miss a single stick-lift or cross-ice seam pass.'
   },
   {
     id: 'galadriel_cirdan',
     title: 'Lady Galadriel & Círdan',
     guestA: 'Galadriel',
     guestB: 'Cirdan',
-    badge: 'HIGH ELVEN DIGNITARIES',
-    pbp: 'Special dignitaries up in the Royal Suite tonight — Lady Galadriel and Círdan the Shipwright watching from behind the glass!',
-    color: 'When the Ring-bearers of Middle-earth show up in your luxury box, you know this game is the ticket in town.'
+    badge: 'IN ATTENDANCE TONIGHT',
+    pbp: 'Hold everything — panning across the upper stands, our crew just spotted Lady Galadriel and Círdan the Shipwright quietly taking in the action!',
+    color: 'When the Ring-bearers of Middle-earth sneak into the arena to watch a game, you know this is the ticket in town.'
   },
   {
     id: 'gimli_boromir',
     title: 'Gimli & Boromir',
     guestA: 'Gimli',
     guestB: 'Boromir',
-    badge: 'OFF-DUTY STARS IN THE BOX',
-    pbp: 'Spotted up in the luxury suite — Gimli and Boromir enjoying a rare night off with a pair of frosty mugs at the glass!',
+    badge: 'OFF-NIGHT IN THE STANDS',
+    pbp: 'Ha! Look who our camera just picked out in the audience — Gimli and Boromir enjoying a rare night off with a pair of frosty mugs!',
     color: 'You can bet Gimli is keeping a loud personal tally of every heavy body check thrown down below!'
   },
   {
@@ -600,45 +600,45 @@ export const VIP_SUITE_CANDIDATES = [
     title: 'Farmer Maggot & Barliman Butterbur',
     guestA: 'Farmer Maggot',
     guestB: 'Barliman Butterbur',
-    badge: 'SHIRE & BREE VIP GUESTS',
-    pbp: 'Up in the luxury box, Farmer Maggot and Prancing Pony innkeeper Barliman Butterbur are raising foaming tankards behind the glass!',
-    color: 'They brought a whole basket of Shire mushrooms and two giant pints — living like absolute kings up in Suite One!'
+    badge: 'SECTION 204',
+    pbp: 'Look who just popped up on the broadcast monitor — Farmer Maggot and Prancing Pony innkeeper Barliman Butterbur raising foaming tankards in the crowd!',
+    color: 'Looks like they smuggled in a whole basket of Shire mushrooms and two giant pints — having themselves a night up there!'
   },
   {
     id: 'treebeard_beorn',
     title: 'Treebeard & Beorn',
     guestA: 'Treebeard',
     guestB: 'Beorn',
-    badge: 'COLOSSAL LUXURY SUITE GUESTS',
-    pbp: 'Look at the size of the guests in the upper luxury box tonight — Treebeard the Ent and Beorn barely fit under the suite ceiling!',
-    color: 'Good thing the engineers reinforced that upper deck — nobody sitting behind them is seeing over those shoulders!'
+    badge: 'UPPER DECK',
+    pbp: 'Well, hard to miss these two when the camera pans the upper deck — Treebeard the Ent and Beorn are squeezed into the stands tonight!',
+    color: 'Good thing the engineers reinforced that upper level — nobody sitting behind them is seeing over those shoulders!'
   },
   {
     id: 'lobelia_whitfoot',
     title: 'Lobelia Sackville-Baggins & Mayor Whitfoot',
     guestA: 'Lobelia Sackville-Baggins',
     guestB: 'Will Whitfoot',
-    badge: 'SHIRE HIGH SOCIETY SUITE',
-    pbp: 'Up in the velvet luxury suite, Lobelia Sackville-Baggins and Mayor Will Whitfoot are critiquing every single call from upstairs!',
-    color: 'Lobelia still has that umbrella clutched tight — heaven help anyone who spills a drop on the suite carpet!'
+    badge: 'IN ATTENDANCE TONIGHT',
+    pbp: 'Oh my — our camera operator just found Lobelia Sackville-Baggins and Mayor Will Whitfoot up in the stands critiquing every single call!',
+    color: 'Lobelia still has that umbrella clutched tight — heaven help anyone who bumps into her on the way to the concession stand!'
   },
   {
     id: 'sauron_witchking',
     title: 'Lord Sauron & the Witch-king',
     guestA: 'Sauron',
     guestB: 'Witch-king',
-    badge: 'MORDOR VIP SCOUTING BOX',
-    pbp: 'A chilling sight up in the luxury box — Lord Sauron and the Witch-king of Angmar are watching silently through the suite glass!',
-    color: 'Talk about intimidating scouting — nobody wants to cough up a turnover at the blue line with the Lidless Eye watching from upstairs!'
+    badge: 'UPPER DECK',
+    pbp: 'Uh-oh — look who our camera just stumbled onto up in the shadows of the upper deck: Lord Sauron and the Witch-king of Angmar watching silently!',
+    color: 'Talk about intimidating spectators — nobody wants to cough up a turnover at the blue line with the Lidless Eye watching from the stands!'
   },
   {
     id: 'gandalf_radagast',
     title: 'Gandalf the Grey & Radagast',
     guestA: 'Gandalf',
     guestB: 'Radagast',
-    badge: 'ISTARI WIZARDS OFF-DUTY',
-    pbp: 'No referee stripes tonight — Gandalf the Grey and Radagast the Brown are relaxing up in the luxury suite just taking in the game!',
-    color: 'Nice for the Wizards to enjoy three periods from a cushioned box without having to zap anybody for once!'
+    badge: 'OFF-DUTY IN THE STANDS',
+    pbp: 'Look up in Section 204 — no referee stripes tonight, our camera just spotted Gandalf the Grey and Radagast the Brown casually taking in the game!',
+    color: 'Nice for the Wizards to blend into the crowd and enjoy three periods without having to zap anybody for once!'
   }
 ];
 

@@ -58,6 +58,8 @@ function createSoftIceShadowTexture() {
   return tex;
 }
 
+const _TMP_V1 = new THREE.Vector3();
+
 function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch = 160) {
   const canvas = document.createElement('canvas');
   canvas.width = cw;
@@ -3924,16 +3926,59 @@ export class HockeyRenderer3D {
       if (n.blocker) {
         n.blocker.rotation.set(actor.saveBlockerX, actor.saveBlockerY, actor.saveBlocker);
       }
+
+      // Dynamic Ice-Surface Grounding: keep goalie boots/pads flush on top of the ice (y = 0.02)
+      // across standing, tall/low crouch, butterfly drops, lateral slides, and all goalie heights/races.
+      let goalieGroundLift = 0;
+      if (
+        n.kneeL &&
+        n.kneeR &&
+        !goalieConceded &&
+        !state.isLockerRoomShot &&
+        !(p.knockdownTimer > 0) &&
+        !isZapped &&
+        Math.abs(actor.saveSprawl) < 0.18
+      ) {
+        actor.VisualMount.position.y = 0;
+        actor.root.updateMatrixWorld(true);
+        const iceRefY = actor.root.position.y;
+        let minRelY = Infinity;
+        const sampleLeg = (kneeNode, sideSign) => {
+          const pts = [
+            [1.18, -1.66, 0],
+            [0.64, -1.70, 0],
+            [0.64, -1.70, sideSign * 0.56],
+            [0.64, -0.45, -sideSign * 0.56],
+            [0.24, 0.06, -sideSign * 0.56]
+          ];
+          for (let i = 0; i < pts.length; i++) {
+            const pt = pts[i];
+            _TMP_V1.set(pt[0], pt[1], pt[2]);
+            kneeNode.localToWorld(_TMP_V1);
+            const relY = _TMP_V1.y - iceRefY;
+            if (relY < minRelY) minRelY = relY;
+          }
+        };
+        sampleLeg(n.kneeL, -1);
+        sampleLeg(n.kneeR, 1);
+        if (Number.isFinite(minRelY)) {
+          goalieGroundLift = clamp(0.02 - minRelY, -0.35, 1.35);
+          actor.VisualMount.position.y = goalieGroundLift;
+        }
+      }
+
       if (n.goalieStick) {
         const crouchDelta = actor.saveDrop - 0.35;
+        const stickScaleY = (actor.modelRoot && actor.modelRoot.scale && actor.modelRoot.scale.y) || 1;
+        const stickIceBaseY = -0.04 - (goalieGroundLift / Math.max(0.2, stickScaleY));
         if (stickSlamChop !== 0) {
           const lift = Math.max(0, stickSlamChop);
-          n.goalieStick.position.set(1.86, -0.04 + lift * 1.35, 0.46);
+          n.goalieStick.position.set(1.86, stickIceBaseY + lift * 1.35, 0.46);
           n.goalieStick.rotation.set(0, 0, -lift * 0.72);
         } else {
           n.goalieStick.position.set(
             p.postHugMode ? 1.62 : (1.88 + clamp(crouchDelta, 0, 0.9) * 0.24),
-            -0.04,
+            stickIceBaseY,
             p.postHugMode ? 0.28 : (0.48 - actor.saveBlockerX * 0.35)
           );
           n.goalieStick.rotation.x = -crouchDelta * 0.26;
