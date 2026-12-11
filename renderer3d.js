@@ -62,17 +62,30 @@ const _TMP_V1 = new THREE.Vector3();
 
 const _HUMAN_TAG_TEX_CACHE = new Map();
 function getHumanTagTexture(label, colorStr) {
-  const key = `${label}|${colorStr}`;
+  const txt = (String(label || 'P1').trim().slice(0, 14)) || 'P1';
+  const key = `${txt}|${colorStr}`;
   if (_HUMAN_TAG_TEX_CACHE.has(key)) return _HUMAN_TAG_TEX_CACHE.get(key);
+  if (_HUMAN_TAG_TEX_CACHE.size > 64) {
+    const oldest = _HUMAN_TAG_TEX_CACHE.keys().next().value;
+    const oldTex = _HUMAN_TAG_TEX_CACHE.get(oldest);
+    if (oldTex && oldTex.dispose) oldTex.dispose();
+    _HUMAN_TAG_TEX_CACHE.delete(oldest);
+  }
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
+  canvas.width = 512;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
-  const txt = String(label).slice(0, 10);
-  ctx.font = 'bold 64px "Segoe UI", Arial, sans-serif';
-  const tw = Math.min(236, ctx.measureText(txt).width + 44);
-  const x0 = (256 - tw) / 2;
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+  let fontPx = 56;
+  ctx.font = `bold ${fontPx}px "Segoe UI", Arial, sans-serif`;
+  let textW = ctx.measureText(txt).width;
+  if (textW > 432) {
+    fontPx = Math.max(38, Math.floor((56 * 432) / textW));
+    ctx.font = `bold ${fontPx}px "Segoe UI", Arial, sans-serif`;
+    textW = ctx.measureText(txt).width;
+  }
+  const tw = clamp(textW + 52, 116, 492);
+  const x0 = (512 - tw) / 2;
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
   ctx.strokeStyle = colorStr;
   ctx.lineWidth = 8;
   ctx.beginPath();
@@ -82,15 +95,15 @@ function getHumanTagTexture(label, colorStr) {
   // Down-pointing caret toward the player
   ctx.fillStyle = colorStr;
   ctx.beginPath();
-  ctx.moveTo(128 - 16, 94);
-  ctx.lineTo(128 + 16, 94);
-  ctx.lineTo(128, 120);
+  ctx.moveTo(256 - 16, 94);
+  ctx.lineTo(256 + 16, 94);
+  ctx.lineTo(256, 120);
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(txt, 128, 55);
+  ctx.fillText(txt, 256, 54);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   _HUMAN_TAG_TEX_CACHE.set(key, tex);
@@ -4872,8 +4885,8 @@ export class HockeyRenderer3D {
           actor.humanTag.material.needsUpdate = true;
         }
         const camDist = actor.root.position.distanceTo(this.camera.position);
-        const tagScale = clamp(camDist / 58, 0.42, 1.05);
-        actor.humanTag.scale.set(5.2 * tagScale, 2.6 * tagScale, 1);
+        const tagScale = clamp(camDist / 66, 0.42, 1.05);
+        actor.humanTag.scale.set(10.4 * tagScale, 2.6 * tagScale, 1);
       }
     }
 
@@ -5389,41 +5402,87 @@ export class HockeyRenderer3D {
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);
     } else if (this.cameraMode === 'game') {
-      // Playable-game camera: tracks the controlled skater from behind while facing the net we're trying to score on.
-      // In the defensive zone (rawProg < 90), smoothly zooms out & elevates so our goalie, slot, and skater stay clearly visible.
+      // Playable-game camera: follows the controlled skater while facing our attacking net,
+      // dynamically zooming out to keep BOTH the controlled skater and the puck in view,
+      // framing the offensive blue line + full offensive zone on attack, and framing our own
+      // goalie + defensive zone + distant skater whenever the puck goes back toward our end.
       const attackDir = this._getGameCamAttackDir(state); // +1 -> Right Net (x=187), -1 -> Left Net (x=13)
       const fp = state.gameCamFocus || (puck.owner && !puck.owner.isGoalie ? puck.owner : null) || puck;
       const px = clamp(fp.x ?? puck.x ?? 100, 2, 198);
       const pz = clamp(fp.y ?? puck.y ?? 50, 3, 97);
-      const goalX = attackDir > 0 ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
-      const ownGoalX = attackDir > 0 ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
+      const kx = clamp(puck.x ?? px, 2, 198);
+      const kz = clamp(puck.y ?? pz, 3, 97);
 
-      // Forward progress (0..200); soft-compress past 166 so skating behind the opponent's net keeps the cage framed
-      const rawProg = attackDir > 0 ? px : (RINK.W - px);
-      const effProg = rawProg <= 166 ? rawProg : 166 + (rawProg - 166) * 0.34;
-      const anchorX = attackDir > 0 ? effProg : (RINK.W - effProg);
+      // Normalized forward progress (0 = own end boards, 75 = def blue line, 125 = off blue line, 187 = attacking net)
+      const playerProg = attackDir > 0 ? px : (RINK.W - px);
+      const puckProg = attackDir > 0 ? kx : (RINK.W - kx);
+      const minProg = Math.min(playerProg, puckProg);
+      const maxProg = Math.max(playerProg, puckProg);
+      const spread = maxProg - minProg;
 
-      // Defensive zone zoom-out factor: 0 in neutral/offensive zone (>= 90), smoothly ramps to 1 deep in own zone (<= 18)
-      const defZone = clamp((90 - rawProg) / 72, 0, 1);
+      const offZone = clamp((maxProg - 110) / 30, 0, 1); // 0 -> 1 entering offensive zone
+      const defZone = clamp((88 - minProg) / 62, 0, 1);  // 0 -> 1 whenever skater OR puck is in own zone
+      const spreadT = clamp((spread - 18) / 88, 0, 1);   // 0 -> 1 when skater & puck separate across zones
 
-      // Stay cleanly inside end pillars (-37.2 / 237.2) and walls (-46.5 / 246.5)
-      const pullBack = lerp(42, 58, defZone);
-      const camMinX = lerp(-27, -34, defZone);
-      const camMaxX = lerp(227, 234, defZone);
-      const camX = clamp(anchorX - attackDir * pullBack, camMinX, camMaxX);
-      const zoneT = clamp(rawProg / 180, 0, 1);
-      const camY = lerp(30.0, 25.5, zoneT) + defZone * 15.0;
-      const latBlend = lerp(pz, clamp(lerp(pz, puck.y ?? pz, 0.22), 10, 90), 0.45);
-      const camZ = clamp(50 + (latBlend - 50) * lerp(0.68, 0.44, defZone), 16, 84);
+      // Rear-most progress that MUST remain visible above the bottom edge of the screen:
+      // - Always at least 16 ft behind whichever of {player, puck} is further back
+      // - In the offensive zone, cap at <= 114 so the offensive blue line (125) & point are always visible!
+      // - When puck or skater enters our defensive zone, pull smoothly back to 8 so our goalie (16.8) is visible!
+      let rearMustSee = minProg - 16;
+      if (offZone > 0) {
+        rearMustSee = Math.min(rearMustSee, lerp(rearMustSee, 114, offZone));
+      }
+      if (defZone > 0) {
+        rearMustSee = Math.min(rearMustSee, lerp(minProg - 16, 8, defZone));
+      }
 
-      const aheadDist = lerp(30, 11, defZone);
-      const aheadX = clamp(anchorX + attackDir * aheadDist, 8, 192);
-      const defLookX = ownGoalX + attackDir * 22;
-      const baseLookX = lerp(aheadX, defLookX, defZone * 0.48);
-      const netLock = clamp((rawProg - 105) / 72, 0, 0.68);
-      const lookX = lerp(baseLookX, goalX - attackDir * 3, netLock);
-      const rawLookZ = clamp(lerp(pz, lerp(50, puck.y ?? 50, 0.3), 0.36), 20, 80);
-      const lookZ = lerp(lerp(rawLookZ, 50, defZone * 0.35), 50, netLock * 0.62);
+      // Elevation: stays safely below indoor roof trusses (y = 58.7) while opening full zone / cross-zone sightlines
+      const baseY = lerp(35.0, 39.5, offZone);
+      const camY = clamp(Math.max(baseY + defZone * 11.0, lerp(baseY, 53.5, spreadT)), 34.0, 53.8);
+
+      // Pull camera back behind rearMustSee while staying cleanly inside arena end pillars (-33.8 / 233.8)
+      const camProg = clamp(rearMustSee - camY * 0.96, -31.2, 231.2);
+      const camX = attackDir > 0 ? camProg : (RINK.W - camProg);
+
+      // Desired look-ahead progress blending controlled skater, puck, and active zone
+      const focusProg = lerp(playerProg, (playerProg + puckProg) * 0.5, clamp(0.28 + spreadT * 0.50, 0.28, 0.78));
+      const softFocus = focusProg <= 166 ? focusProg : 166 + (focusProg - 166) * 0.34;
+      let lookProg = clamp(softFocus + lerp(28, 14, Math.max(defZone, spreadT)), 22, 188);
+      if (offZone > 0 && spreadT < 0.45) {
+        const netLock = clamp((maxProg - 112) / 68, 0, 0.62) * (1 - spreadT * 1.6);
+        lookProg = lerp(lookProg, 160, clamp(netLock, 0, 0.62));
+      }
+
+      // Analytical dual-frustum guarantee:
+      // 1) `lookProg <= maxLookProg` keeps `keepBottomProg` (own goalie / def puck / off blue line / trailing skater) above bottom edge
+      // 2) `lookProg >= minLookProg` keeps `keepTopProg` (distant controlled skater / puck / attacking net) below top edge
+      const halfVFov = ((this.camera.fov || 42) * Math.PI) / 360;
+      const frustumMargin = halfVFov * 0.83;
+      const keepBottomProg = Math.max(11, rearMustSee);
+      const dRear = Math.max(12, keepBottomProg - camProg);
+      const bottomRayAngle = Math.atan2(Math.max(2, camY - 0.6), dRear);
+      const minPitchDown = clamp(bottomRayAngle - frustumMargin, 0.16, 0.85);
+      const maxLookProg = camProg + (camY - 2.2) / Math.tan(minPitchDown);
+
+      const keepTopProg = Math.min(194, Math.max(maxProg + 10, offZone > 0.25 ? 189 : maxProg + 10));
+      const dFar = Math.max(24, keepTopProg - camProg);
+      const topRayAngle = Math.atan2(Math.max(2, camY - 3.5), dFar);
+      const maxPitchDown = clamp(topRayAngle + frustumMargin, 0.20, 0.95);
+      const minLookProg = camProg + (camY - 2.2) / Math.tan(maxPitchDown);
+
+      if (minLookProg <= maxLookProg) {
+        lookProg = clamp(lookProg, minLookProg, maxLookProg);
+      } else {
+        lookProg = (minLookProg + maxLookProg) * 0.5;
+      }
+      lookProg = clamp(lookProg, 20, 188);
+      const lookX = attackDir > 0 ? lookProg : (RINK.W - lookProg);
+
+      // Lateral framing: follow controlled skater + puck, centering toward z=50 as zoom widens so both boards stay framed
+      const wideBlend = clamp(Math.max(defZone * 0.6, offZone * 0.42, spreadT * 0.85, Math.abs(pz - kz) / 72), 0, 0.88);
+      const pairZ = lerp(pz, (pz + kz) * 0.5, clamp(0.25 + spreadT * 0.55 + Math.abs(pz - kz) / 90, 0.25, 0.75));
+      const camZ = clamp(50 + (pairZ - 50) * lerp(0.62, 0.22, wideBlend), 18, 82);
+      const lookZ = clamp(50 + (pairZ - 50) * lerp(0.40, 0.12, wideBlend), 22, 78);
 
       const desiredPos = new THREE.Vector3(camX, camY, camZ);
       const desiredLook = new THREE.Vector3(lookX, 2.2, lookZ);
@@ -5434,8 +5493,8 @@ export class HockeyRenderer3D {
         this.camera.position.copy(desiredPos);
         this.camTarget.copy(desiredLook);
       } else {
-        this.camera.position.lerp(desiredPos, clamp(dt * 4.8, 0, 1));
-        this.camTarget.lerp(desiredLook, clamp(dt * 6.0, 0, 1));
+        this.camera.position.lerp(desiredPos, clamp(dt * 4.5, 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * 5.8, 0, 1));
       }
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);

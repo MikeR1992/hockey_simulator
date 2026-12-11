@@ -153,8 +153,12 @@ class PlayHub {
       this._peerIds = Array.from(now);
       this._peerNames = Object.fromEntries(msg.peers.map(p => [p.id, p.name]));
       this._peerClientIds = Object.fromEntries(msg.peers.filter(p => p.clientId).map(p => [p.id, p.clientId]));
-      // keep remote device owner names fresh
-      for (const d of this.devices.values()) if (d.owner !== 'local' && this._peerNames[d.owner]) d.ownerName = this._peerNames[d.owner];
+      // keep remote device owner names & on-ice labels fresh
+      if (this.mode !== 'guest') {
+        for (const d of this.devices.values()) if (d.owner !== 'local' && this._peerNames[d.owner]) d.ownerName = this._peerNames[d.owner];
+        this._syncDeviceOrder();
+        this._applySlots();
+      }
       this.dirty = true;
       this._renderNetBadge();
     });
@@ -163,7 +167,7 @@ class PlayHub {
       for (const [k, d] of this.devices) {
         if (d.owner === msg.id) {
           if (d.clientId && d.devId) {
-            this._savedGuestDevs.set(`${d.clientId}:${d.devId}`, { side: d.side, lockIdx: d.lockIdx, joinedAt: d.joinedAt, exp: performance.now() + 90000 });
+            this._savedGuestDevs.set(`${d.clientId}:${d.devId}`, { side: d.side, lockIdx: d.lockIdx, joinedAt: d.joinedAt, customTag: d.customTag || '', exp: performance.now() + 90000 });
           }
           this.devices.delete(k);
         }
@@ -239,6 +243,7 @@ class PlayHub {
             dev.side = saved.side;
             dev.lockIdx = saved.lockIdx;
             dev.joinedAt = saved.joinedAt;
+            if (saved.customTag) dev.customTag = saved.customTag;
             this._syncDeviceOrder();
             slotsChanged = true;
           } else if (this._ensureMidMatchSide(dev)) {
@@ -349,9 +354,49 @@ class PlayHub {
     return true;
   }
 
+  _editablePlayerName() {
+    const raw = String(this.playerName || '').trim();
+    if (!raw || /^host$/i.test(raw) || /^guest(\s+\d+)?$/i.test(raw) || /^player$/i.test(raw)) return '';
+    return raw;
+  }
+
+  _setLocalPlayerName(rawVal) {
+    const trimmed = String(rawVal ?? '').replace(/[\r\n\t]/g, '').slice(0, 14);
+    const clean = trimmed.trim();
+    const netFallback = this.mode === 'host' || isLoopbackHost() ? 'Host' : 'Guest';
+    this.playerName = clean || netFallback;
+    setStoredPlayerName(clean);
+    if (this.net) this.net.setMeta({ name: this.playerName });
+    if (this.mode !== 'guest') {
+      for (const d of this.devices.values()) {
+        if (d.owner === 'local') d.ownerName = this.playerName;
+      }
+      this._syncDeviceOrder();
+      this._applySlots();
+    }
+    this.dirty = true;
+  }
+
   _syncDeviceOrder() {
     const arr = Array.from(this.devices.values()).sort((a, b) => a.joinedAt - b.joinedAt);
-    arr.forEach((d, i) => { d.label = `P${i + 1}`; d.color = SLOT_COLORS[i % SLOT_COLORS.length]; });
+    const ownerSeen = new Map();
+    arr.forEach((d, i) => {
+      const slotCode = `P${i + 1}`;
+      d.slotCode = slotCode;
+      d.color = SLOT_COLORS[i % SLOT_COLORS.length];
+      const rank = ownerSeen.get(d.owner) || 0;
+      ownerSeen.set(d.owner, rank + 1);
+      const customTag = String(d.customTag || '').trim();
+      const ownerRaw = String(d.ownerName || '').trim();
+      const hasCustomOwner = Boolean(ownerRaw && !/^(host|player|guest(\s+\d+)?)$/i.test(ownerRaw));
+      if (customTag) {
+        d.label = customTag.slice(0, 14);
+      } else if (hasCustomOwner && rank === 0) {
+        d.label = ownerRaw.slice(0, 14);
+      } else {
+        d.label = slotCode;
+      }
+    });
     this.deviceOrder = arr.map(d => d.key);
   }
 
@@ -448,7 +493,8 @@ class PlayHub {
 
   _deviceView(dev) {
     return {
-      key: dev.key, label: dev.label, color: dev.color, ownerName: dev.ownerName, name: dev.name, kind: dev.kind,
+      key: dev.key, label: dev.label, slotCode: dev.slotCode || dev.label, customTag: dev.customTag || '',
+      color: dev.color, ownerName: dev.ownerName, name: dev.name, kind: dev.kind,
       side: dev.side, lockIdx: dev.lockIdx, ready: dev.ready, owner: dev.owner, connected: dev.connected !== false
     };
   }
@@ -832,6 +878,21 @@ class PlayHub {
         if (!this._ownsDevice(from, arg)) break;
         const d = this.devices.get(arg);
         if (d && d.side) this._cycleLock(d);
+        break;
+      }
+      case 'setDeviceTag': {
+        const sep = String(arg || '').indexOf('|');
+        if (sep < 0) break;
+        const key = String(arg).slice(0, sep);
+        const tag = String(arg).slice(sep + 1).replace(/[\r\n\t]/g, '').trim().slice(0, 14);
+        if (!this._ownsDevice(from, key)) break;
+        const d = this.devices.get(key);
+        if (d) {
+          d.customTag = tag;
+          this._syncDeviceOrder();
+          this._applySlots();
+          this.dirty = true;
+        }
         break;
       }
       case 'teamCycle': {
@@ -1365,14 +1426,27 @@ class PlayHub {
     root.addEventListener('input', e => {
       if (e.target.id === 'phSeasonName') this.model.seasonSetup.name = e.target.value;
       else if (e.target.id === 'phPlayoffName') this.model.playoffSetup.name = e.target.value;
+      else if (e.target.id === 'phPlayerName' || e.target.id === 'phTsPlayerName') {
+        this._setLocalPlayerName(e.target.value);
+        const siblingId = e.target.id === 'phPlayerName' ? 'phTsPlayerName' : 'phPlayerName';
+        const sib = this.root.querySelector('#' + siblingId);
+        if (sib && sib !== e.target) sib.value = e.target.value;
+      } else if (e.target.dataset && e.target.dataset.devTag) {
+        this._dispatch('setDeviceTag', `${e.target.dataset.devTag}|${e.target.value}`, null);
+      }
     });
     root.addEventListener('change', e => {
-      if (e.target.id === 'phPlayerName') {
-        this.playerName = e.target.value.trim().slice(0, 24) || this.playerName;
-        setStoredPlayerName(this.playerName);
-        if (this.net) this.net.setMeta({ name: this.playerName });
-        for (const d of this.devices.values()) if (d.owner === 'local') d.ownerName = this.playerName;
-        this.dirty = true;
+      if (e.target.id === 'phPlayerName' || e.target.id === 'phTsPlayerName') {
+        this._setLocalPlayerName(e.target.value);
+      } else if (e.target.dataset && e.target.dataset.devTag) {
+        this._dispatch('setDeviceTag', `${e.target.dataset.devTag}|${e.target.value}`, null);
+      }
+    });
+    root.addEventListener('keydown', e => {
+      if (e.target && e.target.tagName === 'INPUT' && (e.key === 'Enter' || e.key === 'Escape')) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.target.blur();
       }
     });
     const fileInput = document.createElement('input');
@@ -1467,7 +1541,10 @@ class PlayHub {
       <div class="ph-nb-head"><span class="ph-dot ${this.net && this.net.connected ? 'ph-dot-green' : (this.mode === 'host' ? 'ph-dot-gray' : 'ph-dot-red')}"></span>${esc(statusTxt)}</div>
       <div class="ph-nb-body">
         ${peers.map(p => `<div class="ph-nb-row"><span class="ph-dot ${pingClass(p.role === 'host' ? 0 : p.ping)}"></span>${esc(p.name)}${p.role === 'host' ? ' (host)' : ''}<span class="ph-nb-ping">${p.role === 'host' ? '' : (p.ping != null ? Math.round(p.ping) + ' ms' : '…')}</span></div>`).join('')}
-        ${devs.map(d => `<div class="ph-nb-row"><span class="ph-chip-dot" style="background:${d.color}"></span>${esc(d.label)} ${esc(d.ownerName)} — ${d.side === 'left' ? 'Away' : 'Home'}${d.lockIdx != null ? ' • locked' : ''}</div>`).join('')}
+        ${devs.map(d => {
+          const sameOwner = d.ownerName && String(d.ownerName).toLowerCase() === String(d.label).toLowerCase();
+          return `<div class="ph-nb-row"><span class="ph-chip-dot" style="background:${d.color}"></span>${esc(d.label)}${sameOwner ? '' : ' ' + esc(d.ownerName)} — ${d.side === 'left' ? 'Away' : 'Home'}${d.lockIdx != null ? ' • locked' : ''}</div>`;
+        }).join('')}
       </div>`;
   }
 
@@ -1477,12 +1554,24 @@ class PlayHub {
     if (!this.visible) { this._renderNetBadge(); return; }
     const m = this.mode === 'guest' ? (this.guestView || this.model) : this._publicModel();
     const active = document.activeElement;
-    const activeId = active && this.root.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'SELECT') ? active.id : null;
-    const activeVal = activeId ? active.value : null;
+    const isInput = Boolean(active && this.root.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'SELECT'));
+    const activeId = isInput && active.id ? active.id : null;
+    const activeDevTag = isInput && !activeId && active.dataset ? active.dataset.devTag : null;
+    const activeVal = isInput ? active.value : null;
+    const selStart = isInput && typeof active.selectionStart === 'number' ? active.selectionStart : null;
+    const selEnd = isInput && typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
     this.root.innerHTML = this._renderShell(m);
-    if (activeId) {
-      const el = this.root.querySelector('#' + activeId);
-      if (el) { el.value = activeVal; el.focus(); }
+    if (activeId || activeDevTag) {
+      const el = activeId
+        ? this.root.querySelector('#' + activeId)
+        : Array.from(this.root.querySelectorAll('[data-dev-tag]')).find(n => n.dataset.devTag === activeDevTag);
+      if (el) {
+        el.value = activeVal;
+        el.focus();
+        if (selStart != null && selEnd != null && typeof el.setSelectionRange === 'function') {
+          try { el.setSelectionRange(selStart, selEnd); } catch (_) { /* ignore */ }
+        }
+      }
     }
     this._applyFocusFrom(m);
     this._renderNetBadge();
@@ -1518,7 +1607,8 @@ class PlayHub {
           <div class="ph-sub">Your ping: ${net && net.myPing != null ? Math.round(net.myPing) + ' ms' : '…'} • Press any button on your controller to join</div></div></div>
         <div class="ph-peers">${peers.map(p => `<span class="ph-peer"><span class="ph-dot ${pingClass(p.role === 'host' ? 0 : p.ping)}"></span>${esc(p.name)}${p.role === 'host' ? ' ★' : ''}</span>`).join('')}</div>`;
     }
-    const nameField = `<label class="ph-name">Your name <input id="phPlayerName" data-act="setName" maxlength="24" value="${esc(this.playerName || '')}" placeholder="Player name"/></label>`;
+    const editName = this._editablePlayerName();
+    const nameField = `<label class="ph-name ph-name-highlight" title="Shows above your skater on the ice instead of P1"><span>🏷️ On-Ice Name</span><input id="phPlayerName" data-act="setName" maxlength="14" value="${esc(editName)}" placeholder="Enter name (replaces P1)"/></label>`;
     const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
     const fsBtn = `<button class="ph-fs-btn" type="button" data-act="toggleFullscreen" title="Toggle Full Screen">${isFs ? '✕ Exit Full Screen' : '⛶ Full Screen'}</button>`;
     return `
@@ -1592,7 +1682,11 @@ class PlayHub {
   _renderDevicesBar(m) {
     const devs = m.devices || [];
     if (!devs.length) return `<div class="ph-devices ph-empty">🎮 No controllers yet — press any button on an Xbox controller (or a key) to join.</div>`;
-    return `<div class="ph-devices">${devs.map(d => `<span class="ph-devchip ${d.connected === false ? 'ph-devchip-off' : ''}" style="--c:${d.color}"><b>${esc(d.label)}</b> ${esc(d.ownerName)} <em>${d.kind === 'keyboard' ? '⌨️' : '🎮'} ${esc(d.name)}${d.connected === false ? ' • disconnected (turn back on)' : ''}</em></span>`).join('')}</div>`;
+    return `<div class="ph-devices">${devs.map(d => {
+      const slotBadge = d.slotCode && d.slotCode !== d.label ? ` <span class="ph-slot-badge">${esc(d.slotCode)}</span>` : '';
+      const ownerSuffix = (!slotBadge && d.ownerName && String(d.ownerName).toLowerCase() !== String(d.label).toLowerCase()) ? ` ${esc(d.ownerName)}` : '';
+      return `<span class="ph-devchip ${d.connected === false ? 'ph-devchip-off' : ''}" style="--c:${d.color}"><b>${esc(d.label)}</b>${slotBadge}${ownerSuffix} <em>${d.kind === 'keyboard' ? '⌨️' : '🎮'} ${esc(d.name)}${d.connected === false ? ' • disconnected (turn back on)' : ''}</em></span>`;
+    }).join('')}</div>`;
   }
 
   _renderScreen(m) {
@@ -1667,11 +1761,18 @@ class PlayHub {
       const s = sk.find(x => x.idx === d.lockIdx);
       return s ? `Locked • ${s.name}` : 'Auto • follows puck';
     })();
+    const myOwner = this.mode === 'guest' ? (this.net ? this.net.id : null) : 'local';
+    const ownedByMe = Boolean(myOwner && d.owner === myOwner);
+    const sameOwnerCount = (this._chipDevices || []).filter(x => x.owner === d.owner).length;
+    const showDevTagInput = ownedByMe && (sameOwnerCount > 1 || Boolean(d.customTag));
+    const slotBadge = d.slotCode && d.slotCode !== d.label ? ` <span class="ph-slot-badge">${esc(d.slotCode)}</span>` : '';
+    const ownerSuffix = (!slotBadge && d.ownerName && String(d.ownerName).toLowerCase() !== String(d.label).toLowerCase()) ? ` ${esc(d.ownerName)}` : '';
     return `<div class="ph-chip ${d.ready ? 'ph-ready' : ''} ${d.connected === false ? 'ph-chip-off' : ''}" style="--c:${d.color}">
         <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|-1" title="Move left">◀</button>
         <div class="ph-chip-body">
-          <div><b>${esc(d.label)}</b> ${esc(d.ownerName)} ${d.ready ? '✔' : ''}</div>
+          <div><b>${esc(d.label)}</b>${slotBadge}${ownerSuffix} ${d.ready ? '✔' : ''}</div>
           <div class="ph-chip-sub">${d.kind === 'keyboard' ? '⌨️' : '🎮'} ${esc(lockTxt)}</div>
+          ${showDevTagInput ? `<input class="ph-chip-taginput" data-act="setName" data-dev-tag="${esc(d.key)}" maxlength="14" value="${esc(d.customTag || '')}" placeholder="Tag for ${esc(d.slotCode || d.label)}…"/>` : ''}
           ${d.side ? `<button class="ph-chip-lock" data-act="chipLock" data-arg="${esc(d.key)}">🔒 Toggle player (X)</button>` : ''}
         </div>
         <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|1" title="Move right">▶</button>
@@ -1680,7 +1781,9 @@ class PlayHub {
 
   _renderTeamSelect(m) {
     this._chipSk = m.tsSkaters || {};
+    this._chipDevices = m.devices || [];
     const unassigned = (m.devices || []).filter(d => !d.side);
+    const editName = this._editablePlayerName();
     return `
       <div class="ph-ts">
         <div class="ph-ts-title">${esc(m.ts.title || 'Exhibition')}${m.ts.midGame ? ' — change sides / locked players' : ''}</div>
@@ -1689,6 +1792,10 @@ class PlayHub {
           <div class="ph-ts-center">
             <div class="ph-venue">SPECTATE</div>
             <div class="ph-chips">${unassigned.map(d => this._renderChip(d)).join('') || '<div class="ph-chip-empty">Move a controller left or right to pick a team</div>'}</div>
+            <label class="ph-ts-namebox" for="phTsPlayerName">
+              <span>🏷️ Your On-Ice Name <small>(replaces P1)</small></span>
+              <input id="phTsPlayerName" data-act="setName" maxlength="14" value="${esc(editName)}" placeholder="Enter your name…"/>
+            </label>
             <div class="ph-ts-actions">
               ${this._btn(m.ts.midGame ? '▶ Back to the game' : '🏒 Drop the Puck', 'startMatch', '', 'ph-primary')}
               ${m.ts.locked ? '' : this._btn('⇄ Swap teams', 'swapTeams')}

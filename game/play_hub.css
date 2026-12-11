@@ -43,8 +43,19 @@ body.ph-in-match #btnPreGame, body.ph-in-match #btnResetMatch { display: none !i
 .ph-peers { display: flex; gap: 8px; flex-wrap: wrap; }
 .ph-peer { display: inline-flex; align-items: center; gap: 6px; background: rgba(30, 41, 59, 0.85); border: 1px solid #334155; border-radius: 999px; padding: 3px 10px; font-size: .82rem; }
 .ph-peer em { color: #94a3b8; font-style: normal; }
-.ph-name { display: flex; align-items: center; gap: 6px; font-size: .82rem; color: #94a3b8; }
-.ph-name input, .ph-field input { background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 6px 9px; font-size: .9rem; }
+.ph-name { display: flex; align-items: center; gap: 7px; font-size: .82rem; color: #94a3b8; }
+.ph-name input, .ph-field input { background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 6px 10px; font-size: .9rem; }
+.ph-name-highlight {
+  background: rgba(14, 116, 144, 0.22); border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 10px; padding: 4px 10px; color: #bae6fd; font-weight: 700;
+}
+.ph-name-highlight input {
+  width: 175px; border-color: rgba(56, 189, 248, 0.55); background: rgba(2, 6, 23, 0.85);
+  font-weight: 700;
+}
+.ph-name-highlight input:focus, .ph-ts-namebox input:focus, .ph-chip-taginput:focus {
+  outline: 2px solid #38bdf8; border-color: #38bdf8;
+}
 
 .ph-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; box-shadow: 0 0 0 2px rgba(0,0,0,.35); }
 .ph-dot-green { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
@@ -132,12 +143,32 @@ body.ph-in-match #btnPreGame, body.ph-in-match #btnResetMatch { display: none !i
 .ph-chip { display: flex; align-items: center; gap: 6px; border: 2px solid var(--c); border-radius: 12px; padding: 6px; background: color-mix(in srgb, var(--c) 12%, #0f172a); }
 .ph-chip.ph-ready { box-shadow: 0 0 14px var(--c); }
 .ph-chip b { color: var(--c); }
-.ph-chip-body { flex: 1; display: flex; flex-direction: column; gap: 3px; font-size: .88rem; }
+.ph-chip-body { flex: 1; display: flex; flex-direction: column; gap: 3px; font-size: .88rem; min-width: 0; }
 .ph-chip-sub { color: #94a3b8; font-size: .78rem; }
 .ph-chip-arrow { padding: 6px 8px; }
 .ph-chip-lock { padding: 3px 8px; font-size: .74rem; align-self: flex-start; }
 .ph-chip-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.ph-ts-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.ph-slot-badge {
+  display: inline-block; font-size: .68rem; font-weight: 800; color: #94a3b8;
+  background: rgba(15, 23, 42, 0.85); border: 1px solid #334155; border-radius: 5px;
+  padding: 0 5px; vertical-align: middle;
+}
+.ph-chip-taginput {
+  width: 100%; box-sizing: border-box; background: rgba(2, 6, 23, 0.85); color: #f8fafc;
+  border: 1px solid #334155; border-radius: 6px; padding: 3px 7px; font: inherit; font-size: .76rem;
+}
+.ph-ts-namebox {
+  display: flex; flex-direction: column; gap: 5px; padding: 9px 11px; border-radius: 11px;
+  background: rgba(14, 116, 144, 0.18); border: 1px solid rgba(56, 189, 248, 0.42);
+  font-size: .8rem; font-weight: 700; color: #bae6fd;
+}
+.ph-ts-namebox small { font-weight: 500; color: #94a3b8; }
+.ph-ts-namebox input {
+  width: 100%; box-sizing: border-box; background: rgba(2, 6, 23, 0.9); color: #f8fafc;
+  border: 1px solid rgba(56, 189, 248, 0.5); border-radius: 8px; padding: 7px 10px;
+  font: inherit; font-size: .9rem; font-weight: 700;
+}
+.ph-ts-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 
 /* Setup screens */
 .ph-setup h2, .ph-saves h2, .ph-settings h2, .ph-pause h2 { margin: 0 0 12px; }
