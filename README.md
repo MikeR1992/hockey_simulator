@@ -57,7 +57,8 @@ Long-term season/playoff scheduling, standings, and career stats stay in **`MEHL
    - Same Wi-Fi/LAN works too, using the LAN address shown in the server window.
 4. **Controllers & Keyboard:** plug in (or pair) an Xbox controller and press any button so the browser detects it (or use keyboard + mouse):
    - **Team Select Lobby:** Left/Right picks **Away / Spectate / Home**; Up/Down cycles teams; **`X`** (`Tab` on keyboard) toggles **Auto (follows puck)** vs. **Locked to a specific skater**; **`Start`** (`Enter`) drops the puck.
-   - **Xbox In-Game:** `LS` skate • `L3` / hold `LT` hustle • `RS` ←/→ deke • `RT` aimed pass (defense: switch player) • `RB` / `X` tap wrist shot • hold `RB` / `B` slapshot windup & release • `A` protect puck (defense: stick lift) • defense `RB` poke check • defense `X` / `RS` flick body check • `B` switch player • `Start` pause.
+   - **3D Game Cam (Default When Playing):** Tracks your controlled skater from behind while facing the net you are trying to score on (`LS` Up = skate straight toward the attacking net).
+   - **Xbox In-Game:** `LS` skate/aim • `L3` / hold `LT` hustle • **`RS` ↑ (push forward)** wrist/snap shot • **`RS` ↓ then ↑ (pull back → push forward)** slapshot windup & fire • `RS` ←/→ deke • `RT` aimed pass (defense: switch player) • `A` protect puck (defense: stick lift) • defense `RB` poke check • defense `X` / `RS` flick body check • `B` switch player • `Start` pause.
    - **Keyboard In-Game:** `WASD`/Arrows skate • `Shift` hustle • `Q`/`E` deke • `Space` shoot (tap wrist, hold slapshot; defense: poke check) • `F` pass / switch player • `V` wrist shot / body check • `C` protect puck / stick lift • `Enter`/`Esc` confirm/back/pause.
 5. **Modes & Saves:** play **Exhibition**, **New Season**, or **New Playoffs** (all multiplayer-enabled). Saves live as JSON on the host in `saves/` (git-ignored) with **Load**, **Copy** (branching versions), **Export/Import**, and **Season → Playoffs** progression.
 

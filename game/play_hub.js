@@ -184,6 +184,7 @@ class PlayHub {
     net.on('input', msg => {
       if (this.mode !== 'host' || !Array.isArray(msg.devs)) return;
       const cid = this._peerClientIds ? this._peerClientIds[msg.from] : null;
+      const guestCam = msg.cam || 'game';
       for (const d of msg.devs) {
         const key = `${msg.from}:${d.id}`;
         let dev = this.devices.get(key);
@@ -202,6 +203,8 @@ class PlayHub {
             this._applySlots();
           }
         }
+        dev.camMode = guestCam;
+        this.director.setSlotViewBasis(key, guestCam === 'game' ? 'end' : 'side');
         dev.cur = { ...EMPTY_INTENT, ...d.i };
         dev.lastSeen = performance.now();
       }
@@ -306,13 +309,28 @@ class PlayHub {
     return sk ? `Locked: ${sk.name} (${sk.role})` : 'Auto — follows the puck';
   }
 
+  _localCamMode() {
+    return (this.api.getViewMode && this.api.getViewMode()) || this.settings.camera || 'game';
+  }
+
   _applySlots() {
     const slots = [];
+    const localCam = this._localCamMode();
     for (const key of this.deviceOrder) {
       const d = this.devices.get(key);
       if (!d || !d.side) continue;
       const prefix = d.side === 'left' ? 'L' : 'R';
-      slots.push({ key, label: d.label, color: d.color, side: d.side, name: d.ownerName, lockId: d.lockIdx != null ? `${prefix}${d.lockIdx + 1}` : null });
+      const cam = d.owner === 'local' ? localCam : (d.camMode || 'game');
+      slots.push({
+        key,
+        label: d.label,
+        color: d.color,
+        side: d.side,
+        name: d.ownerName,
+        owner: d.owner,
+        viewBasis: cam === 'game' ? 'end' : 'side',
+        lockId: d.lockIdx != null ? `${prefix}${d.lockIdx + 1}` : null
+      });
     }
     if (this.match) this.director.setSlots(slots);
     else this.director.clear(this.state);
@@ -334,9 +352,12 @@ class PlayHub {
     else if (this.match) this._gameInput(rawDt);
 
     if (this.match) {
+      const localBasis = this._localCamMode() === 'game' ? 'end' : 'side';
       for (const key of this.deviceOrder) {
         const d = this.devices.get(key);
-        if (d && d.side) this.director.setIntent(key, d.cur);
+        if (!d || !d.side) continue;
+        if (d.owner === 'local') this.director.setSlotViewBasis(key, localBasis);
+        this.director.setIntent(key, d.cur);
       }
       this.director.beginFrame(this.state, rawDt);
     }
@@ -411,26 +432,30 @@ class PlayHub {
   _guestFrame(rawDt) {
     const devs = this.input.poll();
     this.input.keyboardCaptured = true;
-    // send local controller intents to host (on change, plus 4 Hz heartbeat)
+    // send local controller intents + active camera mode to host (on change, plus 4 Hz heartbeat)
+    const cam = this._localCamMode();
     const list = [];
     for (const d of devs.values()) list.push({ id: d.id, name: d.name, kind: d.kind, i: d.cur });
-    const sig = JSON.stringify(list);
+    const sig = `${cam}|${JSON.stringify(list)}`;
     const now = performance.now();
     if (this.net && this.net.connected && list.length && (sig !== this._lastGuestIntents || now - this._lastGuestSend > 250)) {
       // only announce devices after their first press, to match host behaviour
       const active = list.filter(d => d.i.btn || Math.abs(d.i.mx) > 0.5 || Math.abs(d.i.my) > 0.5 || this._announced?.has(d.id));
       this._announced = this._announced || new Set();
       for (const d of active) this._announced.add(d.id);
-      if (active.length) this.net.send({ t: 'input', devs: active });
+      if (active.length) this.net.send({ t: 'input', cam, devs: active });
       this._lastGuestIntents = sig;
       this._lastGuestSend = now;
     }
     if (this.guestInGame) {
       this.decoder.smooth(this.state, rawDt);
-      // camera follows the skater controlled by one of my controllers
-      const myKeys = new Set(Array.from(devs.values()).map(d => `${this.net ? this.net.id : ''}:${d.id}`));
+      // camera follows the skater controlled by one of my controllers, facing my team's attacking net
+      const myId = this.net ? this.net.id : '';
+      const myKeys = new Set(Array.from(devs.values()).map(d => `${myId}:${d.id}`));
       const mine = this.state.players.find(p => p.humanCtrl && myKeys.has(p.humanCtrl.slot));
       this.state.gameCamFocus = mine || null;
+      const myModelDev = ((this.guestView && this.guestView.devices) || []).find(d => d.owner === myId && d.side);
+      this.state.gameCamTeam = (mine && mine.team) || (myModelDev && myModelDev.side) || null;
     }
   }
 
@@ -439,7 +464,10 @@ class PlayHub {
     this.decoder = new SnapshotDecoder();
     this.hide();
     this.api.enterGuestView();
-    this.api.setViewMode(this.settings.camera || 'game');
+    const myId = this.net ? this.net.id : '';
+    const guestPlaying = ((this.guestView && this.guestView.devices) || []).some(d => d.owner === myId && d.side);
+    const preferredCam = this.settings.camera || 'game';
+    this.api.setViewMode(!guestPlaying && preferredCam === 'game' ? 'broadcast' : preferredCam);
     this._renderNetBadge();
   }
 
@@ -568,6 +596,22 @@ class PlayHub {
 
   async _dispatch(act, arg, from = null) {
     if (!act) return;
+    if (act === 'toggleJoinBox') {
+      this._joinBoxCollapsed = !this._joinBoxCollapsed;
+      this.dirty = true;
+      return;
+    }
+    if (act === 'copyJoinUrl') {
+      if (arg && navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(arg);
+          this._toast(`Copied join link: ${arg}`, 'local');
+        } catch (_) {
+          this._toast('Select & copy the link from the box', 'local');
+        }
+      }
+      return;
+    }
     if (this.mode === 'guest') {
       if (act === 'setName') return; // handled locally
       if (this.net) this.net.send({ t: 'act', act, arg });
@@ -756,7 +800,11 @@ class PlayHub {
     this.hide();
     this.api.launchGame(config);
     this.state.selectedId = null;
-    this.api.setViewMode(this.settings.camera || 'game');
+    const localPlaying = Array.from(this.devices.values()).some(d => d.owner === 'local' && d.side);
+    const anyPlaying = Array.from(this.devices.values()).some(d => d.side);
+    const preferredCam = this.settings.camera || 'game';
+    this.api.setViewMode((!localPlaying && !anyPlaying && preferredCam === 'game') ? 'broadcast' : preferredCam);
+    this._applySlots();
     for (const p of this.net ? this.net.peers : []) if (p.role === 'guest') this.pendingFull.add(p.id);
     this._renderNetBadge();
     this.dirty = true;
@@ -842,6 +890,7 @@ class PlayHub {
     this.match = null;
     this.director.clear(this.state);
     this.state.gameCamFocus = null;
+    this.state.gameCamTeam = null;
     this._restorePresentation();
     this.model.matchActive = false;
     this.model.paused = false;
@@ -1239,6 +1288,7 @@ class PlayHub {
           <div class="ph-header-mid">${connHtml}</div>
           ${nameField}
         </header>
+        ${this._renderJoinBox(m)}
         <main class="ph-main">${this._renderScreen(m)}</main>
         <footer class="ph-footer">
           ${this._renderDevicesBar(m)}
@@ -1248,6 +1298,54 @@ class PlayHub {
         </footer>
         ${m.busy ? `<div class="ph-busy"><div class="ph-busy-card"><div>${esc(m.busy.text)}</div><div class="ph-bar"><span style="width:${Math.round(100 * (m.busy.done || 0) / Math.max(1, m.busy.total || 1))}%"></span></div><button data-act="abortSim">Stop</button></div></div>` : ''}
       </div>`;
+  }
+
+  _renderJoinBox() {
+    const collapsed = Boolean(this._joinBoxCollapsed);
+    const info = this.serverInfo;
+    const radmin = info ? info.addresses.filter(a => a.kind === 'radmin') : [];
+    const lan = info ? info.addresses.filter(a => a.kind === 'lan') : [];
+    const port = info ? info.port : (location.port || '8080');
+    const primaryAddr = radmin[0] || lan[0] || null;
+    const primaryUrl = primaryAddr ? `http://${primaryAddr.address}:${port}/?play=1` : `http://<your-radmin-ip>:${port}/?play=1`;
+    const toggleBtn = `<button class="ph-join-toggle" data-act="toggleJoinBox" title="${collapsed ? 'Show join instructions' : 'Hide join instructions'}">${collapsed ? 'Show how friends join ▾' : 'Hide ▴'}</button>`;
+
+    if (collapsed) {
+      return `<aside class="ph-joinbox ph-joinbox-collapsed"><span class="ph-join-title">👥 How Another Player Joins</span>${this.mode === 'host' && primaryAddr ? `<code>${esc(primaryUrl)}</code><button class="ph-join-copy" data-act="copyJoinUrl" data-arg="${esc(primaryUrl)}">📋 Copy</button>` : ''}${toggleBtn}</aside>`;
+    }
+
+    if (this.mode === 'guest') {
+      return `<aside class="ph-joinbox">
+        <div class="ph-join-top"><span class="ph-join-title">👥 Multiplayer Connected</span>${toggleBtn}</div>
+        <div class="ph-join-steps">
+          <span><b>1.</b> Plug in your <b>Xbox controller</b> &amp; press any button (or press <b>WASD / Enter</b> on keyboard) to appear in the lobby.</span>
+          <span><b>2.</b> On Team Select, push <b>◀ / ▶</b> to join the host's team (co-op) or the opposing team (versus), and press <b>X</b> (Tab) to toggle player lock.</span>
+        </div>
+      </aside>`;
+    }
+
+    if (this.mode === 'host') {
+      const hasRadmin = radmin.length > 0;
+      return `<aside class="ph-joinbox">
+        <div class="ph-join-top">
+          <span class="ph-join-title">👥 How Another Player Joins</span>
+          <span class="ph-join-quick">Tell your friend to open: <code>${esc(primaryUrl)}</code> <button class="ph-join-copy" data-act="copyJoinUrl" data-arg="${esc(primaryUrl)}">📋 Copy Link</button></span>
+          ${toggleBtn}
+        </div>
+        <div class="ph-join-steps">
+          <span><b>Online (Radmin VPN — no game install needed for friends):</b> <b>1.</b> Both open <b>Radmin VPN</b> (you <em>Create network</em>, friend <em>Joins</em> it) → <b>2.</b> Friend opens Chrome/Edge and goes to <code>${esc(primaryUrl)}</code> → <b>3.</b> Friend plugs in an Xbox controller &amp; presses any button (or uses keyboard).${!hasRadmin ? ' <em>(Tip: Radmin 26.x.x.x IP not detected yet — showing your Wi-Fi/LAN link; start Radmin VPN and refresh this page to see your 26.x.x.x link.)</em>' : ''}</span>
+          <span><b>Same PC (Couch Co-op / Versus):</b> Plug in another Xbox controller (or press a keyboard key) — push <b>◀ / ▶</b> on Team Select to play together or against each other!</span>
+        </div>
+      </aside>`;
+    }
+
+    return `<aside class="ph-joinbox">
+      <div class="ph-join-top"><span class="ph-join-title">👥 How Another Player Joins</span>${toggleBtn}</div>
+      <div class="ph-join-steps">
+        <span><b>Same PC (Couch Co-op / Versus):</b> Plug in a 2nd Xbox controller and press any button (or combine 1 controller + keyboard).</span>
+        <span><b>Online Friend (Radmin VPN):</b> Double-click <code>play.bat</code> (Windows) or run <code>./play.sh</code> in your <code>hockey_simulator</code> folder (with Node.js installed), join the same <b>Radmin VPN</b> network, and read your friend the <code>http://26.x.x.x:8080/?play=1</code> link that appears right here — friends join straight from Chrome/Edge with zero install!</span>
+      </div>
+    </aside>`;
   }
 
   _renderDevicesBar(m) {

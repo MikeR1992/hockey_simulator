@@ -49,15 +49,15 @@ export const KEYBOARD_HELP = [
 ];
 
 export const PAD_HELP = [
-  ['LS', 'Skate'],
+  ['LS', 'Skate (Up = toward the net you are attacking)'],
   ['L3 / hold LT', 'Hustle'],
+  ['RS ↑ (push forward)', 'Wrist / snap shot (or one-timer off-puck)'],
+  ['RS ↓ then ↑ (pull back → forward)', 'Slapshot windup & fire (release to center to fake)'],
   ['RS ← / →', 'Backhand / forehand deke'],
   ['RT', 'Aimed pass • D: switch player'],
-  ['RB / X (tap)', 'Wrist shot'],
-  ['Hold RB / B', 'Slapshot windup — release to fire'],
   ['A', 'Protect puck • D: stick lift'],
-  ['RB (defense)', 'Poke check'],
-  ['X / RS flick (defense)', 'Body check'],
+  ['RB (defense)', 'Poke check (offense: tap wrist / hold slap)'],
+  ['X / RS flick (defense)', 'Body check (offense X: wrist shot)'],
   ['B (defense)', 'Switch player'],
   ['Start', 'Pause menu'],
   ['Menus', 'LS/D-pad move • A select • B back • X toggle locked player']

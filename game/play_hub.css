@@ -52,7 +52,33 @@ body.ph-in-match #btnPreGame, body.ph-in-match #btnResetMatch { display: none !i
 .ph-dot-red { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
 .ph-dot-gray { background: #64748b; }
 
-.ph-main { flex: 1; padding: 18px 0; }
+/* Always-available "How Another Player Joins" box */
+.ph-joinbox, .classic-join-hint {
+  margin-top: 10px; padding: 10px 14px; border-radius: 12px;
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.22), rgba(30, 41, 59, 0.78));
+  border: 1px solid rgba(56, 189, 248, 0.38); font-size: .83rem; color: #dbeafe;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.classic-join-hint { max-width: 1180px; width: 100%; box-sizing: border-box; margin: -6px auto 18px; }
+.ph-joinbox-collapsed { flex-direction: row; align-items: center; gap: 10px; padding: 6px 12px; }
+.ph-join-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ph-join-title { font-weight: 800; color: #7dd3fc; text-transform: uppercase; letter-spacing: .06em; font-size: .78rem; }
+.ph-join-quick { color: #f8fafc; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ph-joinbox code, .classic-join-hint code {
+  background: rgba(2, 6, 23, 0.85); border: 1px solid #38bdf8; padding: 2px 7px;
+  border-radius: 6px; color: #7dd3fc; font-weight: 700; user-select: all;
+}
+.ph-join-steps { display: flex; flex-direction: column; gap: 3px; color: #cbd5e1; line-height: 1.42; }
+.ph-join-steps b { color: #f8fafc; }
+.ph-join-steps em { color: #fde68a; font-style: normal; }
+.ph-join-copy, .ph-join-toggle {
+  background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 7px;
+  padding: 3px 9px; font: inherit; font-size: .76rem; font-weight: 700; cursor: pointer;
+}
+.ph-join-copy:hover, .ph-join-toggle:hover { border-color: #38bdf8; background: #1e293b; }
+.ph-join-toggle { margin-left: auto; color: #94a3b8; }
+
+.ph-main { flex: 1; padding: 14px 0; }
 .ph-footer { border-top: 1px solid rgba(148, 163, 184, 0.18); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .ph-hints { font-size: .82rem; color: #94a3b8; }
 .ph-hints b { color: #e2e8f0; background: #1e293b; border: 1px solid #334155; border-radius: 5px; padding: 0 5px; }

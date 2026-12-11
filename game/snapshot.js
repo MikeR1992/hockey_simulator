@@ -11,7 +11,7 @@
 // ============================================================================
 
 const SKIP_STATE_KEYS = new Set([
-  'players', 'puck', 'sfx', 'logs', 'chronologicalLogs', 'gameCamFocus', 'selectedId', 'showOverlay', 'simSpeed'
+  'players', 'puck', 'sfx', 'logs', 'chronologicalLogs', 'gameCamFocus', 'gameCamTeam', 'selectedId', 'showOverlay', 'simSpeed'
 ]);
 const SKIP_PLAYER_KEYS = new Set(['debugScores', 'aiDetail']);
 const SKIP_PUCK_KEYS = new Set(['trail']);

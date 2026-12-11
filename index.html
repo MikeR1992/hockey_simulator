@@ -36,6 +36,13 @@
       <span class="phl-text"><strong>PLAY</strong><em>Exhibition • Season • Playoffs • Xbox controllers • Play with friends (Radmin/LAN)</em></span>
       <span class="phl-go">▶</span>
     </button>
+    <aside id="classicJoinHint" class="classic-join-hint">
+      <div class="ph-join-top"><span class="ph-join-title">👥 How Another Player Joins</span></div>
+      <div id="classicJoinHintBody" class="ph-join-steps">
+        <span><b>Online Friend (Radmin VPN):</b> Launch with <code>play.bat</code> (Windows) or <code>./play.sh</code>, both join the same <b>Radmin VPN</b> network, and tell your friend to open <code id="classicJoinUrl">http://&lt;your-radmin-ip&gt;:8080/?play=1</code> in Chrome/Edge (no download needed for friends) &amp; press any button on their Xbox controller!</span>
+        <span><b>Same PC:</b> Click <b>PLAY</b> above, plug in a 2nd Xbox controller (or use keyboard), and push <b>◀ / ▶</b> on Team Select.</span>
+      </div>
+    </aside>
 
     <div class="menu-grid">
       <!-- Option 1: Full 3-Period Game Mode -->
@@ -2387,6 +2394,7 @@
           },
           openClassicMenu: () => { document.body.classList.remove('ph-in-match'); if (appMode !== 'menu') openMainMenu(); },
           setViewMode: setViewModeExternal,
+          getViewMode: () => viewMode,
           isPresentationActive: () => Boolean(pregame.isActive || replay.isPlaying || cutscenes.isActive),
           skipPresentation: () => {
             if (cutscenes.isActive) cutscenes.skip();
@@ -2450,6 +2458,16 @@
     if (btnOpenPlayHub) {
       btnOpenPlayHub.classList.toggle('hidden', !playHubRef);
       btnOpenPlayHub.onclick = () => { sfx.ensureContext(); if (playHubRef) playHubRef.open(); };
+    }
+    const classicJoinHint = document.getElementById('classicJoinHint');
+    if (classicJoinHint) {
+      classicJoinHint.classList.toggle('hidden', !playHubRef || isMehlEmbed);
+      fetch('/api/server-info', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(info => {
+        if (!info || !info.ok || !Array.isArray(info.addresses)) return;
+        const addr = info.addresses.find(a => a.kind === 'radmin') || info.addresses.find(a => a.kind === 'lan');
+        const urlEl = document.getElementById('classicJoinUrl');
+        if (addr && urlEl) urlEl.textContent = `http://${addr.address}:${info.port || 8080}/?play=1`;
+      }).catch(() => {});
     }
 
     let last = performance.now();

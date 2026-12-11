@@ -3297,12 +3297,19 @@ export class HockeyRenderer3D {
   }
 
   setCameraMode(mode) {
+    if (this.cameraMode !== mode) this._camModeSnap = true;
     this.cameraMode = mode;
     if (mode === 'orbit') {
       this.controls.enabled = true;
     } else {
       this.controls.enabled = false;
     }
+  }
+
+  _getGameCamAttackDir(state) {
+    const fp = state && state.gameCamFocus;
+    const team = (state && state.gameCamTeam) || (fp && fp.team) || (state && state.puck && state.puck.owner && state.puck.owner.team) || 'left';
+    return isLeftSide(team) ? 1 : -1;
   }
 
   getActionCamZoom() {
@@ -4849,6 +4856,9 @@ export class HockeyRenderer3D {
           actor.humanTag.material.map = getHumanTagTexture(hc.label || 'P1', colStr);
           actor.humanTag.material.needsUpdate = true;
         }
+        const camDist = actor.root.position.distanceTo(this.camera.position);
+        const tagScale = clamp(camDist / 58, 0.42, 1.05);
+        actor.humanTag.scale.set(5.2 * tagScale, 2.6 * tagScale, 1);
       }
     }
 
@@ -4902,14 +4912,30 @@ export class HockeyRenderer3D {
     }
     const cacheKey = `${dispName}|${tagStr}|${tagMode}`;
 
-    const labelX = p.isGoalie
-      ? (isLeftSide(p.team) ? p.x + 2.5 : p.x - 2.5)
-      : clamp(p.x, 12, RINK.W - 12);
-    lbl.mesh.position.set(
-      labelX,
-      0.035,
-      clamp(p.y + p.r + 3.1, 5.0, RINK.H - 3.0)
-    );
+    const isLiveGameCam = this.cameraMode === 'game'
+      && !state.replayCamera
+      && !state.cutsceneCamera
+      && !state.pregameCamera
+      && !(state.phase === 'goal' && state.goalCelebration);
+    if (isLiveGameCam) {
+      const attackDir = this._getGameCamAttackDir(state);
+      lbl.mesh.rotation.z = -attackDir * (Math.PI / 2);
+      lbl.mesh.position.set(
+        clamp(p.x - attackDir * (p.r + 3.0), 5.0, RINK.W - 5.0),
+        0.035,
+        clamp(p.y, 11.0, RINK.H - 11.0)
+      );
+    } else {
+      lbl.mesh.rotation.z = 0;
+      const labelX = p.isGoalie
+        ? (isLeftSide(p.team) ? p.x + 2.5 : p.x - 2.5)
+        : clamp(p.x, 12, RINK.W - 12);
+      lbl.mesh.position.set(
+        labelX,
+        0.035,
+        clamp(p.y + p.r + 3.1, 5.0, RINK.H - 3.0)
+      );
+    }
 
     if (lbl.lastKey !== cacheKey) {
       lbl.lastKey = cacheKey;
@@ -5348,20 +5374,42 @@ export class HockeyRenderer3D {
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);
     } else if (this.cameraMode === 'game') {
-      // Playable-game camera: classic side-on video-game view (never rotates, so stick-up = up-ice on screen)
-      const fp = state.gameCamFocus || puck;
-      const fx = clamp(lerp(puck.x, fp.x ?? puck.x, 0.35), 0, 200);
-      const fy = clamp(lerp(puck.y, fp.y ?? puck.y, 0.35), 0, 100);
-      const focusX = clamp(100 + (fx - 100) * 0.78, 50, 150);
-      const focusZ = clamp(50 + (fy - 50) * 0.35, 38, 62);
-      const desiredPos = new THREE.Vector3(focusX, 50, focusZ + 74);
-      const desiredLook = new THREE.Vector3(focusX, 0.8, focusZ - 4);
-      if (justExitedCut) {
+      // Playable-game camera: tracks the controlled skater from behind while facing the net we're trying to score on
+      const attackDir = this._getGameCamAttackDir(state); // +1 -> Right Net (x=187), -1 -> Left Net (x=13)
+      const fp = state.gameCamFocus || (puck.owner && !puck.owner.isGoalie ? puck.owner : null) || puck;
+      const px = clamp(fp.x ?? puck.x ?? 100, 2, 198);
+      const pz = clamp(fp.y ?? puck.y ?? 50, 3, 97);
+      const goalX = attackDir > 0 ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
+
+      // Forward progress (0..200); soft-compress past 166 so skating behind the opponent's net keeps the cage framed
+      const rawProg = attackDir > 0 ? px : (RINK.W - px);
+      const effProg = rawProg <= 166 ? rawProg : 166 + (rawProg - 166) * 0.34;
+      const anchorX = attackDir > 0 ? effProg : (RINK.W - effProg);
+
+      // Stay inside [-27, 227] & y=[25.5..30] so arena end-stands, pillars, and rafters never obstruct sightlines
+      const camX = clamp(anchorX - attackDir * 42, -27, 227);
+      const zoneT = clamp(rawProg / 180, 0, 1);
+      const camY = lerp(30.0, 25.5, zoneT);
+      const latBlend = lerp(pz, clamp(lerp(pz, puck.y ?? pz, 0.22), 10, 90), 0.45);
+      const camZ = clamp(50 + (latBlend - 50) * 0.68, 16, 84);
+
+      const aheadX = clamp(anchorX + attackDir * 30, 8, 192);
+      const netLock = clamp((rawProg - 105) / 72, 0, 0.68);
+      const lookX = lerp(aheadX, goalX - attackDir * 3, netLock);
+      const rawLookZ = clamp(lerp(pz, lerp(50, puck.y ?? 50, 0.3), 0.36), 20, 80);
+      const lookZ = lerp(rawLookZ, 50, netLock * 0.62);
+
+      const desiredPos = new THREE.Vector3(camX, camY, camZ);
+      const desiredLook = new THREE.Vector3(lookX, 2.2, lookZ);
+      const snapNow = justExitedCut || this._camModeSnap || this._lastGameCamDir !== attackDir;
+      this._camModeSnap = false;
+      this._lastGameCamDir = attackDir;
+      if (snapNow) {
         this.camera.position.copy(desiredPos);
         this.camTarget.copy(desiredLook);
       } else {
-        this.camera.position.lerp(desiredPos, clamp(dt * 3.8, 0, 1));
-        this.camTarget.lerp(desiredLook, clamp(dt * 4.8, 0, 1));
+        this.camera.position.lerp(desiredPos, clamp(dt * 4.8, 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * 6.0, 0, 1));
       }
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);

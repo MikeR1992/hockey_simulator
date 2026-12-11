@@ -54,6 +54,10 @@ export class HumanControlDirector {
         bHeld: 0,
         slapCharging: false,
         slapCharge: 0,
+        rsWindup: false,
+        rsWindupGrace: 0,
+        rsSlapCharge: 0,
+        rsShotLatch: false,
         rsWasCentered: true,
         switchCooldown: 0,
         liftCooldown: 0,
@@ -64,12 +68,28 @@ export class HumanControlDirector {
       slot.side = def.side;
       slot.lockId = def.lockId || null;
       slot.name = def.name || slot.label;
+      slot.owner = def.owner || 'local';
+      slot.viewBasis = def.viewBasis || (prev && prev.viewBasis) || 'side';
+      slot.camDir = def.camDir || (def.side === 'left' ? 1 : -1);
       if (prev && prev.side !== def.side) slot.controlledId = null;
       next.push(slot);
       nextMap.set(slot.key, slot);
     });
     this.slots = next;
     this.byKey = nextMap;
+  }
+
+  setSlotViewBasis(key, viewBasis) {
+    const slot = this.byKey.get(key);
+    if (slot) slot.viewBasis = viewBasis === 'end' ? 'end' : 'side';
+  }
+
+  _stickToWorld(slot, sx, sy) {
+    if (slot && slot.viewBasis === 'end') {
+      const d = slot.camDir < 0 ? -1 : 1;
+      return [-sy * d, sx * d];
+    }
+    return [sx, sy];
   }
 
   clear(state) {
@@ -215,6 +235,16 @@ export class HumanControlDirector {
     this._assign(state);
     const owner = state.puck.owner;
 
+    // Camera focus follows the first local controlled skater (or first active slot if host is spectating)
+    const firstLocal = this.slots.find(s => s.owner === 'local' && s.controlledId);
+    const camSlot = firstLocal || this.slots.find(s => s.controlledId) || null;
+    state.gameCamFocus = camSlot ? state.players.find(pl => pl.id === camSlot.controlledId) || null : null;
+    state.gameCamTeam = camSlot ? camSlot.side : null;
+    const hostCamDir = (state.gameCamTeam || 'left') === 'left' ? 1 : -1;
+    for (const s of this.slots) {
+      s.camDir = s.owner === 'local' ? hostCamDir : (s.side === 'left' ? 1 : -1);
+    }
+
     for (const s of this.slots) {
       s.switchCooldown = Math.max(0, (s.switchCooldown || 0) - rawDt);
       s.liftCooldown = Math.max(0, (s.liftCooldown || 0) - rawDt);
@@ -229,6 +259,7 @@ export class HumanControlDirector {
       const released = bit => !down(cur, bit) && down(prev, bit);
       // consume edges once per frame (setIntent may not be called every frame for remote devices)
       s.prev = cur;
+      if (cur.ry > -0.35) s.rsShotLatch = false;
       if (!p) continue;
 
       const hasPuck = owner === p;
@@ -236,39 +267,79 @@ export class HumanControlDirector {
       const rsMag = Math.hypot(cur.rx, cur.ry);
       const rsFlick = rsMag > 0.85 && s.rsWasCentered;
       s.rsWasCentered = rsMag < 0.3;
+      const rsBack = cur.ry > 0.55 && cur.ry >= Math.abs(cur.rx) * 0.7;
+      const rsFwd = cur.ry < -0.58 && -cur.ry >= Math.abs(cur.rx) * 0.68;
 
       if (hasPuck) {
-        // --- OFFENSE (carrying) ---
-        if (down(cur, BTN.RB)) s.rbHeld += rawDt; 
+        // --- OFFENSE (carrying): Right-Stick Skill-Stick + Button shortcuts ---
+        if (rsBack) {
+          s.rsWindup = true;
+          s.rsWindupGrace = 0.28;
+          s.rsSlapCharge = Math.min(SLAP_FULL_CHARGE, (s.rsSlapCharge || 0) + rawDt);
+        } else if (s.rsWindup) {
+          s.rsWindupGrace = Math.max(0, (s.rsWindupGrace || 0) - rawDt);
+          if (rsFwd && !s.rsShotLatch) {
+            this._queue(s, 'slap', { charge: Math.max(0.12, s.rsSlapCharge || 0) });
+            s.rsShotLatch = true;
+            s.rsWindup = false;
+            s.rsWindupGrace = 0;
+            s.rsSlapCharge = 0;
+          } else if (s.rsWindupGrace <= 0) {
+            s.rsWindup = false;
+            s.rsSlapCharge = 0;
+          }
+        } else if (rsFwd && !s.rsShotLatch) {
+          this._queue(s, 'wrist');
+          s.rsShotLatch = true;
+        }
+
+        if (down(cur, BTN.RB)) s.rbHeld += rawDt;
         if (down(cur, BTN.B)) s.bHeld += rawDt;
-        const charging = (down(cur, BTN.RB) && s.rbHeld >= SLAP_HOLD_THRESHOLD) || down(cur, BTN.B);
-        if (charging) {
+        const btnCharging = (down(cur, BTN.RB) && s.rbHeld >= SLAP_HOLD_THRESHOLD) || down(cur, BTN.B);
+        if (btnCharging || s.rsWindup) {
           s.slapCharging = true;
-          s.slapCharge = Math.max(s.rbHeld - SLAP_HOLD_THRESHOLD, s.bHeld, s.slapCharge || 0);
+          s.slapCharge = Math.max(
+            btnCharging ? Math.max(s.rbHeld - SLAP_HOLD_THRESHOLD, s.bHeld, s.slapCharge || 0) : 0,
+            s.rsWindup ? Math.max(0.08, s.rsSlapCharge || 0) : 0
+          );
+        } else {
+          s.slapCharging = false;
+          s.slapCharge = 0;
         }
         if (released(BTN.RB)) {
-          if (s.slapCharging && !down(cur, BTN.B)) this._queue(s, 'slap', { charge: s.slapCharge });
-          else if (!s.slapCharging) this._queue(s, 'wrist');
+          if ((s.rbHeld >= SLAP_HOLD_THRESHOLD) && !down(cur, BTN.B)) this._queue(s, 'slap', { charge: s.slapCharge });
+          else if (s.rbHeld < SLAP_HOLD_THRESHOLD && !s.rsWindup) this._queue(s, 'wrist');
           s.rbHeld = 0;
-          if (!down(cur, BTN.B)) { s.slapCharging = false; s.slapCharge = 0; }
+          if (!down(cur, BTN.B) && !s.rsWindup) { s.slapCharging = false; s.slapCharge = 0; }
         }
         if (released(BTN.B)) {
-          if (s.slapCharging && !down(cur, BTN.RB)) this._queue(s, 'slap', { charge: s.slapCharge });
+          if (!down(cur, BTN.RB)) this._queue(s, 'slap', { charge: s.slapCharge });
           s.bHeld = 0;
-          if (!down(cur, BTN.RB)) { s.slapCharging = false; s.slapCharge = 0; }
+          if (!down(cur, BTN.RB) && !s.rsWindup) { s.slapCharging = false; s.slapCharge = 0; }
         }
         if (pressed(BTN.X)) this._queue(s, 'wrist');
-        if (pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT))) this._queue(s, 'pass');
+        if (pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT))) {
+          s.rsWindup = false;
+          s.rsWindupGrace = 0;
+          s.rsSlapCharge = 0;
+          this._queue(s, 'pass');
+        }
       } else {
         s.rbHeld = 0;
         s.bHeld = 0;
+        s.rsWindup = false;
+        s.rsWindupGrace = 0;
+        s.rsSlapCharge = 0;
         s.slapCharging = false;
         s.slapCharge = 0;
         const rtPress = pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT));
         if (teamHasPuck) {
           // --- OFFENSE (without puck): call for a pass, one-timer when the puck arrives ---
           if (rtPress || pressed(BTN.B)) this._queue(s, 'callPass');
-          if (pressed(BTN.RB) || pressed(BTN.X)) this._queue(s, 'oneTimer');
+          if (pressed(BTN.RB) || pressed(BTN.X) || (rsFwd && !s.rsShotLatch)) {
+            if (rsFwd) s.rsShotLatch = true;
+            this._queue(s, 'oneTimer');
+          }
         } else {
           // --- DEFENSE / LOOSE PUCK ---
           if ((rtPress || pressed(BTN.B)) && !s.lockId) this._queue(s, 'switch');
@@ -291,10 +362,6 @@ export class HumanControlDirector {
         this._manualSwitch(state, s, p);
       }
     }
-
-    // Camera focus follows the first slot's skater
-    const first = this.slots.find(s => s.controlledId);
-    state.gameCamFocus = first ? state.players.find(pl => pl.id === first.controlledId) || null : null;
   }
 
   _manualSwitch(state, slot, current) {
@@ -334,13 +401,14 @@ export class HumanControlDirector {
       if (p.knockdownTimer > 0 || isPlayerUnavailable(p)) continue;
 
       const i = s.cur;
+      const [wx, wy] = this._stickToWorld(s, i.mx, i.my);
       const hasPuck = puck.owner === p;
-      const mag = Math.min(1, Math.hypot(i.mx, i.my));
+      const mag = Math.min(1, Math.hypot(wx, wy));
       const hustle = down(i, BTN.L3) || i.lt > 0.45 || down(i, BTN.LT);
       const protecting = hasPuck && down(i, BTN.A);
       p.humanCtrl.protecting = protecting;
-      p.humanCtrl.dekeSide = hasPuck && Math.abs(i.rx) > 0.45 ? Math.sign(i.rx) : 0;
-      p.humanCtrl.aimSide = i.my < -0.45 ? -1 : (i.my > 0.45 ? 1 : 0);
+      p.humanCtrl.dekeSide = hasPuck && Math.abs(i.rx) > 0.45 && Math.abs(i.rx) > Math.abs(i.ry) * 0.85 ? Math.sign(i.rx) : 0;
+      p.humanCtrl.aimSide = wy < -0.38 ? -1 : (wy > 0.38 ? 1 : 0);
 
       // --- Skating ---
       if (s.slapCharging && hasPuck) {
@@ -351,8 +419,8 @@ export class HumanControlDirector {
         const goalX = getOpponentGoalX(p.team);
         const aimY = 50 + (p.humanCtrl.aimSide || 0) * 2.2;
         p.facing = Math.atan2(aimY - p.y, goalX - p.x);
-        p.targetX = p.x + p.vx * 0.35 + (mag > 0.2 ? i.mx * 4 : 0);
-        p.targetY = p.y + p.vy * 0.35 + (mag > 0.2 ? i.my * 4 : 0);
+        p.targetX = p.x + p.vx * 0.35 + (mag > 0.2 ? wx * 4 : 0);
+        p.targetY = p.y + p.vy * 0.35 + (mag > 0.2 ? wy * 4 : 0);
         p.humanSpeedMult = 0.7;
         p.humanAccelMult = 0.6;
       } else {
@@ -361,8 +429,8 @@ export class HumanControlDirector {
           if (!s.actions.some(a => a.type === 'slap')) p.slapWindupTimer = 0;
         }
         if (mag > 0.12) {
-          const ux = i.mx / mag;
-          const uy = i.my / mag;
+          const ux = wx / mag;
+          const uy = wy / mag;
           p.targetX = clamp(p.x + ux * 30, 1.5, 198.5);
           p.targetY = clamp(p.y + uy * 30, 1.5, 98.5);
           const base = hustle ? 1.035 : 0.9;
@@ -425,7 +493,7 @@ export class HumanControlDirector {
       }
       case 'pass': {
         if (!hasPuck) return;
-        const tm = this._pickPassTarget(state, p, i);
+        const tm = this._pickPassTarget(state, s, p, i);
         if (!tm) return;
         executePass(p, { target: tm, score: 1 }, state, log);
         return;
@@ -514,12 +582,13 @@ export class HumanControlDirector {
     return null;
   }
 
-  _pickPassTarget(state, p, i) {
+  _pickPassTarget(state, s, p, i) {
     const mates = state.players.filter(o => o.team === p.team && o !== p && !o.isGoalie && !isPlayerUnavailable(o) && !(o.knockdownTimer > 0));
     if (!mates.length) return null;
-    const mag = Math.hypot(i.mx, i.my);
-    const ax = mag > 0.3 ? i.mx / mag : Math.cos(p.facing || 0);
-    const ay = mag > 0.3 ? i.my / mag : Math.sin(p.facing || 0);
+    const [wx, wy] = this._stickToWorld(s, i.mx, i.my);
+    const mag = Math.hypot(wx, wy);
+    const ax = mag > 0.3 ? wx / mag : Math.cos(p.facing || 0);
+    const ay = mag > 0.3 ? wy / mag : Math.sin(p.facing || 0);
     let best = null;
     let bestScore = -Infinity;
     for (const m of mates) {

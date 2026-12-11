@@ -17,16 +17,16 @@
 
 Uses the browser's built-in **Web Gamepad API** (`navigator.getGamepads()`), supporting 1–4+ Xbox controllers via USB or Bluetooth with zero extra driver downloads.
 
-### Skater Controls — With the Puck (Offense)
+### Skater Controls — With the Puck (Offense, 3D Game Cam Facing Attacking Net)
 | Input | Action | Engine Hook |
 | :--- | :--- | :--- |
-| **Left Stick (`LS`)** | 360° skating direction & throttle | Sets player target velocity / facing vector in [`stepSimulation`](file:///home/antigravity/hockey_simulator/physics.js#L1625), bypassing [`updateAIDecisions`](file:///home/antigravity/hockey_simulator/ai.js#L3160) |
-| **Left Stick Click (`L3`) / `LT` Hold** | Hustle sprint burst / Vision-control strafe | Modulates acceleration cap & facing lock |
-| **Right Stick (`RS`) Left / Right** | Forehand ↔ Backhand puck handling & deke protection | Drives `player.puckHandleSide` (`-1` to `+1`) to shield the puck away from defenders' sticks |
+| **Left Stick (`LS`)** | 360° skating direction & throttle (`LS` Up = toward the net you are trying to score on) | Camera-relative vector in [`HumanControlDirector`](file:///home/antigravity/hockey_simulator/game/human_control.js#L31) |
+| **Left Stick Click (`L3`) / `LT` Hold** | Hustle sprint burst | Modulates acceleration & top-speed cap |
+| **Right Stick (`RS`) Push Forward (`↑`)** | Quick wrist / snap shot (aimed left/right post with `LS`; or one-timer off-puck) | Calls [`executeShot`](file:///home/antigravity/hockey_simulator/ai.js#L1895) (`isSlapshot = false`) |
+| **Right Stick (`RS`) Pull Back (`↓`) → Push Forward (`↑`)** | Two-handed slapshot windup & release (release to neutral to fake/cancel) | Drives `player.slapWindupTimer` on pull-back; fires [`executeShot`](file:///home/antigravity/hockey_simulator/ai.js#L1895) (`isSlapshot = true`) on forward snap |
+| **Right Stick (`RS`) Left / Right (`←` / `→`)** | Forehand ↔ Backhand puck handling & deke protection | Drives `player.humanCtrl.dekeSide` (`-1` to `+1`) |
 | **`RT` (Tap / Aim with `LS`)** | Directional pass to aimed teammate | Calls [`executePass`](file:///home/antigravity/hockey_simulator/ai.js#L2142) toward teammate closest to `LS` ray |
-| **`RB` / `X` (Tap)** | Quick wrist / snap shot (aimed with `LS` for corner/five-hole) | Calls [`executeShot`](file:///home/antigravity/hockey_simulator/ai.js#L1895) (`isSlapshot = false`) |
-| **`RB` / `B` (Hold → Release)** | Two-handed slapshot windup & release | Starts `player.slapWindupTimer` on hold; fires [`executeShot`](file:///home/antigravity/hockey_simulator/ai.js#L1895) (`isSlapshot = true`) on release |
-| **`A`** | Protect puck / quick cut | Braces against checks & tightens turn radius |
+| **`A`** | Protect puck / brace against checks | Lowers steal risk & braces carrier (`RB`/`X`/`B` button shot shortcuts also supported) |
 
 ### Skater Controls — Without the Puck (Defense)
 | Input | Action | Engine Hook |
