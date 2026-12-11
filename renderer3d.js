@@ -2881,19 +2881,22 @@ export class HockeyRenderer3D {
 
   _applyPixelRatio(w, h) {
     const rawDpr = window.devicePixelRatio || 1;
+    const cssPixels = Math.max(1, w * h);
     let dpr = 1.0;
     if (this.qualityPreset === 'ultra') {
       dpr = Math.min(rawDpr, 2.0);
     } else if (this.qualityPreset === 'high') {
-      // Smart Viewport Pixel Budget (~1.10M physical pixels):
-      // Keeps crisp Retina on compact screens while capping large 1080p/1440p viewports
-      // around ~1.0x-1.15x (with hardware MSAA) so GPUs stay locked at 60 FPS!
-      const budgetDpr = Math.max(1.0, Math.sqrt(1100000 / Math.max(1, w * h)));
+      // Smart Viewport Pixel Budget (~1.25M physical pixels):
+      // Keeps crisp Retina on compact screens while allowing dpr < 1.0 on full-window /
+      // fullscreen 1080p, 1440p, and 4K displays so larger viewports add zero GPU lag!
+      const budgetDpr = Math.max(0.62, Math.sqrt(1250000 / cssPixels));
       dpr = Math.min(rawDpr, 1.75, budgetDpr);
     } else if (this.qualityPreset === 'balanced') {
-      dpr = Math.min(rawDpr, 1.0);
+      const budgetDpr = Math.max(0.55, Math.sqrt(960000 / cssPixels));
+      dpr = Math.min(rawDpr, 1.0, budgetDpr);
     } else {
-      dpr = Math.min(rawDpr, 0.85);
+      const budgetDpr = Math.max(0.50, Math.sqrt(720000 / cssPixels));
+      dpr = Math.min(rawDpr, 0.85, budgetDpr);
     }
     this.renderer.setPixelRatio(dpr);
   }
@@ -3348,7 +3351,12 @@ export class HockeyRenderer3D {
     const rect = this.container.getBoundingClientRect();
     const w = Math.max(320, rect.width);
     const h = Math.max(160, rect.height);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    const baseVFov = 40;
+    this.camera.fov = aspect >= 2.0
+      ? baseVFov
+      : Math.min(54, (2 * Math.atan((2.0 / Math.max(0.85, aspect)) * Math.tan((baseVFov * Math.PI) / 360)) * 180) / Math.PI);
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     this._applyPixelRatio(w, h);
     this.renderer.setSize(w, h, false);

@@ -210,6 +210,282 @@ body.ph-in-match #btnPreGame, body.ph-in-match #btnResetMatch { display: none !i
 .ph-nb-row { display: flex; gap: 6px; align-items: center; }
 .ph-nb-ping { margin-left: auto; color: #94a3b8; }
 
+.ph-fs-btn {
+  background: rgba(15, 23, 42, 0.9); color: #e2e8f0; border: 1px solid #38bdf8;
+  border-radius: 9px; padding: 6px 11px; font: inherit; font-size: .8rem; font-weight: 700;
+  cursor: pointer; white-space: nowrap; transition: background .12s, transform .12s;
+}
+.ph-fs-btn:hover { background: #0c4a6e; transform: translateY(-1px); }
+
+/* ==========================================================================
+   Immersive Full-Viewport Play Mode & On-Screen Score + Shots HUD Overlay
+   (Default when playing a game instead of simulating)
+   ========================================================================== */
+.hud-score-overlay { display: none; }
+.hud-quick-bar { display: none; }
+
+body.ph-immersive:not(.ph-menu-active),
+body.is-fullscreen:not(.ph-menu-active) {
+  padding: 0 !important;
+  margin: 0 !important;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden !important;
+  background: #040914;
+}
+
+body.ph-immersive:not(.ph-menu-active) #simulatorView,
+body.is-fullscreen:not(.ph-menu-active) #simulatorView {
+  max-width: none !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+
+body.ph-immersive:not(.ph-menu-active) #simulatorView > header.card,
+body.ph-immersive:not(.ph-menu-active) #simulatorView > .bottom-grid,
+body.ph-immersive:not(.ph-menu-active) .rink-footer,
+body.is-fullscreen:not(.ph-menu-active) #simulatorView > header.card,
+body.is-fullscreen:not(.ph-menu-active) #simulatorView > .bottom-grid,
+body.is-fullscreen:not(.ph-menu-active) .rink-footer {
+  display: none !important;
+}
+
+body.ph-immersive:not(.ph-menu-active) #simulatorView > section.card,
+body.is-fullscreen:not(.ph-menu-active) #simulatorView > section.card {
+  flex: 1 1 auto;
+  width: 100% !important;
+  height: 100% !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #040914;
+  display: flex;
+  flex-direction: column;
+}
+
+body.ph-immersive:not(.ph-menu-active) #canvasWrap,
+body.is-fullscreen:not(.ph-menu-active) #canvasWrap {
+  flex: 1 1 auto;
+  width: 100% !important;
+  height: 100% !important;
+  aspect-ratio: auto !important;
+  border-radius: 0 !important;
+}
+
+body.ph-immersive:not(.ph-menu-active) #canvasWrap canvas,
+body.is-fullscreen:not(.ph-menu-active) #canvasWrap canvas {
+  border-radius: 0 !important;
+}
+
+body.ph-immersive:not(.ph-menu-active) #boothTicker,
+body.is-fullscreen:not(.ph-menu-active) #boothTicker {
+  position: fixed;
+  bottom: 10px;
+  left: 12px;
+  transform: none;
+  margin: 0;
+  max-width: min(680px, calc(100vw - 360px));
+  z-index: 6;
+  pointer-events: none;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
+}
+
+body.ph-immersive:not(.ph-menu-active) .cam-hint-badge,
+body.is-fullscreen:not(.ph-menu-active) .cam-hint-badge {
+  bottom: 46px;
+}
+
+/* Broadcast Score + Shots Overlay on top of the Rink */
+body.ph-immersive:not(.ph-menu-active) .hud-score-overlay,
+body.is-fullscreen:not(.ph-menu-active) .hud-score-overlay {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  pointer-events: none;
+  transition: top .18s ease;
+}
+body.ph-immersive:not(.ph-menu-active) .hud-score-overlay.hud-shifted,
+body.is-fullscreen:not(.ph-menu-active) .hud-score-overlay.hud-shifted {
+  top: 50px;
+}
+
+.hud-scorebug {
+  display: inline-flex;
+  align-items: stretch;
+  background: rgba(7, 13, 26, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.30);
+  border-radius: 11px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(6px);
+  color: #f8fafc;
+}
+
+.hud-team {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  position: relative;
+}
+.hud-team-bar {
+  width: 4px;
+  align-self: stretch;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.hud-crest {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+}
+.hud-team-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.12;
+  min-width: 72px;
+}
+.hud-team-right .hud-team-meta {
+  text-align: right;
+}
+.hud-team-name {
+  font-weight: 800;
+  font-size: .82rem;
+  letter-spacing: .03em;
+  white-space: nowrap;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-team-sog {
+  font-size: .69rem;
+  color: #94a3b8;
+  font-weight: 700;
+  letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+}
+.hud-team-sog b {
+  color: #e2e8f0;
+  font-weight: 800;
+}
+.hud-score {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.48rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  padding: 0 4px;
+  color: #ffffff;
+}
+
+.hud-clock-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 12px;
+  background: rgba(15, 23, 42, 0.92);
+  border-left: 1px solid rgba(148, 163, 184, 0.22);
+  border-right: 1px solid rgba(148, 163, 184, 0.22);
+  min-width: 92px;
+  line-height: 1.12;
+}
+.hud-period-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hud-period {
+  font-size: .68rem;
+  font-weight: 900;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #38bdf8;
+}
+.hud-clock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .96rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+.hud-phase {
+  font-size: .62rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.hud-penalty-pill {
+  padding: 3px 10px;
+  border-radius: 7px;
+  background: rgba(120, 53, 15, 0.88);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  color: #fef3c7;
+  font-size: .70rem;
+  font-weight: 800;
+  letter-spacing: .03em;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+.hud-penalty-pill.wizard-zap {
+  background: rgba(12, 74, 110, 0.90);
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #e0f2fe;
+}
+.hud-penalty-pill.hidden {
+  display: none !important;
+}
+
+/* Floating Quick Controls (Bottom-Right of Full-Window Rink) */
+body.ph-immersive:not(.ph-menu-active) .hud-quick-bar,
+body.is-fullscreen:not(.ph-menu-active) .hud-quick-bar {
+  position: absolute;
+  bottom: 10px;
+  right: 12px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0.78;
+  transition: opacity .15s ease;
+}
+.hud-quick-bar:hover { opacity: 1; }
+.hud-qbtn {
+  background: rgba(9, 15, 28, 0.84);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: .75rem;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.hud-qbtn:hover {
+  background: rgba(30, 41, 59, 0.95);
+  border-color: #38bdf8;
+  color: #fff;
+}
+body.ph-guest #btnHudPause { display: none !important; }
+
 @media (max-width: 900px) {
   .ph-ts-grid, .ph-league-grid, .ph-controls { grid-template-columns: 1fr; }
+  .hud-team-name { max-width: 86px; font-size: .74rem; }
+  .hud-score { font-size: 1.22rem; }
+  .hud-crest { width: 22px; height: 22px; }
 }

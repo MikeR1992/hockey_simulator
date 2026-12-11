@@ -59,7 +59,7 @@ On the **Team Select** screen:
 
 ## Controls
 
-When playing (not simulating), **3D Game Cam** automatically tracks your controlled skater from behind while facing the net you are trying to score on — so pushing **Up** on the Left Stick always skates straight toward your attacking net, and in the defensive zone the camera smoothly zooms out so you can see your goalie and the defensive ice clearly. In online head-to-head games, each player's camera faces *their* own attacking net.
+When playing (not simulating), the rink expands to fill your window by default with a compact **Score + Shots (`SOG`) + Clock HUD overlay** on top of the ice (and smart WebGL pixel-budget capping so full-screen / high-DPI monitors stay smooth at 60 FPS). Click **`⛶ Full Screen`** in the Play Hub header, Pause menu, or bottom-right corner at any time for true full-screen play, or **`📊 Classic UI`** if you want the simulator panels. **3D Game Cam** automatically tracks your controlled skater from behind while facing the net you are trying to score on — so pushing **Up** on the Left Stick always skates straight toward your attacking net, and in the defensive zone the camera smoothly zooms out so you can see your goalie and the defensive ice clearly. In online head-to-head games, each player's camera faces *their* own attacking net.
 
 ### Xbox Controller
 | Input | Offense (With Puck) | Without Puck / Faceoffs |

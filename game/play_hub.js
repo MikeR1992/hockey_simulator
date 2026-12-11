@@ -34,7 +34,7 @@ const pingClass = ms => (ms == null ? 'ph-dot-gray' : ms < 80 ? 'ph-dot-green' :
 const SFX_LOCAL_ONLY = new Set(['updateSkating', 'ensureContext', 'setEnabled', 'setVolume', 'setCommentaryDucking']);
 
 function loadSettings() {
-  const def = { gameLength: 'broadcast20', overtime: true, pregame: false, replays: true, cutscenes: true, camera: 'game', seriesLength: 7, playoffTeams: 8, gamesPerTeam: 16 };
+  const def = { gameLength: 'broadcast20', overtime: true, pregame: false, replays: true, cutscenes: true, camera: 'game', immersive: true, seriesLength: 7, playoffTeams: 8, gamesPerTeam: 16 };
   try { return { ...def, ...(JSON.parse(localStorage.getItem('hsim_play_settings') || '{}')) }; } catch (_) { return def; }
 }
 
@@ -386,6 +386,7 @@ class PlayHub {
     }
   }
 
+  get onHumanPreStep() { return this.director.onHumanPreStep; }
   get onHumanControl() { return this.director.onHumanControl; }
   isGuestGame() { return this.mode === 'guest' && this.guestInGame; }
 
@@ -463,6 +464,7 @@ class PlayHub {
     this.guestInGame = true;
     this.decoder = new SnapshotDecoder();
     this.hide();
+    if (this.api.setImmersiveMode) this.api.setImmersiveMode(this.settings.immersive !== false);
     this.api.enterGuestView();
     const myId = this.net ? this.net.id : '';
     const guestPlaying = ((this.guestView && this.guestView.devices) || []).some(d => d.owner === myId && d.side);
@@ -609,6 +611,22 @@ class PlayHub {
         } catch (_) {
           this._toast('Select & copy the link from the box', 'local');
         }
+      }
+      return;
+    }
+    if (act === 'toggleFullscreen') {
+      if (!from && this.api.toggleFullscreen) this.api.toggleFullscreen();
+      this.dirty = true;
+      return;
+    }
+    if (act === 'toggleImmersive') {
+      if (!from) {
+        this.settings.immersive = !this.settings.immersive;
+        try { localStorage.setItem('hsim_play_settings', JSON.stringify(this.settings)); } catch (_) { /* ignore */ }
+        if (this.api.setImmersiveMode && ((this.mode === 'host' && this.match) || (this.mode === 'guest' && this.guestInGame))) {
+          this.api.setImmersiveMode(Boolean(this.settings.immersive));
+        }
+        this.dirty = true;
       }
       return;
     }
@@ -798,6 +816,7 @@ class PlayHub {
     m.paused = false;
     m.screen = 'none';
     this.hide();
+    if (this.api.setImmersiveMode) this.api.setImmersiveMode(this.settings.immersive !== false);
     this.api.launchGame(config);
     this.state.selectedId = null;
     const localPlaying = Array.from(this.devices.values()).some(d => d.owner === 'local' && d.side);
@@ -1189,6 +1208,7 @@ class PlayHub {
     document.body.appendChild(badge);
     this.netBadge = badge;
     badge.addEventListener('click', () => { this.netBadge.classList.toggle('ph-expanded'); });
+    document.addEventListener('fullscreenchange', () => { this.dirty = true; });
     setInterval(() => this._renderNetBadge(), 1000);
   }
 
@@ -1281,12 +1301,15 @@ class PlayHub {
         <div class="ph-peers">${peers.map(p => `<span class="ph-peer"><span class="ph-dot ${pingClass(p.role === 'host' ? 0 : p.ping)}"></span>${esc(p.name)}${p.role === 'host' ? ' ★' : ''}</span>`).join('')}</div>`;
     }
     const nameField = `<label class="ph-name">Your name <input id="phPlayerName" data-act="setName" maxlength="24" value="${esc(this.playerName || '')}" placeholder="Player name"/></label>`;
+    const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
+    const fsBtn = `<button class="ph-fs-btn" type="button" data-act="toggleFullscreen" title="Toggle Full Screen">${isFs ? '✕ Exit Full Screen' : '⛶ Full Screen'}</button>`;
     return `
       <div class="ph-frame">
         <header class="ph-header">
           <div class="ph-brand">🏒 <span>Middle-earth Hockey</span> <em>Play</em></div>
           <div class="ph-header-mid">${connHtml}</div>
           ${nameField}
+          ${fsBtn}
         </header>
         ${this._renderJoinBox(m)}
         <main class="ph-main">${this._renderScreen(m)}</main>
@@ -1563,11 +1586,15 @@ class PlayHub {
 
   _renderSettings(m) {
     const s = m.settings || this.settings;
+    const localImm = this.settings.immersive !== false;
+    const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
     const onOff = v => (v ? 'On' : 'Off');
     return `
       <div class="ph-settings">
         <h2>Settings</h2>
         <div class="ph-row ph-wrap">
+          ${this._btn(isFs ? '✕ Exit Full Screen' : '⛶ Full Screen', 'toggleFullscreen')}
+          ${this._btn(`🖥 Screen mode: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
           ${this._btn(`⏱ Game length: ${esc((GAME_LENGTHS[s.gameLength] || GAME_LENGTHS.broadcast20).label)}`, 'setting', 'gameLength')}
           ${this._btn(`Overtime: ${s.overtime ? 'Sudden death' : 'Allow ties'}`, 'setting', 'overtime')}
           ${this._btn(`🎥 Camera: ${esc(s.camera === 'game' ? 'Game cam' : s.camera === 'action' ? 'Action' : 'Broadcast')}`, 'setting', 'camera')}
@@ -1587,11 +1614,15 @@ class PlayHub {
   }
 
   _renderPause(m) {
+    const localImm = this.settings.immersive !== false;
+    const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
     return `
       <div class="ph-pause">
         <h2>Paused</h2>
         <div class="ph-col-narrow">
           ${this._btn('▶ Resume', 'resume', '', 'ph-primary')}
+          ${this._btn(isFs ? '✕ Exit Full Screen' : '⛶ Full Screen', 'toggleFullscreen')}
+          ${this._btn(`🖥 Screen: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
           ${this._btn('🎮 Change sides / locked players', 'changeControls')}
           ${this._btn(`🎥 Camera: ${esc((m.settings || this.settings).camera)}`, 'setting', 'camera')}
           ${this._btn('⏩ Sim to end of game', 'simToEnd')}

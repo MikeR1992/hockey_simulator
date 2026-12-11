@@ -1335,6 +1335,10 @@ export function assignPuckTo(player, state, onLog = null) {
   const iqAbility = clamp((player.ratings.iq || 80) / 100, 0.25, 1.0);
   player.thinkTimer = lerp(0.36, 0.11, iqAbility);
 
+  if (typeof state._onPuckAssigned === 'function') {
+    state._onPuckAssigned(player, state);
+  }
+
   if (wasPassToMe && prevPasser && prevPasser !== player.id) {
     player.justReceivedTimer = 0.65;
     player.lastFromId = prevPasser;
@@ -2506,6 +2510,9 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
 
+  if (typeof callbacks.onHumanPreStep === 'function') {
+    callbacks.onHumanPreStep(state, dt);
+  }
   updateAIDecisions(state, dt, onLog, triggerGoalieWhistle);
   if (state.phase === 'whistle') return;
   if (typeof callbacks.onHumanControl === 'function') {
@@ -3237,7 +3244,8 @@ export function stepSimulation(state, dt, callbacks) {
           const carSpd = getEffectiveSkill(carrier, 'speed', carrier.ratings.skating || 84);
           const defScore = defChk * 0.55 + defStr * 0.45;
           const atkScore = carPck * 0.48 + carStr * 0.34 + carSpd * 0.18;
-          const stripProb = clamp(0.50 + (defScore - atkScore) * 0.008, 0.25, 0.78);
+          const protectMult = carrier.humanCtrl && carrier.humanCtrl.protecting ? 0.62 : 1.0;
+          const stripProb = clamp(0.50 + (defScore - atkScore) * 0.008, 0.25, 0.78) * protectMult;
 
           const awayDx = carrier.x - closestDef.x;
           const awayDy = carrier.y - closestDef.y;
@@ -3284,6 +3292,12 @@ export function stepSimulation(state, dt, callbacks) {
               onLog(`${closestDef.name} battles ${lostBy.name} and pokes the puck free into open ice!`, closestDef.team);
             }
             carrier = null;
+          } else if (carrier.humanCtrl) {
+            // Human-controlled carrier shrugs off the tie-up without AI hijacking skating direction!
+            closestDef.vx *= 0.32;
+            closestDef.vy *= 0.32;
+            closestDef.checkCooldown = Math.max(closestDef.checkCooldown || 0, 0.85);
+            if (state.sfx) state.sfx.bump();
           } else {
             // Skilled/strong carrier spins off the defender cleanly into open space!
             const spinVx = sx * 21.5 + ux * 7.5;
@@ -3376,7 +3390,8 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
   const curPuckSpd = Math.hypot(puck.vx || 0, puck.vy || 0);
-  if (maxLiveSkaterSpd < 2.8 && curPuckSpd < 2.5 && !(puck.owner && puck.owner.isGoalie)) {
+  const humanOwnsPuck = Boolean(puck.owner && puck.owner.humanCtrl);
+  if (!humanOwnsPuck && maxLiveSkaterSpd < 2.8 && curPuckSpd < 2.5 && !(puck.owner && puck.owner.isGoalie)) {
     state.liveStallTimer = (state.liveStallTimer || 0) + dt;
     if (state.liveStallTimer >= 1.85) {
       state.liveStallTimer = 0;
@@ -3402,9 +3417,11 @@ export function stepSimulation(state, dt, callbacks) {
         if (nearest && Math.hypot(nearest.x - puck.x, nearest.y - puck.y) <= 12.5) {
           nearest.pickupCooldown = 0;
           assignPuckTo(nearest, state, onLog);
-          const kickAng = Math.atan2(50 - nearest.y, 100 - nearest.x);
-          nearest.vx = Math.cos(kickAng) * 18;
-          nearest.vy = Math.sin(kickAng) * 18;
+          if (!nearest.humanCtrl) {
+            const kickAng = Math.atan2(50 - nearest.y, 100 - nearest.x);
+            nearest.vx = Math.cos(kickAng) * 18;
+            nearest.vy = Math.sin(kickAng) * 18;
+          }
           onLog(`${nearest.name} digs the pinned puck free off the boards!`, nearest.team);
         } else {
           const nearLeft = puck.x < 68;
@@ -3429,6 +3446,7 @@ export function stepSimulation(state, dt, callbacks) {
   // Sliding-Window Net-Displacement Oscillation Watchdog:
   // Tracks carrier body center (not stick-blade puck position, which can swing 7+ ft while stationary!)
   // so neither a pinned carrier nor a wedged loose puck can ever stall or oscillate in place!
+  // Never run on a human-controlled carrier (humans may hold behind their net or walk the point freely).
   if (!(puck.owner && puck.owner.isGoalie)) {
     const activeCarrier = puck.owner && !puck.owner.isGoalie ? puck.owner : null;
     const curOwnerKey = activeCarrier ? activeCarrier.id : '__loose__';
@@ -3438,6 +3456,7 @@ export function stepSimulation(state, dt, callbacks) {
     const timeThresh = activeCarrier ? 1.38 : 2.15;
 
     if (
+      (activeCarrier && activeCarrier.humanCtrl) ||
       state._anchorOwnerKey !== curOwnerKey ||
       typeof state._puckAnchorX !== 'number' ||
       typeof state._puckAnchorY !== 'number'

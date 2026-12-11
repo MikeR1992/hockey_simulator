@@ -1893,6 +1893,7 @@ export function evaluatePassOptions(carrier, players) {
 }
 
 export function executeShot(shooter, state, onLog, isSlapshot = false, shotVariant = null) {
+  if (shooter && shooter.humanCtrl && !state._allowHumanAction) return;
   const goalX = getOpponentGoalX(shooter.team);
   const oppGoalie = state.players.find(p => p.team !== shooter.team && p.isGoalie);
   const style = shooter.style || 'balanced';
@@ -2102,6 +2103,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
 }
 
 export function executePenaltyKillClear(clearer, state, onLog) {
+  if (clearer && clearer.humanCtrl && !state._allowHumanAction) return;
   const oppGoalX = getOpponentGoalX(clearer.team);
   const attackDir = getAttackDir(clearer.team);
   // Aim down the boards / far corner away from opposing goalie so the PK kills maximum clock!
@@ -2154,6 +2156,7 @@ export function executePenaltyKillClear(clearer, state, onLog) {
 }
 
 export function executePass(passer, option, state, onLog) {
+  if (passer && passer.humanCtrl && !state._allowHumanAction) return;
   const tm = option.target;
   const dist = Math.hypot(tm.x - passer.x, tm.y - passer.y);
   const style = passer.style || 'balanced';
@@ -2559,7 +2562,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
   if (owner && owner.isGoalie) {
     for (const s of state.players.filter(p => !p.isGoalie)) {
-      if (s.knockdownTimer > 0 || isPlayerUnavailable(s)) continue;
+      if (s.humanCtrl || s.knockdownTimer > 0 || isPlayerUnavailable(s)) continue;
       s.targetX = s.x + s.vx * 0.1;
       s.targetY = s.y + s.vy * 0.1;
       s.aiTag = 'HOLD UP';
@@ -2646,7 +2649,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
       const carrierTop = resolveStableTopHalf(owner, 4.2);
 
-      if (weakSideWing && !(weakSideWing.knockdownTimer > 0)) {
+      if (weakSideWing && !weakSideWing.humanCtrl && !(weakSideWing.knockdownTimer > 0)) {
         const wStyle = weakSideWing.style || 'balanced';
         const wHand = weakSideWing.hand || 'R';
         const favoredOffWingY = (wHand === 'L')
@@ -2686,7 +2689,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         weakSideWing.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
       }
 
-      if (pointPlayer && !(pointPlayer.knockdownTimer > 0) && pointPlayer !== weakSideWing) {
+      if (pointPlayer && !pointPlayer.humanCtrl && !(pointPlayer.knockdownTimer > 0) && pointPlayer !== weakSideWing) {
         const pStyle = pointPlayer.style || 'balanced';
         const pHand = pointPlayer.hand || 'R';
         const isOffQB = isOffensiveMindedDefenseman(pointPlayer);
@@ -2755,6 +2758,15 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           pointPlayer.aiDetail = chosen.detail;
         }
         pointPlayer.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
+      }
+
+      // Human-controlled puck carrier: NEVER make AI choices (windup, shoot, pass, clear, or target)!
+      if (owner.humanCtrl) {
+        owner.carrierStallTimer = 0;
+        owner.behindNetTimer = 0;
+        owner.breakawayPlan = null;
+        owner.breakawayAnnounced = false;
+        continue;
       }
 
       if (owner.slapWindupTimer > 0) {
@@ -3355,7 +3367,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         const pkPresser = sortedByCarrier[0];
         const pkSlot = sortedByCarrier[1];
 
-        if (pkPresser && !(pkPresser.knockdownTimer > 0)) {
+        if (pkPresser && !pkPresser.humanCtrl && !(pkPresser.knockdownTimer > 0)) {
           pkPresser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           if (carrierBehindOurNet) {
             pkPresser.targetX = ownGoalX + attackDir * 4.5;
@@ -3370,7 +3382,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             pkPresser.aiDetail = `Angling ${owner.name} outside (Penalty Kill)`;
           }
         }
-        if (pkSlot && !(pkSlot.knockdownTimer > 0)) {
+        if (pkSlot && !pkSlot.humanCtrl && !(pkSlot.knockdownTimer > 0)) {
           pkSlot.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           const backdoorThreat = activeOpponents
             .filter(o => o.id !== owner.id)
@@ -3409,7 +3421,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         const lowAnchor = remaining.find(s => s.role === 'D' || s.style === 'grinder') || remaining[0];
         const highWing = remaining.find(s => s && s.id !== (lowAnchor && lowAnchor.id)) || remaining[1];
 
-        if (presser && !(presser.knockdownTimer > 0)) {
+        if (presser && !presser.humanCtrl && !(presser.knockdownTimer > 0)) {
           presser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           const pressFeud = getPairFeud(state, presser, owner).heat;
           if (carrierBehindOurNet) {
@@ -3431,7 +3443,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           }
         }
 
-        if (lowAnchor && !(lowAnchor.knockdownTimer > 0)) {
+        if (lowAnchor && !lowAnchor.humanCtrl && !(lowAnchor.knockdownTimer > 0)) {
           lowAnchor.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           const seamY = ownerTop ? 60.5 : 39.5;
           lowAnchor.targetX = ownGoalX + attackDir * 17.5;
@@ -3440,7 +3452,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           lowAnchor.aiDetail = 'Guarding backdoor & cross-crease seam (Zone)';
         }
 
-        if (highWing && !(highWing.knockdownTimer > 0)) {
+        if (highWing && !highWing.humanCtrl && !(highWing.knockdownTimer > 0)) {
           highWing.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           const highY = ownerTop ? 36.5 : 63.5;
           highWing.targetX = ownGoalX + attackDir * 30.0;
@@ -3458,7 +3470,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         );
 
         for (const { defender, attacker, emergencyBackcheck } of pairings) {
-          if (!defender || defender.knockdownTimer > 0) continue;
+          if (!defender || defender.humanCtrl || defender.knockdownTimer > 0) continue;
           defender.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           const dStyle = defender.style || 'balanced';
           const feudHeat = attacker ? getPairFeud(state, defender, attacker).heat : 0;
@@ -3627,19 +3639,21 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         }
       }
 
-      designatedChaser.targetX = cx;
-      designatedChaser.targetY = cy;
-      designatedChaser.aiTag = puck.passTargetId === designatedChaser.id
-        ? 'RECEIVE'
-        : (designatedChaser.role === 'D' && puckInOffOrMid ? 'KEEP IN!' : 'CHASE');
-      designatedChaser.aiDetail = designatedChaser.role === 'D' && puckInOffOrMid
-        ? 'Pinching cleanly at blue line to keep possession alive'
-        : 'Skating to win loose puck';
-      designatedChaser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
+      if (!designatedChaser.humanCtrl) {
+        designatedChaser.targetX = cx;
+        designatedChaser.targetY = cy;
+        designatedChaser.aiTag = puck.passTargetId === designatedChaser.id
+          ? 'RECEIVE'
+          : (designatedChaser.role === 'D' && puckInOffOrMid ? 'KEEP IN!' : 'CHASE');
+        designatedChaser.aiDetail = designatedChaser.role === 'D' && puckInOffOrMid
+          ? 'Pinching cleanly at blue line to keep possession alive'
+          : 'Skating to win loose puck';
+        designatedChaser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
+      }
 
       const formX = clamp(chaserLeadX, 12, 188);
       const formY = clamp(chaserLeadY, 12, 88);
-      if (outletWing && outletWing !== safetyD) {
+      if (outletWing && !outletWing.humanCtrl && outletWing !== safetyD) {
         const wideY = formY < 50 ? 76 : 24;
         outletWing.targetX = clamp(formX + attackDir * 14, 28, 172);
         outletWing.targetY = wideY;
@@ -3648,7 +3662,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         outletWing.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
       }
 
-      if (safetyD) {
+      if (safetyD && !safetyD.humanCtrl) {
         // Drop back goal-side of BOTH the loose puck and any cherry-picking opponent to prevent breakaways!
         let safetyX = formX - attackDir * 38;
         for (const opp of activeOpponents) {

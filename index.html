@@ -216,6 +216,8 @@
         <div class="control-group">
           <button id="btnBackMenu" title="Return to Main Menu">← Main Menu</button>
           <button id="btnPlayPause" class="btn-primary">Pause</button>
+          <button id="btnFullArena" type="button" title="Expand Arena to Full Window with Score &amp; Shots Overlay">⛶ Full Arena</button>
+          <button id="btnFullscreenClassic" type="button" title="Toggle Browser Full Screen">⛶ Full Screen</button>
           <div class="speed-group" title="Camera &amp; Render Mode">
             <button data-view="game" class="view-btn">3D Game Cam</button>
            <button data-view="broadcast" class="view-btn active">3D Broadcast</button>
@@ -304,6 +306,43 @@
       <div id="canvasWrap" class="rink-wrap">
         <div id="threeMount" class="three-mount"></div>
         <canvas id="rinkCanvas" class="hidden-view"></canvas>
+        <!-- On-Screen Broadcast Score & Shots Overlay (Active in Full-Arena / Play Mode & Full Screen) -->
+        <div id="hudScoreOverlay" class="hud-score-overlay">
+          <div class="hud-scorebug">
+            <div class="hud-team hud-team-left">
+              <span id="hudBarLeft" class="hud-team-bar" style="background:#2563eb"></span>
+              <img id="hudCrestLeft" class="hud-crest" alt="" />
+              <div class="hud-team-meta">
+                <span id="hudNameLeft" class="hud-team-name">AWAY</span>
+                <span class="hud-team-sog">SOG <b id="hudSogLeft">0</b></span>
+              </div>
+              <div id="hudScoreLeft" class="hud-score">0</div>
+            </div>
+            <div class="hud-clock-block">
+              <div class="hud-period-row">
+                <span id="hudPeriod" class="hud-period">1ST</span>
+                <span id="hudClock" class="hud-clock">20:00</span>
+              </div>
+              <div id="hudPhase" class="hud-phase">3v3 LIVE</div>
+            </div>
+            <div class="hud-team hud-team-right">
+              <div id="hudScoreRight" class="hud-score">0</div>
+              <div class="hud-team-meta">
+                <span id="hudNameRight" class="hud-team-name">HOME</span>
+                <span class="hud-team-sog">SOG <b id="hudSogRight">0</b></span>
+              </div>
+              <img id="hudCrestRight" class="hud-crest" alt="" />
+              <span id="hudBarRight" class="hud-team-bar" style="background:#dc2626"></span>
+            </div>
+          </div>
+          <div id="hudPenaltyPill" class="hud-penalty-pill hidden"></div>
+        </div>
+        <div id="hudQuickBar" class="hud-quick-bar">
+          <button id="btnHudPause" type="button" class="hud-qbtn" title="Pause / Game Menu (Start / Esc)">⏸ Menu</button>
+          <button id="btnHudCam" type="button" class="hud-qbtn" title="Cycle Camera Angle">🎥 Cam</button>
+          <button id="btnHudPanels" type="button" class="hud-qbtn" title="Switch to Classic Panels View">📊 Classic UI</button>
+          <button id="btnHudFullscreen" type="button" class="hud-qbtn" title="Toggle Full Screen">⛶ Full Screen</button>
+        </div>
         <div id="pregameHud" class="pregame-hud hidden">
           <div class="pregame-topbar">
             <div class="pregame-live-pill">
@@ -889,15 +928,28 @@
       const palL = TEAM_PALETTES[leftKey] || TEAM_PALETTES.blue;
       const palR = TEAM_PALETTES[rightKey] || TEAM_PALETTES.red;
 
+      const leftSrc = getTeamLogoSrc(leftKey, palL, leftObj.logoUrl);
+      const rightSrc = getTeamLogoSrc(rightKey, palR, rightObj.logoUrl);
       document.getElementById('dotLeft').style.background = palL.dotHex;
       document.getElementById('dotRight').style.background = palR.dotHex;
-      document.getElementById('crestLeft').src = getTeamLogoSrc(leftKey, palL, leftObj.logoUrl);
-      document.getElementById('crestRight').src = getTeamLogoSrc(rightKey, palR, rightObj.logoUrl);
+      document.getElementById('crestLeft').src = leftSrc;
+      document.getElementById('crestRight').src = rightSrc;
       getTeamLogoImage(leftKey, palL, leftObj.logoUrl);
       getTeamLogoImage(rightKey, palR, rightObj.logoUrl);
 
       document.getElementById('labelTeamLeft').textContent = state.teamNames.left;
       document.getElementById('labelTeamRight').textContent = state.teamNames.right;
+
+      const hudBarL = document.getElementById('hudBarLeft');
+      const hudBarR = document.getElementById('hudBarRight');
+      const hudCrestL = document.getElementById('hudCrestLeft');
+      const hudCrestR = document.getElementById('hudCrestRight');
+      if (hudBarL) hudBarL.style.background = palL.dotHex;
+      if (hudBarR) hudBarR.style.background = palR.dotHex;
+      if (hudCrestL) hudCrestL.src = leftSrc;
+      if (hudCrestR) hudCrestR.src = rightSrc;
+      setTextIfChanged('hudNameLeft', state.teamNames.left);
+      setTextIfChanged('hudNameRight', state.teamNames.right);
     }
 
     onLogoLoaded(() => {
@@ -1267,6 +1319,7 @@
             setupFaceoff,
             onPeriodEnd,
             onIntermissionEnd,
+            onHumanPreStep: playHubRef ? playHubRef.onHumanPreStep : undefined,
             onHumanControl: playHubRef ? playHubRef.onHumanControl : undefined,
             onGoalCelebrationEnd: () => {
               isFastSimming = false;
@@ -1590,6 +1643,7 @@
       if (force) {
         for (const k of Object.keys(uiCache)) delete uiCache[k];
       }
+      const clockStr = formatClockMMSS(state.clock);
       setTextIfChanged('scoreLeft', state.score.left);
       setTextIfChanged('scoreRight', state.score.right);
       setTextIfChanged('sogLeft', state.stats.sog.left);
@@ -1597,14 +1651,26 @@
       setTextIfChanged('passesStat', `${state.stats.passes.left} - ${state.stats.passes.right}`);
       setTextIfChanged('stealsStat', `${state.stats.steals.left} - ${state.stats.steals.right}`);
       setTextIfChanged('hitsStat', `${state.stats.hits.left} - ${state.stats.hits.right}`);
-      setTextIfChanged('clockDisplay', formatClockMMSS(state.clock));
+      setTextIfChanged('clockDisplay', clockStr);
 
+      setTextIfChanged('hudScoreLeft', state.score.left);
+      setTextIfChanged('hudScoreRight', state.score.right);
+      setTextIfChanged('hudSogLeft', state.stats.sog.left);
+      setTextIfChanged('hudSogRight', state.stats.sog.right);
+      setTextIfChanged('hudNameLeft', state.teamNames.left);
+      setTextIfChanged('hudNameRight', state.teamNames.right);
+      setTextIfChanged('hudClock', clockStr);
+
+      let shortPeriodLbl = 'TEST';
       if (appMode === 'game') {
         const reg = state.gameRules.regulationPeriods || 3;
         const pLbl = pregame.isActive
           ? 'PRE-GAME SHOW'
           : (state.phase === 'final' ? state.statusText : getPeriodLabel(state.period, reg));
         setTextIfChanged('periodBadge', pLbl);
+        shortPeriodLbl = pregame.isActive
+          ? 'WARMUP'
+          : (state.phase === 'final' ? 'FINAL' : getShortPeriodCode(state.period, reg));
 
         const splits = state.periodHistory.map(ph => `${ph.periodCode}: ${ph.goals.left}-${ph.goals.right}`);
         if (state.phase !== 'final') {
@@ -1614,6 +1680,7 @@
       } else {
         setTextIfChanged('periodBadge', 'TEST SANDBOX');
       }
+      setTextIfChanged('hudPeriod', shortPeriodLbl);
 
       const leftActiveCnt = state.players.filter(pl => isLeftSide(pl.team) && !pl.isGoalie && !isPlayerUnavailable(pl)).length;
       const rightActiveCnt = state.players.filter(pl => !isLeftSide(pl.team) && !pl.isGoalie && !isPlayerUnavailable(pl)).length;
@@ -1625,6 +1692,12 @@
         ? 'WARMUPS'
         : (state.phase === 'play' ? liveStrength : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
       setTextIfChanged('phaseDisplay', phaseStr);
+      setTextIfChanged('hudPhase', phaseStr);
+
+      const hudOverlayEl = document.getElementById('hudScoreOverlay');
+      if (hudOverlayEl) {
+        hudOverlayEl.classList.toggle('hud-shifted', Boolean(pregame.isActive || replay.isPlaying));
+      }
 
       // Two-Referee Crew & Penalty / Power-Play Status Badges
       const refEl = document.getElementById('refereeBadge');
@@ -1640,19 +1713,20 @@
       }
 
       const penEl = document.getElementById('penaltyBanner');
+      const hudPenEl = document.getElementById('hudPenaltyPill');
       if (penEl) {
         const activePen = state.players.filter(pl => isPlayerPenalized(pl));
         const shatteredPl = state.players.find(pl => isPlayerShatteredOnIce(pl));
         const villagerPl = state.players.find(pl => pl.isEmergencyVillager && (pl.healingClock || 0) > 0);
         const healedPl = state.players.find(pl => (pl.healedBoostClock || 0) > 0);
+        let penText = '';
+        let penWiz = false;
 
         if (state.delayedPenalty) {
           const dpPl = state.players.find(pl => pl.id === state.delayedPenalty.playerId);
-          penEl.classList.remove('hidden', 'wizard-zap');
-          setTextIfChanged('penaltyBanner', `✋ DELAYED PENALTY: ${dpPl ? dpPl.name : ''} (${state.delayedPenalty.callName})`);
+          penText = `✋ DELAYED PENALTY: ${dpPl ? dpPl.name : ''} (${state.delayedPenalty.callName})`;
         } else if (shatteredPl) {
-          penEl.classList.remove('hidden', 'wizard-zap');
-          setTextIfChanged('penaltyBanner', `💥 CLEAN MONSTER HIT: ${shatteredPl.name.toUpperCase()} SHATTERED ON ICE (OUT UNTIL WHISTLE!)`);
+          penText = `💥 CLEAN MONSTER HIT: ${shatteredPl.name.toUpperCase()} SHATTERED ON ICE (OUT UNTIL WHISTLE!)`;
         } else if (activePen.length > 0) {
           const ap = activePen[0];
           const isZap = ap.penaltyState === 'lightning';
@@ -1661,29 +1735,29 @@
             ? (isZap ? '⚡🟥 MAJOR ZAP' : '🟥 MAJOR SIN BIN')
             : (isZap ? '⚡ ZAPPED' : '🟨 SIN BIN');
           const rattledSuffix = rattledPl ? ` • 💫 ${rattledPl.name} Rattled` : '';
-          penEl.classList.remove('hidden');
-          penEl.classList.toggle('wizard-zap', isZap);
-          setTextIfChanged(
-            'penaltyBanner',
-            `${prefix}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})${rattledSuffix}`
-          );
+          penWiz = isZap;
+          penText = `${prefix}: ${ap.name.toUpperCase()} • ${formatClockMMSS(ap.penaltyClock || 0)} (${ap.penaltyCall || 'Minor'})${rattledSuffix}`;
         } else if (villagerPl) {
           const origName = (villagerPl.originalIdentity && villagerPl.originalIdentity.name) || 'Star';
           const destShort = (villagerPl.healingDestination && villagerPl.healingDestination.shortName) || 'HOUSE OF HEALING';
-          penEl.classList.remove('hidden', 'wizard-zap');
-          setTextIfChanged(
-            'penaltyBanner',
-            `🏥 ${destShort}: ${origName} • 🌾 SUB #${villagerPl.num} ${villagerPl.name.toUpperCase()} (30 OVR) • ${formatClockMMSS(villagerPl.healingClock || 0)}`
-          );
+          penText = `🏥 ${destShort}: ${origName} • 🌾 SUB #${villagerPl.num} ${villagerPl.name.toUpperCase()} (30 OVR) • ${formatClockMMSS(villagerPl.healingClock || 0)}`;
         } else if (healedPl) {
+          penWiz = true;
+          penText = `✨ 150% RESTORED (${(healedPl.healedBuffLabel || 'ELVEN RENEWAL').toUpperCase()}): ${healedPl.name.toUpperCase()} • ${formatClockMMSS(healedPl.healedBoostClock || 0)}`;
+        }
+
+        if (penText) {
           penEl.classList.remove('hidden');
-          penEl.classList.add('wizard-zap');
-          setTextIfChanged(
-            'penaltyBanner',
-            `✨ 150% RESTORED (${(healedPl.healedBuffLabel || 'ELVEN RENEWAL').toUpperCase()}): ${healedPl.name.toUpperCase()} • ${formatClockMMSS(healedPl.healedBoostClock || 0)}`
-          );
+          penEl.classList.toggle('wizard-zap', penWiz);
+          setTextIfChanged('penaltyBanner', penText);
+          if (hudPenEl) {
+            hudPenEl.classList.remove('hidden');
+            hudPenEl.classList.toggle('wizard-zap', penWiz);
+            setTextIfChanged('hudPenaltyPill', penText);
+          }
         } else {
           penEl.classList.add('hidden');
+          if (hudPenEl) hudPenEl.classList.add('hidden');
         }
       }
 
@@ -1724,6 +1798,42 @@
       }
     }
 
+    function setImmersiveMode(on) {
+      const flag = Boolean(on);
+      document.body.classList.toggle('ph-immersive', flag);
+      if (playHubRef && playHubRef.settings) {
+        playHubRef.settings.immersive = flag;
+        playHubRef.dirty = true;
+      }
+      requestAnimationFrame(() => resize());
+    }
+
+    function syncFullscreenUi() {
+      const isFs = Boolean(document.fullscreenElement);
+      document.body.classList.toggle('is-fullscreen', isFs);
+      const lbl = isFs ? '✕ Exit Full Screen' : '⛶ Full Screen';
+      const b1 = document.getElementById('btnHudFullscreen');
+      const b2 = document.getElementById('btnFullscreenClassic');
+      if (b1) b1.textContent = lbl;
+      if (b2) b2.textContent = lbl;
+      requestAnimationFrame(() => resize());
+    }
+    document.addEventListener('fullscreenchange', syncFullscreenUi);
+
+    async function toggleFullscreen() {
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+        } else if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        }
+      } catch (_) {
+        // Fallback if browser blocks OS fullscreen (e.g. iframe without allow="fullscreen"): toggle full-window immersive arena
+        setImmersiveMode(!document.body.classList.contains('ph-immersive'));
+      }
+      syncFullscreenUi();
+    }
+
     // ========================================================================
     // Mode Transitions: Main Menu <-> Test Mode <-> 3-Period Game Mode
     // ========================================================================
@@ -1731,6 +1841,7 @@
       const isMenu = appMode === 'menu' && !isMehlEmbed;
       const isGame = appMode === 'game';
 
+      document.body.classList.toggle('ph-menu-active', isMenu);
       document.getElementById('mainMenuScreen').classList.toggle('hidden', !isMenu);
       document.getElementById('simulatorView').classList.toggle('hidden', isMenu);
 
@@ -1767,6 +1878,7 @@
       if (isMehlEmbed) return;
       appMode = 'menu';
       state.paused = true;
+      document.body.classList.remove('ph-immersive');
       pregame.cancel(true);
       cutscenes.cancel();
       replay.reset();
@@ -1780,6 +1892,7 @@
       appMode = 'test';
       activeGameConfig = null;
       state.gameMeta = {};
+      document.body.classList.remove('ph-immersive');
       pregame.cancel(true);
       cutscenes.cancel();
       replay.reset();
@@ -1891,7 +2004,9 @@
       if (!wrap || appMode === 'menu') return;
       const rect = wrap.getBoundingClientRect();
       if (rect.width < 10) return;
-      const dpr = window.devicePixelRatio || 1;
+      const rawDpr = window.devicePixelRatio || 1;
+      const budgetDpr2d = Math.max(0.65, Math.sqrt(2100000 / Math.max(1, rect.width * rect.height)));
+      const dpr = Math.min(rawDpr, budgetDpr2d);
       canvas.width = Math.max(320, Math.floor(rect.width * dpr));
       canvas.height = Math.max(160, Math.floor(rect.height * dpr));
       if (renderer3d) renderer3d.resize();
@@ -1908,9 +2023,8 @@
 
     canvas.addEventListener('click', e => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      const px = (e.clientX - rect.left) * dpr;
-      const py = (e.clientY - rect.top) * dpr;
+      const px = (e.clientX - rect.left) * (canvas.width / Math.max(1, rect.width));
+      const py = (e.clientY - rect.top) * (canvas.height / Math.max(1, rect.height));
       const { scale, ox, oy } = getRinkTransform(canvas);
       const wx = (px - ox) / scale;
       const wy = (py - oy) / scale;
@@ -2017,6 +2131,7 @@
       else if (clockPreset === 'real180') { periodDurationSec = 180; clockRate = 1; }
       else if (clockPreset === 'real300') { periodDurationSec = 300; clockRate = 1; }
 
+      document.body.classList.remove('ph-immersive');
       launchGameModeFromConfig({
         away: getTeamObj(awayKey),
         home: getTeamObj(homeKey),
@@ -2035,6 +2150,42 @@
     document.getElementById('btnBackMenu').addEventListener('click', () => {
       if (playHubRef && playHubRef.match) { playHubRef._dispatch('pause'); return; }
       openMainMenu();
+    });
+
+    document.getElementById('btnFullArena').addEventListener('click', () => {
+      setImmersiveMode(!document.body.classList.contains('ph-immersive'));
+    });
+    document.getElementById('btnFullscreenClassic').addEventListener('click', () => {
+      toggleFullscreen();
+    });
+    document.getElementById('btnHudFullscreen').addEventListener('click', e => {
+      e.stopPropagation();
+      toggleFullscreen();
+    });
+    document.getElementById('btnHudPanels').addEventListener('click', async e => {
+      e.stopPropagation();
+      if (document.fullscreenElement && document.exitFullscreen) {
+        try { await document.exitFullscreen(); } catch (_) {}
+      }
+      if (playHubRef && playHubRef.settings && playHubRef.settings.immersive !== false) {
+        playHubRef._dispatch('toggleImmersive');
+      } else {
+        setImmersiveMode(false);
+      }
+    });
+    document.getElementById('btnHudPause').addEventListener('click', e => {
+      e.stopPropagation();
+      if (playHubRef && playHubRef.match) {
+        playHubRef._dispatch('pause');
+      } else {
+        document.getElementById('btnPlayPause').click();
+      }
+    });
+    document.getElementById('btnHudCam').addEventListener('click', e => {
+      e.stopPropagation();
+      const order = ['game', 'broadcast', 'action', '2d'];
+      const next = order[(order.indexOf(viewMode) + 1) % order.length];
+      setViewModeExternal(next);
     });
 
     function syncQualityPreset(val) {
@@ -2392,7 +2543,9 @@
             document.body.classList.add('ph-in-match');
             launchGameModeFromConfig(config);
           },
-          openClassicMenu: () => { document.body.classList.remove('ph-in-match'); if (appMode !== 'menu') openMainMenu(); },
+          openClassicMenu: () => { document.body.classList.remove('ph-in-match', 'ph-immersive'); if (appMode !== 'menu') openMainMenu(); },
+          setImmersiveMode,
+          toggleFullscreen,
           setViewMode: setViewModeExternal,
           getViewMode: () => viewMode,
           isPresentationActive: () => Boolean(pregame.isActive || replay.isPlaying || cutscenes.isActive),
@@ -2404,7 +2557,7 @@
           simToFinal: simRemainingGameInstant,
           syncPauseButton: () => { document.getElementById('btnPlayPause').textContent = state.paused ? 'Resume' : 'Pause'; },
           abortGame: () => {
-            document.body.classList.remove('ph-in-match');
+            document.body.classList.remove('ph-in-match', 'ph-immersive');
             openMainMenu();
           },
           enterGuestView: () => {
@@ -2423,7 +2576,7 @@
             sfx.ensureContext();
           },
           exitGuestView: () => {
-            document.body.classList.remove('ph-guest', 'ph-in-match');
+            document.body.classList.remove('ph-guest', 'ph-in-match', 'ph-immersive');
             document.getElementById('boxScoreModal').classList.add('hidden');
             const ticker = document.getElementById('boothTicker');
             if (ticker) ticker.classList.add('hidden');
@@ -2550,6 +2703,7 @@
               setupFaceoff,
               onPeriodEnd,
               onIntermissionEnd,
+              onHumanPreStep: playHubRef ? playHubRef.onHumanPreStep : undefined,
               onHumanControl: playHubRef ? playHubRef.onHumanControl : undefined,
               onGoalCelebrationEnd: finalizeGameMode
             });
