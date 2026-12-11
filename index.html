@@ -7,6 +7,7 @@
   <title>3v3 Hockey AI Simulator — Middle-earth Edition</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='18' rx='13' ry='7' fill='%230f172a' stroke='%2338bdf8' stroke-width='2'/%3E%3Cellipse cx='16' cy='14' rx='13' ry='7' fill='%231e293b' stroke='%2394a3b8' stroke-width='1.5'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./game/play_hub.css" />
   <script type="importmap">
     {
       "imports": {
@@ -28,6 +29,13 @@
         team jersey &amp; center-ice logos, full 3-period + overtime games, and MEHL league integration.
       </p>
     </div>
+
+    <!-- Play Hub: playable game (controllers, seasons, playoffs, LAN multiplayer) -->
+    <button id="btnOpenPlayHub" class="play-hub-launch" type="button">
+      <span class="phl-icon">🎮</span>
+      <span class="phl-text"><strong>PLAY</strong><em>Exhibition • Season • Playoffs • Xbox controllers • Play with friends (Radmin/LAN)</em></span>
+      <span class="phl-go">▶</span>
+    </button>
 
     <div class="menu-grid">
       <!-- Option 1: Full 3-Period Game Mode -->
@@ -202,7 +210,8 @@
           <button id="btnBackMenu" title="Return to Main Menu">← Main Menu</button>
           <button id="btnPlayPause" class="btn-primary">Pause</button>
           <div class="speed-group" title="Camera &amp; Render Mode">
-            <button data-view="broadcast" class="view-btn active">3D Broadcast</button>
+            <button data-view="game" class="view-btn">3D Game Cam</button>
+           <button data-view="broadcast" class="view-btn active">3D Broadcast</button>
             <button data-view="action" class="view-btn">3D Action</button>
             <button data-view="orbit" class="view-btn">3D Free Cam</button>
             <button data-view="2d" class="view-btn">2D Classic</button>
@@ -530,6 +539,7 @@
     import { CutsceneController } from './cutscenes.js';
     import { PreGameShowController, renderPreGameCardHtml } from './pregame.js';
     import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded } from './logos.js';
+    import { createPlayHub } from './game/play_hub.js';
     import {
       MEHL_FRANCHISE_ORDER,
       normalizeMatchupInput,
@@ -546,9 +556,15 @@
 
     const sfx = new HockeyAudioEngine();
     let isFastSimming = false;
+    let playHubRef = null; // Play Hub (game/play_hub.js) — playable game layer, created after setup
     const commentary = new CommentaryDirector({
       sfx,
       onSubtitle: line => {
+        if (playHubRef) playHubRef.onSubtitle(line);
+        showBoothSubtitle(line);
+      }
+    });
+    function showBoothSubtitle(line) {
         const ticker = document.getElementById('boothTicker');
         if (!ticker) return;
         if (!line || !line.text) {
@@ -564,8 +580,7 @@
         dot.style.background = line.color;
         document.getElementById('boothSpeakerName').textContent = `${line.name} • ${line.badge}`;
         document.getElementById('boothText').textContent = line.text;
-      }
-    });
+    }
 
     function launchStretcherAndVillagerForVictim(vic, metaOverride = null) {
       if (!vic) return false;
@@ -1030,6 +1045,7 @@
       if (!isFastSimming && appMode !== 'menu') {
         commentary.onLogEvent(state, text, side, isHighlight);
       }
+      if (playHubRef) playHubRef.onLog(text, side, isHighlight);
     }
 
     function renderLogs() {
@@ -1087,7 +1103,8 @@
       state.phaseTimer = 0.95;
       state.statusText = dot === FACEOFF_DOTS.center ? 'CENTER FACEOFF' : 'ZONE FACEOFF';
       state.statusTeam = null;
-      document.getElementById('faceoffSpotLabel').textContent = `Faceoff Spot: ${dot.name}`;
+      const spotLbl = document.getElementById('faceoffSpotLabel');
+      if (spotLbl) spotLbl.textContent = `Faceoff Spot: ${dot.name}`;
     }
 
     function archiveCurrentPeriod() {
@@ -1113,6 +1130,7 @@
       const resultSnap = buildMEHLGameResult(state);
       lastGameResult = resultSnap;
       emitMEHLGameComplete(resultSnap);
+      if (playHubRef) playHubRef.onGameFinal(resultSnap);
       onLog(`${state.statusText}! Final Score: ${state.teamNames.left} ${state.score.left} — ${state.teamNames.right} ${state.score.right}.`, null, true);
       commentary.onGameFinal(state, resultSnap);
       updateUI(true);
@@ -1242,6 +1260,7 @@
             setupFaceoff,
             onPeriodEnd,
             onIntermissionEnd,
+            onHumanControl: playHubRef ? playHubRef.onHumanControl : undefined,
             onGoalCelebrationEnd: () => {
               isFastSimming = false;
               renderLogs();
@@ -2006,7 +2025,10 @@
     document.getElementById('btnStartTestMode').addEventListener('click', () => {
       launchTestMode('blue', 'red');
     });
-    document.getElementById('btnBackMenu').addEventListener('click', openMainMenu);
+    document.getElementById('btnBackMenu').addEventListener('click', () => {
+      if (playHubRef && playHubRef.match) { playHubRef._dispatch('pause'); return; }
+      openMainMenu();
+    });
 
     function syncQualityPreset(val) {
       document.getElementById('menuQualitySelect').value = val;
@@ -2074,6 +2096,7 @@
     });
     window.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
+        if (playHubRef && (playHubRef.match || playHubRef.visible || playHubRef.isGuestGame())) return; // Play Hub handles Esc
         if (cutscenes.isActive) cutscenes.skip();
         else if (replay.isPlaying) replay.skip();
         else if (pregame.isActive) pregame.skip();
@@ -2217,8 +2240,16 @@
     document.getElementById('btnCloseBoxModal').onclick = () => {
       document.getElementById('boxScoreModal').classList.add('hidden');
     };
-    document.getElementById('btnBoxToMenu').onclick = openMainMenu;
+    document.getElementById('btnBoxToMenu').onclick = () => {
+      if (playHubRef && playHubRef.match) { playHubRef._dispatch('continue'); return; }
+      openMainMenu();
+    };
     document.getElementById('btnRematchGame').onclick = () => {
+      if (playHubRef && playHubRef.match) {
+        if (playHubRef.match.kind === 'exhibition') playHubRef._dispatch('rematch');
+        else playHubRef._dispatch('continue');
+        return;
+      }
       if (activeGameConfig) launchGameModeFromConfig(activeGameConfig);
     };
     document.getElementById('btnCopyNotebookLog').onclick = async () => {
@@ -2300,15 +2331,153 @@
       onFastFinish: () => simRemainingGameInstant()
     });
 
+    // ========================================================================
+    // Play Hub — playable game layer (game/play_hub.js): controllers, Exhibition /
+    // Season / Playoffs with saves, LAN / Radmin multiplayer via scripts/game_server.mjs
+    // ========================================================================
+    function setViewModeExternal(mode) {
+      const btn = document.querySelector(`.view-btn[data-view="${mode}"]`);
+      if (btn && viewMode !== mode) btn.click();
+    }
+    function pushGuestLog(text, side = null, isHighlight = false) {
+      const timePrefix = `${getShortPeriodCode(state.period || 1, (state.gameRules && state.gameRules.regulationPeriods) || 3)} ${formatClockMMSS(state.clock || 0)}`;
+      let dotColor = '#94a3b8';
+      if (side && state.matchup) {
+        const tKey = isLeftSide(side) ? state.matchup.left : state.matchup.right;
+        dotColor = (TEAM_PALETTES[tKey] && TEAM_PALETTES[tKey].dotHex) || '#94a3b8';
+      }
+      state.logs.unshift({ timeStr: timePrefix, text, dotColor, isHighlight });
+      if (state.logs.length > 60) state.logs.pop();
+      renderLogs();
+    }
+    function setHubContinueVisible(show, label = 'Continue ▸') {
+      const anchor = document.getElementById('btnBoxToMenu');
+      let btn = document.getElementById('btnHubContinue');
+      if (!btn && anchor) {
+        btn = document.createElement('button');
+        btn.id = 'btnHubContinue';
+        btn.className = 'btn-success';
+        btn.onclick = () => { if (playHubRef) playHubRef._dispatch('continue'); };
+        anchor.parentNode.insertBefore(btn, anchor);
+      }
+      if (!btn) return;
+      btn.textContent = label;
+      btn.classList.toggle('hidden', !show);
+      document.body.classList.toggle('ph-match-final', Boolean(show));
+    }
+    if (!isMehlEmbed) {
+      try {
+        playHubRef = createPlayHub({
+          state,
+          sfx,
+          pregame,
+          replay,
+          cutscenes,
+          MEHL_FRANCHISE_ORDER,
+          TEAM_ORDER,
+          getTeamObj,
+          getTeamCrest: key => {
+            const obj = getTeamObj(key);
+            const tid = (obj && obj.teamId) || key;
+            return getTeamLogoSrc(tid, TEAM_PALETTES[tid] || TEAM_PALETTES.blue, obj && obj.logoUrl);
+          },
+          launchGame: config => {
+            document.body.classList.add('ph-in-match');
+            launchGameModeFromConfig(config);
+          },
+          openClassicMenu: () => { document.body.classList.remove('ph-in-match'); if (appMode !== 'menu') openMainMenu(); },
+          setViewMode: setViewModeExternal,
+          isPresentationActive: () => Boolean(pregame.isActive || replay.isPlaying || cutscenes.isActive),
+          skipPresentation: () => {
+            if (cutscenes.isActive) cutscenes.skip();
+            else if (replay.isPlaying) replay.skip();
+            else if (pregame.isActive) pregame.skip();
+          },
+          simToFinal: simRemainingGameInstant,
+          syncPauseButton: () => { document.getElementById('btnPlayPause').textContent = state.paused ? 'Resume' : 'Pause'; },
+          abortGame: () => {
+            document.body.classList.remove('ph-in-match');
+            openMainMenu();
+          },
+          enterGuestView: () => {
+            pregame.cancel(true);
+            cutscenes.cancel();
+            replay.reset();
+            commentary.stopAll(true);
+            appMode = 'game';
+            state.paused = false;
+            state.logs = [];
+            renderLogs();
+            document.body.classList.add('ph-guest', 'ph-in-match');
+            document.getElementById('boxScoreModal').classList.add('hidden');
+            applyModeVisibility();
+            resize();
+            sfx.ensureContext();
+          },
+          exitGuestView: () => {
+            document.body.classList.remove('ph-guest', 'ph-in-match');
+            document.getElementById('boxScoreModal').classList.add('hidden');
+            const ticker = document.getElementById('boothTicker');
+            if (ticker) ticker.classList.add('hidden');
+            appMode = 'menu';
+            state.paused = true;
+            applyModeVisibility();
+          },
+          refreshScoreboardHeader: () => {
+            try {
+              updateScoreboardHeaderVisuals();
+              updateRosterSubtitles();
+              renderRosterPills();
+              applyModeVisibility();
+              updateUI(true);
+            } catch (err) { console.warn('guest header refresh', err); }
+          },
+          pushGuestLog,
+          showSubtitle: showBoothSubtitle,
+          showBoxScore: result => {
+            lastGameResult = result;
+            document.getElementById('btnShowBoxScore').classList.remove('hidden');
+            renderAndOpenBoxScoreModal(result);
+          },
+          setHubContinueVisible
+        });
+        window.__sim.playHub = playHubRef;
+      } catch (err) {
+        console.error('Play Hub failed to start', err);
+      }
+    }
+    const btnOpenPlayHub = document.getElementById('btnOpenPlayHub');
+    if (btnOpenPlayHub) {
+      btnOpenPlayHub.classList.toggle('hidden', !playHubRef);
+      btnOpenPlayHub.onclick = () => { sfx.ensureContext(); if (playHubRef) playHubRef.open(); };
+    }
+
     let last = performance.now();
     let uiTick = 0;
     function loop(now) {
       const rawDt = Math.min(0.05, (now - last) / 1000);
       last = now;
 
+      // Play Hub: controllers, menus, networking (host) / snapshot smoothing (guest)
+      if (playHubRef) {
+        try { playHubRef.frame(rawDt); } catch (err) { console.error('PlayHub frame error', err); }
+      }
+
       // Stay completely idle on Main Menu so zero GPU/CPU is burned before choosing a mode
       if (appMode === 'menu') {
         sfx.updateSkating({ ...state, paused: true }, rawDt);
+        requestAnimationFrame(loop);
+        return;
+      }
+
+      // Online guest: the host simulates; we only render the mirrored state
+      if (playHubRef && playHubRef.isGuestGame()) {
+        sfx.updateSkating(state, rawDt);
+        const guestSimDt = state.paused || state.phase === 'final' ? 0 : rawDt * LIVE_BROADCAST_PACE;
+        if (viewMode === '2d' || !renderer3d) drawRinkAndPlayers(canvas, ctx, state);
+        else renderer3d.render(state, rawDt, guestSimDt);
+        uiTick += rawDt;
+        if (uiTick > 0.1) { uiTick = 0; updateUI(); }
         requestAnimationFrame(loop);
         return;
       }
@@ -2363,6 +2532,7 @@
               setupFaceoff,
               onPeriodEnd,
               onIntermissionEnd,
+              onHumanControl: playHubRef ? playHubRef.onHumanControl : undefined,
               onGoalCelebrationEnd: finalizeGameMode
             });
             replay.recordFrame(state, subDt);
@@ -2389,6 +2559,9 @@
         drawRinkAndPlayers(canvas, ctx, activeRenderState);
       } else {
         renderer3d.render(activeRenderState, rawDt, activeSimDt);
+      }
+      if (playHubRef) {
+        try { playHubRef.postFrame(); } catch (err) { console.error('PlayHub postFrame error', err); }
       }
 
       uiTick += rawDt;

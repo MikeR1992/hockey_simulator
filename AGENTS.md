@@ -76,4 +76,10 @@ All three paths share the exact same matchup input & `buildMEHLGameResult` outpu
 - **Pre-Game Broadcast Show & Warmups (`pregame.js` + `renderer3d.js`):** Runs a ~45-second 5-chapter broadcast before opening faceoff (Arena Warmups & Tale of the Tape, Behind-the-Benches Coach Pan, Away & Home Skater/Goalie Warmup Spotlights with Good/Bad statistical lower-thirds, and Center-Ice Lineups), skippable via `Next ▸`, `Skip Warmup ⏭` (`Esc`), or `Pre-Game: On / Off`.
 - **Dual-Angle `0.5x` Instant Replay (`replay.js` + `renderer3d.js`):** Maintains a rolling 2.8 sim-second ring buffer and plays two `0.5x` slow-motion camera angles (`ANGLE 1/2 • SLOT CAM` and `ANGLE 2/2 • CREASE CAM`) by default after Goals and high-danger Significant Saves (`onSignificantSave`), with `Next Angle ▸`, `Skip Replay ⏭` (`Esc`), and `Replays: On / Off` controls.
 
+---
 
+## 5. Playable Game Layer (`game/`, `scripts/game_server.mjs`, `play.bat` / `play.sh`)
+
+- **Standalone Play Hub (`game/play_hub.js`, `game/play_hub.css`):** Mounted on `index.html` (skipped when `?embed=mehl`, so `MEHL`'s embedded widget stays lean). Supports **Exhibition**, **New Season**, **New Playoffs**, and **Load/Copy/Export/Import Saves** (`saves/*.json` on disk via `/api/saves`, falling back to `localStorage` on static hosts like GitHub Pages).
+- **Controllers & Skater Control (`game/input.js`, `game/human_control.js`):** Polls 1–8 Web Gamepad API controllers + keyboard, drives `callbacks.onHumanControl` inside `stepSimulation`, supports **Auto (follow puck)** or **Player Lock** (goalies always stay AI-controlled), and renders `P1`–`P8` colored rings/tags + `cameraMode === 'game'` in `renderer3d.js`. AI-only simulation paths are completely untouched when `p.humanCtrl` is absent.
+- **LAN / Radmin Multiplayer (`scripts/game_server.mjs`, `game/net.js`, `game/snapshot.js`):** Zero-dependency Node HTTP + WebSocket (`/ws`) relay. Loopback browser is authoritative host; friends join `http://<host-radmin-ip>:8080/?play=1` with zero install, see live presence + ping badges, navigate mirrored menus, send compact gamepad intents, and render 30 Hz delta snapshots.

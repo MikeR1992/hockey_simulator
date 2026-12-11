@@ -1,5 +1,13 @@
 # Playable Middle-earth Hockey Game — Controls, Seasons & Radmin Multiplayer Roadmap
 
+> [!IMPORTANT]
+> **Implemented — how to play**
+> - **Host:** install [Node.js LTS](https://nodejs.org) (`winget install OpenJS.NodeJS.LTS`), then double-click `play.bat` (or `./play.sh` / `npm start`). The game opens at `http://localhost:8080/?play=1`; keep the "Hockey Simulator Server" window open.
+> - **Firewall:** click **Allow access** for Node.js on **Private networks** when Windows asks.
+> - **Radmin VPN:** everyone installs Radmin VPN → host creates a network → friends join it → friends open `http://<host-radmin-ip>:8080/?play=1` in Chrome/Edge (the `26.x.x.x` address is printed in the server window).
+> - **Controllers:** plug in an Xbox controller and press any button.
+> - **Saves** live in `saves/` on the host (git-ignored). Server: `scripts/game_server.mjs` (zero-dependency Node: static files, `/api/saves`, `/api/tts` proxy, `/ws` relay).
+
 > [!NOTE]
 > Saved architecture & design reference for turning the 3v3 Middle-earth Hockey Simulator into a full Xbox-controller playable game with multi-save seasons/playoffs and Radmin VPN multiplayer.
 

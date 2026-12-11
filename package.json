@@ -1,0 +1,13 @@
+{
+  "name": "hockey_simulator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "3v3 Middle-earth hockey simulator \u2014 playable PC game with LAN / Radmin VPN multiplayer",
+  "scripts": {
+    "start": "node scripts/game_server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "type": "module"
+}

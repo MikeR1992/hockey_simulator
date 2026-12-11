@@ -1,0 +1,545 @@
+// ============================================================================
+// game/human_control.js — maps controller intents onto on-ice skaters
+// ----------------------------------------------------------------------------
+// Slots: one per active controller (local or networked) that is assigned to a
+// team. Each slot either follows the puck ("auto": controls the team's puck
+// carrier, otherwise the best-positioned skater, with manual switching) or is
+// locked to a specific skater id.
+//
+// Usage (host only — guests just render `p.humanCtrl` from snapshots):
+//   director.setSlots([{ key, label, color, side: 'left'|'right', lockId: null|'L2', name }])
+//   director.setIntent(key, cur)            // every frame per device
+//   director.beginFrame(state, rawDt)       // once per frame: assignment + button edges
+//   stepSimulation(state, dt, { ..., onHumanControl: director.onHumanControl })
+//
+// Goalies always stay AI-controlled. AI-only games never set `humanCtrl`, so
+// headless/sim balance is untouched.
+// ============================================================================
+
+import { BTN, EMPTY_INTENT } from './input.js';
+import { executeShot, executePass, isPlayerUnavailable, getOpponentGoalX, getEffectiveSkill, clamp } from '../ai.js';
+import { assignPuckTo, ensurePlayerGameStats } from '../physics.js';
+
+export const SLOT_COLORS = ['#38bdf8', '#f87171', '#4ade80', '#facc15', '#c084fc', '#fb923c', '#f472b6', '#2dd4bf'];
+
+const SLAP_HOLD_THRESHOLD = 0.2; // seconds RB must be held before it becomes a slapshot windup
+const SLAP_FULL_CHARGE = 0.45;
+const ACTION_TTL = 0.3;
+
+function down(intent, bit) { return Boolean(intent && (intent.btn & bit)); }
+
+export class HumanControlDirector {
+  constructor() {
+    this.slots = [];
+    this.byKey = new Map();
+    this.onHumanControl = (state, dt, onLog) => this._applyStep(state, dt, onLog);
+    this.onEvent = null; // optional (type, slot, info) => void  e.g. for rumble
+  }
+
+  get active() { return this.slots.length > 0; }
+
+  setSlots(defs = []) {
+    const next = [];
+    const nextMap = new Map();
+    defs.forEach((def, i) => {
+      if (!def || (def.side !== 'left' && def.side !== 'right')) return;
+      const prev = this.byKey.get(def.key);
+      const slot = prev || {
+        key: def.key,
+        cur: { ...EMPTY_INTENT },
+        prev: { ...EMPTY_INTENT },
+        controlledId: null,
+        actions: [],
+        rbHeld: 0,
+        bHeld: 0,
+        slapCharging: false,
+        slapCharge: 0,
+        rsWasCentered: true,
+        switchCooldown: 0,
+        liftCooldown: 0,
+        pokeCooldown: 0
+      };
+      slot.label = def.label || `P${i + 1}`;
+      slot.color = def.color || SLOT_COLORS[i % SLOT_COLORS.length];
+      slot.side = def.side;
+      slot.lockId = def.lockId || null;
+      slot.name = def.name || slot.label;
+      if (prev && prev.side !== def.side) slot.controlledId = null;
+      next.push(slot);
+      nextMap.set(slot.key, slot);
+    });
+    this.slots = next;
+    this.byKey = nextMap;
+  }
+
+  clear(state) {
+    this.slots = [];
+    this.byKey.clear();
+    if (state && state.players) for (const p of state.players) this._release(p);
+  }
+
+  setIntent(key, intent) {
+    const slot = this.byKey.get(key);
+    if (!slot) return;
+    slot.cur = intent ? { ...EMPTY_INTENT, ...intent } : { ...EMPTY_INTENT };
+  }
+
+  getControlledPlayer(state, key) {
+    const slot = this.byKey.get(key);
+    if (!slot || !slot.controlledId) return null;
+    return state.players.find(p => p.id === slot.controlledId) || null;
+  }
+
+  _release(p) {
+    if (!p) return;
+    if (p.humanCtrl) {
+      p.humanCtrl = null;
+      p.humanSpeedMult = 1;
+      p.humanAccelMult = 1;
+      if (p.slapWindupTimer > 0 && p.humanSlapCharging) p.slapWindupTimer = 0;
+      p.humanSlapCharging = false;
+      p.thinkTimer = Math.min(p.thinkTimer || 0, 0.05);
+    }
+  }
+
+  _eligible(p, side) {
+    return p && p.team === side && !p.isGoalie && !isPlayerUnavailable(p);
+  }
+
+  _teamSkaters(state, side) {
+    return state.players.filter(p => this._eligible(p, side));
+  }
+
+  // --------------------------------------------------------------------------
+  // Assignment: decide which skater each slot drives (runs once per frame)
+  // --------------------------------------------------------------------------
+  _assign(state) {
+    const puck = state.puck;
+    const owner = puck.owner;
+    const claimed = new Set();
+
+    // 1. Locked slots claim their skater first (if available)
+    for (const s of this.slots) {
+      if (!s.lockId) continue;
+      const p = state.players.find(pl => pl.id === s.lockId);
+      if (p && this._eligible(p, s.side) && !claimed.has(p.id)) {
+        s.controlledId = p.id;
+        claimed.add(p.id);
+      } else if (p && p.team === s.side && isPlayerUnavailable(p)) {
+        // Locked skater is in the box / injured: borrow the nearest free teammate until they return
+        s.controlledId = null;
+      }
+    }
+
+    // 2. Puck carrier goes to the auto slot that already controls them, else the slot that just passed/played it
+    const autoSlots = this.slots.filter(s => !s.lockId || !s.controlledId);
+    if (owner && !owner.isGoalie && !claimed.has(owner.id)) {
+      const teamAuto = autoSlots.filter(s => s.side === owner.team);
+      if (teamAuto.length > 0) {
+        let pick = teamAuto.find(s => s.controlledId === owner.id);
+        if (!pick) pick = teamAuto.find(s => s.controlledId && (s.controlledId === puck.lastPasserId || s.controlledId === s.lastOwnerSeen));
+        if (!pick) {
+          // nearest auto slot (by its current skater) to the carrier
+          let best = null;
+          let bestD = Infinity;
+          for (const s of teamAuto) {
+            const cp = state.players.find(pl => pl.id === s.controlledId);
+            const d = cp ? Math.hypot(cp.x - owner.x, cp.y - owner.y) : 999;
+            if (d < bestD) { bestD = d; best = s; }
+          }
+          pick = best;
+        }
+        if (pick) {
+          pick.controlledId = owner.id;
+          claimed.add(owner.id);
+        }
+      }
+    }
+
+    // 3. Remaining auto slots keep their skater (with hysteresis) or take the best free skater near the puck
+    for (const s of autoSlots) {
+      if (s.controlledId && claimed.has(s.controlledId) && (owner && s.controlledId === owner.id)) continue;
+      const free = this._teamSkaters(state, s.side).filter(p => !claimed.has(p.id));
+      if (free.length === 0) { s.controlledId = null; continue; }
+      const cur = free.find(p => p.id === s.controlledId);
+      const dPuck = p => Math.hypot(p.x - puck.x, p.y - puck.y);
+      let nearest = free[0];
+      for (const p of free) if (dPuck(p) < dPuck(nearest)) nearest = p;
+      const opponentHasPuck = owner && owner.team !== s.side;
+      let chosen = cur || nearest;
+      if (cur && cur !== nearest && !s.lockId) {
+        // Auto-switch only when clearly better (prevents flicker): defending or loose puck
+        const margin = opponentHasPuck ? 9 : 12;
+        const loose = !owner;
+        if ((opponentHasPuck || loose) && dPuck(cur) - dPuck(nearest) > margin && (s.switchCooldown || 0) <= 0) {
+          chosen = nearest;
+          s.switchCooldown = 0.6;
+        }
+      }
+      s.controlledId = chosen.id;
+      claimed.add(chosen.id);
+    }
+
+    // 4. Publish humanCtrl flags for physics/AI/renderer (and snapshots)
+    const controlled = new Map();
+    for (const s of this.slots) if (s.controlledId) controlled.set(s.controlledId, s);
+    for (const p of state.players) {
+      const s = controlled.get(p.id);
+      if (!s) { this._release(p); continue; }
+      const prev = p.humanCtrl || {};
+      p.humanCtrl = {
+        slot: s.key,
+        label: s.label,
+        color: s.color,
+        locked: Boolean(s.lockId),
+        dekeSide: prev.dekeSide || 0,
+        protecting: Boolean(prev.protecting),
+        aimSide: prev.aimSide || 0
+      };
+    }
+    if (owner) {
+      for (const s of this.slots) if (s.controlledId === owner.id) s.lastOwnerSeen = owner.id;
+    }
+  }
+
+  _queue(slot, type, extra = {}) {
+    slot.actions.push({ type, ttl: ACTION_TTL, ...extra });
+    if (slot.actions.length > 6) slot.actions.shift();
+  }
+
+  // --------------------------------------------------------------------------
+  // Per-frame: assignment + translate button edges into queued actions
+  // --------------------------------------------------------------------------
+  beginFrame(state, rawDt) {
+    if (!this.slots.length || !state || !state.players) return;
+    this._assign(state);
+    const owner = state.puck.owner;
+
+    for (const s of this.slots) {
+      s.switchCooldown = Math.max(0, (s.switchCooldown || 0) - rawDt);
+      s.liftCooldown = Math.max(0, (s.liftCooldown || 0) - rawDt);
+      s.pokeCooldown = Math.max(0, (s.pokeCooldown || 0) - rawDt);
+      for (const a of s.actions) a.ttl -= rawDt;
+      s.actions = s.actions.filter(a => a.ttl > 0);
+
+      const p = state.players.find(pl => pl.id === s.controlledId);
+      const cur = s.cur;
+      const prev = s.prev;
+      const pressed = bit => down(cur, bit) && !down(prev, bit);
+      const released = bit => !down(cur, bit) && down(prev, bit);
+      // consume edges once per frame (setIntent may not be called every frame for remote devices)
+      s.prev = cur;
+      if (!p) continue;
+
+      const hasPuck = owner === p;
+      const teamHasPuck = owner && owner.team === s.side;
+      const rsMag = Math.hypot(cur.rx, cur.ry);
+      const rsFlick = rsMag > 0.85 && s.rsWasCentered;
+      s.rsWasCentered = rsMag < 0.3;
+
+      if (hasPuck) {
+        // --- OFFENSE (carrying) ---
+        if (down(cur, BTN.RB)) s.rbHeld += rawDt; 
+        if (down(cur, BTN.B)) s.bHeld += rawDt;
+        const charging = (down(cur, BTN.RB) && s.rbHeld >= SLAP_HOLD_THRESHOLD) || down(cur, BTN.B);
+        if (charging) {
+          s.slapCharging = true;
+          s.slapCharge = Math.max(s.rbHeld - SLAP_HOLD_THRESHOLD, s.bHeld, s.slapCharge || 0);
+        }
+        if (released(BTN.RB)) {
+          if (s.slapCharging && !down(cur, BTN.B)) this._queue(s, 'slap', { charge: s.slapCharge });
+          else if (!s.slapCharging) this._queue(s, 'wrist');
+          s.rbHeld = 0;
+          if (!down(cur, BTN.B)) { s.slapCharging = false; s.slapCharge = 0; }
+        }
+        if (released(BTN.B)) {
+          if (s.slapCharging && !down(cur, BTN.RB)) this._queue(s, 'slap', { charge: s.slapCharge });
+          s.bHeld = 0;
+          if (!down(cur, BTN.RB)) { s.slapCharging = false; s.slapCharge = 0; }
+        }
+        if (pressed(BTN.X)) this._queue(s, 'wrist');
+        if (pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT))) this._queue(s, 'pass');
+      } else {
+        s.rbHeld = 0;
+        s.bHeld = 0;
+        s.slapCharging = false;
+        s.slapCharge = 0;
+        const rtPress = pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT));
+        if (teamHasPuck) {
+          // --- OFFENSE (without puck): call for a pass, one-timer when the puck arrives ---
+          if (rtPress || pressed(BTN.B)) this._queue(s, 'callPass');
+          if (pressed(BTN.RB) || pressed(BTN.X)) this._queue(s, 'oneTimer');
+        } else {
+          // --- DEFENSE / LOOSE PUCK ---
+          if ((rtPress || pressed(BTN.B)) && !s.lockId) this._queue(s, 'switch');
+          if (pressed(BTN.RB)) {
+            if (!owner && Math.hypot(state.puck.x - p.x, state.puck.y - p.y) < 5.5) this._queue(s, 'oneTimer');
+            else this._queue(s, 'poke');
+          }
+          if (pressed(BTN.X) || rsFlick) {
+            if (!owner && Math.hypot(state.puck.x - p.x, state.puck.y - p.y) < 5.5) this._queue(s, 'oneTimer');
+            else this._queue(s, 'check');
+          }
+          if (pressed(BTN.A)) this._queue(s, 'lift');
+        }
+      }
+
+      // Manual switch is instant (also works during stoppages) so it feels responsive
+      const sw = s.actions.find(a => a.type === 'switch');
+      if (sw) {
+        s.actions = s.actions.filter(a => a !== sw);
+        this._manualSwitch(state, s, p);
+      }
+    }
+
+    // Camera focus follows the first slot's skater
+    const first = this.slots.find(s => s.controlledId);
+    state.gameCamFocus = first ? state.players.find(pl => pl.id === first.controlledId) || null : null;
+  }
+
+  _manualSwitch(state, slot, current) {
+    const puck = state.puck;
+    const taken = new Set(this.slots.filter(s => s !== slot && s.controlledId).map(s => s.controlledId));
+    const options = this._teamSkaters(state, slot.side).filter(p => p !== current && !taken.has(p.id));
+    if (!options.length) return;
+    // Prefer the skater closest to the puck, biased toward those between puck and own net
+    const ownGoalX = getOpponentGoalX(slot.side === 'left' ? 'right' : 'left');
+    let best = null;
+    let bestScore = Infinity;
+    for (const p of options) {
+      const dP = Math.hypot(p.x - puck.x, p.y - puck.y);
+      const goalSide = Math.abs(p.x - ownGoalX) < Math.abs(puck.x - ownGoalX) ? -4 : 0;
+      const sc = dP + goalSide;
+      if (sc < bestScore) { bestScore = sc; best = p; }
+    }
+    if (best) {
+      slot.controlledId = best.id;
+      slot.switchCooldown = 0.9;
+      this._assign(state);
+      if (this.onEvent) this.onEvent('switch', slot, { player: best });
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Per-substep (inside stepSimulation, after AI targets): movement + actions
+  // --------------------------------------------------------------------------
+  _applyStep(state, dt, onLog) {
+    if (!this.slots.length) return;
+    const puck = state.puck;
+    for (const s of this.slots) {
+      const p = state.players.find(pl => pl.id === s.controlledId);
+      if (!p || !p.humanCtrl) continue;
+      p.pokeLungeTimer = Math.max(0, (p.pokeLungeTimer || 0) - dt);
+      p.checkIntentTimer = Math.max(0, (p.checkIntentTimer || 0) - dt);
+      if (p.knockdownTimer > 0 || isPlayerUnavailable(p)) continue;
+
+      const i = s.cur;
+      const hasPuck = puck.owner === p;
+      const mag = Math.min(1, Math.hypot(i.mx, i.my));
+      const hustle = down(i, BTN.L3) || i.lt > 0.45 || down(i, BTN.LT);
+      const protecting = hasPuck && down(i, BTN.A);
+      p.humanCtrl.protecting = protecting;
+      p.humanCtrl.dekeSide = hasPuck && Math.abs(i.rx) > 0.45 ? Math.sign(i.rx) : 0;
+      p.humanCtrl.aimSide = i.my < -0.45 ? -1 : (i.my > 0.45 ? 1 : 0);
+
+      // --- Skating ---
+      if (s.slapCharging && hasPuck) {
+        const charge = clamp(s.slapCharge || 0, 0, SLAP_FULL_CHARGE);
+        p.slapWindupTotal = SLAP_FULL_CHARGE;
+        p.slapWindupTimer = Math.max(0.02, SLAP_FULL_CHARGE - charge);
+        p.humanSlapCharging = true;
+        const goalX = getOpponentGoalX(p.team);
+        const aimY = 50 + (p.humanCtrl.aimSide || 0) * 2.2;
+        p.facing = Math.atan2(aimY - p.y, goalX - p.x);
+        p.targetX = p.x + p.vx * 0.35 + (mag > 0.2 ? i.mx * 4 : 0);
+        p.targetY = p.y + p.vy * 0.35 + (mag > 0.2 ? i.my * 4 : 0);
+        p.humanSpeedMult = 0.7;
+        p.humanAccelMult = 0.6;
+      } else {
+        if (p.humanSlapCharging) {
+          p.humanSlapCharging = false;
+          if (!s.actions.some(a => a.type === 'slap')) p.slapWindupTimer = 0;
+        }
+        if (mag > 0.12) {
+          const ux = i.mx / mag;
+          const uy = i.my / mag;
+          p.targetX = clamp(p.x + ux * 30, 1.5, 198.5);
+          p.targetY = clamp(p.y + uy * 30, 1.5, 98.5);
+          const base = hustle ? 1.035 : 0.9;
+          p.humanSpeedMult = base * (0.35 + 0.65 * mag) * (protecting ? 0.86 : 1.0);
+          p.humanAccelMult = hustle ? 1.08 : 1.0;
+        } else {
+          // Glide: let the skater coast to a stop instead of snapping
+          p.targetX = p.x + p.vx * 0.12;
+          p.targetY = p.y + p.vy * 0.12;
+          p.humanSpeedMult = 1.0;
+          p.humanAccelMult = 0.55;
+        }
+      }
+      p.aiTag = hasPuck ? `${s.label} CARRY` : `${s.label}`;
+      p.aiDetail = `Controlled by ${s.name}`;
+
+      // --- Actions (only during live play) ---
+      if (state.phase !== 'play' || !s.actions.length) continue;
+      const pending = s.actions;
+      s.actions = [];
+      for (const a of pending) {
+        if (state.phase !== 'play') break;
+        this._doAction(state, s, p, a, onLog, i);
+      }
+    }
+  }
+
+  _doAction(state, s, p, a, onLog, i) {
+    const puck = state.puck;
+    const hasPuck = puck.owner === p;
+    const log = onLog || (() => {});
+    switch (a.type) {
+      case 'wrist':
+        if (!hasPuck) return;
+        p.slapWindupTimer = 0;
+        executeShot(p, state, log, false, this._shotVariant(p));
+        if (this.onEvent) this.onEvent('shot', s, { player: p, slap: false });
+        return;
+      case 'slap':
+        if (!hasPuck) return;
+        p.slapWindupTimer = 0;
+        p.humanSlapCharging = false;
+        executeShot(p, state, log, true);
+        if (this.onEvent) this.onEvent('shot', s, { player: p, slap: true });
+        return;
+      case 'oneTimer': {
+        if (puck.owner) return;
+        const d = Math.hypot(puck.x - p.x, puck.y - p.y);
+        if (d > 5.5 || (puck.z || 0) > 3.5 || (p.pickupCooldown || 0) > 0) {
+          // not close enough yet — keep the request alive briefly so it fires on arrival
+          if (a.ttl > 0.05) s.actions.push({ ...a, ttl: a.ttl - 0.016 });
+          return;
+        }
+        assignPuckTo(p, state, log);
+        if (puck.owner !== p) return;
+        p.slapWindupTimer = 0;
+        executeShot(p, state, log, false, null);
+        if (this.onEvent) this.onEvent('shot', s, { player: p, slap: false, oneTimer: true });
+        return;
+      }
+      case 'pass': {
+        if (!hasPuck) return;
+        const tm = this._pickPassTarget(state, p, i);
+        if (!tm) return;
+        executePass(p, { target: tm, score: 1 }, state, log);
+        return;
+      }
+      case 'callPass': {
+        const carrier = puck.owner;
+        if (!carrier || carrier.team !== p.team || carrier === p || carrier.isGoalie) return;
+        if (carrier.humanCtrl) return; // another human decides for themselves
+        if ((carrier.holdTimer || 0) < 0.18) return;
+        executePass(carrier, { target: p, score: 1 }, state, log);
+        return;
+      }
+      case 'poke': {
+        if (s.pokeCooldown > 0) return;
+        s.pokeCooldown = 0.75;
+        p.pokeLungeTimer = 0.3;
+        if ((p.checkCooldown || 0) > 0.25) p.checkCooldown = 0;
+        // small stick-reach lunge toward the puck
+        const dx = puck.x - p.x;
+        const dy = puck.y - p.y;
+        const d = Math.hypot(dx, dy) || 1;
+        if (d < 12) { p.vx += (dx / d) * 4.5; p.vy += (dy / d) * 4.5; }
+        p.hitAnimTimer = Math.max(p.hitAnimTimer || 0, 0.18);
+        return;
+      }
+      case 'check': {
+        if ((p.hitCooldown || 0) > 0) return;
+        p.checkIntentTimer = 0.45;
+        // explode toward the nearest opponent in front of us
+        let target = null;
+        let bestD = 15;
+        for (const o of state.players) {
+          if (o.team === p.team || o.isGoalie || isPlayerUnavailable(o) || o.knockdownTimer > 0) continue;
+          const d = Math.hypot(o.x - p.x, o.y - p.y);
+          if (d < bestD) { bestD = d; target = o; }
+        }
+        if (target) {
+          const dx = target.x - p.x;
+          const dy = target.y - p.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const spd = Math.hypot(p.vx, p.vy);
+          const boost = Math.max(0, 31 - spd);
+          p.vx += (dx / d) * Math.min(boost, 12);
+          p.vy += (dy / d) * Math.min(boost, 12);
+          p.facing = Math.atan2(dy, dx);
+        }
+        return;
+      }
+      case 'lift': {
+        if (s.liftCooldown > 0) return;
+        s.liftCooldown = 1.0;
+        const carrier = puck.owner;
+        if (!carrier || carrier.team === p.team || carrier.isGoalie) return;
+        const d = Math.hypot(carrier.x - p.x, carrier.y - p.y);
+        if (d > carrier.r + p.r + 2.4) return; // must be tight on the hands/stick
+        const chk = getEffectiveSkill(p, 'checking', 82);
+        const ctl = getEffectiveSkill(carrier, 'puckControl', 84);
+        const prot = carrier.humanCtrl && carrier.humanCtrl.protecting ? 0.6 : 1.0;
+        const chance = clamp(0.34 + (chk - ctl) * 0.006, 0.12, 0.58) * prot;
+        p.hitAnimTimer = Math.max(p.hitAnimTimer || 0, 0.22);
+        if (Math.random() < chance) {
+          carrier.pickupCooldown = 0.6;
+          carrier.slapWindupTimer = 0;
+          puck.owner = null;
+          puck.vx = (carrier.vx || 0) * 0.55;
+          puck.vy = (carrier.vy || 0) * 0.55;
+          puck.isShot = false;
+          puck.isSlapshot = false;
+          puck.passTargetId = null;
+          if (state.stats && state.stats.steals) state.stats.steals[p.team]++;
+          ensurePlayerGameStats(p).takeaways++;
+          ensurePlayerGameStats(carrier).turnovers++;
+          if (state.sfx) state.sfx.stickTap();
+          log(`${p.name} lifts ${carrier.name}'s stick and knocks the puck loose!`, p.team);
+        }
+        return;
+      }
+      default:
+    }
+  }
+
+  _shotVariant(p) {
+    const goalX = getOpponentGoalX(p.team);
+    const dist = Math.hypot(goalX - p.x, 50 - p.y);
+    if (p.humanCtrl && p.humanCtrl.dekeSide !== 0 && dist < 22) return 'deke';
+    return null;
+  }
+
+  _pickPassTarget(state, p, i) {
+    const mates = state.players.filter(o => o.team === p.team && o !== p && !o.isGoalie && !isPlayerUnavailable(o) && !(o.knockdownTimer > 0));
+    if (!mates.length) return null;
+    const mag = Math.hypot(i.mx, i.my);
+    const ax = mag > 0.3 ? i.mx / mag : Math.cos(p.facing || 0);
+    const ay = mag > 0.3 ? i.my / mag : Math.sin(p.facing || 0);
+    let best = null;
+    let bestScore = -Infinity;
+    for (const m of mates) {
+      const dx = m.x - p.x;
+      const dy = m.y - p.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const cos = (dx * ax + dy * ay) / d;
+      // lane safety: penalize opponents near the pass line
+      let laneRisk = 0;
+      for (const o of state.players) {
+        if (o.team === p.team || isPlayerUnavailable(o)) continue;
+        const t = clamp(((o.x - p.x) * dx + (o.y - p.y) * dy) / (d * d), 0, 1);
+        const px = p.x + dx * t;
+        const py = p.y + dy * t;
+        const od = Math.hypot(o.x - px, o.y - py);
+        if (od < 4.5) laneRisk += (4.5 - od) * 0.06;
+      }
+      const sc = cos * 1.6 - d / 220 - laneRisk;
+      if (sc > bestScore) { bestScore = sc; best = m; }
+    }
+    return best;
+  }
+}

@@ -60,6 +60,43 @@ function createSoftIceShadowTexture() {
 
 const _TMP_V1 = new THREE.Vector3();
 
+const _HUMAN_TAG_TEX_CACHE = new Map();
+function getHumanTagTexture(label, colorStr) {
+  const key = `${label}|${colorStr}`;
+  if (_HUMAN_TAG_TEX_CACHE.has(key)) return _HUMAN_TAG_TEX_CACHE.get(key);
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const txt = String(label).slice(0, 10);
+  ctx.font = 'bold 64px "Segoe UI", Arial, sans-serif';
+  const tw = Math.min(236, ctx.measureText(txt).width + 44);
+  const x0 = (256 - tw) / 2;
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+  ctx.strokeStyle = colorStr;
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x0, 14, tw, 78, 22); else ctx.rect(x0, 14, tw, 78);
+  ctx.fill();
+  ctx.stroke();
+  // Down-pointing caret toward the player
+  ctx.fillStyle = colorStr;
+  ctx.beginPath();
+  ctx.moveTo(128 - 16, 94);
+  ctx.lineTo(128 + 16, 94);
+  ctx.lineTo(128, 120);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(txt, 128, 55);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _HUMAN_TAG_TEX_CACHE.set(key, tex);
+  return tex;
+}
+
 function createIceTextDecal(maxAnisotropy, widthUnits, heightUnits, cw = 512, ch = 160) {
   const canvas = document.createElement('canvas');
   canvas.width = cw;
@@ -3126,6 +3163,23 @@ export class HockeyRenderer3D {
     possRing.visible = false;
     root.add(possRing);
 
+    // Playable-game controller indicator (P1–P4 colored ring + floating tag), driven by `p.humanCtrl`
+    const humanRingGeo = new THREE.RingGeometry(player.r + 1.05, player.r + 2.05, 40);
+    humanRingGeo.rotateX(-Math.PI / 2);
+    const humanRing = new THREE.Mesh(
+      humanRingGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+    );
+    humanRing.position.y = 0.07;
+    humanRing.visible = false;
+    root.add(humanRing);
+    const humanTag = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false }));
+    humanTag.scale.set(5.2, 2.6, 1);
+    humanTag.position.y = (player.isGoalie ? 9.0 : 9.6) * (((player.build && player.build.heightFt) || 6.0) / 6.0);
+    humanTag.renderOrder = 999;
+    humanTag.visible = false;
+    root.add(humanTag);
+
     // Slapshot windup indicator ring on ice
     const slapRingGeo = new THREE.RingGeometry(player.r + 0.35, player.r + 1.15, 32);
     slapRingGeo.rotateX(-Math.PI / 2);
@@ -3190,6 +3244,9 @@ export class HockeyRenderer3D {
       iceShadow,
       selRing,
       possRing,
+      humanRing,
+      humanTag,
+      humanTagKey: null,
       slapRing,
       electricRing,
       electricArcs,
@@ -4776,6 +4833,24 @@ export class HockeyRenderer3D {
     // Rings & Ice-level Nameplate underneath skates
     actor.selRing.visible = !inSinBin && !state.isLockerRoomShot && p.id === state.selectedId;
     actor.possRing.visible = !inSinBin && !state.isLockerRoomShot && hasPuck && !(p.slapWindupTimer > 0);
+    if (actor.humanRing) {
+      const hc = p.humanCtrl;
+      const showHc = Boolean(hc) && !inSinBin && !state.isLockerRoomShot;
+      actor.humanRing.visible = showHc;
+      actor.humanTag.visible = showHc;
+      if (showHc) {
+        const colStr = hc.color || '#38bdf8';
+        actor.humanRing.material.color.set(colStr);
+        const pulse = 0.96 + 0.08 * Math.sin(performance.now() * 0.009);
+        actor.humanRing.scale.setScalar(pulse);
+        const tagKey = `${hc.label || 'P1'}|${colStr}`;
+        if (actor.humanTagKey !== tagKey) {
+          actor.humanTagKey = tagKey;
+          actor.humanTag.material.map = getHumanTagTexture(hc.label || 'P1', colStr);
+          actor.humanTag.material.needsUpdate = true;
+        }
+      }
+    }
 
     const isHealedBoosted = (p.healedBoostClock || 0) > 0;
     const isVillagerSub = Boolean(p.isEmergencyVillager && (p.healingClock || 0) > 0);
@@ -5269,6 +5344,24 @@ export class HockeyRenderer3D {
       } else {
         this.camera.position.lerp(desiredPos, clamp(dt * (isCloseZoom ? 3.1 : 2.4), 0, 1));
         this.camTarget.lerp(desiredLook, clamp(dt * (isCloseZoom ? 5.0 : 4.2), 0, 1));
+      }
+      this.camera.lookAt(this.camTarget);
+      this.controls.target.copy(this.camTarget);
+    } else if (this.cameraMode === 'game') {
+      // Playable-game camera: classic side-on video-game view (never rotates, so stick-up = up-ice on screen)
+      const fp = state.gameCamFocus || puck;
+      const fx = clamp(lerp(puck.x, fp.x ?? puck.x, 0.35), 0, 200);
+      const fy = clamp(lerp(puck.y, fp.y ?? puck.y, 0.35), 0, 100);
+      const focusX = clamp(100 + (fx - 100) * 0.78, 50, 150);
+      const focusZ = clamp(50 + (fy - 50) * 0.35, 38, 62);
+      const desiredPos = new THREE.Vector3(focusX, 50, focusZ + 74);
+      const desiredLook = new THREE.Vector3(focusX, 0.8, focusZ - 4);
+      if (justExitedCut) {
+        this.camera.position.copy(desiredPos);
+        this.camTarget.copy(desiredLook);
+      } else {
+        this.camera.position.lerp(desiredPos, clamp(dt * 3.8, 0, 1));
+        this.camTarget.lerp(desiredLook, clamp(dt * 4.8, 0, 1));
       }
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);

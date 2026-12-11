@@ -44,7 +44,26 @@ Long-term season/playoff scheduling, standings, and career stats stay in **`MEHL
    blender --background --python scripts/generate_models.py                 # Rebuild all 19 .blend & .glb assets
    ```
 
-## Running Locally
+## Playing the game (controllers + Radmin multiplayer)
+
+**Requirements (host only):** [Node.js LTS](https://nodejs.org) (`winget install OpenJS.NodeJS.LTS`). No `npm install` needed — the server uses only Node built-ins. Friends need nothing but Chrome/Edge.
+
+1. **Host:** double-click `play.bat` (Windows) or run `./play.sh` (Linux/macOS) / `npm start`. A "Hockey Simulator Server" window opens and the game opens at `http://localhost:8080/?play=1`. Use `set PORT=8081` / `PORT=8081 ./play.sh` to change the port.
+2. **Windows Firewall:** when prompted, click **Allow access** for Node.js on **Private networks** (Radmin VPN counts as private).
+3. **Radmin VPN (online play):**
+   - Everyone installs [Radmin VPN](https://www.radmin-vpn.com).
+   - Host: *Network → Create network* (name + password). Friends: *Network → Join network* with the same name/password.
+   - Friends open `http://<host-radmin-ip>:8080/?play=1` in Chrome/Edge. The host's `26.x.x.x` address is printed in the server window (labeled "Radmin VPN — share this with friends") and available at `/api/server-info`.
+   - Same Wi-Fi/LAN works too, using the LAN address shown in the server window.
+4. **Controllers & Keyboard:** plug in (or pair) an Xbox controller and press any button so the browser detects it (or use keyboard + mouse):
+   - **Team Select Lobby:** Left/Right picks **Away / Spectate / Home**; Up/Down cycles teams; **`X`** (`Tab` on keyboard) toggles **Auto (follows puck)** vs. **Locked to a specific skater**; **`Start`** (`Enter`) drops the puck.
+   - **Xbox In-Game:** `LS` skate • `L3` / hold `LT` hustle • `RS` ←/→ deke • `RT` aimed pass (defense: switch player) • `RB` / `X` tap wrist shot • hold `RB` / `B` slapshot windup & release • `A` protect puck (defense: stick lift) • defense `RB` poke check • defense `X` / `RS` flick body check • `B` switch player • `Start` pause.
+   - **Keyboard In-Game:** `WASD`/Arrows skate • `Shift` hustle • `Q`/`E` deke • `Space` shoot (tap wrist, hold slapshot; defense: poke check) • `F` pass / switch player • `V` wrist shot / body check • `C` protect puck / stick lift • `Enter`/`Esc` confirm/back/pause.
+5. **Modes & Saves:** play **Exhibition**, **New Season**, or **New Playoffs** (all multiplayer-enabled). Saves live as JSON on the host in `saves/` (git-ignored) with **Load**, **Copy** (branching versions), **Export/Import**, and **Season → Playoffs** progression.
+
+The server (`scripts/game_server.mjs`) serves the static game, proxies `/api/tts` to MEHL (`MEHL_TTS_URL`, default `http://127.0.0.1:8001/api/tts`), exposes `/api/saves`, and relays multiplayer traffic over a WebSocket at `/ws` (host-authoritative: guests send inputs to the host, the host broadcasts delta snapshots and live connection/ping badges).
+
+## Running Locally (simulator only)
 
 ```bash
 python3 -m http.server 8000
@@ -53,11 +72,13 @@ python3 -m http.server 8000
 ## Project Structure
 
 - `AGENTS.md` — Architecture boundary, `hockey_sim_widget.iife.js` rebuild checklist, and custom 3D player workflow
-- `index.html` — Standalone Main Menu, 3-Period Game Mode, Test Sandbox, and Final Box Score Modal
+- `play.bat` / `play.sh` & `scripts/game_server.mjs` — Zero-dependency Node launcher, `/ws` multiplayer relay, `/api/saves` store, and `/api/tts` proxy
+- `game/` — Playable game layer (`play_hub.js`, `play_hub.css`, `input.js`, `human_control.js`, `league.js`, `saves.js`, `sim_pool.js`, `sim_worker.js`, `net.js`, `snapshot.js`)
+- `index.html` — Standalone Main Menu (with **🎮 PLAY** hub), 3-Period Game Mode, Test Sandbox, and Final Box Score Modal
 - `embed_widget.js` & `dist/hockey_sim_widget.iife.js` — Shadow-DOM mountable 3D/2D widget & self-contained IIFE bundle for `MEHL`
 - `mehl_bridge.js` — `MEHL` input/output JSON normalizer, 17 MEHL franchises, `CHARACTER_MODEL_MAP`, `KNOWN_PLAYER_BUILDS`, and headless runner
 - `logos.js` & `logos/` — Studio-clean die-cut MEHL PNG crests, built-in SVG shields, and `data:` URI override registry
-- `renderer3d.js` — Three.js WebGL 3D rink, jersey chest crests, center-ice logo, `.glb` loader (`modelLoader` + URL), and animations
+- `renderer3d.js` — Three.js WebGL 3D rink (`game` / `broadcast` / `action` / `orbit` cameras, `P1`–`P8` player rings), jersey chest crests, center-ice logo, `.glb` loader (`modelLoader` + URL), and animations
 - `renderer.js` — Classic 2D HTML5 Canvas top-down rink renderer with center-ice logo
 - `ai.js` — Utility-scoring decision engine, dynamic team palettes, 8 Fellowship/Color rosters, and linear rating scaling
 - `physics.js` — Skating momentum, rounded-rink collisions, poke-checks, body checks, goalie saves, and per-player stats

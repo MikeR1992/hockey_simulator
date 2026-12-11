@@ -1960,6 +1960,9 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const botSpace = RINK.GOAL_Y_MAX - goalieY;
   const postInset = pickingTopCorner ? (isSharpShooter ? 1.75 : 2.10) : (style === 'sniper' ? 1.95 : 2.38);
   let aimY = topSpace > botSpace ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
+  if (shooter.humanCtrl && shooter.humanCtrl.aimSide) {
+    aimY = shooter.humanCtrl.aimSide < 0 ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
+  }
 
   // Check nearby defensive pressure & distance to net:
   // Close-range shots have low miss odds (~4–8%, still possible!), scaling up smoothly with distance!
@@ -3740,7 +3743,12 @@ export function updateAllSkaterStickSides(state, dt) {
     }
 
     // 2. Breakaway Deke / Cut-Across or Open-Ice Stickhandling Weave (Forehand <-> Backhand)
-    if (!shielding) {
+    const humanDeke = p.humanCtrl ? (p.humanCtrl.dekeSide || 0) : 0;
+    if (humanDeke !== 0) {
+      // Controller RS: right = forehand pocket, left = backhand pull across the body
+      targetSide = humanDeke > 0 ? 1.0 : -1.0;
+      shielding = false;
+    } else if (!shielding) {
       if (p.breakawayPlan && (p.breakawayPlan.type === 'deke' || p.breakawayPlan.type === 'across')) {
         const dekeWave = Math.sin(clock * 8.2 + (p.num || 7));
         targetSide = dekeWave >= 0 ? 1.0 : -1.0;

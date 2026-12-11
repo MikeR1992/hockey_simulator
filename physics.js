@@ -2400,6 +2400,10 @@ export function stepSimulation(state, dt, callbacks) {
 
   updateAIDecisions(state, dt, onLog, triggerGoalieWhistle);
   if (state.phase === 'whistle') return;
+  if (typeof callbacks.onHumanControl === 'function') {
+    callbacks.onHumanControl(state, dt, onLog);
+    if (state.phase !== 'play') return;
+  }
 
   for (const p of state.players) {
     if (isPlayerShatteredOnIce(p)) {
@@ -2631,8 +2635,10 @@ export function stepSimulation(state, dt, callbacks) {
       const bp = state.puck.owner === p ? clamp(p.backcheckPressure || 0, 0, 1) : 0;
       const backcheckSpeedMult = 1.0 - bp * 0.14;
       const backcheckAccelMult = 1.0 - bp * 0.10;
-      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * backcheckSpeedMult;
-      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * backcheckAccelMult;
+      const humanSpd = p.humanCtrl ? (p.humanSpeedMult || 1.0) : 1.0;
+      const humanAcc = p.humanCtrl ? (p.humanAccelMult || 1.0) : 1.0;
+      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * backcheckSpeedMult * humanSpd;
+      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * backcheckAccelMult * humanAcc;
       const arriveFactor = dist < 4.2 ? clamp(dist / 4.2, 0.22, 1) : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
       const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
@@ -2799,12 +2805,14 @@ export function stepSimulation(state, dt, callbacks) {
         const defSpeed = Math.hypot(def.vx, def.vy);
         const alignCos = defSpeed > 1 ? (def.vx * nx + def.vy * ny) / defSpeed : 0;
         const closingSpeed = (def.vx - carrier.vx) * nx + (def.vy - carrier.vy) * ny;
-        const minHitSpd = (isGrinder ? 21.5 : (isAggro ? 23.5 : 25.5)) - (heatedRivalry ? 2.5 : 0);
-        const minClosing = (isGrinder ? 30.5 : (isAggro ? 32.5 : 35.0)) - (heatedRivalry ? 3.5 : 0);
-        const minAlign = (isGrinder || isAggro || heatedRivalry) ? 0.86 : 0.91;
+        const hIntent = Boolean(def.humanCtrl) && (def.checkIntentTimer || 0) > 0;
+        const minHitSpd = (isGrinder ? 21.5 : (isAggro ? 23.5 : 25.5)) - (heatedRivalry ? 2.5 : 0) - (hIntent ? 8.5 : 0);
+        const minClosing = (isGrinder ? 30.5 : (isAggro ? 32.5 : 35.0)) - (heatedRivalry ? 3.5 : 0) - (hIntent ? 12.0 : 0);
+        const minAlign = ((isGrinder || isAggro || heatedRivalry) ? 0.86 : 0.91) - (hIntent ? 0.16 : 0);
 
         if ((def.hitCooldown || 0) <= 0 && defSpeed >= minHitSpd && alignCos >= minAlign && closingSpeed >= minClosing) {
-          def.hitCooldown = (isGrinder ? 10.5 : (isAggro ? 12.5 : 16.0)) * (heatedRivalry ? 0.78 : 1.0);
+          def.hitCooldown = hIntent ? 2.4 : (isGrinder ? 10.5 : (isAggro ? 12.5 : 16.0)) * (heatedRivalry ? 0.78 : 1.0);
+          if (hIntent) def.checkIntentTimer = 0;
           def.hitAnimTimer = 0.45;
 
           const defMass = (def.build && def.build.mass) || 1.0;
@@ -2966,7 +2974,8 @@ export function stepSimulation(state, dt, callbacks) {
       const defToPuckDist = Math.hypot(def.x - estPuckX, def.y - estPuckY);
       const bodyBlockDist = pointToSegmentDist(carrier.x, carrier.y, def.x, def.y, estPuckX, estPuckY);
       // Actual physical stick reach from defender's center to the PUCK itself (~6.4–7.1 ft)
-      const maxPuckPokeReach = (5.25 + 1.55 * defAbility) * defReachScale;
+      const pokeLunge = def.humanCtrl && (def.pokeLungeTimer || 0) > 0 ? 2.1 : 0;
+      const maxPuckPokeReach = (5.25 + 1.55 * defAbility) * defReachScale + pokeLunge;
 
       // A. Backcheck & Overtaking Disruption:
       // When a defender trails or overtakes from behind (`fwdProj < 1.6`), they are too far behind the puck
@@ -2999,12 +3008,14 @@ export function stepSimulation(state, dt, callbacks) {
         const stickDistFactor = clamp(1.14 - (defToPuckDist / Math.max(maxPuckPokeReach, 1)) * 0.36, 0.72, 1.12);
 
         const atkPoise = carPck * 0.65 + (carrier.ratings.iq || 82) * 0.35;
+        const protectFactor = carrier.humanCtrl && carrier.humanCtrl.protecting ? 0.55 : 1.0;
         const stealChance =
           clamp(0.17 + (defChk - atkPoise) * 0.006, 0.04, 0.56) *
           angleQuality *
           stickDistFactor *
           windupFactor *
-          elusiveFactor;
+          elusiveFactor *
+          protectFactor;
 
         if (Math.random() < stealChance) {
           const wasWindingUp = carrier.slapWindupTimer > 0;
