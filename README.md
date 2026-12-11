@@ -1,16 +1,113 @@
 # 3v3 Hockey AI Simulator — Middle-earth Edition (3D, 2D & MEHL Engine)
 
-A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **Utility AI**, real-time **Three.js WebGL 3D rendering**, procedural **Web Audio SFX**, editable **Blender (`.blend` / `.glb`)** character & arena assets, and a self-contained **MEHL League Integration Bridge** — alongside the classic 2D top-down Canvas view.
+A dependency-free playable **3-on-3 + Goalies** hockey game and AI simulator featuring Xbox controller & keyboard support, **Exhibition / Season / Playoffs** modes with save slots, **Radmin VPN / LAN multiplayer** (zero install for friends), real-time **Three.js WebGL 3D rendering**, procedural **Web Audio SFX**, editable **Blender (`.blend` / `.glb`)** character & arena assets, and **MEHL League Integration**.
+
+---
+
+## Quick Start — How to Launch the Game (Host / Solo)
+
+> **One-time setup (Host PC only):** Install **[Node.js LTS](https://nodejs.org)** (Windows PowerShell: `winget install OpenJS.NodeJS.LTS`). No `npm install` is needed — the server uses only built-in Node modules.
+
+1. **Download or clone this repository** to your PC:
+   ```bash
+   git clone https://github.com/MikeR1992/hockey_simulator.git
+   ```
+   *(Or click **Code → Download ZIP** on GitHub and extract it.)*
+2. **Start the game server:**
+   - **Windows:** Double-click **`play.bat`** in the folder.
+   - **macOS / Linux:** Run `./play.sh` (or `npm start`) in a terminal.
+3. **Allow Windows Firewall (first time only):** If Windows asks, click **Allow access** for Node.js on **Private networks** (Radmin VPN counts as a private network).
+4. **Play!** A **"Hockey Simulator Server"** window will stay open in the background and your browser will open directly to the **Play Hub** (`http://localhost:8080/?play=1`).
+   - Keep the server window open while playing; press `Ctrl+C` or close it when done.
+   - Need a different port? Run `set PORT=8081` before `play.bat` (or `PORT=8081 ./play.sh`).
+
+---
+
+## How to Play Multiplayer
+
+Every mode (**Exhibition**, **Season**, and **Playoffs**) supports multiplayer — co-op on the same team or head-to-head.
+
+### Option A: Online with Friends via Radmin VPN *(Recommended — No Game Install for Friends!)*
+
+Friends do **not** need Git, Node.js, or this repository — only **Radmin VPN** and **Chrome or Edge**.
+
+1. **Everyone installs [Radmin VPN](https://www.radmin-vpn.com)** (free).
+2. **Host creates a network:** In Radmin VPN, click **Network → Create network**, choose a network name & password, and share them with your friends.
+3. **Friends join the network:** In Radmin VPN, click **Network → Join network** and enter the host's network name & password.
+4. **Host starts the game** with `play.bat` (or `./play.sh`). Look at the **"How Another Player Joins"** box at the top of the menu (or the server console window) for your Radmin link — it looks like:
+   ```text
+   http://26.x.x.x:8080/?play=1
+   ```
+   Click **📋 Copy Link** and send it to your friends.
+5. **Friends open that link in Chrome or Edge.** They will appear in the top connection bar with a green dot + live ping (`ms`), and see the host's menus mirrored live.
+6. **Connect controllers:** Each player plugs in (or Bluetooth-pairs) an **Xbox controller** and presses any button (or presses a key on keyboard) to appear in the bottom lobby bar as `P1`, `P2`, etc.
+
+### Option B: Same Wi-Fi / Home LAN
+Skip Radmin VPN and send your friend the **LAN** link shown in the **"How Another Player Joins"** box (e.g., `http://192.168.x.x:8080/?play=1`).
+
+### Option C: Same PC (Couch Co-op / Versus)
+Plug in 2 or more Xbox controllers (or mix controllers + keyboard) on the same computer and press any button on each controller to join the lobby.
+
+### Picking Teams, Co-op vs. Versus, and Player Lock
+On the **Team Select** screen:
+- Push **Left / Right (`◀` / `▶`)** on your controller (or click `◀` / `▶`) to move your chip to **Away**, **Spectate**, or **Home** — put two players on the same side for co-op, or opposite sides for head-to-head.
+- Push **Up / Down (`▲` / `▼`)** to cycle through all 17 MEHL franchises + 8 Fellowship teams.
+- Press **`X`** (`Tab` on keyboard, or click **🔒 Toggle player**) to switch between **Auto (follows the puck)** and **Locked to a specific skater** (goalies always stay AI-controlled).
+- Press **`Start`** (`Enter`, or click **🏒 Drop the Puck**) to start the game.
+
+---
+
+## Controls
+
+When playing (not simulating), **3D Game Cam** automatically tracks your controlled skater from behind while facing the net you are trying to score on — so pushing **Up** on the Left Stick always skates straight toward your attacking net. In online head-to-head games, each player's camera faces *their* own attacking net.
+
+### Xbox Controller
+| Input | Offense (With Puck) | Defense (Without Puck) |
+| :--- | :--- | :--- |
+| **Left Stick (`LS`)** | Skate & aim (`Up` = toward attacking net) | Skate & angle gap |
+| **`L3` / hold `LT`** | Hustle sprint | Hustle sprint |
+| **Right Stick (`RS`) Push Forward (`↑`)** | Wrist / snap shot (or one-timer off-puck) | Flick toward opponent: Body check |
+| **Right Stick (`RS`) Pull Back (`↓`) → Forward (`↑`)** | Slapshot windup & fire *(release to center to fake)* | Flick toward opponent: Body check |
+| **Right Stick (`RS`) Left / Right (`←` / `→`)** | Backhand / forehand deke | Flick toward opponent: Body check |
+| **`RT`** | Aimed pass *(or call for pass off-puck)* | Switch player |
+| **`A`** | Protect puck | Stick lift / tie-up |
+| **`RB`** | Optional shot shortcut *(tap wrist / hold slap)* | Poke check |
+| **`X`** | Optional wrist shot shortcut | Body check |
+| **`B`** | Optional slapshot shortcut | Switch player |
+| **`Start`** | Pause menu / skip presentation | Pause menu / skip presentation |
+
+### Keyboard & Mouse
+All menus work with the mouse. In-game keyboard bindings:
+- **`WASD` / Arrows:** Skate & aim • **`Shift`:** Hustle • **`Q` / `E`:** Backhand / forehand deke
+- **`Space`:** Tap wrist shot / hold slapshot *(Defense: poke check)* • **`F`:** Pass *(Defense: switch player)*
+- **`V`:** Wrist shot *(Defense: body check)* • **`C`:** Protect puck *(Defense: stick lift)*
+- **`Tab`:** Toggle player lock in menus • **`Enter` / `Esc`:** Confirm / Back / Pause
+
+---
+
+## Modes & Saves
+
+- **Exhibition:** Quick game with any 2 of the 17 MEHL franchises + 8 Fellowship teams.
+- **New Season:** 8 / 16 / 24 / 32 games per team, live standings, scoring & goalie leaders, parallel background sim for AI games, and one-click **Start Playoffs from standings**.
+- **New Playoffs:** 4-, 8-, or 16-team bracket with single-game or best-of-3 / 5 / 7 series.
+- **Saves:** Stored automatically on the host PC in `saves/*.json` (git-ignored so `git pull` never overwrites your campaigns). Use **Load Save** to **Load**, **Copy** (keep multiple versions/branches), **Export `.json`**, **Import `.json`**, or **Delete**.
+
+### Troubleshooting
+- **Friend can't load the link:** Make sure both of you are connected in the same Radmin VPN network, the host's "Hockey Simulator Server" window is still open, and Windows Firewall allowed Node.js on **Private networks**.
+- **Controller not showing up:** Make sure the browser tab is focused, then press any button on the Xbox controller (browsers only expose gamepads after the first button press).
+- **Port 8080 already in use:** Close any previous server window or launch with a different port (`set PORT=8081` then `play.bat`, or `PORT=8081 ./play.sh`).
+
+---
 
 ## Features
 
 - **Main Menu, 3-Period Game Mode & Test Sandbox (`index.html`, `mehl_bridge.js`)**
-  - **Main Menu on Launch:** Choose between **Game Mode** (pre-game Away vs. Home team selection, configurable `20:00` broadcast or real-time period clock, 3 regulation periods + sudden-death overtime, `Sim to Final`, and a full post-game **Box Score Modal** with Three Stars, period splits, scoring summary with primary/secondary assists, skater/goalie stats, and JSON export) or **Test Mode** (open AI & ratings lab sandbox).
+  - **Main Menu on Launch:** Open the **🎮 PLAY** Hub, or launch classic **Game Mode** (pre-game Away vs. Home team selection, configurable `20:00` broadcast or real-time period clock, 3 regulation periods + sudden-death overtime, `Sim to Final`, and a full post-game **Box Score Modal** with Three Stars, period splits, scoring summary with primary/secondary assists, skater/goalie stats, and JSON export) or **Test Mode** (open AI & ratings lab sandbox).
 - **Team Logos on Jerseys & Home Team Logo at Center Ice (`logos.js`, `renderer3d.js`, `renderer.js`)**
   - Built-in Middle-earth heraldic crests for all 8 core teams (`Blue`, `Red`, `Green`, `Yellow`, `Cyan`, `Purple`, `Black`, `White`), plus automatic support for external `MEHL` logo image URLs / SVGs / PNGs (and procedural custom shield crests with team colors & initials when no image URL is supplied).
   - Renders every team's crest flush on the front chest of both **3D Skater and Goalie jerseys** (`JerseyCrest`), and paints the **Home Team's logo beneath the Center-Ice glaze** inside the center faceoff circle in both 3D and 2D.
 - **Real-Time 3D Arena, Optimized WebGL Pipeline & Editable Blender Models (`renderer3d.js`, `models/`)**
-  - **4 Live Camera & Render Modes:** Switch seamlessly between **3D Broadcast**, **3D Action**, **3D Free Cam** (360° orbit/zoom/pan), and **2D Classic**, plus `GFX: High / Balanced / Fast` quality presets.
+  - **5 Live Camera & Render Modes:** Switch seamlessly between **3D Game Cam**, **3D Broadcast**, **3D Action**, **3D Free Cam** (360° orbit/zoom/pan), and **2D Classic**, plus `GFX: High / Balanced / Fast` quality presets.
   - **Custom Middle-earth `.blend` & `.glb` Characters (15 Unique Models):** Individual sculpted models & tailored physical builds (`heightFt`, `widthScale`, `reachScale`, `mass`) for *Aragorn*, *Legolas*, *Boromir*, *Gimli*, *Frodo*, *Pippin*, *Merry*, *Sam*, *Faramir*, *Eowyn*, *Arwen*, *Haldir*, *Eomer*, *Azog*, & *Balin*, plus generic `skater.glb`, `goalie.glb` (with team-colored modern cat-eye mask & 2-segment knee-jointed butterfly pads), `goal_net.glb`, and `puck.glb`.
   - **All 17 Official MEHL Franchises Bundled:** Includes die-cut transparent crests in `logos/*.png` and full 4-player Middle-earth rosters in `mehl_bridge.js`.
 - **Procedural Web Audio Hockey SFX (`audio.js`)**
@@ -18,7 +115,7 @@ A dependency-free **3-on-3 + Goalies** hockey simulator powered by rule-based **
 
 ## Integrating with the `MEHL` Repository (`embed_widget.js`, `mehl_bridge.js`)
 
-Long-term season/playoff scheduling, standings, and career stats stay in **`MEHL`**, while single-game simulation, 3D presentation, and game box-score / NotebookLM log generation live here in **`hockey_simulator`**. See **`AGENTS.md`** for full maintainer & agent details.
+Long-term official league scheduling, standings, and career stats stay in **`MEHL`**, while single-game simulation, 3D presentation, and game box-score / NotebookLM log generation live here in **`hockey_simulator`**. See **`AGENTS.md`** for full maintainer & agent details.
 
 1. **Direct Shadow-DOM Widget Mount (`embed_widget.js` / `dist/hockey_sim_widget.iife.js` — Primary for `MEHL`):**
    - Mounts the complete 3D/2D simulator directly into a `<div>` (`window.HockeySimulatorWidget.mountHockeySimulatorWidget(hostEl, { logosMap, modelLoader, initialMatchup, onGameComplete })`) with **zero `<iframe>`** and **zero dynamic ES `import()`**, working seamlessly in both standard browsers and sandboxed `about:srcdoc` preview panes.
@@ -44,27 +141,7 @@ Long-term season/playoff scheduling, standings, and career stats stay in **`MEHL
    blender --background --python scripts/generate_models.py                 # Rebuild all 19 .blend & .glb assets
    ```
 
-## Playing the game (controllers + Radmin multiplayer)
-
-**Requirements (host only):** [Node.js LTS](https://nodejs.org) (`winget install OpenJS.NodeJS.LTS`). No `npm install` needed — the server uses only Node built-ins. Friends need nothing but Chrome/Edge.
-
-1. **Host:** double-click `play.bat` (Windows) or run `./play.sh` (Linux/macOS) / `npm start`. A "Hockey Simulator Server" window opens and the game opens at `http://localhost:8080/?play=1`. Use `set PORT=8081` / `PORT=8081 ./play.sh` to change the port.
-2. **Windows Firewall:** when prompted, click **Allow access** for Node.js on **Private networks** (Radmin VPN counts as private).
-3. **Radmin VPN (online play):**
-   - Everyone installs [Radmin VPN](https://www.radmin-vpn.com).
-   - Host: *Network → Create network* (name + password). Friends: *Network → Join network* with the same name/password.
-   - Friends open `http://<host-radmin-ip>:8080/?play=1` in Chrome/Edge. The host's `26.x.x.x` address is printed in the server window (labeled "Radmin VPN — share this with friends") and available at `/api/server-info`.
-   - Same Wi-Fi/LAN works too, using the LAN address shown in the server window.
-4. **Controllers & Keyboard:** plug in (or pair) an Xbox controller and press any button so the browser detects it (or use keyboard + mouse):
-   - **Team Select Lobby:** Left/Right picks **Away / Spectate / Home**; Up/Down cycles teams; **`X`** (`Tab` on keyboard) toggles **Auto (follows puck)** vs. **Locked to a specific skater**; **`Start`** (`Enter`) drops the puck.
-   - **3D Game Cam (Default When Playing):** Tracks your controlled skater from behind while facing the net you are trying to score on (`LS` Up = skate straight toward the attacking net).
-   - **Xbox In-Game:** `LS` skate/aim • `L3` / hold `LT` hustle • **`RS` ↑ (push forward)** wrist/snap shot • **`RS` ↓ then ↑ (pull back → push forward)** slapshot windup & fire • `RS` ←/→ deke • `RT` aimed pass (defense: switch player) • `A` protect puck (defense: stick lift) • defense `RB` poke check • defense `X` / `RS` flick body check • `B` switch player • `Start` pause.
-   - **Keyboard In-Game:** `WASD`/Arrows skate • `Shift` hustle • `Q`/`E` deke • `Space` shoot (tap wrist, hold slapshot; defense: poke check) • `F` pass / switch player • `V` wrist shot / body check • `C` protect puck / stick lift • `Enter`/`Esc` confirm/back/pause.
-5. **Modes & Saves:** play **Exhibition**, **New Season**, or **New Playoffs** (all multiplayer-enabled). Saves live as JSON on the host in `saves/` (git-ignored) with **Load**, **Copy** (branching versions), **Export/Import**, and **Season → Playoffs** progression.
-
-The server (`scripts/game_server.mjs`) serves the static game, proxies `/api/tts` to MEHL (`MEHL_TTS_URL`, default `http://127.0.0.1:8001/api/tts`), exposes `/api/saves`, and relays multiplayer traffic over a WebSocket at `/ws` (host-authoritative: guests send inputs to the host, the host broadcasts delta snapshots and live connection/ping badges).
-
-## Running Locally (simulator only)
+## Running Static Simulator Only (No Multiplayer / Disk Saves)
 
 ```bash
 python3 -m http.server 8000
