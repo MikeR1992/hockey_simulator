@@ -265,10 +265,31 @@ export class HumanControlDirector {
       const hasPuck = owner === p;
       const teamHasPuck = owner && owner.team === s.side;
       const rsMag = Math.hypot(cur.rx, cur.ry);
-      const rsFlick = rsMag > 0.85 && s.rsWasCentered;
-      s.rsWasCentered = rsMag < 0.3;
+      const rsFlick = rsMag > 0.65 && s.rsWasCentered;
+      const rsFaceoffFlick = rsMag > 0.58 && s.rsWasCentered;
+      s.rsWasCentered = rsMag < 0.32;
       const rsBack = cur.ry > 0.55 && cur.ry >= Math.abs(cur.rx) * 0.7;
       const rsFwd = cur.ry < -0.58 && -cur.ry >= Math.abs(cur.rx) * 0.68;
+
+      if (state.phase === 'faceoff') {
+        if (!state.faceoffInput) state.faceoffInput = { left: null, right: null };
+        if (rsFaceoffFlick && !state.faceoffInput[s.side]) {
+          const [fdx, fdy] = this._stickToWorld(s, cur.rx, cur.ry);
+          const tRem = state.phaseTimer || 0;
+          const rawErr = Math.abs(tRem - 0.10) + (tRem > 0.36 ? 0.22 : 0);
+          state.faceoffInput[s.side] = {
+            errSec: rawErr,
+            dx: fdx,
+            dy: fdy,
+            back: cur.ry > 0.45 && Math.abs(cur.ry) >= Math.abs(cur.rx) * 0.7,
+            forward: cur.ry < -0.45 && Math.abs(cur.ry) >= Math.abs(cur.rx) * 0.7
+          };
+          const center = state.players.find(pl => pl.team === s.side && pl.role === 'C' && !isPlayerUnavailable(pl)) || p;
+          if (center) center.hitAnimTimer = Math.max(center.hitAnimTimer || 0, 0.18);
+          if (state.sfx) state.sfx.stickTap();
+        }
+        continue;
+      }
 
       if (hasPuck) {
         // --- OFFENSE (carrying): Right-Stick Skill-Stick + Button shortcuts ---
@@ -334,11 +355,14 @@ export class HumanControlDirector {
         s.slapCharge = 0;
         const rtPress = pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT));
         if (teamHasPuck) {
-          // --- OFFENSE (without puck): call for a pass, one-timer when the puck arrives ---
-          if (rtPress || pressed(BTN.B)) this._queue(s, 'callPass');
+          // --- OFFENSE (without puck): A taps stick & calls for pass; RS↑ one-timer; RS flick checks ---
+          if (pressed(BTN.A) || rtPress || pressed(BTN.B)) this._queue(s, 'callPass');
           if (pressed(BTN.RB) || pressed(BTN.X) || (rsFwd && !s.rsShotLatch)) {
             if (rsFwd) s.rsShotLatch = true;
             this._queue(s, 'oneTimer');
+          } else if (rsFlick && !rsFwd) {
+            const [cdx, cdy] = this._stickToWorld(s, cur.rx, cur.ry);
+            this._queue(s, 'check', { dx: cdx, dy: cdy });
           }
         } else {
           // --- DEFENSE / LOOSE PUCK ---
@@ -348,8 +372,12 @@ export class HumanControlDirector {
             else this._queue(s, 'poke');
           }
           if (pressed(BTN.X) || rsFlick) {
-            if (!owner && Math.hypot(state.puck.x - p.x, state.puck.y - p.y) < 5.5) this._queue(s, 'oneTimer');
-            else this._queue(s, 'check');
+            if (!owner && Math.hypot(state.puck.x - p.x, state.puck.y - p.y) < 5.0 && (pressed(BTN.X) || rsFwd)) {
+              this._queue(s, 'oneTimer');
+            } else {
+              const [cdx, cdy] = rsFlick ? this._stickToWorld(s, cur.rx, cur.ry) : [0, 0];
+              this._queue(s, 'check', { dx: cdx, dy: cdy });
+            }
           }
           if (pressed(BTN.A)) this._queue(s, 'lift');
         }
@@ -407,7 +435,7 @@ export class HumanControlDirector {
       const hustle = down(i, BTN.L3) || i.lt > 0.45 || down(i, BTN.LT);
       const protecting = hasPuck && down(i, BTN.A);
       p.humanCtrl.protecting = protecting;
-      p.humanCtrl.dekeSide = hasPuck && Math.abs(i.rx) > 0.45 && Math.abs(i.rx) > Math.abs(i.ry) * 0.85 ? Math.sign(i.rx) : 0;
+      p.humanCtrl.dekeSide = hasPuck && Math.abs(i.rx) > 0.35 && Math.abs(i.rx) > Math.abs(i.ry) * 0.78 ? clamp(i.rx, -1, 1) : 0;
       p.humanCtrl.aimSide = wy < -0.38 ? -1 : (wy > 0.38 ? 1 : 0);
 
       // --- Skating ---
@@ -499,10 +527,13 @@ export class HumanControlDirector {
         return;
       }
       case 'callPass': {
+        // Tap stick on the ice so AI (and co-op teammates) hear/see the pass call!
+        if (state.sfx) state.sfx.stickTap();
+        p.hitAnimTimer = Math.max(p.hitAnimTimer || 0, 0.16);
         const carrier = puck.owner;
         if (!carrier || carrier.team !== p.team || carrier === p || carrier.isGoalie) return;
         if (carrier.humanCtrl) return; // another human decides for themselves
-        if ((carrier.holdTimer || 0) < 0.18) return;
+        if ((carrier.holdTimer || 0) < 0.08) return;
         executePass(carrier, { target: p, score: 1 }, state, log);
         return;
       }
@@ -521,24 +552,48 @@ export class HumanControlDirector {
       }
       case 'check': {
         if ((p.hitCooldown || 0) > 0) return;
-        p.checkIntentTimer = 0.45;
-        // explode toward the nearest opponent in front of us
+        p.checkIntentTimer = 0.48;
+        p.hitAnimTimer = Math.max(p.hitAnimTimer || 0, 0.26);
+        const hasDir = Math.hypot(a.dx || 0, a.dy || 0) > 0.2;
+        let ux = 0;
+        let uy = 0;
+        if (hasDir) {
+          const dm = Math.hypot(a.dx, a.dy);
+          ux = a.dx / dm;
+          uy = a.dy / dm;
+        }
+        // Prefer an opponent aligned with the Right-Stick direction (or nearest opponent if button check)
         let target = null;
-        let bestD = 15;
+        let bestScore = -Infinity;
         for (const o of state.players) {
           if (o.team === p.team || o.isGoalie || isPlayerUnavailable(o) || o.knockdownTimer > 0) continue;
-          const d = Math.hypot(o.x - p.x, o.y - p.y);
-          if (d < bestD) { bestD = d; target = o; }
+          const ox = o.x - p.x;
+          const oy = o.y - p.y;
+          const d = Math.hypot(ox, oy);
+          if (d > 16 || d < 0.01) continue;
+          if (hasDir) {
+            const dot = (ox * ux + oy * uy) / d;
+            if (dot < 0.35) continue;
+            const sc = dot * 12 - d;
+            if (sc > bestScore) { bestScore = sc; target = o; }
+          } else {
+            const sc = -d;
+            if (sc > bestScore) { bestScore = sc; target = o; }
+          }
         }
+        const spd = Math.hypot(p.vx, p.vy);
+        const boost = Math.min(Math.max(0, 32 - spd), 12.5);
         if (target) {
           const dx = target.x - p.x;
           const dy = target.y - p.y;
           const d = Math.hypot(dx, dy) || 1;
-          const spd = Math.hypot(p.vx, p.vy);
-          const boost = Math.max(0, 31 - spd);
-          p.vx += (dx / d) * Math.min(boost, 12);
-          p.vy += (dy / d) * Math.min(boost, 12);
+          p.vx += (dx / d) * boost;
+          p.vy += (dy / d) * boost;
           p.facing = Math.atan2(dy, dx);
+        } else if (hasDir) {
+          p.vx += ux * Math.max(boost, 8.5);
+          p.vy += uy * Math.max(boost, 8.5);
+          p.facing = Math.atan2(uy, ux);
         }
         return;
       }

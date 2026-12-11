@@ -1927,78 +1927,186 @@ export function stepSimulation(state, dt, callbacks) {
     }
     applyPenaltyFaceoffOverrides(state);
     updateRefereePosition(state, dt);
+    const hasHuman = state.players.some(p => p.humanCtrl);
+    if (hasHuman) {
+      for (const pl of state.players) {
+        if (pl.hitAnimTimer > 0) pl.hitAnimTimer = Math.max(0, pl.hitAnimTimer - dt);
+      }
+    }
     state.phaseTimer -= dt;
+    if (hasHuman && state.phaseTimer > 0) {
+      // Visual puck drop cue: puck hovers in ref's hand, then drops onto the dot at 0.24s -> 0.08s
+      if (state.phaseTimer > 0.24) {
+        state.puck.z = 2.4;
+        state.statusText = 'FACEOFF — FLICK RS ON DROP';
+      } else {
+        const dropFrac = clamp((0.24 - state.phaseTimer) / 0.16, 0, 1);
+        state.puck.z = 2.4 * (1 - dropFrac * dropFrac);
+        state.statusText = 'DROP! FLICK RS!';
+      }
+    }
     if (state.phaseTimer <= 0) {
       state.phase = 'play';
+      state.puck.z = 0;
       const leftActive = state.players.filter(p => isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
       const rightActive = state.players.filter(p => !isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
 
       const lC = leftActive.find(p => p.role === 'C') || leftActive[0] || state.players.find(p => isLeftSide(p.team) && !p.isGoalie);
       const rC = rightActive.find(p => !isLeftSide(p.team) && p.role === 'C') || rightActive[0] || state.players.find(p => !isLeftSide(p.team) && !p.isGoalie);
 
-      const lWeight = ((lC && (lC.ratings.iq + lC.ratings.defense)) || 160) * 0.75 + Math.random() * 115;
-      const rWeight = ((rC && (rC.ratings.iq + rC.ratings.defense)) || 160) * 0.75 + Math.random() * 115;
-      const winTeam = lWeight >= rWeight ? leftTeamKey : rightTeamKey;
+      const fi = state.faceoffInput || null;
+      state.faceoffInput = null;
+      const dotName = (state.nextFaceoffDot && state.nextFaceoffDot.name) || 'Center Ice';
+
+      let winTeam;
+      let winFi = null;
+      if (hasHuman || (fi && (fi.left || fi.right))) {
+        const sideHasHuman = sideKey => state.players.some(p => p.team === sideKey && p.humanCtrl);
+        const sideSkill = c => clamp(((c && (c.ratings.iq + c.ratings.defense) * 0.5) || 80), 50, 99);
+        const evalSideErr = (sideKey, center, input) => {
+          const sk = sideSkill(center);
+          if (input) {
+            // Human timed their RS draw: closer to drop time (0.00s error) wins, with a subtle skill tiebreak
+            return Math.max(0, input.errSec - (sk - 80) * 0.0012);
+          }
+          if (sideHasHuman(sideKey)) {
+            // Human didn't flick RS before drop
+            return 0.52 + Math.random() * 0.18;
+          }
+          // AI opponent timing error: skill-scaled bell curve around the puck drop time
+          const maxErr = lerp(0.32, 0.12, clamp((sk - 60) / 38, 0, 1));
+          return Math.abs((Math.random() + Math.random() - 1) * maxErr) + 0.015;
+        };
+        const lErr = evalSideErr(leftTeamKey, lC, fi && fi.left);
+        const rErr = evalSideErr(rightTeamKey, rC, fi && fi.right);
+        winTeam = lErr <= rErr ? leftTeamKey : rightTeamKey;
+        winFi = isLeftSide(winTeam) ? (fi && fi.left) : (fi && fi.right);
+      } else {
+        const lWeight = ((lC && (lC.ratings.iq + lC.ratings.defense)) || 160) * 0.75 + Math.random() * 115;
+        const rWeight = ((rC && (rC.ratings.iq + rC.ratings.defense)) || 160) * 0.75 + Math.random() * 115;
+        winTeam = lWeight >= rWeight ? leftTeamKey : rightTeamKey;
+      }
+
       const winActive = isLeftSide(winTeam) ? leftActive : rightActive;
       const winCenter = isLeftSide(winTeam) ? lC : rC;
       const mates = winActive.filter(p => p.id !== (winCenter && winCenter.id));
-      const dotName = (state.nextFaceoffDot && state.nextFaceoffDot.name) || 'Center Ice';
       const attackDir = getAttackDir(winTeam);
 
       if (state.sfx) state.sfx.stickTap();
-      const drawRoll = Math.random();
       const winD = mates.find(p => p.role === 'D') || mates[0];
       const winF = mates.find(p => p.role === 'F' || p.id !== (winD && winD.id)) || mates[0];
 
-      if (drawRoll < 0.36 && winD && winCenter) {
-        const ang = Math.atan2(winD.y - state.puck.y, winD.x - state.puck.x) + (Math.random() - 0.5) * 0.16;
-        const spd = 50 + Math.random() * 14;
-        state.puck.vx = Math.cos(ang) * spd;
-        state.puck.vy = Math.sin(ang) * spd;
-        state.puck.lastTouchTeam = winTeam;
-        state.puck.passTargetId = winD.id;
-        state.puck.lastPasserId = winCenter.id;
-        recordTeamTouch(state.puck, winCenter);
-        if (lC) lC.pickupCooldown = 0.38;
-        if (rC) rC.pickupCooldown = 0.38;
-        onLog(`${winCenter.name} wins the draw cleanly back to ${winD.name} (${dotName})!`, winTeam);
-      } else if (drawRoll < 0.72 && winF && winCenter) {
-        const ang = Math.atan2(winF.y - state.puck.y, winF.x - state.puck.x) + (Math.random() - 0.5) * 0.18;
-        const spd = 48 + Math.random() * 16;
-        state.puck.vx = Math.cos(ang) * spd;
-        state.puck.vy = Math.sin(ang) * spd;
-        state.puck.lastTouchTeam = winTeam;
-        state.puck.passTargetId = winF.id;
-        state.puck.lastPasserId = winCenter.id;
-        recordTeamTouch(state.puck, winCenter);
-        if (lC) lC.pickupCooldown = 0.38;
-        if (rC) rC.pickupCooldown = 0.38;
-        onLog(`${winCenter.name} snaps the faceoff over to ${winF.name} on the wing!`, winTeam);
-      } else if (drawRoll < 0.88 || !winCenter) {
-        const sideSign = Math.random() < 0.5 ? 1 : -1;
-        const ang = (sideSign * Math.PI * 0.5) + (Math.random() - 0.5) * 1.1;
-        const spd = 24 + Math.random() * 20;
-        state.puck.vx = Math.cos(ang) * spd;
-        state.puck.vy = Math.sin(ang) * spd;
-        state.puck.lastTouchTeam = null;
-        state.puck.passTargetId = null;
-        state.puck.assistTeam = null;
-        state.puck.assistChain = [];
-        if (lC) lC.pickupCooldown = 0.48;
-        if (rC) rC.pickupCooldown = 0.48;
-        onLog(`Tie-up on the draw at ${dotName} — loose puck scrambles free!`, null);
+      if (winFi && winCenter) {
+        // Human won the faceoff — direct the puck where they pushed/pulled the Right Stick!
+        const mag = Math.hypot(winFi.dx || 0, winFi.dy || 0);
+        const ux = mag > 0.1 ? winFi.dx / mag : -attackDir;
+        const uy = mag > 0.1 ? winFi.dy / mag : 0;
+        if (winFi.back && winD) {
+          const ang = Math.atan2(winD.y - state.puck.y, winD.x - state.puck.x) + (Math.random() - 0.5) * 0.10;
+          const spd = 52 + Math.random() * 10;
+          state.puck.vx = Math.cos(ang) * spd;
+          state.puck.vy = Math.sin(ang) * spd;
+          state.puck.lastTouchTeam = winTeam;
+          state.puck.passTargetId = winD.id;
+          state.puck.lastPasserId = winCenter.id;
+          recordTeamTouch(state.puck, winCenter);
+          if (lC) lC.pickupCooldown = 0.36;
+          if (rC) rC.pickupCooldown = 0.36;
+          onLog(`${winCenter.name} times the drop and wins the draw back to ${winD.name} (${dotName})!`, winTeam);
+        } else if (winFi.forward) {
+          const pushAng = Math.atan2(uy, ux);
+          const spd = 32 + Math.random() * 10;
+          state.puck.vx = Math.cos(pushAng) * spd;
+          state.puck.vy = Math.sin(pushAng) * spd;
+          state.puck.lastTouchTeam = winTeam;
+          state.puck.passTargetId = winCenter.id;
+          state.puck.lastPasserId = winCenter.id;
+          recordTeamTouch(state.puck, winCenter);
+          if (lC) lC.pickupCooldown = isLeftSide(winTeam) ? 0.18 : 0.50;
+          if (rC) rC.pickupCooldown = !isLeftSide(winTeam) ? 0.18 : 0.50;
+          onLog(`${winCenter.name} pushes the faceoff forward past his man (${dotName})!`, winTeam);
+        } else {
+          // Left / right / diagonal draw: softly snap toward a teammate in that cone if present
+          let bestMate = null;
+          let bestCos = 0.80;
+          for (const m of mates) {
+            const mdx = m.x - state.puck.x;
+            const mdy = m.y - state.puck.y;
+            const md = Math.hypot(mdx, mdy) || 1;
+            const c = (mdx * ux + mdy * uy) / md;
+            if (c > bestCos) { bestCos = c; bestMate = m; }
+          }
+          const ang = bestMate
+            ? Math.atan2(bestMate.y - state.puck.y, bestMate.x - state.puck.x)
+            : Math.atan2(uy, ux);
+          const spd = bestMate ? 50 : 42;
+          state.puck.vx = Math.cos(ang) * spd;
+          state.puck.vy = Math.sin(ang) * spd;
+          state.puck.lastTouchTeam = winTeam;
+          state.puck.passTargetId = bestMate ? bestMate.id : null;
+          state.puck.lastPasserId = winCenter.id;
+          recordTeamTouch(state.puck, winCenter);
+          if (lC) lC.pickupCooldown = 0.34;
+          if (rC) rC.pickupCooldown = 0.34;
+          onLog(
+            bestMate
+              ? `${winCenter.name} wins the faceoff over to ${bestMate.name} (${dotName})!`
+              : `${winCenter.name} wins the faceoff cleanly into open ice (${dotName})!`,
+            winTeam
+          );
+        }
       } else {
-        const pushAng = (attackDir === 1 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.75;
-        const spd = 30 + Math.random() * 14;
-        state.puck.vx = Math.cos(pushAng) * spd;
-        state.puck.vy = Math.sin(pushAng) * spd;
-        state.puck.lastTouchTeam = winTeam;
-        state.puck.passTargetId = winCenter.id;
-        state.puck.lastPasserId = winCenter.id;
-        recordTeamTouch(state.puck, winCenter);
-        if (lC) lC.pickupCooldown = isLeftSide(winTeam) ? 0.20 : 0.52;
-        if (rC) rC.pickupCooldown = !isLeftSide(winTeam) ? 0.20 : 0.52;
-        onLog(`${winCenter.name} chips the faceoff forward past his man and bursts after it!`, winTeam);
+        const drawRoll = Math.random();
+        if (drawRoll < 0.36 && winD && winCenter) {
+          const ang = Math.atan2(winD.y - state.puck.y, winD.x - state.puck.x) + (Math.random() - 0.5) * 0.16;
+          const spd = 50 + Math.random() * 14;
+          state.puck.vx = Math.cos(ang) * spd;
+          state.puck.vy = Math.sin(ang) * spd;
+          state.puck.lastTouchTeam = winTeam;
+          state.puck.passTargetId = winD.id;
+          state.puck.lastPasserId = winCenter.id;
+          recordTeamTouch(state.puck, winCenter);
+          if (lC) lC.pickupCooldown = 0.38;
+          if (rC) rC.pickupCooldown = 0.38;
+          onLog(`${winCenter.name} wins the draw cleanly back to ${winD.name} (${dotName})!`, winTeam);
+        } else if (drawRoll < 0.72 && winF && winCenter) {
+          const ang = Math.atan2(winF.y - state.puck.y, winF.x - state.puck.x) + (Math.random() - 0.5) * 0.18;
+          const spd = 48 + Math.random() * 16;
+          state.puck.vx = Math.cos(ang) * spd;
+          state.puck.vy = Math.sin(ang) * spd;
+          state.puck.lastTouchTeam = winTeam;
+          state.puck.passTargetId = winF.id;
+          state.puck.lastPasserId = winCenter.id;
+          recordTeamTouch(state.puck, winCenter);
+          if (lC) lC.pickupCooldown = 0.38;
+          if (rC) rC.pickupCooldown = 0.38;
+          onLog(`${winCenter.name} snaps the faceoff over to ${winF.name} on the wing!`, winTeam);
+        } else if (drawRoll < 0.88 || !winCenter) {
+          const sideSign = Math.random() < 0.5 ? 1 : -1;
+          const ang = (sideSign * Math.PI * 0.5) + (Math.random() - 0.5) * 1.1;
+          const spd = 24 + Math.random() * 20;
+          state.puck.vx = Math.cos(ang) * spd;
+          state.puck.vy = Math.sin(ang) * spd;
+          state.puck.lastTouchTeam = null;
+          state.puck.passTargetId = null;
+          state.puck.assistTeam = null;
+          state.puck.assistChain = [];
+          if (lC) lC.pickupCooldown = 0.48;
+          if (rC) rC.pickupCooldown = 0.48;
+          onLog(`Tie-up on the draw at ${dotName} — loose puck scrambles free!`, null);
+        } else {
+          const pushAng = (attackDir === 1 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.75;
+          const spd = 30 + Math.random() * 14;
+          state.puck.vx = Math.cos(pushAng) * spd;
+          state.puck.vy = Math.sin(pushAng) * spd;
+          state.puck.lastTouchTeam = winTeam;
+          state.puck.passTargetId = winCenter.id;
+          state.puck.lastPasserId = winCenter.id;
+          recordTeamTouch(state.puck, winCenter);
+          if (lC) lC.pickupCooldown = isLeftSide(winTeam) ? 0.20 : 0.52;
+          if (rC) rC.pickupCooldown = !isLeftSide(winTeam) ? 0.20 : 0.52;
+          onLog(`${winCenter.name} chips the faceoff forward past his man and bursts after it!`, winTeam);
+        }
       }
 
       for (const pl of state.players) {

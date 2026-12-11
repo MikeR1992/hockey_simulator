@@ -4267,21 +4267,28 @@ export class HockeyRenderer3D {
           // Live Two-Handed Puck-Handling: blade cups the 3D puck on the ice across Forehand <-> Center <-> Backhand!
           const dxP = state.puck.x - p.x;
           const dyP = state.puck.y - p.y;
+          const humanDeke = p.humanCtrl ? (p.humanCtrl.dekeSide || 0) : 0;
+          const dekeAmt = Math.abs(humanDeke);
+          const latLim = dekeAmt > 0.1 ? 3.35 : 1.95;
           const puckFwd = clamp(dxP * fwdCos + dyP * fwdSin, 3.05, 4.65);
-          const puckLat = clamp(-dxP * fwdSin + dyP * fwdCos, -1.95, 1.95);
-          const dribbleZ = Math.sin(weavePhase) * (0.16 + 0.10 * strideRatio);
+          const puckLat = clamp(-dxP * fwdSin + dyP * fwdCos, -latLim, latLim);
+          const dribbleZ = Math.sin(weavePhase) * (0.16 + 0.10 * strideRatio) * (1 - dekeAmt * 0.7);
           const dribbleX = Math.cos(weavePhase * 0.5) * 0.10;
 
-          wantHeelX = clamp(puckFwd - 0.32 + dribbleX, 3.10, 4.48);
+          wantHeelX = clamp(puckFwd - 0.32 + dribbleX + dekeAmt * 0.28, 3.10, 4.75);
           wantHeelY = 0.10;
-          wantHeelZ = clamp(puckLat + dribbleZ + 0.24 * hs * handSign, -1.92, 1.92);
+          wantHeelZ = clamp(puckLat + dribbleZ + 0.24 * hs * handSign + humanDeke * 0.65, -latLim, latLim);
 
-          wantTopX = 1.64 + 0.14 * backhandFrac;
-          wantTopY = hipY + 0.92;
-          wantTopZ = lerp(-0.74, 0.24, backhandFrac) * handSign;
-          gripDist = 1.46;
+          wantTopX = 1.64 + 0.14 * backhandFrac + dekeAmt * 0.22;
+          wantTopY = hipY + 0.92 - dekeAmt * 0.08;
+          wantTopZ = lerp(-0.74, 0.24, backhandFrac) * handSign + humanDeke * 0.78;
+          gripDist = 1.46 + dekeAmt * 0.12;
           twoHandWeight = 1.0;
           bladeOnIceFrac = 1.0;
+          if (n.torso && dekeAmt > 0.1) {
+            n.torso.rotation.x -= humanDeke * 0.16;
+            n.torso.rotation.y -= humanDeke * 0.18;
+          }
         } else if (isPokeChecking) {
           // Aggressive one-handed defensive poke-check lunging stick blade out along the ice!
           wantTopX = 1.98;
@@ -5374,30 +5381,41 @@ export class HockeyRenderer3D {
       this.camera.lookAt(this.camTarget);
       this.controls.target.copy(this.camTarget);
     } else if (this.cameraMode === 'game') {
-      // Playable-game camera: tracks the controlled skater from behind while facing the net we're trying to score on
+      // Playable-game camera: tracks the controlled skater from behind while facing the net we're trying to score on.
+      // In the defensive zone (rawProg < 90), smoothly zooms out & elevates so our goalie, slot, and skater stay clearly visible.
       const attackDir = this._getGameCamAttackDir(state); // +1 -> Right Net (x=187), -1 -> Left Net (x=13)
       const fp = state.gameCamFocus || (puck.owner && !puck.owner.isGoalie ? puck.owner : null) || puck;
       const px = clamp(fp.x ?? puck.x ?? 100, 2, 198);
       const pz = clamp(fp.y ?? puck.y ?? 50, 3, 97);
       const goalX = attackDir > 0 ? RINK.GOAL_RIGHT_X : RINK.GOAL_LEFT_X;
+      const ownGoalX = attackDir > 0 ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
 
       // Forward progress (0..200); soft-compress past 166 so skating behind the opponent's net keeps the cage framed
       const rawProg = attackDir > 0 ? px : (RINK.W - px);
       const effProg = rawProg <= 166 ? rawProg : 166 + (rawProg - 166) * 0.34;
       const anchorX = attackDir > 0 ? effProg : (RINK.W - effProg);
 
-      // Stay inside [-27, 227] & y=[25.5..30] so arena end-stands, pillars, and rafters never obstruct sightlines
-      const camX = clamp(anchorX - attackDir * 42, -27, 227);
-      const zoneT = clamp(rawProg / 180, 0, 1);
-      const camY = lerp(30.0, 25.5, zoneT);
-      const latBlend = lerp(pz, clamp(lerp(pz, puck.y ?? pz, 0.22), 10, 90), 0.45);
-      const camZ = clamp(50 + (latBlend - 50) * 0.68, 16, 84);
+      // Defensive zone zoom-out factor: 0 in neutral/offensive zone (>= 90), smoothly ramps to 1 deep in own zone (<= 18)
+      const defZone = clamp((90 - rawProg) / 72, 0, 1);
 
-      const aheadX = clamp(anchorX + attackDir * 30, 8, 192);
+      // Stay cleanly inside end pillars (-37.2 / 237.2) and walls (-46.5 / 246.5)
+      const pullBack = lerp(42, 58, defZone);
+      const camMinX = lerp(-27, -34, defZone);
+      const camMaxX = lerp(227, 234, defZone);
+      const camX = clamp(anchorX - attackDir * pullBack, camMinX, camMaxX);
+      const zoneT = clamp(rawProg / 180, 0, 1);
+      const camY = lerp(30.0, 25.5, zoneT) + defZone * 15.0;
+      const latBlend = lerp(pz, clamp(lerp(pz, puck.y ?? pz, 0.22), 10, 90), 0.45);
+      const camZ = clamp(50 + (latBlend - 50) * lerp(0.68, 0.44, defZone), 16, 84);
+
+      const aheadDist = lerp(30, 11, defZone);
+      const aheadX = clamp(anchorX + attackDir * aheadDist, 8, 192);
+      const defLookX = ownGoalX + attackDir * 22;
+      const baseLookX = lerp(aheadX, defLookX, defZone * 0.48);
       const netLock = clamp((rawProg - 105) / 72, 0, 0.68);
-      const lookX = lerp(aheadX, goalX - attackDir * 3, netLock);
+      const lookX = lerp(baseLookX, goalX - attackDir * 3, netLock);
       const rawLookZ = clamp(lerp(pz, lerp(50, puck.y ?? 50, 0.3), 0.36), 20, 80);
-      const lookZ = lerp(rawLookZ, 50, netLock * 0.62);
+      const lookZ = lerp(lerp(rawLookZ, 50, defZone * 0.35), 50, netLock * 0.62);
 
       const desiredPos = new THREE.Vector3(camX, camY, camZ);
       const desiredLook = new THREE.Vector3(lookX, 2.2, lookZ);

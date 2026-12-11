@@ -59,18 +59,19 @@ On the **Team Select** screen:
 
 ## Controls
 
-When playing (not simulating), **3D Game Cam** automatically tracks your controlled skater from behind while facing the net you are trying to score on — so pushing **Up** on the Left Stick always skates straight toward your attacking net. In online head-to-head games, each player's camera faces *their* own attacking net.
+When playing (not simulating), **3D Game Cam** automatically tracks your controlled skater from behind while facing the net you are trying to score on — so pushing **Up** on the Left Stick always skates straight toward your attacking net, and in the defensive zone the camera smoothly zooms out so you can see your goalie and the defensive ice clearly. In online head-to-head games, each player's camera faces *their* own attacking net.
 
 ### Xbox Controller
-| Input | Offense (With Puck) | Defense (Without Puck) |
+| Input | Offense (With Puck) | Without Puck / Faceoffs |
 | :--- | :--- | :--- |
 | **Left Stick (`LS`)** | Skate & aim (`Up` = toward attacking net) | Skate & angle gap |
 | **`L3` / hold `LT`** | Hustle sprint | Hustle sprint |
-| **Right Stick (`RS`) Push Forward (`↑`)** | Wrist / snap shot (or one-timer off-puck) | Flick toward opponent: Body check |
-| **Right Stick (`RS`) Pull Back (`↓`) → Forward (`↑`)** | Slapshot windup & fire *(release to center to fake)* | Flick toward opponent: Body check |
-| **Right Stick (`RS`) Left / Right (`←` / `→`)** | Backhand / forehand deke | Flick toward opponent: Body check |
-| **`RT`** | Aimed pass *(or call for pass off-puck)* | Switch player |
-| **`A`** | Protect puck | Stick lift / tie-up |
+| **Right Stick (`RS`) Push Forward (`↑`)** | Wrist / snap shot | One-timer off-puck • Defense: check forward |
+| **Right Stick (`RS`) Pull Back (`↓`) → Forward (`↑`)** | Slapshot windup & fire *(release to center to fake)* | Defense: directional body check |
+| **Right Stick (`RS`) Left / Right (`←` / `→`)** | Wide left / right deke | Defense: directional body check toward opponent |
+| **Right Stick (`RS`) on Faceoff** | — | Flick in any direction (`↓` back, `←`/`→`/`↑` push) right at the puck drop to win the draw |
+| **`A`** | Protect puck | **Teammate has puck:** tap stick & call for pass • **Defense:** stick lift |
+| **`RT`** | Aimed pass | **Teammate has puck:** call for pass • **Defense:** switch player |
 | **`RB`** | Optional shot shortcut *(tap wrist / hold slap)* | Poke check |
 | **`X`** | Optional wrist shot shortcut | Body check |
 | **`B`** | Optional slapshot shortcut | Switch player |

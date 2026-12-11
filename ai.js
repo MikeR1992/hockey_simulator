@@ -3745,8 +3745,8 @@ export function updateAllSkaterStickSides(state, dt) {
     // 2. Breakaway Deke / Cut-Across or Open-Ice Stickhandling Weave (Forehand <-> Backhand)
     const humanDeke = p.humanCtrl ? (p.humanCtrl.dekeSide || 0) : 0;
     if (humanDeke !== 0) {
-      // Controller RS: right = forehand pocket, left = backhand pull across the body
-      targetSide = humanDeke > 0 ? 1.0 : -1.0;
+      // Controller RS left/right: sweep puck & stick visibly wide to the skater's left (-1) or right (+1)
+      targetSide = humanDeke * handSign * 1.55;
       shielding = false;
     } else if (!shielding) {
       if (p.breakawayPlan && (p.breakawayPlan.type === 'deke' || p.breakawayPlan.type === 'across')) {
@@ -3765,13 +3765,14 @@ export function updateAllSkaterStickSides(state, dt) {
 
     // Keep blade/puck off glass collision if skating flush along side boards
     const testY = targetSide > 0 ? fhY : bhY;
-    if (testY < 3.2 || testY > RINK.H - 3.2) {
+    if (humanDeke === 0 && (testY < 3.2 || testY > RINK.H - 3.2)) {
       targetSide = -targetSide;
     }
 
     p.isShieldingPuck = shielding;
-    const slewRate = shielding ? 11.5 : 8.8;
-    p.puckHandleSide = clamp(lerp(p.puckHandleSide ?? 1.0, targetSide, clamp(dt * slewRate, 0, 1)), -1.0, 1.0);
+    const slewRate = humanDeke !== 0 ? 22.0 : (shielding ? 11.5 : 8.8);
+    const maxSide = humanDeke !== 0 ? 1.55 : 1.0;
+    p.puckHandleSide = clamp(lerp(p.puckHandleSide ?? 1.0, targetSide, clamp(dt * slewRate, 0, 1)), -maxSide, maxSide);
   }
 }
 
