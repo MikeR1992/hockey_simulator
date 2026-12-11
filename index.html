@@ -1989,14 +1989,116 @@
 
     let viewMode = 'broadcast';
     let renderer3d = null;
-    try {
-      renderer3d = new HockeyRenderer3D(threeMount);
-      window.__hsimDebug = { get renderer3d() { return renderer3d; }, get state() { return state; } };
-    } catch (err) {
-      console.warn('WebGL 3D initialization failed, falling back to 2D:', err);
+    let last3dView = 'broadcast';
+    let renderer3dQuality = null;
+
+    // --- 3D renderer bootstrap ---------------------------------------------
+    // The game is meant to be 3D. If WebGL fails (GPU driver hiccup, Chrome
+    // "WebGL hit a snag", hardware acceleration disabled) we retry with safer
+    // settings, recover lost contexts, and tell the player clearly what is
+    // happening instead of silently showing the 2D classic view.
+    function showGfxBanner(html, kind = 'warn') {
+      let el = document.getElementById('gfxBanner');
+      if (!html) { if (el) el.remove(); return; }
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'gfxBanner';
+        el.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:99999;max-width:min(720px,92vw);padding:12px 16px 12px 16px;border-radius:12px;font:600 14px/1.45 system-ui,sans-serif;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.45);';
+        document.body.appendChild(el);
+      }
+      el.style.background = kind === 'ok' ? 'rgba(22,101,52,.95)' : 'rgba(153,27,27,.95)';
+      el.innerHTML = html + ' <button type="button" style="margin-left:10px;background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;padding:3px 10px;cursor:pointer;font-weight:700">✕</button>';
+      el.querySelector('button').onclick = () => el.remove();
+      if (kind === 'ok') setTimeout(() => { if (el.isConnected) el.remove(); }, 3500);
+    }
+    function disposeRenderer3D(r) {
+      if (!r) return;
+      try { r.disposed = true; } catch (_) {}
+      try { r.renderer.dispose(); } catch (_) {}
+      try { r.renderer.forceContextLoss && r.renderer.forceContextLoss(); } catch (_) {}
+      try { r.renderer.domElement.remove(); } catch (_) {}
+    }
+    let contextLostTimer = null;
+    function tryCreateRenderer3D() {
+      const attempts = [
+        {},
+        { antialias: false, powerPreference: 'default' },
+        { antialias: false, powerPreference: 'low-power', failIfMajorPerformanceCaveat: false }
+      ];
+      for (const glOptions of attempts) {
+        try {
+          threeMount.querySelectorAll('canvas.webgl-canvas').forEach(c => c.remove());
+          const r = new HockeyRenderer3D(threeMount, {
+            glOptions,
+            onContextLost: lost => {
+              console.warn('WebGL context lost — waiting for the browser to restore it…');
+              clearTimeout(contextLostTimer);
+              contextLostTimer = setTimeout(() => {
+                if (renderer3d === lost && lost.contextLost) rebuildRenderer3D('context-lost');
+              }, 2500);
+            },
+            onContextRestored: () => {
+              clearTimeout(contextLostTimer);
+              try { renderer3d && renderer3d.resize(); } catch (_) {}
+            }
+          });
+          if (renderer3dQuality) { try { r.setQualityPreset(renderer3dQuality); } catch (_) {} }
+          return r;
+        } catch (err) {
+          console.warn('WebGL 3D initialization attempt failed', glOptions, err);
+        }
+      }
+      return null;
+    }
+    function show2dFallbackWarning() {
+      showGfxBanner('⚠️ 3D graphics could not start (WebGL is unavailable), so the game is showing the 2D view. ' +
+        'Fix: in Chrome/Edge open Settings → System → turn ON “Use graphics acceleration when available”, relaunch the browser, ' +
+        'then reload this page. (You can check chrome://gpu — “WebGL” should say Hardware accelerated.)');
+    }
+    function rebuildRenderer3D(reason) {
+      const old = renderer3d;
+      renderer3d = null;
+      disposeRenderer3D(old);
+      const r = tryCreateRenderer3D();
+      if (!r) {
+        if (viewMode !== '2d') {
+          last3dView = viewMode;
+          viewMode = '2d';
+          document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === '2d'));
+          threeMount.classList.add('hidden-view');
+          canvas.classList.remove('hidden-view');
+          try { resize(); } catch (_) {}
+        }
+        show2dFallbackWarning();
+        return false;
+      }
+      renderer3d = r;
+      if (viewMode === '2d') viewMode = last3dView || 'broadcast';
+      document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === viewMode));
+      canvas.classList.add('hidden-view');
+      threeMount.classList.remove('hidden-view');
+      try { renderer3d.setCameraMode(viewMode); renderer3d.resize(); } catch (_) {}
+      if (reason) showGfxBanner('✅ 3D graphics restored.', 'ok');
+      else showGfxBanner(null);
+      return true;
+    }
+    // Called whenever 3D is wanted (match start, camera button) — retries if the GPU came back.
+    let lastRendererRetryAt = 0;
+    function ensureRenderer3D() {
+      if (renderer3d) return true; // (a lost context is rebuilt by its own timer)
+      const now = performance.now();
+      if (now - lastRendererRetryAt < 4000) return false;
+      lastRendererRetryAt = now;
+      return rebuildRenderer3D('retry');
+    }
+
+    renderer3d = tryCreateRenderer3D();
+    window.__hsimDebug = { get renderer3d() { return renderer3d; }, get state() { return state; } };
+    if (!renderer3d) {
       viewMode = '2d';
       threeMount.classList.add('hidden-view');
       canvas.classList.remove('hidden-view');
+      setTimeout(show2dFallbackWarning, 400);
     }
 
     function resize() {
@@ -2183,14 +2285,17 @@
     });
     document.getElementById('btnHudCam').addEventListener('click', e => {
       e.stopPropagation();
-      const order = ['game', 'broadcast', 'action', '2d'];
-      const next = order[(order.indexOf(viewMode) + 1) % order.length];
+      // 3D angles only — the 2D classic view stays available from the classic
+      // control panel but is never one accidental click away during play.
+      const order = ['game', 'broadcast', 'action'];
+      const next = order[(order.indexOf(viewMode) + 1) % order.length]; // from 2D/orbit → 'game'
       setViewModeExternal(next);
     });
 
     function syncQualityPreset(val) {
       document.getElementById('menuQualitySelect').value = val;
       document.getElementById('qualitySelect').value = val;
+      renderer3dQuality = val;
       if (renderer3d) renderer3d.setQualityPreset(val);
     }
     document.getElementById('menuQualitySelect').addEventListener('change', e => syncQualityPreset(e.target.value));
@@ -2280,7 +2385,8 @@
     document.querySelectorAll('.view-btn').forEach(btn => {
       btn.onclick = () => {
         const nextView = btn.dataset.view;
-        if (nextView !== '2d' && !renderer3d) return;
+        if (nextView !== '2d' && !renderer3d && !ensureRenderer3D()) return;
+        if (nextView !== '2d') last3dView = nextView;
         viewMode = nextView;
         document.querySelectorAll('.view-btn').forEach(b => b.classList.toggle('active', b === btn));
         syncActionZoomButton();
@@ -2447,7 +2553,8 @@
     // Expose controller for testing & external MEHL scripting
     window.__sim = {
       state,
-      renderer3d,
+      get renderer3d() { return renderer3d; },
+      getViewMode: () => viewMode,
       sfx,
       commentary,
       replay,
@@ -2498,6 +2605,8 @@
     // Season / Playoffs with saves, LAN / Radmin multiplayer via scripts/game_server.mjs
     // ========================================================================
     function setViewModeExternal(mode) {
+      if (!mode || mode === '2d') mode = 'broadcast'; // Play Hub / HUD never select 2D
+      if (!renderer3d) ensureRenderer3D();
       const btn = document.querySelector(`.view-btn[data-view="${mode}"]`);
       if (btn && viewMode !== mode) btn.click();
     }

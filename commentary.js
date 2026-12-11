@@ -638,6 +638,8 @@ export class CommentaryDirector {
 
     // Neural TTS status: defaults to false until /api/tts/status explicitly responds 200 OK
     this.neuralAvailable = false;
+    this.neuralReady = false;
+    this._reprobeTimer = null;
     this.bufferCache = new Map();
     this.inflightFetches = new Map();
 
@@ -728,12 +730,24 @@ export class CommentaryDirector {
       if (resp.ok) {
         const data = await resp.json();
         this.neuralAvailable = Boolean(data && data.available !== false);
+        // Voices still downloading / loading (e.g. first launch of the game server):
+        // keep checking so Halbarad & Bilbo take over as soon as they're warm.
+        this.neuralReady = Boolean(this.neuralAvailable && data.ready !== false);
+        if (this.neuralAvailable && !this.neuralReady) this._scheduleNeuralReprobe();
       } else {
         this.neuralAvailable = false;
       }
     } catch (_) {
       this.neuralAvailable = false;
     }
+  }
+
+  _scheduleNeuralReprobe(ms = 4000) {
+    if (this._reprobeTimer || typeof setTimeout === 'undefined') return;
+    this._reprobeTimer = setTimeout(() => {
+      this._reprobeTimer = null;
+      this._probeNeuralTTS();
+    }, ms);
   }
 
   setMode(nextMode) {
@@ -815,9 +829,14 @@ export class CommentaryDirector {
         });
         if (!resp.ok) {
           if (resp.status === 404 || resp.status === 405) this.neuralAvailable = false;
+          else if (resp.status === 503 || resp.status === 502) {
+            this.neuralReady = false;
+            this._scheduleNeuralReprobe();
+          }
           return null;
         }
         this.neuralAvailable = true;
+        this.neuralReady = true;
         const arr = await resp.arrayBuffer();
         const audioBuf = await ctx.decodeAudioData(arr.slice(0));
         if (this.bufferCache.size >= 80) {
@@ -955,8 +974,10 @@ export class CommentaryDirector {
         return;
       }
 
-      // Fallback: Browser Web Speech API with two distinct voice profiles
-      if (typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
+      // Fallback: Browser Web Speech API with two distinct voice profiles — only when
+      // neural voices are truly unavailable (not while they are still warming up).
+      const neuralWarming = this.neuralAvailable && !this.neuralReady;
+      if (!neuralWarming && typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
         const utter = new SpeechSynthesisUtterance(this._prepareSpeechText(turn.text));
         const voices = window.speechSynthesis.getVoices() || [];
         const enVoices = voices.filter(v => /^en/i.test(v.lang));

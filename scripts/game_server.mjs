@@ -2,7 +2,9 @@
 // Hockey Simulator — zero-dependency game server (Node >= 18, node: built-ins only).
 //
 //  * Serves the repo root as static files ('/' -> index.html).
-//  * /api/tts*        -> proxied to MEHL_TTS_URL (default http://127.0.0.1:8001/api/tts).
+//  * /api/tts*        -> neural commentary voices: proxied to MEHL_TTS_URL (default
+//                        http://127.0.0.1:8001/api/tts) when the MEHL server runs, else
+//                        served by the built-in Piper sidecar (scripts/tts_sidecar.py).
 //  * /api/server-info -> addresses / URLs to share with friends.
 //  * /api/saves[/slug]-> JSON save files in <repo>/saves/.
 //  * /ws              -> hand-rolled RFC6455 WebSocket relay (one host, many guests).
@@ -15,6 +17,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -186,37 +189,236 @@ function notFound(res, status, msg) {
 }
 
 // ---------------------------------------------------------------------------
-// /api/tts proxy (mirrors scripts/serve_with_tts.py)
+// /api/tts — neural commentary voices (Halbarad + Bilbo, Piper TTS)
+//
+//  1. If the MEHL server is running (MEHL_TTS_URL), proxy to it.
+//  2. Otherwise auto-start the built-in sidecar scripts/tts_sidecar.py
+//     (same voices & settings as MEHL). If Python has no piper-tts, a private
+//     venv is created in <repo>/.tts/venv and piper-tts is installed there once.
 // ---------------------------------------------------------------------------
 
-async function proxyTts(req, res, url) {
-  // '/api/tts/foo?x=1' -> TTS_URL + '/foo?x=1'
+const TTS_DIR = path.join(ROOT, '.tts');
+const TTS_SIDECAR = path.join(ROOT, 'scripts', 'tts_sidecar.py');
+const LOCAL_TTS_ENABLED = process.env.HSIM_LOCAL_TTS !== '0';
+const ttsState = {
+  upstreamOk: null,
+  upstreamCheckedAt: 0,
+  local: { state: 'idle', stage: '', port: 0, proc: null, error: null, python: null, restarts: 0 },
+};
+
+function ttsLog(msg) { console.log(`[voices] ${msg}`); }
+
+function runCmd(cmd, args, { timeoutMs = 20000, onLine = null } = {}) {
+  return new Promise((resolve) => {
+    let out = '';
+    let child;
+    try {
+      child = spawn(cmd, args, { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      return resolve({ code: -1, out: String(e.message || e) });
+    }
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* ignore */ } }, timeoutMs);
+    const feed = (d) => {
+      const s = d.toString();
+      out += s;
+      if (out.length > 20000) out = out.slice(-20000);
+      if (onLine) s.split(/\r?\n/).filter(Boolean).forEach(onLine);
+    };
+    child.stdout.on('data', feed);
+    child.stderr.on('data', feed);
+    child.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out: String(e.message || e) }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out }); });
+  });
+}
+
+function venvPython() {
+  return process.platform === 'win32'
+    ? path.join(TTS_DIR, 'venv', 'Scripts', 'python.exe')
+    : path.join(TTS_DIR, 'venv', 'bin', 'python');
+}
+
+async function findPiperPython() {
+  const L = ttsState.local;
+  const candidates = [];
+  if (process.env.HSIM_TTS_PYTHON) candidates.push([process.env.HSIM_TTS_PYTHON]);
+  if (fs.existsSync(venvPython())) candidates.push([venvPython()]);
+  const system = process.platform === 'win32' ? [['py', '-3'], ['python'], ['python3']] : [['python3'], ['python']];
+  candidates.push(...system);
+
+  L.stage = 'checking Python for piper-tts';
+  for (const c of candidates) {
+    const r = await runCmd(c[0], [...c.slice(1), TTS_SIDECAR, '--check'], { timeoutMs: 30000 });
+    if (r.code === 0) return c;
+  }
+  // No piper-tts anywhere — create a private venv and install it (one time).
+  let basePy = null;
+  for (const c of system) {
+    const r = await runCmd(c[0], [...c.slice(1), '-c', 'import sys; assert sys.version_info >= (3, 9); print(sys.version)']);
+    if (r.code === 0) { basePy = c; break; }
+  }
+  if (!basePy) throw new Error('Python 3.9+ was not found (install it from python.org and tick "Add python.exe to PATH")');
+  await fsp.mkdir(TTS_DIR, { recursive: true });
+  if (!fs.existsSync(venvPython())) {
+    L.stage = 'creating .tts/venv';
+    ttsLog('First run: creating a private Python environment for the commentary voices (.tts/venv)…');
+    const r = await runCmd(basePy[0], [...basePy.slice(1), '-m', 'venv', path.join(TTS_DIR, 'venv')], { timeoutMs: 180000 });
+    if (r.code !== 0) throw new Error('could not create venv: ' + r.out.slice(-400));
+  }
+  L.stage = 'installing piper-tts';
+  ttsLog('First run: installing piper-tts (neural voices engine, ~60 MB). This happens once…');
+  const r = await runCmd(venvPython(), ['-m', 'pip', 'install', '--disable-pip-version-check', 'piper-tts'], { timeoutMs: 15 * 60000 });
+  if (r.code !== 0) throw new Error('pip install piper-tts failed: ' + r.out.slice(-600));
+  const chk = await runCmd(venvPython(), [TTS_SIDECAR, '--check'], { timeoutMs: 60000 });
+  if (chk.code !== 0) throw new Error('piper-tts installed but not importable: ' + chk.out.slice(-400));
+  return [venvPython()];
+}
+
+async function startLocalTts() {
+  const L = ttsState.local;
+  if (!LOCAL_TTS_ENABLED || L.state === 'starting' || L.state === 'loading' || L.state === 'ready') return;
+  L.state = 'starting';
+  L.error = null;
+  try {
+    if (!L.python) L.python = await findPiperPython();
+  } catch (e) {
+    L.state = 'failed';
+    L.error = String(e.message || e);
+    ttsLog(`Built-in neural voices unavailable: ${L.error}`);
+    ttsLog('Commentary will use the browser\'s built-in voices instead.');
+    return;
+  }
+  const [cmd, ...pre] = L.python;
+  L.stage = 'launching voice engine';
+  const child = spawn(cmd, [...pre, TTS_SIDECAR, '--port', '0'], {
+    cwd: ROOT, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PYTHONUNBUFFERED: '1' },
+  });
+  L.proc = child;
+  let buf = '';
+  const onLine = (line) => {
+    const m = /^TTS_PORT (\d+)/.exec(line);
+    if (m) { L.port = parseInt(m[1], 10); L.state = 'loading'; L.stage = 'loading voices'; return; }
+    if (line.startsWith('TTS_READY')) {
+      L.state = 'ready'; L.stage = 'ready';
+      ttsLog('Neural commentary voices ready (Halbarad + Bilbo).');
+      return;
+    }
+    if (line.startsWith('TTS_FAILED')) { L.error = line.slice(11); ttsLog(`Voice engine failed: ${L.error}`); return; }
+    if (line.startsWith('[tts]')) { L.stage = line.slice(6); ttsLog(line.slice(6)); }
+  };
+  child.stdout.on('data', (d) => {
+    buf += d.toString();
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); }
+  });
+  child.stderr.on('data', () => { /* onnxruntime warnings — ignore */ });
+  child.on('error', (e) => { L.error = String(e.message || e); });
+  child.on('exit', (code) => {
+    const wasReady = L.state === 'ready';
+    L.proc = null;
+    L.port = 0;
+    L.state = 'failed';
+    if (!L.error) L.error = `voice engine exited (code ${code})`;
+    if (wasReady && L.restarts < 3 && !shuttingDown) {
+      L.restarts += 1;
+      L.state = 'idle';
+      ttsLog('Voice engine stopped unexpectedly — restarting…');
+      setTimeout(startLocalTts, 1000);
+    }
+  });
+}
+
+let shuttingDown = false;
+function stopLocalTts() {
+  shuttingDown = true;
+  const p = ttsState.local.proc;
+  if (p) { try { p.stdin.end(); } catch { /* ignore */ } try { p.kill(); } catch { /* ignore */ } }
+}
+process.on('exit', stopLocalTts);
+process.on('SIGHUP', () => process.exit(0)); // console window closed (Windows) / terminal hangup
+
+async function checkUpstreamTts(force = false) {
+  const now = Date.now();
+  if (!force && ttsState.upstreamOk !== null && now - ttsState.upstreamCheckedAt < 15000) return ttsState.upstreamOk;
+  ttsState.upstreamCheckedAt = now;
+  try {
+    const r = await fetch(TTS_URL + '/status', { signal: AbortSignal.timeout(1500) });
+    const d = r.ok ? await r.json().catch(() => null) : null;
+    ttsState.upstreamOk = Boolean(d && d.available !== false);
+  } catch {
+    ttsState.upstreamOk = false;
+  }
+  return ttsState.upstreamOk;
+}
+
+async function initTts() {
+  if (await checkUpstreamTts(true)) {
+    ttsLog(`Using MEHL server voices at ${TTS_URL}`);
+    return;
+  }
+  if (!LOCAL_TTS_ENABLED) return;
+  ttsLog('MEHL server not running — starting the built-in neural voices…');
+  startLocalTts();
+}
+
+async function proxyTo(base, req, res, url, body, timeoutMs) {
   const suffix = url.pathname.slice('/api/tts'.length) + url.search;
-  const target = TTS_URL + suffix;
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) {
     if (['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'upgrade'].includes(k)) continue;
     headers[k] = v;
   }
+  if (body && !headers['content-type']) headers['content-type'] = 'application/json';
+  const upstream = await fetch(base + suffix, {
+    method: req.method,
+    headers,
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const data = Buffer.from(await upstream.arrayBuffer());
+  res.writeHead(upstream.status, {
+    'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
+    'Content-Length': data.length,
+    'Access-Control-Allow-Origin': '*',
+  });
+  res.end(req.method === 'HEAD' ? undefined : data);
+}
+
+async function proxyTts(req, res, url) {
+  const isStatus = url.pathname.replace(/\/+$/, '') === '/api/tts/status';
   try {
     let body;
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      body = await readBody(req, MAX_SAVE_BYTES);
-      if (!headers['content-type']) headers['content-type'] = 'application/json';
+    if (req.method !== 'GET' && req.method !== 'HEAD') body = await readBody(req, 256 * 1024);
+    const L = ttsState.local;
+    // Built-in voices already warm → use them.
+    if (L.state === 'ready' && L.port) {
+      return await proxyTo(`http://127.0.0.1:${L.port}/api/tts`, req, res, url, body, 30000);
     }
-    const upstream = await fetch(target, {
-      method: req.method,
-      headers,
-      body,
-      signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
-    });
-    const data = Buffer.from(await upstream.arrayBuffer());
-    res.writeHead(upstream.status, {
-      'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
-      'Content-Length': data.length,
-      'Access-Control-Allow-Origin': '*',
-    });
-    res.end(req.method === 'HEAD' ? undefined : data);
+    // MEHL server running → use it.
+    if (await checkUpstreamTts()) {
+      try {
+        return await proxyTo(TTS_URL, req, res, url, body, TTS_TIMEOUT_MS);
+      } catch (e) {
+        ttsState.upstreamOk = false;
+        if (res.headersSent) return res.destroy();
+      }
+    }
+    // Otherwise make sure the built-in engine is (being) started.
+    if (L.state === 'idle') startLocalTts();
+    if (L.state === 'loading' && L.port && isStatus) {
+      return await proxyTo(`http://127.0.0.1:${L.port}/api/tts`, req, res, url, body, 5000);
+    }
+    const warming = L.state === 'starting' || L.state === 'loading';
+    if (isStatus) {
+      return sendJson(res, 200, {
+        available: warming,
+        ready: false,
+        loading: warming,
+        stage: L.stage || L.state,
+        error: L.error,
+        engine: 'piper-tts (built-in game server voices)',
+      });
+    }
+    return sendJson(res, warming ? 503 : 502, { ok: false, available: warming, stage: L.stage, error: L.error || 'voices not ready' });
   } catch (err) {
     if (!res.headersSent) sendJson(res, 502, { ok: false, available: false, error: String(err && err.message || err) });
     else res.destroy();
@@ -807,7 +1009,7 @@ function start(host) {
     }
     process.exit(1);
   });
-  server.listen({ port: PORT, host, ipv6Only: false }, () => printBanner());
+  server.listen({ port: PORT, host, ipv6Only: false }, () => { printBanner(); initTts(); });
 }
 
 start('::');

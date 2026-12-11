@@ -2286,7 +2286,20 @@ export class HockeyRenderer3D {
     this.disposed = false;
 
     // 1. WebGL Renderer (analytical soft directional shadows by default so laptops & phones both fly at 60 FPS!)
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer(Object.assign(
+      { antialias: true, powerPreference: 'high-performance' },
+      options.glOptions || {}
+    ));
+    this.contextLost = false;
+    this.renderer.domElement.addEventListener('webglcontextlost', ev => {
+      ev.preventDefault(); // allow the browser to restore the context
+      this.contextLost = true;
+      if (typeof options.onContextLost === 'function') options.onContextLost(this);
+    }, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      if (typeof options.onContextRestored === 'function') options.onContextRestored(this);
+    }, false);
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;

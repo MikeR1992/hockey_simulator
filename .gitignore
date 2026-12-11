@@ -1,2 +1,4 @@
 *.blend1
 saves/
+.tts/
+__pycache__/

@@ -6,7 +6,7 @@ A dependency-free playable **3-on-3 + Goalies** hockey game and AI simulator fea
 
 ## Quick Start — How to Launch the Game (Host / Solo)
 
-> **One-time setup (Host PC only):** Install **[Node.js LTS](https://nodejs.org)** (Windows PowerShell: `winget install OpenJS.NodeJS.LTS`). No `npm install` is needed — the server uses only built-in Node modules.
+> **One-time setup (Host PC only):** Install **[Node.js LTS](https://nodejs.org)** (Windows PowerShell: `winget install OpenJS.NodeJS.LTS`). No `npm install` is needed — the server uses only built-in Node modules. For the neural announcer voices, also have **[Python 3.9+](https://www.python.org/downloads/)** installed (`winget install Python.Python.3.12`) — the server sets up the voices automatically on first launch (see *Commentary Voices* below).
 
 1. **Download or clone this repository** to your PC:
    ```bash
@@ -97,6 +97,18 @@ All menus work with the mouse. In-game keyboard bindings:
 - **Friend can't load the link:** Make sure both of you are connected in the same Radmin VPN network, the host's "Hockey Simulator Server" window is still open, and Windows Firewall allowed Node.js on **Private networks**.
 - **Controller not showing up:** Make sure the browser tab is focused, then press any button on the Xbox controller (browsers only expose gamepads after the first button press).
 - **Port 8080 already in use:** Close any previous server window or launch with a different port (`set PORT=8081` then `play.bat`, or `PORT=8081 ./play.sh`).
+- **Game shows the flat 2D rink instead of 3D:** A red banner explains when 3D (WebGL) couldn't start. In Chrome/Edge open **Settings → System**, turn on **"Use graphics acceleration when available"**, relaunch the browser and reload the page (check `chrome://gpu` — WebGL should say *Hardware accelerated*). The game also retries 3D automatically when a match starts or you press **🎥 Cam** (which now only cycles the 3D cameras), and recovers on its own if the graphics driver resets mid-game.
+- **Commentary voices sound robotic:** See *Commentary Voices* below — usually Python isn't installed on the host PC, or the voices are still downloading on first launch.
+
+### Commentary Voices (built in)
+The announcers (Halbarad & Bilbo) use local **Piper neural voices** — the same ones as the MEHL broadcast booth. If the MEHL server is running, the game uses it; otherwise the game server starts its own voice engine automatically (`scripts/tts_sidecar.py`). This needs **Python 3.9+** on the host PC ([python.org](https://www.python.org/downloads/) — tick *"Add python.exe to PATH"*). On the very first launch it installs `piper-tts` into a private `.tts/venv` folder and downloads the two voice models (~120 MB total); until then commentary shows as captions. Friends connected over Radmin hear the same voices (served by the host).
+
+The server window tells you which voices are active:
+- `[voices] Using MEHL server voices …` — MEHL is running and provides the voices.
+- `[voices] Neural commentary voices ready (Halbarad + Bilbo).` — the built-in voice engine is running.
+- `[voices] Built-in neural voices unavailable: …` — read the reason (usually Python missing); the browser's built-in voices are used instead.
+
+Voice models are cached in `~/.cache/mehl_piper_voices` (shared with MEHL). Set `HSIM_LOCAL_TTS=0` to disable the built-in engine, or `HSIM_TTS_PYTHON=C:\path\to\python.exe` to choose a specific Python.
 
 ---
 
