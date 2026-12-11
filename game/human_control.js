@@ -114,6 +114,20 @@ export class HumanControlDirector {
     slot.cur = intent ? { ...EMPTY_INTENT, ...intent } : { ...EMPTY_INTENT };
   }
 
+  consumeAllEdges() {
+    for (const s of this.slots) {
+      s.prev = { ...s.cur };
+      s.actions = [];
+      s.rsWindup = false;
+      s.rsWindupGrace = 0;
+      s.rsSlapCharge = 0;
+      s.slapCharging = false;
+      s.slapCharge = 0;
+      s.rbHeld = 0;
+      s.bHeld = 0;
+    }
+  }
+
   getControlledPlayer(state, key) {
     const slot = this.byKey.get(key);
     if (!slot || !slot.controlledId) return null;

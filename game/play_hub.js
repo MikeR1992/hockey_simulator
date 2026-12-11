@@ -185,29 +185,79 @@ class PlayHub {
       if (this.mode !== 'host' || !Array.isArray(msg.devs)) return;
       const cid = this._peerClientIds ? this._peerClientIds[msg.from] : null;
       const guestCam = msg.cam || 'game';
+      let slotsChanged = false;
       for (const d of msg.devs) {
         const key = `${msg.from}:${d.id}`;
         let dev = this.devices.get(key);
+        if (d.disconnected) {
+          if (dev && dev.connected !== false) {
+            dev.connected = false;
+            dev.cur = { ...EMPTY_INTENT };
+            dev.menuPrev = { ...EMPTY_INTENT };
+            slotsChanged = true;
+            this.dirty = true;
+          }
+          continue;
+        }
+        if (!dev && (d.kind || 'gamepad') === 'gamepad') {
+          const orphan = Array.from(this.devices.values()).find(
+            x => x.owner === msg.from && x.kind === 'gamepad' && x.connected === false
+          );
+          if (orphan) {
+            const oldKey = orphan.key;
+            this.devices.delete(oldKey);
+            orphan.key = key;
+            orphan.devId = d.id;
+            orphan.clientId = cid;
+            orphan.name = d.name || orphan.name;
+            orphan.connected = true;
+            orphan.cur = { ...EMPTY_INTENT, ...d.i };
+            orphan.menuPrev = orphan.cur;
+            this.devices.set(key, orphan);
+            const idx = this.deviceOrder.indexOf(oldKey);
+            if (idx >= 0) this.deviceOrder[idx] = key;
+            else this._syncDeviceOrder();
+            dev = orphan;
+            slotsChanged = true;
+            this.dirty = true;
+          }
+        }
         if (!dev) {
           dev = this._newDevice(key, msg.from, this._peerNames ? this._peerNames[msg.from] : 'Guest', d.name, d.kind);
           dev.devId = d.id;
           dev.clientId = cid;
           const savedKey = cid ? `${cid}:${d.id}` : null;
-          const saved = savedKey && this._savedGuestDevs ? this._savedGuestDevs.get(savedKey) : null;
-          if (saved && saved.exp > performance.now()) {
+          let saved = savedKey && this._savedGuestDevs ? this._savedGuestDevs.get(savedKey) : null;
+          if (!saved && cid && this._savedGuestDevs) {
+            for (const [sk, sv] of this._savedGuestDevs) {
+              if (sk.startsWith(`${cid}:`) && sv.exp > performance.now()) { saved = sv; this._savedGuestDevs.delete(sk); break; }
+            }
+          } else if (saved && savedKey) {
             this._savedGuestDevs.delete(savedKey);
+          }
+          if (saved && saved.exp > performance.now()) {
             dev.side = saved.side;
             dev.lockIdx = saved.lockIdx;
             dev.joinedAt = saved.joinedAt;
             this._syncDeviceOrder();
-            this._applySlots();
+            slotsChanged = true;
+          } else if (this._ensureMidMatchSide(dev)) {
+            slotsChanged = true;
           }
+        } else if (dev.connected === false) {
+          dev.connected = true;
+          dev.name = d.name || dev.name;
+          dev.menuPrev = { ...EMPTY_INTENT, ...d.i };
+          if (this._ensureMidMatchSide(dev)) { /* assigned */ }
+          slotsChanged = true;
+          this.dirty = true;
         }
         dev.camMode = guestCam;
         this.director.setSlotViewBasis(key, guestCam === 'game' ? 'end' : 'side');
         dev.cur = { ...EMPTY_INTENT, ...d.i };
         dev.lastSeen = performance.now();
       }
+      if (slotsChanged) this._applySlots();
     });
     net.on('act', msg => {
       if (this.mode !== 'host') return;
@@ -243,9 +293,23 @@ class PlayHub {
   // ==========================================================================
   // Devices (controllers)
   // ==========================================================================
+  _hasDeviceInput(intent) {
+    if (!intent) return false;
+    return Boolean(
+      intent.btn ||
+      Math.abs(intent.mx) > 0.2 ||
+      Math.abs(intent.my) > 0.2 ||
+      Math.abs(intent.rx) > 0.25 ||
+      Math.abs(intent.ry) > 0.25 ||
+      intent.lt > 0.25 ||
+      intent.rt > 0.25
+    );
+  }
+
   _newDevice(key, owner, ownerName, name, kind) {
     const dev = {
       key, owner, ownerName: ownerName || 'Player', name: name || 'Controller', kind: kind || 'gamepad',
+      connected: true,
       cur: { ...EMPTY_INTENT }, menuPrev: { ...EMPTY_INTENT }, side: null, lockIdx: null, ready: false,
       label: 'P?', color: '#94a3b8', joinedAt: performance.now(), lastSeen: performance.now()
     };
@@ -256,6 +320,35 @@ class PlayHub {
     return dev;
   }
 
+  _ensureMidMatchSide(dev) {
+    if (!this.match || !dev || dev.side) return false;
+    const ownerHasSide = Array.from(this.devices.values()).some(x => x !== dev && x.owner === dev.owner && x.side);
+    if (ownerHasSide) return false;
+
+    let pick = null;
+    if (dev.owner === 'local' && (this._lastLocalSide === 'left' || this._lastLocalSide === 'right')) {
+      pick = this._lastLocalSide;
+    }
+    if (!pick && this.save && Array.isArray(this.save.userTeamIds) && this.save.userTeamIds.length) {
+      const awayId = this.match.config && this.match.config.away && this.match.config.away.teamId;
+      const homeId = this.match.config && this.match.config.home && this.match.config.home.teamId;
+      if (awayId && this.save.userTeamIds.includes(awayId)) pick = 'left';
+      else if (homeId && this.save.userTeamIds.includes(homeId)) pick = 'right';
+    }
+    if (!pick) {
+      const leftTaken = Array.from(this.devices.values()).some(x => x !== dev && x.side === 'left');
+      pick = leftTaken ? 'right' : 'left';
+    }
+    dev.side = pick;
+    if (dev.owner === 'local') {
+      this._lastLocalSide = pick;
+      if ((this.settings.camera || 'game') === 'game' && this._localCamMode() !== 'game') {
+        this.api.setViewMode('game');
+      }
+    }
+    return true;
+  }
+
   _syncDeviceOrder() {
     const arr = Array.from(this.devices.values()).sort((a, b) => a.joinedAt - b.joinedAt);
     arr.forEach((d, i) => { d.label = `P${i + 1}`; d.color = SLOT_COLORS[i % SLOT_COLORS.length]; });
@@ -264,36 +357,99 @@ class PlayHub {
 
   _pollLocalDevices() {
     const devs = this.input.poll();
+    let slotsChanged = false;
+
+    // 1. Mark unplugged local gamepads as temporarily disconnected WITHOUT deleting their team/player-lock slot!
+    for (const dev of this.devices.values()) {
+      if (dev.owner === 'local' && dev.localId && dev.connected !== false && !devs.has(dev.localId)) {
+        if (dev.side) this._lastLocalSide = dev.side;
+        dev.connected = false;
+        dev.cur = { ...EMPTY_INTENT };
+        dev.menuPrev = { ...EMPTY_INTENT };
+        slotsChanged = true;
+        this._toast(`${dev.label} ${dev.name} disconnected — turn it back on to resume control`, 'warn');
+        this.dirty = true;
+      }
+    }
+
+    // 2. Sync active devices (and seamlessly reconnect or rebind if Windows assigned a new gamepad index!)
     for (const d of devs.values()) {
       const key = `local:${d.id}`;
       let dev = this.devices.get(key);
-      if (!dev) {
-        if (!(d.cur.btn || Math.abs(d.cur.mx) > 0.5 || Math.abs(d.cur.my) > 0.5)) continue; // wait for first press
-        dev = this._newDevice(key, 'local', this.playerName || 'Host', d.name, d.kind);
+
+      if (!dev && d.kind === 'gamepad') {
+        const orphan = Array.from(this.devices.values()).find(
+          x => x.owner === 'local' && x.kind === 'gamepad' && x.connected === false
+        );
+        if (orphan) {
+          const oldKey = orphan.key;
+          this.devices.delete(oldKey);
+          orphan.key = key;
+          orphan.localId = d.id;
+          orphan.name = d.name || orphan.name;
+          orphan.connected = true;
+          orphan.cur = d.cur;
+          orphan.menuPrev = d.cur;
+          this.devices.set(key, orphan);
+          const idx = this.deviceOrder.indexOf(oldKey);
+          if (idx >= 0) this.deviceOrder[idx] = key;
+          else this._syncDeviceOrder();
+          dev = orphan;
+          this._ensureMidMatchSide(dev);
+          slotsChanged = true;
+          this._toast(`🎮 ${dev.label} ${dev.name} reconnected — back in control!`, 'ok');
+          this.dirty = true;
+        }
       }
+
+      if (!dev) {
+        if (!this._hasDeviceInput(d.cur)) continue; // wait for first stick/trigger/button input
+        dev = this._newDevice(key, 'local', this.playerName || 'Host', d.name, d.kind);
+        dev.localId = d.id;
+        if (this._ensureMidMatchSide(dev)) {
+          slotsChanged = true;
+        }
+      } else if (dev.connected === false) {
+        dev.connected = true;
+        dev.name = d.name || dev.name;
+        dev.cur = d.cur;
+        dev.menuPrev = d.cur;
+        this._ensureMidMatchSide(dev);
+        slotsChanged = true;
+        this._toast(`🎮 ${dev.label} ${dev.name} reconnected — back in control!`, 'ok');
+        this.dirty = true;
+      }
+
       dev.cur = d.cur;
       dev.lastSeen = performance.now();
       dev.localId = d.id;
+      if (dev.side) this._lastLocalSide = dev.side;
     }
-    // remove unplugged local pads
-    for (const [k, dev] of this.devices) {
-      if (dev.owner === 'local' && dev.localId && !devs.has(dev.localId)) {
-        this.devices.delete(k);
-        this._syncDeviceOrder();
-        this._applySlots();
-        this.dirty = true;
+
+    if (slotsChanged) {
+      this._applySlots();
+      if (this.match) {
+        const localBasis = this._localCamMode() === 'game' ? 'end' : 'side';
+        for (const key of this.deviceOrder) {
+          const d = this.devices.get(key);
+          if (!d || !d.side || d.connected === false) continue;
+          if (d.owner === 'local') this.director.setSlotViewBasis(key, localBasis);
+          this.director.setIntent(key, d.cur);
+        }
+        this.director.consumeAllEdges();
+        this.director.onHumanPreStep(this.state);
       }
     }
   }
 
   _rumble(dev, strong, weak, ms) {
-    if (dev.owner === 'local' && dev.localId) this.input.rumble(dev.localId, strong, weak, ms);
+    if (dev.owner === 'local' && dev.localId && dev.connected !== false) this.input.rumble(dev.localId, strong, weak, ms);
   }
 
   _deviceView(dev) {
     return {
       key: dev.key, label: dev.label, color: dev.color, ownerName: dev.ownerName, name: dev.name, kind: dev.kind,
-      side: dev.side, lockIdx: dev.lockIdx, ready: dev.ready, owner: dev.owner
+      side: dev.side, lockIdx: dev.lockIdx, ready: dev.ready, owner: dev.owner, connected: dev.connected !== false
     };
   }
 
@@ -318,7 +474,7 @@ class PlayHub {
     const localCam = this._localCamMode();
     for (const key of this.deviceOrder) {
       const d = this.devices.get(key);
-      if (!d || !d.side) continue;
+      if (!d || !d.side || d.connected === false) continue;
       const prefix = d.side === 'left' ? 'L' : 'R';
       const cam = d.owner === 'local' ? localCam : (d.camMode || 'game');
       slots.push({
@@ -355,7 +511,7 @@ class PlayHub {
       const localBasis = this._localCamMode() === 'game' ? 'end' : 'side';
       for (const key of this.deviceOrder) {
         const d = this.devices.get(key);
-        if (!d || !d.side) continue;
+        if (!d || !d.side || d.connected === false) continue;
         if (d.owner === 'local') this.director.setSlotViewBasis(key, localBasis);
         this.director.setIntent(key, d.cur);
       }
@@ -433,18 +589,31 @@ class PlayHub {
   _guestFrame(rawDt) {
     const devs = this.input.poll();
     this.input.keyboardCaptured = true;
-    // send local controller intents + active camera mode to host (on change, plus 4 Hz heartbeat)
+    this._announced = this._announced || new Set();
     const cam = this._localCamMode();
     const list = [];
     for (const d of devs.values()) list.push({ id: d.id, name: d.name, kind: d.kind, i: d.cur });
-    const sig = `${cam}|${JSON.stringify(list)}`;
+
+    // Detect any previously announced guest gamepad that just disconnected
+    const disconnectedPayload = [];
+    for (const oldId of Array.from(this._announced)) {
+      if (oldId !== 'kb' && !devs.has(oldId)) {
+        this._announced.delete(oldId);
+        this._guestHadDisconnect = true;
+        disconnectedPayload.push({ id: oldId, kind: 'gamepad', disconnected: true, i: EMPTY_INTENT });
+      }
+    }
+
+    const sig = `${cam}|${JSON.stringify(list)}|${disconnectedPayload.length}`;
     const now = performance.now();
-    if (this.net && this.net.connected && list.length && (sig !== this._lastGuestIntents || now - this._lastGuestSend > 250)) {
-      // only announce devices after their first press, to match host behaviour
-      const active = list.filter(d => d.i.btn || Math.abs(d.i.mx) > 0.5 || Math.abs(d.i.my) > 0.5 || this._announced?.has(d.id));
-      this._announced = this._announced || new Set();
-      for (const d of active) this._announced.add(d.id);
-      if (active.length) this.net.send({ t: 'input', cam, devs: active });
+    if (this.net && this.net.connected && (list.length || disconnectedPayload.length) && (sig !== this._lastGuestIntents || now - this._lastGuestSend > 250)) {
+      const active = list.filter(d => this._hasDeviceInput(d.i) || this._announced.has(d.id) || (this._guestHadDisconnect && d.kind === 'gamepad'));
+      for (const d of active) {
+        this._announced.add(d.id);
+        if (d.kind === 'gamepad') this._guestHadDisconnect = false;
+      }
+      const out = [...disconnectedPayload, ...active];
+      if (out.length) this.net.send({ t: 'input', cam, devs: out });
       this._lastGuestIntents = sig;
       this._lastGuestSend = now;
     }
@@ -489,7 +658,7 @@ class PlayHub {
     const screen = this.model.screen;
     for (const key of this.deviceOrder) {
       const dev = this.devices.get(key);
-      if (!dev) continue;
+      if (!dev || dev.connected === false) continue;
       const P = bit => this._pressed(dev, bit);
       if (screen === 'teamselect') {
         this._teamSelectInput(dev, P);
@@ -506,8 +675,8 @@ class PlayHub {
   _teamSelectInput(dev, P) {
     const ts = this.model.ts;
     let changed = false;
-    if (P(BTN.LEFT)) { dev.side = dev.side === 'right' ? null : 'left'; dev.ready = false; dev.lockIdx = null; changed = true; }
-    if (P(BTN.RIGHT)) { dev.side = dev.side === 'left' ? null : 'right'; dev.ready = false; dev.lockIdx = null; changed = true; }
+    if (P(BTN.LEFT)) { dev.side = dev.side === 'right' ? null : 'left'; if (dev.owner === 'local' && dev.side) this._lastLocalSide = dev.side; dev.ready = false; dev.lockIdx = null; changed = true; }
+    if (P(BTN.RIGHT)) { dev.side = dev.side === 'left' ? null : 'right'; if (dev.owner === 'local' && dev.side) this._lastLocalSide = dev.side; dev.ready = false; dev.lockIdx = null; changed = true; }
     if ((P(BTN.UP) || P(BTN.DOWN)) && dev.side && !ts.locked) {
       this._cycleTeam(dev.side, P(BTN.UP) ? -1 : 1);
       changed = true;
@@ -576,10 +745,13 @@ class PlayHub {
   _gameInput() {
     for (const key of this.deviceOrder) {
       const dev = this.devices.get(key);
-      if (!dev) continue;
+      if (!dev || dev.connected === false) continue;
       if (this._pressed(dev, BTN.START) || (dev.kind === 'keyboard' && this._pressed(dev, BTN.BACK))) {
         if (this.api.isPresentationActive()) this.api.skipPresentation();
+        else if (this.state.paused && !this.visible) this._resume();
         else if (this.state.phase !== 'final') this._dispatch('pause');
+      } else if ((this._pressed(dev, BTN.A) || this._pressed(dev, BTN.B)) && this.state.paused && !this.visible) {
+        this._resume();
       } else if (this._pressed(dev, BTN.A) && this.api.isPresentationActive()) {
         this.api.skipPresentation();
       }
@@ -651,6 +823,7 @@ class PlayHub {
         const dir = Number(dirS);
         if (dir < 0) d.side = d.side === 'right' ? null : 'left';
         else d.side = d.side === 'left' ? null : 'right';
+        if (d.owner === 'local' && d.side) this._lastLocalSide = d.side;
         d.lockIdx = null; d.ready = false;
         this._applySlots();
         break;
@@ -855,6 +1028,7 @@ class PlayHub {
     this.model.screen = 'pause';
     this.model.focus = 0;
     this.open();
+    this.api.syncPauseButton();
   }
 
   _resume() {
@@ -862,6 +1036,22 @@ class PlayHub {
     this.model.paused = false;
     this.model.screen = 'none';
     this.hide();
+    if (this.mode !== 'guest') {
+      this._pollLocalDevices();
+      for (const d of this.devices.values()) d.menuPrev = d.cur;
+      this._applySlots();
+      if (this.match) {
+        const localBasis = this._localCamMode() === 'game' ? 'end' : 'side';
+        for (const key of this.deviceOrder) {
+          const d = this.devices.get(key);
+          if (!d || !d.side || d.connected === false) continue;
+          if (d.owner === 'local') this.director.setSlotViewBasis(key, localBasis);
+          this.director.setIntent(key, d.cur);
+        }
+        this.director.consumeAllEdges();
+        this.director.onHumanPreStep(this.state);
+      }
+    }
     this.api.syncPauseButton();
   }
 
@@ -1208,8 +1398,36 @@ class PlayHub {
     document.body.appendChild(badge);
     this.netBadge = badge;
     badge.addEventListener('click', () => { this.netBadge.classList.toggle('ph-expanded'); });
+
+    const focusBanner = document.createElement('div');
+    focusBanner.className = 'ph-focus-banner ph-hidden';
+    focusBanner.textContent = '🎮 Game window unfocused — click anywhere on the ice so Chrome/Edge receives Xbox controller input';
+    focusBanner.addEventListener('click', () => { window.focus(); this._syncFocusBanner(); });
+    document.body.appendChild(focusBanner);
+    this.focusBanner = focusBanner;
+
+    const onWake = () => {
+      if (this.mode !== 'guest') this._pollLocalDevices();
+      this._syncFocusBanner();
+      this.dirty = true;
+    };
+    window.addEventListener('focus', onWake);
+    window.addEventListener('blur', () => this._syncFocusBanner());
+    window.addEventListener('gamepadconnected', onWake);
+    window.addEventListener('gamepaddisconnected', onWake);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) onWake(); });
     document.addEventListener('fullscreenchange', () => { this.dirty = true; });
-    setInterval(() => this._renderNetBadge(), 1000);
+    setInterval(() => { this._renderNetBadge(); this._syncFocusBanner(); }, 1000);
+  }
+
+  _syncFocusBanner() {
+    if (!this.focusBanner) return;
+    const inGame = (this.mode !== 'guest' && this.match && !this.visible) || (this.mode === 'guest' && this.guestInGame);
+    const hasLocalPad = this.mode === 'guest'
+      ? (Array.from(this.input.devices.values()).some(d => d.kind === 'gamepad') || Boolean(this._announced && Array.from(this._announced).some(id => id !== 'kb')))
+      : Array.from(this.devices.values()).some(d => d.owner === 'local' && d.kind === 'gamepad');
+    const unfocused = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
+    this.focusBanner.classList.toggle('ph-hidden', !(inGame && hasLocalPad && unfocused));
   }
 
   open() {
@@ -1374,7 +1592,7 @@ class PlayHub {
   _renderDevicesBar(m) {
     const devs = m.devices || [];
     if (!devs.length) return `<div class="ph-devices ph-empty">🎮 No controllers yet — press any button on an Xbox controller (or a key) to join.</div>`;
-    return `<div class="ph-devices">${devs.map(d => `<span class="ph-devchip" style="--c:${d.color}"><b>${esc(d.label)}</b> ${esc(d.ownerName)} <em>${d.kind === 'keyboard' ? '⌨️' : '🎮'} ${esc(d.name)}</em></span>`).join('')}</div>`;
+    return `<div class="ph-devices">${devs.map(d => `<span class="ph-devchip ${d.connected === false ? 'ph-devchip-off' : ''}" style="--c:${d.color}"><b>${esc(d.label)}</b> ${esc(d.ownerName)} <em>${d.kind === 'keyboard' ? '⌨️' : '🎮'} ${esc(d.name)}${d.connected === false ? ' • disconnected (turn back on)' : ''}</em></span>`).join('')}</div>`;
   }
 
   _renderScreen(m) {
@@ -1442,13 +1660,14 @@ class PlayHub {
 
   _renderChip(d) {
     const lockTxt = (() => {
+      if (d.connected === false) return 'Disconnected — turn controller on';
       if (!d.side) return 'Spectating';
       if (d.lockIdx == null) return 'Auto • follows puck';
       const sk = (this._chipSk || {})[d.side] || [];
       const s = sk.find(x => x.idx === d.lockIdx);
       return s ? `Locked • ${s.name}` : 'Auto • follows puck';
     })();
-    return `<div class="ph-chip ${d.ready ? 'ph-ready' : ''}" style="--c:${d.color}">
+    return `<div class="ph-chip ${d.ready ? 'ph-ready' : ''} ${d.connected === false ? 'ph-chip-off' : ''}" style="--c:${d.color}">
         <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|-1" title="Move left">◀</button>
         <div class="ph-chip-body">
           <div><b>${esc(d.label)}</b> ${esc(d.ownerName)} ${d.ready ? '✔' : ''}</div>

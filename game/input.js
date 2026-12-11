@@ -177,9 +177,13 @@ export class InputManager {
       if (d.cur.btn || d.cur.mx || d.cur.my) d.lastActive = now;
     }
     const pads = (navigator.getGamepads && navigator.getGamepads()) || [];
-    for (const gp of pads) {
+    const seenPadIds = new Set();
+    for (let idx = 0; idx < pads.length; idx++) {
+      const gp = pads[idx];
       if (!gp || !gp.connected) continue;
-      const id = `pad${gp.index}`;
+      const padIndex = typeof gp.index === 'number' ? gp.index : idx;
+      const id = `pad${padIndex}`;
+      seenPadIds.add(id);
       let d = this.devices.get(id);
       if (!d) {
         const nm = String(gp.id || 'Gamepad').replace(/\(.*?\)/g, '').trim() || 'Gamepad';
@@ -187,7 +191,7 @@ export class InputManager {
           id,
           kind: 'gamepad',
           name: /xbox|xinput/i.test(gp.id) ? 'Xbox Controller' : nm.slice(0, 28),
-          index: gp.index,
+          index: padIndex,
           cur: { ...EMPTY_INTENT },
           prev: { ...EMPTY_INTENT },
           lastActive: now,
@@ -199,7 +203,15 @@ export class InputManager {
       d.pad = gp;
       d.prev = d.cur;
       d.cur = this.enabled ? this._readPad(gp) : { ...EMPTY_INTENT };
-      if (d.cur.btn || Math.abs(d.cur.mx) > 0.3 || Math.abs(d.cur.my) > 0.3) d.lastActive = now;
+      if (d.cur.btn || Math.abs(d.cur.mx) > 0.2 || Math.abs(d.cur.my) > 0.2 || Math.abs(d.cur.rx) > 0.25 || Math.abs(d.cur.ry) > 0.25) {
+        d.lastActive = now;
+      }
+    }
+    for (const [id, d] of this.devices) {
+      if (d.kind === 'gamepad' && !seenPadIds.has(id)) {
+        this.devices.delete(id);
+        this._emit('disconnected', d.pad || { index: d.index, id: d.name });
+      }
     }
     return this.devices;
   }

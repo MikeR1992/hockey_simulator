@@ -2355,6 +2355,10 @@
     document.getElementById('btnCloseNames').onclick = () => document.getElementById('rosterEditorDrawer').classList.add('hidden');
 
     document.getElementById('btnPlayPause').onclick = e => {
+      if (playHubRef && playHubRef.match) {
+        playHubRef._dispatch(state.paused ? 'resume' : 'pause');
+        return;
+      }
       state.paused = !state.paused;
       e.target.textContent = state.paused ? 'Resume' : 'Pause';
     };
