@@ -2912,6 +2912,28 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
       owner.debugScores = { shoot: shootScore, pass: bestPass.score, carry: carryScore, passOptions };
 
+      // --- Human teammate called for the puck (stick tap). The AI carrier decides whether it is
+      // actually an ADVANTAGE: never off a breakaway; with a clear lane to the net only if the
+      // caller is ahead of the puck and genuinely open; otherwise only through a clean lane.
+      if (owner.passCallFromId) {
+        const callAge = (owner.holdTimer || 0) - (owner.passCallHold || 0);
+        const callOpt = passOptions.find(o => o.target && o.target.id === owner.passCallFromId);
+        if (callAge < 0 || callAge > 1.6 || !callOpt || !callOpt.target.humanCtrl) {
+          owner.passCallFromId = null;
+        } else if (callAge >= 0.08 && callOpt.leadX !== undefined && !callOpt.blocked && !onBreakaway) {
+          const callerGain = (callOpt.leadX - owner.x) * attackDir;
+          const worthIt = hasClearPathToNet
+            ? (callerGain > 6 && callOpt.score >= 50)
+            : (callOpt.score >= 34 && (!callOpt.isBackward || defenderBlockingDrive || carrierStalled || nearestDef < 9.5));
+          if (worthIt) {
+            owner.passCallFromId = null;
+            executePass(owner, callOpt, state, onLog);
+            continue;
+          }
+          owner.aiDetail = hasClearPathToNet ? 'Heard the call — lane to the net is open, driving!' : 'Heard the call — waiting for a clean lane';
+        }
+      }
+
       let carryTag = onBreakaway ? 'BREAKAWAY!' : 'CARRY';
       let carryDetail = `Skating into scoring lane (Carry ${carryScore})`;
 

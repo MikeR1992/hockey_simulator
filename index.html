@@ -655,18 +655,39 @@
       return didCut;
     }
 
+    function applyReplayHud(hud) {
+      const wrap = document.getElementById('replayHud');
+      if (!wrap) return;
+      if (!hud) {
+        wrap.classList.add('hidden');
+        return;
+      }
+      wrap.classList.remove('hidden');
+      document.getElementById('replayEventTitle').textContent = hud.title;
+      document.getElementById('replayAngleTag').textContent = hud.angleLabel;
+      document.getElementById('btnReplayNextAngle').classList.toggle('hidden', !hud.hasNextAngle);
+    }
+    function applyCutsceneHud(hud) {
+      const wrap = document.getElementById('cutsceneHud');
+      if (!wrap) return;
+      if (!hud) {
+        wrap.classList.add('hidden');
+        return;
+      }
+      wrap.classList.remove('hidden');
+      document.getElementById('cutsceneKicker').textContent = hud.kicker;
+      document.getElementById('cutsceneTitle').textContent = hud.title;
+    }
+    const forwardPresentationHud = (which, hud) => {
+      if (playHubRef && playHubRef.onPresentationHud) {
+        try { playHubRef.onPresentationHud(which, hud); } catch (_) { /* offline */ }
+      }
+    };
+
     const replay = new InstantReplayController({
       onHudChange: hud => {
-        const wrap = document.getElementById('replayHud');
-        if (!wrap) return;
-        if (!hud) {
-          wrap.classList.add('hidden');
-          return;
-        }
-        wrap.classList.remove('hidden');
-        document.getElementById('replayEventTitle').textContent = hud.title;
-        document.getElementById('replayAngleTag').textContent = hud.angleLabel;
-        document.getElementById('btnReplayNextAngle').classList.toggle('hidden', !hud.hasNextAngle);
+        applyReplayHud(hud);
+        forwardPresentationHud('replay', hud);
       },
       onAngle2Start: meta => commentary.onReplayAngle2(meta),
       onReplayComplete: rep => {
@@ -695,15 +716,8 @@
     const cutscenes = new CutsceneController({
       commentary,
       onHudChange: hud => {
-        const wrap = document.getElementById('cutsceneHud');
-        if (!wrap) return;
-        if (!hud) {
-          wrap.classList.add('hidden');
-          return;
-        }
-        wrap.classList.remove('hidden');
-        document.getElementById('cutsceneKicker').textContent = hud.kicker;
-        document.getElementById('cutsceneTitle').textContent = hud.title;
+        applyCutsceneHud(hud);
+        forwardPresentationHud('cutscene', hud);
       }
     });
     const pregame = new PreGameShowController({
@@ -2332,11 +2346,13 @@
     };
     document.getElementById('btnReplayNextAngle').onclick = e => {
       e.stopPropagation();
-      replay.nextAngle();
+      if (playHubRef && playHubRef.isGuestGame()) playHubRef.requestNextReplayAngle();
+      else replay.nextAngle();
     };
     document.getElementById('btnReplaySkip').onclick = e => {
       e.stopPropagation();
-      replay.skip();
+      if (playHubRef && playHubRef.isGuestGame()) playHubRef.requestSkipPresentation();
+      else replay.skip();
     };
     document.getElementById('btnCutscenes').textContent = cutscenes.getButtonLabel();
     document.getElementById('btnCutscenes').onclick = e => {
@@ -2345,7 +2361,8 @@
     };
     document.getElementById('btnCutsceneSkip').onclick = e => {
       e.stopPropagation();
-      cutscenes.skip();
+      if (playHubRef && playHubRef.isGuestGame()) playHubRef.requestSkipPresentation();
+      else cutscenes.skip();
     };
     document.getElementById('shotModelSelect').addEventListener('change', e => {
       state.shotModel = e.target.value === 'classic' ? 'classic' : 'physics';
@@ -2667,6 +2684,9 @@
             else if (replay.isPlaying) replay.skip();
             else if (pregame.isActive) pregame.skip();
           },
+          nextReplayAngle: () => {
+            if (replay.isPlaying) replay.nextAngle();
+          },
           simToFinal: simRemainingGameInstant,
           syncPauseButton: () => { document.getElementById('btnPlayPause').textContent = state.paused ? 'Resume' : 'Pause'; },
           abortGame: () => {
@@ -2674,6 +2694,8 @@
             openMainMenu();
           },
           enterGuestView: () => {
+            applyReplayHud(null);
+            applyCutsceneHud(null);
             pregame.cancel(true);
             cutscenes.cancel();
             replay.reset();
@@ -2689,6 +2711,8 @@
             sfx.ensureContext();
           },
           exitGuestView: () => {
+            applyReplayHud(null);
+            applyCutsceneHud(null);
             document.body.classList.remove('ph-guest', 'ph-in-match', 'ph-immersive');
             document.getElementById('boxScoreModal').classList.add('hidden');
             const ticker = document.getElementById('boothTicker');
@@ -2707,6 +2731,10 @@
             } catch (err) { console.warn('guest header refresh', err); }
           },
           pushGuestLog,
+          showPresentationHud: (which, hud) => {
+            if (which === 'replay') applyReplayHud(hud);
+            else if (which === 'cutscene') applyCutsceneHud(hud);
+          },
           showSubtitle: showBoothSubtitle,
           showBoxScore: result => {
             lastGameResult = result;
@@ -2846,7 +2874,7 @@
         renderer3d.render(activeRenderState, rawDt, activeSimDt);
       }
       if (playHubRef) {
-        try { playHubRef.postFrame(); } catch (err) { console.error('PlayHub postFrame error', err); }
+        try { playHubRef.postFrame((replayStep || cutsceneStep) ? activeRenderState : state); } catch (err) { console.error('PlayHub postFrame error', err); }
       }
 
       uiTick += rawDt;

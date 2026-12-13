@@ -290,6 +290,9 @@ class PlayHub {
     net.on('sub', msg => { if (this.mode === 'guest') this.api.showSubtitle(msg.line); });
     net.on('final', msg => { if (this.mode === 'guest' && msg.result) this.api.showBoxScore(msg.result); });
     net.on('toast', msg => { if (this.mode === 'guest') this._toast(msg.text, msg.kind || 'ok'); });
+    net.on('phud', msg => {
+      if (this.mode === 'guest' && this.guestInGame && this.api.showPresentationHud) this.api.showPresentationHud(msg.which, msg.hud || null);
+    });
   }
 
   get isOnlineHost() { return this.mode === 'host' && this.net && this.net.connected; }
@@ -568,7 +571,10 @@ class PlayHub {
     this._broadcastView();
   }
 
-  postFrame() {
+  /** @param {object} [renderState] what the host is drawing this frame (instant replay /
+   *  cutscene render-state, or the live state). Streaming it lets guests watch replays and
+   *  cutscenes exactly like the host, without running any presentation logic themselves. */
+  postFrame(renderState = null) {
     if (this.mode !== 'host' || !this.net || !this.net.connected) return;
     const now = performance.now();
     if (!this.match || !this.model.matchActive) {
@@ -579,14 +585,24 @@ class PlayHub {
     if (now - this.lastSnapAt < SNAP_INTERVAL_MS && this.pendingFull.size === 0) return;
     this.lastSnapAt = now;
     if (this.net.bufferedAmount > 1_500_000) return; // host uplink congested: skip a frame
+    const src = (renderState && renderState !== this.state && Array.isArray(renderState.players) && renderState.puck) ? renderState : this.state;
+    const refPlayers = src !== this.state ? this.state.players : null;
     const extra = this.sfxQueue.length ? { sfx: this.sfxQueue.splice(0, 24) } : null;
-    this.net.sendRaw(this.encoder.encode(this.state, { extra }));
+    this.net.sendRaw(this.encoder.encode(src, { extra, refPlayers }));
     if (this.pendingFull.size) {
-      const full = this.encoder.encode(this.state, { full: true });
+      const full = this.encoder.encode(src, { full: true, refPlayers });
       for (const id of this.pendingFull) this.net.sendRaw(`{"to":${JSON.stringify(id)},${full.slice(1)}`);
       this.pendingFull.clear();
     }
   }
+
+  /** Host: mirror the replay / cutscene banner (title, angle) on guest screens. */
+  onPresentationHud(which, hud) {
+    if (this.isOnlineHost && this.match && this.guestCount > 0) this.net.send({ t: 'phud', which, hud: hud || null });
+  }
+
+  requestSkipPresentation() { this._dispatch('skipPres'); }
+  requestNextReplayAngle() { this._dispatch('nextAngle'); }
 
   get onHumanPreStep() { return this.director.onHumanPreStep; }
   get onHumanControl() { return this.director.onHumanControl; }
@@ -857,6 +873,8 @@ class PlayHub {
     switch (act) {
       case 'nav': this._go(arg); break;
       case 'back': this._back(); break;
+      case 'skipPres': if (this.api.isPresentationActive()) this.api.skipPresentation(); break;
+      case 'nextAngle': if (this.api.nextReplayAngle) this.api.nextReplayAngle(); break;
       case 'classic': this.hide(); this.api.openClassicMenu(); break;
       case 'exhibition':
         m.ts = { mode: 'exhibition', away: m.ts.away || 'buckland', home: m.ts.home || 'rivendell', locked: false, title: 'Exhibition' };
@@ -1069,8 +1087,9 @@ class PlayHub {
     if (!this._savedPresentation) this._savedPresentation = { pregame: pregame.enabled, replay: replay.enabled, cutscenes: cutscenes.enabled };
     const online = this.isOnlineHost && this.guestCount > 0;
     pregame.enabled = !online && this.settings.pregame;
-    replay.enabled = !online && this.settings.replays;
-    cutscenes.enabled = !online && this.settings.cutscenes;
+    // Replays & cutscenes are streamed to guests (host sends its render-state), so keep them online.
+    replay.enabled = this.settings.replays;
+    cutscenes.enabled = this.settings.cutscenes;
   }
 
   _restorePresentation() {
@@ -1930,7 +1949,7 @@ class PlayHub {
           ${this._btn(`Playoff teams from season: ${s.playoffTeams}`, 'setting', `playoffTeams|${s.playoffTeams === 8 ? 4 : s.playoffTeams === 4 ? 16 : 8}`)}
           ${this._btn(`Playoff series: best of ${s.seriesLength}`, 'setting', `seriesLength|${s.seriesLength === 7 ? 5 : s.seriesLength === 5 ? 3 : s.seriesLength === 3 ? 1 : 7}`)}
         </div>
-        <p class="ph-note">Online games automatically skip the pre-game show, replays and cutscenes so everyone stays in sync.</p>
+        <p class="ph-note">Online games skip the pre-game show. Instant replays and cutscenes play for everyone (the host's screen is mirrored to guests); any player can press Start / A to skip.</p>
         <div class="ph-controls">
           <div><h3>🎮 Xbox controller</h3><table class="ph-table">${PAD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>
           <div><h3>⌨️ Keyboard</h3><table class="ph-table">${KEYBOARD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>

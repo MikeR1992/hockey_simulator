@@ -42,6 +42,8 @@ Friends do **not** need Git, Node.js, or this repository — only **Radmin VPN**
 5. **Friends open that link in Chrome or Edge.** They will appear in the top connection bar with a green dot + live ping (`ms`), and see the host's menus mirrored live.
 6. **Connect controllers:** Each player plugs in (or Bluetooth-pairs) an **Xbox controller** and presses any button (or presses a key on keyboard) to appear in the bottom lobby bar as `P1`, `P2`, etc.
 
+Instant replays, the 10:00 major brawls, stretcher hits and other cutscenes play for everyone in online games (the host's presentation is mirrored to guests). Any player can press **`Start`** or **`A`** to skip one. Only the long pre-game show is skipped online.
+
 ### Option B: Same Wi-Fi / Home LAN
 Skip Radmin VPN and send your friend the **LAN** link shown in the **"How Another Player Joins"** box (e.g., `http://192.168.x.x:8080/?play=1`).
 
@@ -70,9 +72,9 @@ When playing (not simulating), the rink expands to fill your window by default w
 | **Right Stick (`RS`) Pull Back (`↓`) → Forward (`↑`)** | Slapshot windup & fire *(release to center to fake)* | Defense: directional body check |
 | **Right Stick (`RS`) Left / Right (`←` / `→`)** | Wide left / right deke | Defense: directional body check toward opponent |
 | **Right Stick (`RS`) on Faceoff** | — | Flick in any direction (`↓` back, `←`/`→`/`↑` push) right at the puck drop to win the draw |
-| **`A`** | Protect puck | **Teammate has puck:** tap stick & call for pass • **Defense:** stick lift |
+| **`A`** | Protect puck | **Teammate has puck:** tap stick & call for pass *(an AI carrier passes only if you're the better option — it keeps driving when it has a clear lane to the net)* • **Defense:** stick lift |
 | **`RT`** | Aimed pass | **Teammate has puck:** call for pass • **Defense:** switch player |
-| **`RB`** | Optional shot shortcut *(tap wrist / hold slap)* | Poke check |
+| **`RB`** | Does nothing alone *(so a poke-check steal never fires the puck away)* • **`RB` + Right Stick `↑`:** shoot / chip it up ice | Poke check |
 | **`X`** | Optional wrist shot shortcut | Body check |
 | **`B`** | Optional slapshot shortcut | Switch player |
 | **`Start`** | Pause menu / skip presentation | Pause menu / skip presentation |

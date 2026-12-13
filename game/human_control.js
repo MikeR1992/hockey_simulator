@@ -112,6 +112,7 @@ export class HumanControlDirector {
     const slot = this.byKey.get(key);
     if (!slot) return;
     slot.cur = intent ? { ...EMPTY_INTENT, ...intent } : { ...EMPTY_INTENT };
+    if (/:kb$/.test(String(key))) slot.cur.btn |= BTN.KB; // keyboard has no right stick
   }
 
   consumeAllEdges() {
@@ -364,9 +365,22 @@ export class HumanControlDirector {
           s.rsShotLatch = true;
         }
 
-        if (down(cur, BTN.RB)) s.rbHeld += rawDt;
+        // RB is the poke-check button. On a controller it does NOTHING by itself while
+        // carrying (so a poke that steals the puck can't accidentally fire it away when
+        // RB is released); RB + Right-Stick forward shoots it up ice (same as RS ↑).
+        // Keyboard Space (no right stick) keeps tap = wrist / hold = slapshot.
+        const isKeyboard = down(cur, BTN.KB);
+        if (!isKeyboard && down(cur, BTN.RB) && rsFwd && !s.rsShotLatch && !s.rsWindup) {
+          this._queue(s, 'wrist');
+          s.rsShotLatch = true;
+        }
+        if (isKeyboard && pressed(BTN.RB)) s.rbArmed = true; // must be pressed AFTER gaining the puck
+        if (!down(cur, BTN.RB) && !released(BTN.RB)) s.rbArmed = false;
+        if (isKeyboard && s.rbArmed && down(cur, BTN.RB)) s.rbHeld += rawDt;
+        else if (!isKeyboard || !s.rbArmed) s.rbHeld = 0;
         if (down(cur, BTN.B)) s.bHeld += rawDt;
-        const btnCharging = (down(cur, BTN.RB) && s.rbHeld >= SLAP_HOLD_THRESHOLD) || down(cur, BTN.B);
+        const rbCharging = isKeyboard && down(cur, BTN.RB) && s.rbHeld >= SLAP_HOLD_THRESHOLD;
+        const btnCharging = rbCharging || down(cur, BTN.B);
         if (btnCharging || s.rsWindup) {
           s.slapCharging = true;
           s.slapCharge = Math.max(
@@ -377,16 +391,16 @@ export class HumanControlDirector {
           s.slapCharging = false;
           s.slapCharge = 0;
         }
-        if (released(BTN.RB)) {
+        if (isKeyboard && released(BTN.RB) && s.rbHeld > 0) {
           if ((s.rbHeld >= SLAP_HOLD_THRESHOLD) && !down(cur, BTN.B)) this._queue(s, 'slap', { charge: s.slapCharge });
           else if (s.rbHeld < SLAP_HOLD_THRESHOLD && !s.rsWindup) this._queue(s, 'wrist');
           s.rbHeld = 0;
           if (!down(cur, BTN.B) && !s.rsWindup) { s.slapCharging = false; s.slapCharge = 0; }
         }
         if (released(BTN.B)) {
-          if (!down(cur, BTN.RB)) this._queue(s, 'slap', { charge: s.slapCharge });
+          if (!rbCharging) this._queue(s, 'slap', { charge: s.slapCharge });
           s.bHeld = 0;
-          if (!down(cur, BTN.RB) && !s.rsWindup) { s.slapCharging = false; s.slapCharge = 0; }
+          if (!rbCharging && !s.rsWindup) { s.slapCharging = false; s.slapCharge = 0; }
         }
         if (pressed(BTN.X)) this._queue(s, 'wrist');
         if (pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT))) {
@@ -397,6 +411,7 @@ export class HumanControlDirector {
         }
       } else {
         s.rbHeld = 0;
+        s.rbArmed = false;
         s.bHeld = 0;
         s.rsWindup = false;
         s.rsWindupGrace = 0;
@@ -592,8 +607,11 @@ export class HumanControlDirector {
         const carrier = puck.owner;
         if (!carrier || carrier.team !== p.team || carrier === p || carrier.isGoalie) return;
         if (carrier.humanCtrl) return; // another human decides for themselves
-        if ((carrier.holdTimer || 0) < 0.08) return;
-        executePass(carrier, { target: p, score: 1 }, state, log);
+        // The AI carrier HEARS the call but decides itself (ai.js): it only passes when the
+        // caller is a real upgrade (open & ahead) or the carrier has no clear lane to the net.
+        // The request stays live for ~1.6s of this possession.
+        carrier.passCallFromId = p.id;
+        carrier.passCallHold = carrier.holdTimer || 0;
         return;
       }
       case 'poke': {

@@ -25,7 +25,8 @@ export const BTN = {
   UP: 1 << 12,
   DOWN: 1 << 13,
   LEFT: 1 << 14,
-  RIGHT: 1 << 15
+  RIGHT: 1 << 15,
+  KB: 1 << 16 // flag: intent comes from a keyboard (no right stick)
 };
 
 // Standard-mapping gamepad button index -> BTN bit
@@ -58,7 +59,7 @@ export const PAD_HELP = [
   ['RS (faceoff)', 'Flick on puck drop to win draw (↓ back, ←/→/↑ push)'],
   ['RT', 'Aimed pass • D: switch player'],
   ['A', 'With puck: protect • Teammate has puck: call for pass • D: stick lift'],
-  ['RB (defense)', 'Poke check (offense: tap wrist / hold slap)'],
+  ['RB (defense)', 'Poke check (with puck: RB + RS ↑ shoots it up ice; RB alone does nothing)'],
   ['B (defense)', 'Switch player'],
   ['Start', 'Pause menu'],
   ['Menus', 'LS/D-pad move • A select • B back • X toggle locked player']

@@ -88,10 +88,13 @@ export class SnapshotEncoder {
     return parts;
   }
 
-  /** Returns a JSON string snapshot message. */
-  encode(state, { full = false, extra = null } = {}) {
+  /** Returns a JSON string snapshot message.
+   *  `refPlayers`: extra player objects that may be referenced (e.g. live players while a
+   *  replay/cutscene render-state with cloned players is being streamed). */
+  encode(state, { full = false, extra = null, refPlayers = null } = {}) {
     this.seq++;
     const playerSet = new Set(state.players);
+    if (refPlayers) for (const p of refPlayers) playerSet.add(p);
     const ids = state.players.map(p => p.id);
     const idsStr = ids.join(',');
     const out = [`"t":"snap"`, `"seq":${this.seq}`];

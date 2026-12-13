@@ -4954,7 +4954,7 @@ export class HockeyRenderer3D {
     const cacheKey = `${dispName}|${tagStr}|${tagMode}`;
 
     const isLiveGameCam = this.cameraMode === 'game'
-      && !state.replayCamera
+      && !state.replayCam
       && !state.cutsceneCamera
       && !state.pregameCamera
       && !(state.phase === 'goal' && state.goalCelebration);
