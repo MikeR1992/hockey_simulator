@@ -86,6 +86,8 @@ class PlayHub {
     };
     this.teamList = [...api.MEHL_FRANCHISE_ORDER, ...api.TEAM_ORDER];
     this._savedPresentation = null;
+    this._cutSkipSeq = -1;
+    this._cutSkipVotes = new Set();
     this._lastGuestSend = 0;
     this._lastGuestIntents = '';
     this._lastViewSent = '';
@@ -502,10 +504,147 @@ class PlayHub {
     };
   }
 
+  _resolveTeamForSelect(teamKey) {
+    const base = this.api.getTeamObj(teamKey) || { name: teamKey, players: [], palette: { hex: '#38bdf8' } };
+    const saved = this.save && this.save.teams && this.save.teams[teamKey];
+    if (!saved || !Array.isArray(saved.players)) return base;
+    const players = (base.players || []).map((bp, i) => {
+      const sp = saved.players[i];
+      if (!sp) return bp;
+      const ovr = Number.isFinite(sp.overall) ? sp.overall : (Number.isFinite(sp.rating) ? sp.rating : bp.overall);
+      return { ...bp, name: sp.name || bp.name, overall: ovr };
+    });
+    return { ...base, name: saved.name || base.name, players };
+  }
+
   _skatersFor(side) {
     const teamKey = side === 'left' ? this.model.ts.away : this.model.ts.home;
-    const obj = this.api.getTeamObj(teamKey);
-    return (obj.players || []).map((p, idx) => ({ idx, name: p.name, role: p.role, num: p.num })).filter(p => p.role !== 'G');
+    const obj = this._resolveTeamForSelect(teamKey);
+    return (obj.players || [])
+      .map((p, idx) => ({
+        idx,
+        name: p.name,
+        role: p.role,
+        num: p.num,
+        overall: Number.isFinite(p.overall) ? p.overall : (Number.isFinite(p.rating) ? p.rating : 80)
+      }))
+      .filter(p => p.role !== 'G');
+  }
+
+  _teamSelectSummary(side) {
+    const teamKey = side === 'left' ? this.model.ts.away : this.model.ts.home;
+    const t = this._resolveTeamForSelect(teamKey);
+    const players = t.players || [];
+    const cap = players.find(p => p.role === 'C' || p.position === 'captain') || players[0];
+    const fwd = players.find(p => p !== cap && (p.role === 'F' || p.position === 'forward')) || players[1];
+    const def = players.find(p => p.role === 'D' || p.position === 'defender') || players[2];
+    const gol = players.find(p => p.role === 'G' || p.position === 'goalie');
+    const ratingOf = p => (p && Number.isFinite(p.overall)) ? p.overall : ((p && Number.isFinite(p.rating)) ? p.rating : 80);
+    const offList = [cap, fwd].filter(Boolean);
+    const offRaw = offList.length ? offList.reduce((sum, p) => sum + ratingOf(p), 0) / offList.length : 80;
+    const offense = Math.round(offRaw * 10) / 10;
+    const defense = def ? Math.round(ratingOf(def) * 10) / 10 : 80;
+    const goaltending = gol ? Math.round(ratingOf(gol) * 10) / 10 : 80;
+    const primaryColor = (t.palette && t.palette.hex) || '#38bdf8';
+    return {
+      teamKey,
+      name: t.name || teamKey,
+      primaryColor,
+      offense,
+      defense,
+      goaltending,
+      goalie: gol ? { name: gol.name, num: gol.num, role: 'G', overall: Math.round(ratingOf(gol) * 10) / 10 } : null
+    };
+  }
+
+  _cutsceneVoterKeys() {
+    const playing = this.deviceOrder
+      .map(k => this.devices.get(k))
+      .filter(d => d && d.side && d.connected !== false)
+      .map(d => d.key);
+    if (playing.length > 0) return playing;
+    const connected = this.deviceOrder
+      .map(k => this.devices.get(k))
+      .filter(d => d && d.connected !== false)
+      .map(d => d.key);
+    if (connected.length > 0) return connected;
+    if (this.isOnlineHost && this.guestCount > 0 && this.net) {
+      return ['owner:local', ...this.net.peers.filter(p => p.role === 'guest').map(p => `owner:${p.id}`)];
+    }
+    return ['owner:local'];
+  }
+
+  _syncCutsceneVoteEpoch() {
+    const cutscenes = this.api && this.api.cutscenes;
+    if (!cutscenes || !cutscenes.isActive) {
+      if (this._cutSkipVotes.size > 0) this._cutSkipVotes.clear();
+      return null;
+    }
+    if (this._cutSkipSeq !== cutscenes.cutSeq) {
+      this._cutSkipSeq = cutscenes.cutSeq;
+      this._cutSkipVotes.clear();
+    }
+    const eligible = this._cutsceneVoterKeys();
+    const eligibleSet = new Set(eligible);
+    for (const k of Array.from(this._cutSkipVotes)) {
+      if (!eligibleSet.has(k)) this._cutSkipVotes.delete(k);
+    }
+    if (this._cutSkipVotes.size > 0 && this._cutSkipVotes.size > eligible.length / 2) {
+      this._cutSkipVotes.clear();
+      cutscenes.skip();
+      return null;
+    }
+    return eligible;
+  }
+
+  _resolveCutsceneVoterKey(eligible, deviceKey = null, fromPeer = null) {
+    if (deviceKey && eligible.includes(deviceKey)) return deviceKey;
+    const dev = deviceKey ? this.devices.get(deviceKey) : null;
+    const owner = dev ? dev.owner : (fromPeer || 'local');
+    if (eligible.includes(`owner:${owner}`)) return `owner:${owner}`;
+    const owned = eligible.filter(k => {
+      const d = this.devices.get(k);
+      return d && d.owner === owner;
+    });
+    return owned[0] || null;
+  }
+
+  _voteOrSkipPresentation(deviceKey = null, fromPeer = null) {
+    const cutscenes = this.api && this.api.cutscenes;
+    if (cutscenes && cutscenes.isActive) {
+      const eligible = this._syncCutsceneVoteEpoch();
+      if (!eligible || !cutscenes.isActive) return;
+      const total = eligible.length;
+      if (total <= 1) {
+        this._cutSkipVotes.clear();
+        cutscenes.skip();
+        return;
+      }
+      const voterKey = this._resolveCutsceneVoterKey(eligible, deviceKey, fromPeer);
+      if (!voterKey) return;
+      const wasNew = !this._cutSkipVotes.has(voterKey);
+      this._cutSkipVotes.add(voterKey);
+      const count = this._cutSkipVotes.size;
+      const needed = Math.floor(total / 2) + 1; // strictly > 50% of players
+      if (count >= needed) {
+        this._cutSkipVotes.clear();
+        cutscenes.skip();
+      } else if (wasNew) {
+        const vd = this.devices.get(voterKey);
+        const who = (vd && vd.label) || 'Player';
+        this._toast(`${who} voted to skip cutscene (${count}/${total} — need ${needed})`, 'ok');
+      }
+      return;
+    }
+    if (this.api.isPresentationActive()) this.api.skipPresentation();
+  }
+
+  getCutsceneSkipLabel() {
+    const cutscenes = this.api && this.api.cutscenes;
+    if (!cutscenes || !cutscenes.isActive || !this.match) return 'Skip Cutscene ⏭';
+    const eligible = this._syncCutsceneVoteEpoch();
+    if (!eligible || eligible.length <= 1) return 'Skip Cutscene ⏭';
+    return `Skip Cutscene (${this._cutSkipVotes.size}/${eligible.length}) ⏭`;
   }
 
   _lockName(dev) {
@@ -552,6 +691,7 @@ class PlayHub {
     }
     this._pollLocalDevices();
     this.input.keyboardCaptured = Boolean(this.visible || this.match);
+    if (this.match) this._syncCutsceneVoteEpoch();
 
     if (this.visible) this._menuInput();
     else if (this.match) this._gameInput(rawDt);
@@ -809,13 +949,13 @@ class PlayHub {
       const dev = this.devices.get(key);
       if (!dev || dev.connected === false) continue;
       if (this._pressed(dev, BTN.START) || (dev.kind === 'keyboard' && this._pressed(dev, BTN.BACK))) {
-        if (this.api.isPresentationActive()) this.api.skipPresentation();
+        if (this.api.isPresentationActive()) this._voteOrSkipPresentation(dev.key);
         else if (this.state.paused && !this.visible) this._resume();
         else if (this.state.phase !== 'final') this._dispatch('pause');
       } else if ((this._pressed(dev, BTN.A) || this._pressed(dev, BTN.B)) && this.state.paused && !this.visible) {
         this._resume();
       } else if (this._pressed(dev, BTN.A) && this.api.isPresentationActive()) {
-        this.api.skipPresentation();
+        this._voteOrSkipPresentation(dev.key);
       }
     }
   }
@@ -873,7 +1013,7 @@ class PlayHub {
     switch (act) {
       case 'nav': this._go(arg); break;
       case 'back': this._back(); break;
-      case 'skipPres': if (this.api.isPresentationActive()) this.api.skipPresentation(); break;
+      case 'skipPres': if (this.api.isPresentationActive()) this._voteOrSkipPresentation(null, from); break;
       case 'nextAngle': if (this.api.nextReplayAngle) this.api.nextReplayAngle(); break;
       case 'classic': this.hide(); this.api.openClassicMenu(); break;
       case 'exhibition':
@@ -1417,6 +1557,7 @@ class PlayHub {
       settings: this.settings,
       hostName: this.playerName,
       tsSkaters: { left: this._skatersFor('left'), right: this._skatersFor('right') },
+      tsTeams: { left: this._teamSelectSummary('left'), right: this._teamSelectSummary('right') },
       backend: this.store.backend
     };
   }
@@ -1749,11 +1890,23 @@ class PlayHub {
 
   _renderTeamPanel(m, side) {
     const key = side === 'left' ? m.ts.away : m.ts.home;
-    const team = this.api.getTeamObj(key);
+    const tsInfo = (m.tsTeams && m.tsTeams[side]) || this._teamSelectSummary(side);
     const skaters = (m.tsSkaters && m.tsSkaters[side]) || [];
     const devs = (m.devices || []).filter(d => d.side === side);
     const lockMap = new Map(devs.filter(d => d.lockIdx != null).map(d => [d.lockIdx, d]));
-    const goalie = (team.players || []).find(p => p.role === 'G');
+    const goalie = tsInfo.goalie;
+    const primaryColor = tsInfo.primaryColor || '#38bdf8';
+    const fmtRating = v => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return '—';
+      return Number.isInteger(n) ? String(n) : n.toFixed(1);
+    };
+    const pct = v => Math.max(0, Math.min(100, Number(v) || 0));
+    const skillRows = [
+      ['Offense', tsInfo.offense],
+      ['Defense', tsInfo.defense],
+      ['Goaltending', tsInfo.goaltending]
+    ];
     return `
       <div class="ph-team ph-team-${side}">
         <div class="ph-venue">${side === 'left' ? 'AWAY' : 'HOME'}</div>
@@ -1762,10 +1915,21 @@ class PlayHub {
           <img class="ph-crest" src="${this._crest(key)}" alt=""/>
           ${m.ts.locked ? '' : `<button class="ph-arrow" data-act="teamCycle" data-arg="${side}|1">▼</button>`}
         </div>
-        <div class="ph-team-name">${esc(team.name)}</div>
+        <div class="ph-team-name">${esc(tsInfo.name)}</div>
+        <div class="ph-skill-bars">
+          ${skillRows.map(([lbl, val]) => `
+            <div class="ph-skill-row">
+              <span class="ph-skill-lbl">${esc(lbl)}</span>
+              <div class="ph-skill-track"><span class="ph-skill-fill" style="width:${pct(val)}%;background:${esc(primaryColor)}"></span></div>
+              <b class="ph-skill-val">${esc(fmtRating(val))}</b>
+            </div>`).join('')}
+        </div>
         <ul class="ph-roster">
-          ${skaters.map(s => { const d = lockMap.get(s.idx); return `<li>${d ? `<span class="ph-lockpill" style="background:${d.color}">${esc(d.label)}</span>` : ''}<b>#${esc(s.num)}</b> ${esc(s.name)} <em>${esc(s.role)}</em></li>`; }).join('')}
-          ${goalie ? `<li class="ph-goalie"><b>#${esc(goalie.num)}</b> ${esc(goalie.name)} <em>G • AI</em></li>` : ''}
+          ${skaters.map(s => {
+            const d = lockMap.get(s.idx);
+            return `<li>${d ? `<span class="ph-lockpill" style="background:${d.color}">${esc(d.label)}</span>` : ''}<b>#${esc(s.num)}</b> <span class="ph-pname">${esc(s.name)}</span> <span class="ph-povr">${esc(fmtRating(s.overall))}</span> <em>${esc(s.role)}</em></li>`;
+          }).join('')}
+          ${goalie ? `<li class="ph-goalie"><b>#${esc(goalie.num)}</b> <span class="ph-pname">${esc(goalie.name)}</span> <span class="ph-povr">${esc(fmtRating(goalie.overall))}</span> <em>G • AI</em></li>` : ''}
         </ul>
         <div class="ph-chips">${devs.map(d => this._renderChip(d)).join('') || '<div class="ph-chip-empty">CPU controlled</div>'}</div>
       </div>`;
@@ -1949,7 +2113,7 @@ class PlayHub {
           ${this._btn(`Playoff teams from season: ${s.playoffTeams}`, 'setting', `playoffTeams|${s.playoffTeams === 8 ? 4 : s.playoffTeams === 4 ? 16 : 8}`)}
           ${this._btn(`Playoff series: best of ${s.seriesLength}`, 'setting', `seriesLength|${s.seriesLength === 7 ? 5 : s.seriesLength === 5 ? 3 : s.seriesLength === 3 ? 1 : 7}`)}
         </div>
-        <p class="ph-note">Online games skip the pre-game show. Instant replays and cutscenes play for everyone (the host's screen is mirrored to guests); any player can press Start / A to skip.</p>
+        <p class="ph-note">Online games skip the pre-game show. Instant replays and cutscenes play for everyone (the host's screen is mirrored to guests); cutscenes skip once more than 50% of players press Start / A.</p>
         <div class="ph-controls">
           <div><h3>🎮 Xbox controller</h3><table class="ph-table">${PAD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>
           <div><h3>⌨️ Keyboard</h3><table class="ph-table">${KEYBOARD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>

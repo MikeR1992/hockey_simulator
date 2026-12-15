@@ -669,19 +669,28 @@
     }
     function applyCutsceneHud(hud) {
       const wrap = document.getElementById('cutsceneHud');
+      const skipBtn = document.getElementById('btnCutsceneSkip');
       if (!wrap) return;
       if (!hud) {
         wrap.classList.add('hidden');
+        if (skipBtn) skipBtn.textContent = 'Skip Cutscene ⏭';
         return;
       }
       wrap.classList.remove('hidden');
       document.getElementById('cutsceneKicker').textContent = hud.kicker;
       document.getElementById('cutsceneTitle').textContent = hud.title;
+      if (skipBtn) skipBtn.textContent = hud.skipLabel || 'Skip Cutscene ⏭';
     }
+    const _lastPhudKey = { replay: '', cutscene: '' };
     const forwardPresentationHud = (which, hud) => {
-      if (playHubRef && playHubRef.onPresentationHud) {
-        try { playHubRef.onPresentationHud(which, hud); } catch (_) { /* offline */ }
-      }
+      if (!playHubRef || !playHubRef.onPresentationHud) return;
+      const slim = !hud ? null : (which === 'cutscene'
+        ? { kicker: hud.kicker, title: hud.title, skipLabel: hud.skipLabel || 'Skip Cutscene ⏭' }
+        : { title: hud.title, angleLabel: hud.angleLabel, hasNextAngle: Boolean(hud.hasNextAngle) });
+      const key = JSON.stringify([playHubRef.guestCount || 0, slim]);
+      if (_lastPhudKey[which] === key) return;
+      _lastPhudKey[which] = key;
+      try { playHubRef.onPresentationHud(which, slim); } catch (_) { /* offline */ }
     };
 
     const replay = new InstantReplayController({
@@ -716,8 +725,12 @@
     const cutscenes = new CutsceneController({
       commentary,
       onHudChange: hud => {
-        applyCutsceneHud(hud);
-        forwardPresentationHud('cutscene', hud);
+        const enriched = hud ? {
+          ...hud,
+          skipLabel: (playHubRef && playHubRef.getCutsceneSkipLabel) ? playHubRef.getCutsceneSkipLabel() : 'Skip Cutscene ⏭'
+        } : null;
+        applyCutsceneHud(enriched);
+        forwardPresentationHud('cutscene', enriched);
       }
     });
     const pregame = new PreGameShowController({
@@ -2361,7 +2374,7 @@
     };
     document.getElementById('btnCutsceneSkip').onclick = e => {
       e.stopPropagation();
-      if (playHubRef && playHubRef.isGuestGame()) playHubRef.requestSkipPresentation();
+      if (playHubRef && (playHubRef.match || playHubRef.isGuestGame())) playHubRef.requestSkipPresentation();
       else cutscenes.skip();
     };
     document.getElementById('shotModelSelect').addEventListener('change', e => {

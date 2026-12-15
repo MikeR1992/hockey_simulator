@@ -42,7 +42,7 @@ Friends do **not** need Git, Node.js, or this repository — only **Radmin VPN**
 5. **Friends open that link in Chrome or Edge.** They will appear in the top connection bar with a green dot + live ping (`ms`), and see the host's menus mirrored live.
 6. **Connect controllers:** Each player plugs in (or Bluetooth-pairs) an **Xbox controller** and presses any button (or presses a key on keyboard) to appear in the bottom lobby bar as `P1`, `P2`, etc.
 
-Instant replays, the 10:00 major brawls, stretcher hits and other cutscenes play for everyone in online games (the host's presentation is mirrored to guests). Any player can press **`Start`** or **`A`** to skip one. Only the long pre-game show is skipped online.
+Instant replays, the 10:00 major brawls, stretcher hits and other cutscenes play for everyone in online games (the host's presentation is mirrored to guests). More than 50% of players must press **`Start`** or **`A`** (e.g., both players in a 2-player game) to skip a cutscene. Only the long pre-game show is skipped online.
 
 ### Option B: Same Wi-Fi / Home LAN
 Skip Radmin VPN and send your friend the **LAN** link shown in the **"How Another Player Joins"** box (e.g., `http://192.168.x.x:8080/?play=1`).
