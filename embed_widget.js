@@ -481,7 +481,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
         }
         return;
       }
-      if (rep && rep.kind === 'goal' && !isFastSimming && visible && !state.pendingFinalAfterGoal) {
+      if (rep && rep.kind === 'goal' && !isFastSimming && visible && !state.pendingFinalAfterGoal && !state.players.some(pl => isPlayerShatteredOnIce(pl))) {
         const roll = Math.random();
         if (roll < 0.28) {
           cutscenes.trigger(state, { kind: 'coach_upset', coachSide: rep.goalSide, reasonKind: 'goal' });

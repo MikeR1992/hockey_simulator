@@ -2348,31 +2348,11 @@ export function stepSimulation(state, dt, callbacks) {
 
   stepShatteredPieces(state, dt);
 
-  // Safety Medical Whistle if play continues > 12.5 real sim-seconds with a player shattered on the ice!
+  // A clean shatter hit never blows play dead on a timer or possession change — play continues
+  // uninterrupted until a genuine stoppage of play (goal, goalie freeze/penalty whistle, or period horn).
   for (const p of state.players) {
     if (isPlayerShatteredOnIce(p)) {
       p.shatteredOnIceTimer = (p.shatteredOnIceTimer || 0) + dt;
-      if (p.shatteredOnIceTimer >= 12.5) {
-        const nearLeft = p.x < 68;
-        const nearRight = p.x > 132;
-        const topHalf = p.y <= 50;
-        const dot = nearLeft
-          ? (topHalf ? FACEOFF_DOTS.leftTop : FACEOFF_DOTS.leftBot)
-          : (nearRight ? (topHalf ? FACEOFF_DOTS.rightTop : FACEOFF_DOTS.rightBot) : FACEOFF_DOTS.center);
-        state.nextFaceoffDot = dot;
-        state.phase = 'whistle';
-        state.phaseTimer = 0.72;
-        if (state.puck) {
-          state.puck.owner = null;
-          state.puck.vx *= 0.2;
-          state.puck.vy *= 0.2;
-          state.puck.isShot = false;
-          state.puck.isSlapshot = false;
-        }
-        if (state.sfx && state.sfx.whistle) state.sfx.whistle();
-        onLog(`Whistle! Referee stops play for the stretcher crew with ${p.name} scattered in pieces on the ice!`, p.team, true);
-        return;
-      }
     }
   }
 
