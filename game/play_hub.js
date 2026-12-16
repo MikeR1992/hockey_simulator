@@ -98,6 +98,7 @@ class PlayHub {
       const dev = this.devices.get(slot.key);
       if (!dev) return;
       if (type === 'shot') this._rumble(dev, 0.35, 0.5, 90);
+      if (type === 'check') this._rumble(dev, 0.45, 0.65, 110);
       if (type === 'switch') this._rumble(dev, 0.1, 0.25, 50);
     };
     this._init();

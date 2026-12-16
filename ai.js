@@ -3452,16 +3452,31 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             presser.aiTag = 'ZONE CONTAIN';
             presser.aiDetail = `Containing ${owner.name} at the post (Zone)`;
           } else {
-            const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
-            const pressGap = pressFeud >= 26 ? 3.5 : 4.6;
-            presser.targetX = owner.x + Math.cos(angToOwnNet) * pressGap;
-            presser.targetY = owner.y + Math.sin(angToOwnNet) * pressGap;
-            presser.aiTag = pressFeud >= 30
-              ? 'HUNT RIVAL!'
-              : (presser.role !== 'D' && ownerDistToOurNet < 48 ? 'BACKCHECK!' : 'ZONE PRESS');
-            presser.aiDetail = pressFeud >= 30
-              ? `Targeting rival ${owner.name} (Heat ${Math.round(pressFeud)})!`
-              : `Closest skater closing on ${owner.name} (Zone)`;
+            const dPress = Math.hypot(owner.x - presser.x, owner.y - presser.y);
+            const pChk = (presser.skills && presser.skills.checking) || presser.ratings.defense || 80;
+            const pPhysical = presser.style === 'grinder' || presser.style === 'aggressive' || pressFeud >= 20;
+            const wantsBoardOrZoneHit =
+              (presser.hitCooldown || 0) <= 0 &&
+              dPress < (pPhysical ? 15.5 : 12.5) &&
+              pChk >= 72 &&
+              (pPhysical || Math.abs(owner.y - 50) > 20);
+            if (wantsBoardOrZoneHit) {
+              presser.targetX = owner.x + owner.vx * 0.12;
+              presser.targetY = owner.y + owner.vy * 0.12;
+              presser.aiTag = pressFeud >= 30 ? 'HUNT RIVAL!' : 'LINE UP HIT';
+              presser.aiDetail = `Stepping into body check on ${owner.name} (Zone)`;
+            } else {
+              const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
+              const pressGap = pressFeud >= 26 ? 3.5 : 4.6;
+              presser.targetX = owner.x + Math.cos(angToOwnNet) * pressGap;
+              presser.targetY = owner.y + Math.sin(angToOwnNet) * pressGap;
+              presser.aiTag = pressFeud >= 30
+                ? 'HUNT RIVAL!'
+                : (presser.role !== 'D' && ownerDistToOurNet < 48 ? 'BACKCHECK!' : 'ZONE PRESS');
+              presser.aiDetail = pressFeud >= 30
+                ? `Targeting rival ${owner.name} (Heat ${Math.round(pressFeud)})!`
+                : `Closest skater closing on ${owner.name} (Zone)`;
+            }
           }
         }
 
@@ -3520,9 +3535,9 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
               defender.role === 'D' && isLastManBack && ownerDistToOurNet > 34 && carrierClosingOnOurNet && !heatedRival;
 
             const chkSkill = (defender.skills && defender.skills.checking) || defender.ratings.defense || 80;
-            const checkDist = (isBrawler ? 20.5 : 16.5) + (heatedRival ? 4.5 : 0);
-            const minSpd = (isBrawler ? 16.5 : 20.5) - (heatedRival ? 3.5 : 0);
-            const minDef = (isBrawler ? 74 : 78) - (heatedRival ? 8 : 0);
+            const checkDist = (isBrawler ? 21.0 : 17.5) + (heatedRival ? 4.5 : 0);
+            const minSpd = (isBrawler ? 10.5 : 13.5) - (heatedRival ? 3.5 : 0);
+            const minDef = (isBrawler ? 70 : 74) - (heatedRival ? 8 : 0);
             const inCheckWindow =
               !protectAgainstRushBreakaway &&
               defGoalSide &&

@@ -182,7 +182,18 @@ export class InstantReplayController {
       dp.slapWindupTotal = p.slapWindupTotal || 0.45;
       dp.slapFollowTimer = p.slapFollowTimer || 0;
       dp.hitAnimTimer = p.hitAnimTimer || 0;
+      dp.hitAnimTotal = p.hitAnimTotal || 0.48;
+      dp.checkAnimStyle = p.checkAnimStyle || null;
+      dp.checkSide = p.checkSide || 1;
+      dp.checkOffBalanceTimer = p.checkOffBalanceTimer || 0;
       dp.knockdownTimer = p.knockdownTimer || 0;
+      dp.knockdownTotal = p.knockdownTotal || 1.25;
+      dp.knockdownStyle = p.knockdownStyle || null;
+      dp.knockdownDir = p.knockdownDir || 1;
+      dp.stumbleTimer = p.stumbleTimer || 0;
+      dp.stumbleTotal = p.stumbleTotal || 0.65;
+      dp.stumbleStyle = p.stumbleStyle || null;
+      dp.stumbleDir = p.stumbleDir || 1;
       dp.saveType = p.saveType || null;
       dp.saveTimer = p.saveTimer || 0;
       dp.saveSide = p.saveSide || 1;
@@ -562,7 +573,18 @@ export class InstantReplayController {
         slapWindupTotal: pickSnap.slapWindupTotal,
         slapFollowTimer: lerp(sa.slapFollowTimer, sb.slapFollowTimer, alpha),
         hitAnimTimer: lerp(sa.hitAnimTimer, sb.hitAnimTimer, alpha),
+        hitAnimTotal: pickSnap.hitAnimTotal || 0.48,
+        checkAnimStyle: pickSnap.checkAnimStyle || null,
+        checkSide: pickSnap.checkSide || 1,
+        checkOffBalanceTimer: lerp(sa.checkOffBalanceTimer || 0, sb.checkOffBalanceTimer || 0, alpha),
         knockdownTimer: lerp(sa.knockdownTimer, sb.knockdownTimer, alpha),
+        knockdownTotal: pickSnap.knockdownTotal || 1.25,
+        knockdownStyle: pickSnap.knockdownStyle || null,
+        knockdownDir: pickSnap.knockdownDir || 1,
+        stumbleTimer: lerp(sa.stumbleTimer || 0, sb.stumbleTimer || 0, alpha),
+        stumbleTotal: pickSnap.stumbleTotal || 0.65,
+        stumbleStyle: pickSnap.stumbleStyle || null,
+        stumbleDir: pickSnap.stumbleDir || 1,
         saveType: pickSnap.saveType,
         saveTimer: lerp(sa.saveTimer, sb.saveTimer, alpha),
         saveSide: pickSnap.saveSide,

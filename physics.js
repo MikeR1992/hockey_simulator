@@ -2465,6 +2465,22 @@ export function stepSimulation(state, dt, callbacks) {
     if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - dt);
     if (p.trafficCheckCooldown > 0) p.trafficCheckCooldown = Math.max(0, p.trafficCheckCooldown - dt);
     if (p.hitAnimTimer > 0) p.hitAnimTimer = Math.max(0, p.hitAnimTimer - dt);
+    if (p.checkIntentTimer > 0) p.checkIntentTimer = Math.max(0, p.checkIntentTimer - dt);
+    if (p.checkOffBalanceTimer > 0) p.checkOffBalanceTimer = Math.max(0, p.checkOffBalanceTimer - dt);
+    if (p.stumbleTimer > 0) p.stumbleTimer = Math.max(0, p.stumbleTimer - dt);
+    if (p.checkLungeTimer > 0) {
+      p.checkLungeTimer = Math.max(0, p.checkLungeTimer - dt);
+      if (p.checkLungeTimer <= 0) {
+        if (!p.checkLanded) {
+          // Whiffed body-check lunge: slows the checker down and puts them off-balance!
+          p.vx *= 0.60;
+          p.vy *= 0.60;
+          p.checkOffBalanceTimer = Math.max(p.checkOffBalanceTimer || 0, 0.50);
+          p.hitCooldown = Math.max(p.hitCooldown || 0, 1.05);
+        }
+        p.checkTargetId = null;
+      }
+    }
     if (p.slapFollowTimer > 0) p.slapFollowTimer = Math.max(0, p.slapFollowTimer - dt);
     if (p.saveTimer > 0) {
       p.saveTimer = Math.max(0, p.saveTimer - dt);
@@ -2481,9 +2497,11 @@ export function stepSimulation(state, dt, callbacks) {
     if (p.lastFromTimer > 0) p.lastFromTimer = Math.max(0, p.lastFromTimer - dt);
     if (state.puck.owner === p) {
       p.holdTimer += dt;
+      p.recentPuckTimer = 0.85;
     } else {
       p.holdTimer = 0;
       p.slapWindupTimer = 0;
+      if (p.recentPuckTimer > 0) p.recentPuckTimer = Math.max(0, p.recentPuckTimer - dt);
       if ((p.backcheckPressure || 0) > 0) {
         p.backcheckPressure = Math.max(0, p.backcheckPressure - dt * 4.5);
       }
@@ -2730,10 +2748,15 @@ export function stepSimulation(state, dt, callbacks) {
       const bp = state.puck.owner === p ? clamp(p.backcheckPressure || 0, 0, 1) : 0;
       const backcheckSpeedMult = 1.0 - bp * 0.14;
       const backcheckAccelMult = 1.0 - bp * 0.10;
+      const offBalFrac = (p.checkOffBalanceTimer || 0) > 0 ? clamp(p.checkOffBalanceTimer / 0.52, 0.25, 1.0) : 0;
+      const stumbleFrac = (p.stumbleTimer || 0) > 0 ? clamp(p.stumbleTimer / (p.stumbleTotal || 0.65), 0.25, 1.0) : 0;
+      const balanceSpeedMult = (1.0 - offBalFrac * 0.28) * (1.0 - stumbleFrac * 0.42);
+      const balanceAccelMult = (1.0 - offBalFrac * 0.42) * (1.0 - stumbleFrac * 0.52);
+      const balanceTurnMult = (1.0 - offBalFrac * 0.35) * (1.0 - stumbleFrac * 0.45);
       const humanSpd = p.humanCtrl ? (p.humanSpeedMult || 1.0) : 1.0;
       const humanAcc = p.humanCtrl ? (p.humanAccelMult || 1.0) : 1.0;
-      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * backcheckSpeedMult * humanSpd;
-      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * backcheckAccelMult * humanAcc;
+      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * backcheckSpeedMult * balanceSpeedMult * humanSpd;
+      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * backcheckAccelMult * balanceAccelMult * humanAcc;
       const arriveFactor = dist < 4.2 ? clamp(dist / 4.2, 0.22, 1) : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
       const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
@@ -2753,7 +2776,7 @@ export function stepSimulation(state, dt, callbacks) {
         let diff = velAngle - p.facing;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        p.facing += diff * clamp(dt * 11.5, 0, 1);
+        p.facing += diff * clamp(dt * 11.5 * balanceTurnMult, 0, 1);
       }
 
       // Anti-stall failsafe near goal cages
@@ -2860,6 +2883,72 @@ export function stepSimulation(state, dt, callbacks) {
 
   updateAllSkaterStickSides(state, dt);
 
+  const OPEN_CHECK_STYLES = ['shoulder_drive', 'hip_check', 'cross_shove'];
+  const ALL_CHECK_STYLES = ['board_pin', 'shoulder_drive', 'hip_check', 'cross_shove'];
+  const OPEN_KNOCKDOWN_STYLES = ['back_slide', 'barrel_roll', 'spin_sprawl'];
+  const ALL_KNOCKDOWN_STYLES = ['board_crumple', 'back_slide', 'barrel_roll', 'spin_sprawl'];
+  const STUMBLE_STYLES = ['side_stagger', 'chest_recoil', 'spin_stumble'];
+
+  const pickVariedStyle = (pool, prev, preferred = null, prefProb = 0) => {
+    if (preferred && prev !== preferred && Math.random() < prefProb) return preferred;
+    let pick = pool[Math.floor(Math.random() * pool.length)];
+    if (pick === prev && pool.length > 1) {
+      pick = pool[(pool.indexOf(pick) + 1) % pool.length];
+    }
+    return pick;
+  };
+
+  const assignCheckVisual = (checker, target, nx, ny) => {
+    const nearBoards = Boolean(target && (target.y < 16 || target.y > 84 || target.x < 20 || target.x > 180));
+    if (!checker.humanCtrl || !checker.checkAnimStyle || (checker.hitAnimTimer || 0) <= 0.05) {
+      const pool = nearBoards ? ALL_CHECK_STYLES : OPEN_CHECK_STYLES;
+      const chosen = pickVariedStyle(pool, state._lastCheckStyle, nearBoards ? 'board_pin' : null, 0.50);
+      state._lastCheckStyle = chosen;
+      checker.checkAnimStyle = chosen;
+      const latCross = nx * Math.sin(checker.facing || 0) - ny * Math.cos(checker.facing || 0);
+      checker.checkSide = Math.abs(latCross) > 0.12 ? (latCross > 0 ? 1 : -1) : (((checker._checkSideFlip = -(checker._checkSideFlip || 1)) > 0) ? 1 : -1);
+    } else {
+      state._lastCheckStyle = checker.checkAnimStyle;
+    }
+    checker.hitAnimTotal = 0.48;
+    checker.hitAnimTimer = 0.48;
+  };
+
+  const assignKnockdownVisual = (victim, nx, ny, dur) => {
+    const nearBoards = victim.y < 16 || victim.y > 84 || victim.x < 20 || victim.x > 180;
+    const pool = nearBoards ? ALL_KNOCKDOWN_STYLES : OPEN_KNOCKDOWN_STYLES;
+    const chosen = pickVariedStyle(pool, state._lastKdStyle, nearBoards ? 'board_crumple' : null, 0.55);
+    state._lastKdStyle = chosen;
+    victim.knockdownStyle = chosen;
+    const latCross = nx * Math.sin(victim.facing || 0) - ny * Math.cos(victim.facing || 0);
+    victim.knockdownDir = latCross >= 0 ? 1 : -1;
+    victim.knockdownTotal = dur;
+    victim.knockdownTimer = dur;
+    victim.stumbleTimer = 0;
+  };
+
+  const assignStumbleVisual = (victim, nx, ny, dur) => {
+    const chosen = pickVariedStyle(STUMBLE_STYLES, state._lastStumbleStyle);
+    state._lastStumbleStyle = chosen;
+    victim.stumbleStyle = chosen;
+    const latCross = nx * Math.sin(victim.facing || 0) - ny * Math.cos(victim.facing || 0);
+    victim.stumbleDir = latCross >= 0 ? 1 : -1;
+    victim.stumbleTotal = dur;
+    victim.stumbleTimer = dur;
+  };
+
+  const putCheckerOffBalance = (checker, dur, speedKeep) => {
+    checker.vx *= speedKeep;
+    checker.vy *= speedKeep;
+    checker.checkOffBalanceTimer = Math.max(checker.checkOffBalanceTimer || 0, dur);
+    checker.checkLanded = true;
+    checker.checkLungeTimer = 0;
+    checker.checkIntentTimer = 0;
+    checker.checkTargetId = null;
+    // Brief pickup delay so body checks pop the puck loose rather than granting an instant clean carry like a poke check
+    checker.pickupCooldown = Math.max(checker.pickupCooldown || 0, 0.30);
+  };
+
   let carrier = state.puck.owner;
   if (carrier && !carrier.isGoalie && !(carrier.knockdownTimer > 0) && !isPlayerUnavailable(carrier)) {
     const cReach = (carrier.build && carrier.build.reachScale) || 1.0;
@@ -2892,64 +2981,138 @@ export function stepSimulation(state, dt, callbacks) {
       const isAggro = defStyle === 'aggressive';
       const defChk = getEffectiveSkill(def, 'checking', def.ratings.defense || 82);
       const defStr = getEffectiveSkill(def, 'strength', 82);
+      const hIntent = Boolean(def.humanCtrl) && (def.checkIntentTimer || 0) > 0;
+      const checkReachPad = hIntent ? 1.42 : 0.85;
 
       // 1. BODY CONTACT & SKATING-INTO-DEFENDER TURNOVER CHECK
-      if (d <= carrier.r + def.r + 0.65 && d > 0.01) {
+      if (d <= carrier.r + def.r + checkReachPad && d > 0.01) {
         const nx = dx / d; // points from def -> carrier
         const ny = dy / d;
         const defSpeed = Math.hypot(def.vx, def.vy);
         const alignCos = defSpeed > 1 ? (def.vx * nx + def.vy * ny) / defSpeed : 0;
         const closingSpeed = (def.vx - carrier.vx) * nx + (def.vy - carrier.vy) * ny;
-        const hIntent = Boolean(def.humanCtrl) && (def.checkIntentTimer || 0) > 0;
-        const minHitSpd = (isGrinder ? 21.5 : (isAggro ? 23.5 : 25.5)) - (heatedRivalry ? 2.5 : 0) - (hIntent ? 8.5 : 0);
-        const minClosing = (isGrinder ? 30.5 : (isAggro ? 32.5 : 35.0)) - (heatedRivalry ? 3.5 : 0) - (hIntent ? 12.0 : 0);
-        const minAlign = ((isGrinder || isAggro || heatedRivalry) ? 0.86 : 0.91) - (hIntent ? 0.16 : 0);
+        const minHitSpd = (isGrinder ? 19.5 : (isAggro ? 21.0 : 22.5)) - (heatedRivalry ? 2.5 : 0);
+        const minClosing = (isGrinder ? 22.0 : (isAggro ? 24.0 : 26.0)) - (heatedRivalry ? 3.5 : 0);
+        const minAlign = (isGrinder || isAggro || heatedRivalry) ? 0.78 : 0.84;
 
-        if ((def.hitCooldown || 0) <= 0 && defSpeed >= minHitSpd && alignCos >= minAlign && closingSpeed >= minClosing) {
-          def.hitCooldown = hIntent ? 2.4 : (isGrinder ? 10.5 : (isAggro ? 12.5 : 16.0)) * (heatedRivalry ? 0.78 : 1.0);
-          if (hIntent) def.checkIntentTimer = 0;
-          def.hitAnimTimer = 0.45;
+        const canDeliverCheck = hIntent
+          ? (((def.hitCooldown || 0) <= 0 || (def.checkLungeTimer || 0) > 0) &&
+             defSpeed >= 8.5 &&
+             alignCos >= 0.40 &&
+             (closingSpeed >= 5.5 || defSpeed >= 14.0))
+          : (!def.humanCtrl &&
+             (def.hitCooldown || 0) <= 0 &&
+             defSpeed >= minHitSpd &&
+             alignCos >= minAlign &&
+             (closingSpeed >= minClosing || (defSpeed >= minHitSpd + 3.5 && closingSpeed >= minClosing * 0.65)));
+
+        if (canDeliverCheck) {
+          def.hitCooldown = hIntent ? 1.30 : (isGrinder ? 11.5 : (isAggro ? 13.5 : 16.5)) * (heatedRivalry ? 0.78 : 1.0);
+          assignCheckVisual(def, carrier, nx, ny);
 
           const defMass = (def.build && def.build.mass) || 1.0;
           const carrierMass = (carrier.build && carrier.build.mass) || 1.0;
-          const massEdge = (defMass - carrierMass) * 0.12 + (defStr - carStr) * 0.005;
-          const brawlerBonus = (isGrinder ? 0.10 : (isAggro ? 0.06 : 0.0)) + (heatedRivalry ? 0.08 : 0.0);
+          const massEdge = (defMass - carrierMass) * 0.14 + (defStr - carStr) * 0.005;
+          const brawlerBonus = (isGrinder ? 0.08 : (isAggro ? 0.05 : 0.0)) + (heatedRivalry ? 0.06 : 0.0);
 
-          const contactQuality = clamp((closingSpeed - 31) / 26, 0, 1) * clamp((alignCos - 0.87) / 0.13, 0, 1);
+          const impactSpd = Math.max(closingSpeed, defSpeed * 0.82);
+          const contactQuality = clamp((impactSpd - 14) / 24, 0, 1) * clamp((alignCos - 0.45) / 0.50, 0.25, 1);
           const poise = carStr * 0.55 + carPck * 0.45;
-          const skillEdge = (defChk - poise) * 0.0045;
-          const windupVuln = carrier.slapWindupTimer > 0 ? 0.15 : 0;
-          const bigHitProb = clamp(0.09 + contactQuality * 0.25 + skillEdge + massEdge + brawlerBonus + windupVuln, 0.04, 0.54);
+          const skillEdge = (defChk - poise) * 0.005;
+          const windupVuln = carrier.slapWindupTimer > 0 ? 0.14 : 0;
+          const protectMult = (carrier.humanCtrl && carrier.humanCtrl.protecting) ? 0.74 : 1.0;
 
-          if (alignCos >= minAlign + 0.02 && closingSpeed >= minClosing + 1.5 && Math.random() < bigHitProb) {
+          // Body check has a higher opponent-disruption rate than a poke check (~58-78%),
+          // balanced by shorter body range, slowing the checker down, putting them off-balance, and popping the puck loose.
+          const disruptProb = clamp(
+            0.52 + contactQuality * 0.20 + skillEdge * 1.3 + massEdge + brawlerBonus + windupVuln + (hIntent ? 0.06 : 0),
+            0.36,
+            0.82
+          ) * protectMult;
+
+          if (Math.random() < disruptProb) {
             const victim = carrier;
-
-            // Check for 100% CLEAN Monster Shatter Hit (~1.0x per game total across carrier + open-ice checks; ZERO penalty!)
-            const shatterChance = clamp(
-              0.14 + ((defStr * 0.55 + defChk * 0.45) - 78) * 0.0055 + (isGrinder ? 0.05 : (isAggro ? 0.04 : 0)) + (heatedRivalry ? 0.04 : 0),
-              0.08,
-              0.32
+            const nearBoards = victim.y < 14 || victim.y > 86 || victim.x < 18 || victim.x > 182;
+            const knockdownShare = clamp(
+              0.28 + contactQuality * 0.28 + massEdge + brawlerBonus + (hIntent ? 0.04 : 0),
+              0.22,
+              0.64
             );
-            if ((state.shatterCooldown || 0) <= 0 && !victim.isEmergencyVillager && Math.random() < shatterChance) {
-              if (triggerCleanShatterHit(def, victim, nx, ny, closingSpeed, state, onLog)) {
-                carrier = null;
-                break;
+            const isHeavyKnockdown = Math.random() < knockdownShare;
+
+            if (isHeavyKnockdown) {
+              // Check for 100% CLEAN Monster Shatter Hit (~1.0x per game total; ZERO penalty!)
+              const shatterChance = clamp(
+                0.065 + ((defStr * 0.55 + defChk * 0.45) - 78) * 0.003 + (isGrinder ? 0.025 : (isAggro ? 0.02 : 0)) + (heatedRivalry ? 0.02 : 0),
+                0.035,
+                0.15
+              );
+              if (
+                closingSpeed >= 27 &&
+                alignCos >= 0.78 &&
+                (state.shatterCooldown || 0) <= 0 &&
+                !victim.isEmergencyVillager &&
+                Math.random() < shatterChance
+              ) {
+                putCheckerOffBalance(def, 0.56, 0.38);
+                if (triggerCleanShatterHit(def, victim, nx, ny, Math.max(closingSpeed, 36), state, onLog)) {
+                  carrier = null;
+                  break;
+                }
               }
+
+              addPlayerFeudHeat(state, def, victim, 24, { kind: 'big_hit' });
+              assignKnockdownVisual(victim, nx, ny, 1.26);
+              victim.pickupCooldown = 1.42;
+              victim.slapWindupTimer = 0;
+              victim.vx = nx * 27 + def.vx * 0.32;
+              victim.vy = ny * 27 + def.vy * 0.32;
+              victim.aiTag = 'FLATTENED!';
+              victim.aiDetail = `Checked hard onto the ice by ${def.name}!`;
+
+              putCheckerOffBalance(def, 0.56, 0.36);
+              def.aiTag = 'BIG HIT!';
+              def.aiDetail = `Delivered heavy body check on ${victim.name}!`;
+
+              const hitCall = nearBoards
+                ? `CRUNCH! ${def.name} rattles the boards with a huge check on ${victim.name}!`
+                : (def.checkAnimStyle === 'hip_check'
+                    ? `BOOM! ${def.name} upends ${victim.name} with a textbook low hip check!`
+                    : `BOOM! ${def.name} levels ${victim.name} with a heavy open-ice body check!`);
+              onLog(hitCall, def.team, true);
+              state.lastHeavyHit = { hitter: def, victim, ttl: 5.5 };
+
+              // Reckless hit penalty risk only on severe high-speed collisions
+              if (closingSpeed >= 29) {
+                const undisciplinedBonus = (isAggro ? 0.035 : (isGrinder ? 0.025 : 0)) + (nearBoards ? 0.04 : 0);
+                const iqDiscipline = clamp((90 - (def.ratings.iq || 82)) * 0.002, -0.015, 0.035);
+                if (Math.random() < 0.075 + undisciplinedBonus + iqDiscipline) {
+                  const callName = nearBoards
+                    ? 'Boarding'
+                    : PHYSICAL_PENALTY_CALLS[Math.floor(Math.random() * PHYSICAL_PENALTY_CALLS.length)];
+                  callMinorPenalty(def, callName, state, onLog, victim);
+                }
+              }
+            } else {
+              // Separating Jolt / Stagger Check: jars the puck loose and staggers the opponent on their skates!
+              addPlayerFeudHeat(state, def, victim, 14, { kind: 'body_bump' });
+              assignStumbleVisual(victim, nx, ny, 0.68);
+              victim.pickupCooldown = 0.92;
+              victim.slapWindupTimer = 0;
+              victim.vx = nx * 19.5 + def.vx * 0.28;
+              victim.vy = ny * 19.5 + def.vy * 0.28;
+              victim.aiTag = 'JOLTED!';
+              victim.aiDetail = `Jarred off the puck by ${def.name}'s check!`;
+
+              putCheckerOffBalance(def, 0.46, 0.46);
+              def.aiTag = 'BODY CHECK!';
+              def.aiDetail = `Separated ${victim.name} from the puck!`;
+
+              const joltCall = nearBoards
+                ? `${def.name} pins and jolts ${victim.name} along the boards — the puck pops loose!`
+                : `${def.name} separates ${victim.name} from the puck with a solid body check!`;
+              onLog(joltCall, def.team);
             }
-
-            addPlayerFeudHeat(state, def, victim, 26, { kind: 'big_hit' });
-            victim.knockdownTimer = 1.35;
-            victim.pickupCooldown = 1.50;
-            victim.slapWindupTimer = 0;
-            victim.vx = nx * 29 + def.vx * 0.35;
-            victim.vy = ny * 29 + def.vy * 0.35;
-            victim.aiTag = 'FLATTENED!';
-            victim.aiDetail = `Checked hard onto the ice by ${def.name}!`;
-
-            def.vx *= 0.35;
-            def.vy *= 0.35;
-            def.aiTag = 'BIG HIT!';
-            def.aiDetail = `Delivered heavy body check on ${victim.name}!`;
 
             state.stats.steals[def.team]++;
             if (state.stats.hits) state.stats.hits[def.team]++;
@@ -2958,41 +3121,27 @@ export function stepSimulation(state, dt, callbacks) {
             ensurePlayerGameStats(victim).turnovers++;
 
             state.puck.owner = null;
-            const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 1.45;
-            state.puck.vx = Math.cos(popAng) * 40;
-            state.puck.vy = Math.sin(popAng) * 40;
+            const popSpeed = isHeavyKnockdown ? 38 : 29;
+            const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 1.35;
+            state.puck.vx = Math.cos(popAng) * popSpeed;
+            state.puck.vy = Math.sin(popAng) * popSpeed;
             state.puck.isShot = false;
             state.puck.isSlapshot = false;
             state.puck.passTargetId = null;
 
-            const nearBoards = victim.y < 14 || victim.y > 86 || victim.x < 18 || victim.x > 182;
-            if (state.sfx) state.sfx.bodyCheck(closingSpeed, nearBoards);
-            const hitCall = nearBoards
-              ? `CRUNCH! ${def.name} rattles the boards with a huge check on ${victim.name}!`
-              : `BOOM! ${def.name} levels ${victim.name} with a heavy open-ice body check!`;
-            onLog(hitCall, def.team, true);
-            state.lastHeavyHit = { hitter: def, victim, ttl: 5.5 };
-
-            // Reckless hit penalty risk (Boarding / Charging / Roughing / Cross-Checking)
-            const undisciplinedBonus = (isAggro ? 0.05 : (isGrinder ? 0.04 : 0)) + (nearBoards ? 0.05 : 0);
-            const iqDiscipline = clamp((90 - (def.ratings.iq || 82)) * 0.003, -0.02, 0.05);
-            if (Math.random() < 0.14 + undisciplinedBonus + iqDiscipline) {
-              const callName = nearBoards
-                ? 'Boarding'
-                : PHYSICAL_PENALTY_CALLS[Math.floor(Math.random() * PHYSICAL_PENALTY_CALLS.length)];
-              callMinorPenalty(def, callName, state, onLog, victim);
-            }
+            if (state.sfx) state.sfx.bodyCheck(isHeavyKnockdown ? Math.max(closingSpeed, 36) : Math.max(impactSpd, 24), nearBoards);
 
             carrier = null;
             break;
           } else {
+            // Glancing check shrugged off by a strong / puck-protecting carrier — checker bounces off-balance!
             addPlayerFeudHeat(state, def, carrier, 8, { kind: 'body_bump' });
             if (state.sfx) state.sfx.bump();
-            carrier.vx += nx * 6.5;
-            carrier.vy += ny * 6.5;
-            def.vx *= 0.55;
-            def.vy *= 0.55;
-            def.checkCooldown = 1.1;
+            assignStumbleVisual(carrier, nx, ny, 0.26);
+            carrier.vx += nx * 8.0;
+            carrier.vy += ny * 8.0;
+            putCheckerOffBalance(def, 0.52, 0.42);
+            def.checkCooldown = 0.85;
           }
         }
 
@@ -3104,8 +3253,13 @@ export function stepSimulation(state, dt, callbacks) {
 
         const atkPoise = carPck * 0.65 + (carrier.ratings.iq || 82) * 0.35;
         const protectFactor = carrier.humanCtrl && carrier.humanCtrl.protecting ? 0.55 : 1.0;
+        const activeHumanPoke = Boolean(def.humanCtrl && (def.pokeLungeTimer || 0) > 0);
         const stealChance =
-          clamp(0.17 + (defChk - atkPoise) * 0.006, 0.04, 0.56) *
+          clamp(
+            0.17 + (activeHumanPoke ? 0.24 : 0) + (defChk - atkPoise) * 0.006,
+            activeHumanPoke ? 0.26 : 0.04,
+            activeHumanPoke ? 0.64 : 0.56
+          ) *
           angleQuality *
           stickDistFactor *
           windupFactor *
@@ -3123,7 +3277,7 @@ export function stepSimulation(state, dt, callbacks) {
           ensurePlayerGameStats(strippedCarrier).turnovers++;
           if (state.sfx) state.sfx.stickTap();
           // Clean stick-to-stick takeaway only when defender is genuinely in front of the carrier (`fwdProj >= 1.2`)
-          if (fwdProj >= 1.2 && Math.random() < 0.64) {
+          if (fwdProj >= 1.2 && Math.random() < (activeHumanPoke ? 0.72 : 0.64)) {
             assignPuckTo(def, state, onLog);
             def.aiTag = 'STEAL!';
             def.aiDetail = `Poke-checked puck cleanly from ${strippedCarrier.name}!`;
@@ -3298,6 +3452,71 @@ export function stepSimulation(state, dt, callbacks) {
         }
       } else {
         carrier.closeContactTimer = Math.max(0, (carrier.closeContactTimer || 0) - dt * 1.35);
+      }
+    }
+  }
+
+  // Human Intentional Off-Puck / Finishing Body Checks (recent passers/shooters, loose-puck battles, net-front screens)
+  if (state.phase === 'play') {
+    for (const hitter of state.players) {
+      if (!hitter.humanCtrl || hitter.isGoalie || isPlayerUnavailable(hitter) || hitter.knockdownTimer > 0) continue;
+      if ((hitter.checkIntentTimer || 0) <= 0) continue;
+      if ((hitter.hitCooldown || 0) > 0 && !((hitter.checkLungeTimer || 0) > 0)) continue;
+      const hSpd = Math.hypot(hitter.vx, hitter.vy);
+      if (hSpd < 8.5) continue;
+
+      for (const target of state.players) {
+        if (target.team === hitter.team || target.isGoalie || isPlayerUnavailable(target) || target.knockdownTimer > 0) continue;
+        if (state.puck.owner === target) continue; // handled in carrier check above
+        const dx = target.x - hitter.x;
+        const dy = target.y - hitter.y;
+        const d = Math.hypot(dx, dy);
+        if (d > target.r + hitter.r + 1.38 || d < 0.01) continue;
+        const nx = dx / d;
+        const ny = dy / d;
+        const alignCos = (hitter.vx * nx + hitter.vy * ny) / hSpd;
+        const closing = (hitter.vx - target.vx) * nx + (hitter.vy - target.vy) * ny;
+        if (alignCos < 0.38 || (closing < 5.0 && hSpd < 14.0)) continue;
+
+        hitter.hitCooldown = 1.30;
+        assignCheckVisual(hitter, target, nx, ny);
+        const hStr = getEffectiveSkill(hitter, 'strength', 82);
+        const hChk = getEffectiveSkill(hitter, 'checking', 82);
+        const tStr = getEffectiveSkill(target, 'strength', 82);
+        const heavy = Math.random() < clamp(0.46 + (Math.max(closing, hSpd) - 18) * 0.016 + (hStr + hChk - tStr * 2) * 0.004, 0.28, 0.78);
+        const nearBoards = target.y < 14 || target.y > 86 || target.x < 18 || target.x > 182;
+
+        if (heavy) {
+          addPlayerFeudHeat(state, hitter, target, 20, { kind: 'big_hit' });
+          assignKnockdownVisual(target, nx, ny, 1.14);
+          target.pickupCooldown = Math.max(target.pickupCooldown || 0, 1.15);
+          target.vx = nx * 24 + hitter.vx * 0.30;
+          target.vy = ny * 24 + hitter.vy * 0.30;
+          target.aiTag = 'FLATTENED!';
+          putCheckerOffBalance(hitter, 0.54, 0.38);
+          onLog(`${hitter.name} finishes a heavy body check on ${target.name}!`, hitter.team);
+        } else {
+          addPlayerFeudHeat(state, hitter, target, 11, { kind: 'body_bump' });
+          assignStumbleVisual(target, nx, ny, 0.64);
+          target.pickupCooldown = Math.max(target.pickupCooldown || 0, 0.78);
+          target.vx = nx * 18 + hitter.vx * 0.25;
+          target.vy = ny * 18 + hitter.vy * 0.25;
+          target.aiTag = 'JOLTED!';
+          putCheckerOffBalance(hitter, 0.46, 0.46);
+          onLog(`${hitter.name} bumps ${target.name} off stride with a physical check!`, hitter.team);
+        }
+
+        if (state.stats && state.stats.hits) state.stats.hits[hitter.team] = (state.stats.hits[hitter.team] || 0) + 1;
+        ensurePlayerGameStats(hitter).hits++;
+        if (state.sfx) state.sfx.bodyCheck(heavy ? Math.max(closing, 34) : 24, nearBoards);
+
+        // Checking someone far away from the puck who hasn't touched it recently risks an Interference minor
+        const distToPuck = Math.hypot(target.x - state.puck.x, target.y - state.puck.y);
+        const legalFinish = (target.recentPuckTimer || 0) > 0 || state.puck.lastPasserId === target.id || distToPuck <= 24.0;
+        if (!legalFinish && heavy && Math.random() < 0.20) {
+          callMinorPenalty(hitter, 'Interference', state, onLog, target);
+        }
+        break;
       }
     }
   }

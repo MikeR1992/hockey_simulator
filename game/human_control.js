@@ -219,7 +219,7 @@ export class HumanControlDirector {
         for (const p of free) if (dPuck(p) < dPuck(nearest)) nearest = p;
         const opponentHasPuck = owner && owner.team !== s.side;
         let chosen = cur || nearest;
-        if (cur && cur !== nearest && !s.lockId) {
+        if (cur && cur !== nearest && !s.lockId && !(cur.checkLungeTimer > 0)) {
           // Auto-switch only when clearly better (prevents flicker): defending or loose puck
           const margin = opponentHasPuck ? 9 : 12;
           const loose = !owner;
@@ -316,9 +316,12 @@ export class HumanControlDirector {
       const teamHasPuck = owner && owner.team === s.side;
       const incomingTeamPass = !owner && state.puck.lastTouchTeam === s.side && Boolean(state.puck.passTargetId);
       const rsMag = Math.hypot(cur.rx, cur.ry);
-      const rsFlick = rsMag > 0.65 && s.rsWasCentered;
-      const rsFaceoffFlick = rsMag > 0.58 && s.rsWasCentered;
-      s.rsWasCentered = rsMag < 0.32;
+      if (rsMag < 0.38) s.rsCheckArmed = true;
+      if (rsMag < 0.34) s.rsFaceoffArmed = true;
+      const rsFlick = rsMag > 0.58 && (s.rsCheckArmed !== false);
+      if (rsFlick) s.rsCheckArmed = false;
+      const rsFaceoffFlick = rsMag > 0.56 && (s.rsFaceoffArmed !== false);
+      if (rsFaceoffFlick) s.rsFaceoffArmed = false;
       const rsBack = cur.ry > 0.58 && cur.ry >= Math.abs(cur.rx) * 1.05;
       const rsFwd = cur.ry < -0.68 && -cur.ry >= Math.abs(cur.rx) * 1.22;
 
@@ -489,7 +492,6 @@ export class HumanControlDirector {
       const p = state.players.find(pl => pl.id === s.controlledId);
       if (!p || !p.humanCtrl) continue;
       p.pokeLungeTimer = Math.max(0, (p.pokeLungeTimer || 0) - dt);
-      p.checkIntentTimer = Math.max(0, (p.checkIntentTimer || 0) - dt);
       if (p.knockdownTimer > 0 || isPlayerUnavailable(p)) continue;
 
       const i = s.cur;
@@ -503,7 +505,32 @@ export class HumanControlDirector {
       p.humanCtrl.aimSide = wy < -0.38 ? -1 : (wy > 0.38 ? 1 : 0);
 
       // --- Skating ---
-      if (s.slapCharging && hasPuck) {
+      if (!hasPuck && (p.checkLungeTimer || 0) > 0) {
+        let lx = p.checkDirX || Math.cos(p.facing || 0);
+        let ly = p.checkDirY || Math.sin(p.facing || 0);
+        if (p.checkTargetId) {
+          const ct = state.players.find(pl => pl.id === p.checkTargetId);
+          if (ct && !isPlayerUnavailable(ct) && !(ct.knockdownTimer > 0)) {
+            const tx = (ct.x + (ct.vx || 0) * 0.08) - p.x;
+            const ty = (ct.y + (ct.vy || 0) * 0.08) - p.y;
+            const td = Math.hypot(tx, ty);
+            if (td > 0.05 && td < 14.0 && (tx * lx + ty * ly) / td > 0.15) {
+              lx = lx * 0.32 + (tx / td) * 0.68;
+              ly = ly * 0.32 + (ty / td) * 0.68;
+              const lm = Math.hypot(lx, ly) || 1;
+              lx /= lm;
+              ly /= lm;
+              p.checkDirX = lx;
+              p.checkDirY = ly;
+            }
+          }
+        }
+        p.targetX = clamp(p.x + lx * 26, 1.5, 198.5);
+        p.targetY = clamp(p.y + ly * 26, 1.5, 98.5);
+        p.facing = Math.atan2(ly, lx);
+        p.humanSpeedMult = 1.08;
+        p.humanAccelMult = 1.75;
+      } else if (s.slapCharging && hasPuck) {
         const charge = clamp(s.slapCharge || 0, 0, SLAP_FULL_CHARGE);
         p.slapWindupTotal = SLAP_FULL_CHARGE;
         p.slapWindupTimer = Math.max(0.02, SLAP_FULL_CHARGE - charge);
@@ -624,16 +651,13 @@ export class HumanControlDirector {
         const dy = puck.y - p.y;
         const d = Math.hypot(dx, dy) || 1;
         if (d < 12) { p.vx += (dx / d) * 4.5; p.vy += (dy / d) * 4.5; }
-        p.hitAnimTimer = Math.max(p.hitAnimTimer || 0, 0.18);
         return;
       }
       case 'check': {
-        if ((p.hitCooldown || 0) > 0) return;
-        p.checkIntentTimer = 0.48;
-        p.hitAnimTimer = Math.max(p.hitAnimTimer || 0, 0.26);
+        if ((p.hitCooldown || 0) > 0 || (p.checkOffBalanceTimer || 0) > 0.18) return;
         const hasDir = Math.hypot(a.dx || 0, a.dy || 0) > 0.2;
-        let ux = 0;
-        let uy = 0;
+        let ux = Math.cos(p.facing || 0);
+        let uy = Math.sin(p.facing || 0);
         if (hasDir) {
           const dm = Math.hypot(a.dx, a.dy);
           ux = a.dx / dm;
@@ -644,34 +668,60 @@ export class HumanControlDirector {
         let bestScore = -Infinity;
         for (const o of state.players) {
           if (o.team === p.team || o.isGoalie || isPlayerUnavailable(o) || o.knockdownTimer > 0) continue;
-          const ox = o.x - p.x;
-          const oy = o.y - p.y;
+          const ox = (o.x + (o.vx || 0) * 0.08) - p.x;
+          const oy = (o.y + (o.vy || 0) * 0.08) - p.y;
           const d = Math.hypot(ox, oy);
-          if (d > 16 || d < 0.01) continue;
+          if (d > (hasDir ? 16.5 : 12.5) || d < 0.01) continue;
+          const carrierBonus = puck.owner === o ? 3.5 : 0;
           if (hasDir) {
             const dot = (ox * ux + oy * uy) / d;
-            if (dot < 0.35) continue;
-            const sc = dot * 12 - d;
+            if (dot < 0.22) continue;
+            const sc = dot * 13 - d + carrierBonus;
             if (sc > bestScore) { bestScore = sc; target = o; }
           } else {
-            const sc = -d;
+            const sc = -d + carrierBonus;
             if (sc > bestScore) { bestScore = sc; target = o; }
           }
         }
-        const spd = Math.hypot(p.vx, p.vy);
-        const boost = Math.min(Math.max(0, 32 - spd), 12.5);
         if (target) {
-          const dx = target.x - p.x;
-          const dy = target.y - p.y;
+          const dx = (target.x + (target.vx || 0) * 0.08) - p.x;
+          const dy = (target.y + (target.vy || 0) * 0.08) - p.y;
           const d = Math.hypot(dx, dy) || 1;
-          p.vx += (dx / d) * boost;
-          p.vy += (dy / d) * boost;
-          p.facing = Math.atan2(dy, dx);
-        } else if (hasDir) {
-          p.vx += ux * Math.max(boost, 8.5);
-          p.vy += uy * Math.max(boost, 8.5);
-          p.facing = Math.atan2(uy, ux);
+          ux = dx / d;
+          uy = dy / d;
         }
+        // Cycle varied body-check styles without back-to-back repeats (shoulder drive, hip check, cross-shove, board pin)
+        const openStyles = ['shoulder_drive', 'hip_check', 'cross_shove'];
+        const nearBoards = target
+          ? (target.y < 16 || target.y > 84 || target.x < 20 || target.x > 180)
+          : (p.y < 16 || p.y > 84);
+        const pool = nearBoards ? ['board_pin', 'shoulder_drive', 'hip_check', 'cross_shove'] : openStyles;
+        const prevStyle = p.checkAnimStyle || '';
+        let chosen = (nearBoards && prevStyle !== 'board_pin' && Math.random() < 0.50)
+          ? 'board_pin'
+          : pool[Math.floor(Math.random() * pool.length)];
+        if (chosen === prevStyle) {
+          chosen = pool[(pool.indexOf(chosen) + 1) % pool.length];
+        }
+        p.checkAnimStyle = chosen;
+        p.checkSide = ((p._checkSideFlip = -(p._checkSideFlip || (Math.random() < 0.5 ? 1 : -1))) > 0) ? 1 : -1;
+
+        p.hitCooldown = 0.95;
+        p.checkIntentTimer = 0.46;
+        p.checkLungeTimer = 0.28;
+        p.checkLanded = false;
+        p.checkDirX = ux;
+        p.checkDirY = uy;
+        p.checkTargetId = target ? target.id : null;
+        p.hitAnimTotal = 0.48;
+        p.hitAnimTimer = 0.48;
+
+        const spdAlong = p.vx * ux + p.vy * uy;
+        const launchSpd = Math.max(spdAlong + 13.5, 29.5);
+        p.vx = ux * launchSpd + (p.vx - ux * spdAlong) * 0.35;
+        p.vy = uy * launchSpd + (p.vy - uy * spdAlong) * 0.35;
+        p.facing = Math.atan2(uy, ux);
+        if (this.onEvent) this.onEvent('check', s, { player: p, target });
         return;
       }
       case 'lift': {
