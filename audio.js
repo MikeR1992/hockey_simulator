@@ -531,4 +531,77 @@ export class HockeyAudioEngine {
       delay: 0.03
     });
   }
+
+  // --------------------------------------------------------------------------
+  // 9. Big Ben Superfan Glass Pounding & Tempered Plexiglass Shatter Crash!
+  // --------------------------------------------------------------------------
+  glassBang(intensity = 1.0) {
+    if (!this.ctx || !this.enabled || this.ctx.state !== 'running') return;
+    const pwr = clamp(intensity, 0.65, 1.45);
+    // Heavy fist-on-plexiglass bass thump + hollow acrylic panel flex rattle
+    this._playToneDrop({ type: 'sine', fStart: 132, fEnd: 36, duration: 0.22, gain: 0.34 * pwr, attack: 0.003 });
+    this._playToneDrop({ type: 'triangle', fStart: 96, fEnd: 30, duration: 0.18, gain: 0.22 * pwr, attack: 0.004 });
+    this._playNoiseBurst({
+      duration: 0.19,
+      filterType: 'bandpass',
+      freq: 1050,
+      freqEnd: 460,
+      q: 2.4,
+      gain: 0.18 * pwr,
+      attack: 0.005,
+      delay: 0.01
+    });
+  }
+
+  glassShatterCrash() {
+    if (!this.ctx || !this.enabled || this.ctx.state !== 'running') return;
+    // 1. Explosive tempered glass panel blowout + sharp high-frequency crack
+    this._playNoiseBurst({
+      duration: 0.28,
+      filterType: 'highpass',
+      freq: 2200,
+      freqEnd: 1100,
+      q: 1.6,
+      gain: 0.34,
+      attack: 0.001,
+      pink: false
+    });
+    this._playNoiseBurst({
+      duration: 0.42,
+      filterType: 'bandpass',
+      freq: 3400,
+      freqEnd: 1450,
+      q: 2.2,
+      gain: 0.26,
+      attack: 0.003,
+      delay: 0.02
+    });
+    // 2. Cascading crystalline glass shards skittering across the ice
+    for (let i = 0; i < 6; i++) {
+      const d = 0.06 + i * 0.065;
+      const f = 2600 + ((i * 673) % 2100);
+      this._playToneDrop({
+        type: 'sine',
+        fStart: f,
+        fEnd: f * 0.72,
+        duration: 0.11,
+        gain: 0.08 * (1 - i * 0.11),
+        attack: 0.002,
+        delay: d
+      });
+    }
+    // 3. Seismic giant belly-flop onto the ice (~0.36s after glass gives way!)
+    this._playToneDrop({ type: 'sine', fStart: 118, fEnd: 24, duration: 0.48, gain: 0.46, attack: 0.006, delay: 0.32 });
+    this._playNoiseBurst({
+      duration: 0.38,
+      filterType: 'lowpass',
+      freq: 380,
+      freqEnd: 85,
+      q: 1.0,
+      gain: 0.34,
+      attack: 0.01,
+      pink: true,
+      delay: 0.32
+    });
+  }
 }

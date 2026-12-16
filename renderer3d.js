@@ -591,7 +591,10 @@ function buildHollowWallGroup() {
     depthWrite: false,
     side: THREE.DoubleSide
   });
-  group.add(new THREE.Mesh(glassGeo, glassMat));
+  const glassMesh = new THREE.Mesh(glassGeo, glassMat);
+  glassMesh.name = 'ArenaPlexiglassBand';
+  glassMesh.userData.origIndices = glassGeo.index ? Array.from(glassGeo.index.array) : null;
+  group.add(glassMesh);
 
   group.matrixAutoUpdate = false;
   group.updateMatrixWorld(true);
@@ -4162,6 +4165,11 @@ export class HockeyRenderer3D {
         extraRoll += Math.sin(animSec * 17.5 + (Number(p.num) || 1)) * 0.22 * obEnv;
         extraPitch -= 0.14 * obEnv;
       }
+      if (!isKnockedDown && (p.dazedTimer || 0) > 0 && !state.isLockerRoomShot) {
+        const dzPh = animSec * 4.4 + (Number(p.num) || 1) * 1.3;
+        extraRoll += Math.sin(dzPh) * 0.11;
+        extraPitch += Math.cos(dzPh * 0.85) * 0.07;
+      }
 
       actor.knockdownRoll = lerp(actor.knockdownRoll || 0, wantKdRoll, clamp(dt * (kdStyle === 'barrel_roll' ? 22 : 14), 0, 1));
       actor.knockdownTilt = lerp(actor.knockdownTilt || 0, wantKdPitch, clamp(dt * 14, 0, 1));
@@ -5130,6 +5138,9 @@ export class HockeyRenderer3D {
 
     const isHealedBoosted = (p.healedBoostClock || 0) > 0;
     const isVillagerSub = Boolean(p.isEmergencyVillager && (p.healingClock || 0) > 0);
+    const isDazed = (p.dazedTimer || 0) > 0;
+    const isShattered = p.shatteredState === 'on_ice';
+
     if (actor.healedRing) {
       actor.healedRing.visible = isHealedBoosted && !inSinBin && !state.isLockerRoomShot;
       if (actor.healedRing.visible) {
@@ -5138,6 +5149,55 @@ export class HockeyRenderer3D {
         actor.healedRing.scale.setScalar(pulse);
         actor.healedRing.material.opacity = 0.62 + 0.26 * Math.sin(performance.now() * 0.008);
       }
+    }
+
+    // 3D Orbiting Golden Dizzy Stars above helmet when dazed by Big Ben's glass crash!
+    if (isDazed && !isShattered && !inSinBin && !state.isLockerRoomShot) {
+      if (!actor.dazedHalo) {
+        const halo = new THREE.Group();
+        const starGeo = new THREE.OctahedronGeometry(0.30, 0);
+        const starMat = new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.65,
+          roughness: 0.25,
+          metalness: 0.35
+        });
+        const ringGeo = new THREE.TorusGeometry(1.18, 0.045, 8, 24);
+        ringGeo.rotateX(Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0xfde047,
+          transparent: true,
+          opacity: 0.45
+        });
+        halo.add(new THREE.Mesh(ringGeo, ringMat));
+        const stars = [];
+        for (let si = 0; si < 4; si++) {
+          const ang = (si / 4) * Math.PI * 2;
+          const sm = new THREE.Mesh(starGeo, starMat);
+          sm.position.set(Math.cos(ang) * 1.18, 0, Math.sin(ang) * 1.18);
+          sm.scale.set(1.0, 1.35, 0.55);
+          halo.add(sm);
+          stars.push(sm);
+        }
+        halo.userData.stars = stars;
+        actor.root.add(halo);
+        actor.dazedHalo = halo;
+      }
+      const hScale = (p.build && p.build.heightScale) || 1.0;
+      const tSec = performance.now() * 0.001;
+      actor.dazedHalo.visible = true;
+      actor.dazedHalo.position.set(0, (p.isGoalie ? 5.95 : 6.65) * hScale, 0);
+      actor.dazedHalo.rotation.y = tSec * 4.2;
+      actor.dazedHalo.rotation.z = Math.sin(tSec * 2.7) * 0.18;
+      actor.dazedHalo.rotation.x = Math.cos(tSec * 2.3) * 0.14;
+      for (let si = 0; si < actor.dazedHalo.userData.stars.length; si++) {
+        const sm = actor.dazedHalo.userData.stars[si];
+        sm.rotation.y = -tSec * 6.5;
+        sm.position.y = Math.sin(tSec * 5.5 + si * 1.57) * 0.14;
+      }
+    } else if (actor.dazedHalo) {
+      actor.dazedHalo.visible = false;
     }
 
     const lbl = actor.iceLabel;
@@ -5167,6 +5227,12 @@ export class HockeyRenderer3D {
       const ss = String(rem % 60).padStart(2, '0');
       tagStr = `🌾 30 OVR SUB (${mm}:${ss})`;
       tagMode = 4;
+    } else if (isDazed && !isShattered) {
+      const rem = Math.max(0, Math.ceil(p.dazedTimer || 0));
+      const mm = Math.floor(rem / 60);
+      const ss = String(rem % 60).padStart(2, '0');
+      tagStr = `😵 DAZED (${mm}:${ss})`;
+      tagMode = 5;
     } else if (isRattled) {
       const rem = Math.max(0, Math.ceil(p.rattledTimer || 0));
       const mm = Math.floor(rem / 60);
@@ -5215,12 +5281,13 @@ export class HockeyRenderer3D {
       ctx.font = '800 42px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
       ctx.fillText(dispName, canvas.width / 2, 50);
 
-      // Optional AI state tag, electric zapped timer, healed boost, villager sub, or rattled status underneath name on ice
+      // Optional AI state tag, electric zapped timer, healed boost, villager sub, dazed, or rattled status underneath name on ice
       if (tagStr) {
         ctx.fillStyle =
           tagMode === 1 ? '#0369a1' :
           tagMode === 3 ? '#047857' :
           tagMode === 4 ? '#7c2d12' :
+          tagMode === 5 ? '#9333ea' :
           tagMode === 2 ? '#b45309' :
           'rgba(0, 0, 0, 0.68)';
         ctx.font = '800 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -5473,8 +5540,20 @@ export class HockeyRenderer3D {
 
       if (rc.kind === 'clean_shatter_hit') {
         const hx = clamp(rc.impactX ?? puck.x ?? 100, 18, 182);
-        const hz = clamp(rc.impactY ?? puck.y ?? 50, 14, 86);
-        if (rc.angleIndex === 0) {
+        const hz = clamp(rc.impactY ?? puck.y ?? 50, 8, 92);
+        const bb = state.bigBen;
+        if (bb) {
+          const inZ = bb.boardY === 0 ? 1 : -1;
+          if (rc.angleIndex === 0) {
+            const sideX = hx < 100 ? hx + 26 : hx - 26;
+            desiredPos = new THREE.Vector3(clamp(sideX, 18, 182), 21.0, clamp(bb.boardY + inZ * 42, 18, 82));
+            desiredLook = new THREE.Vector3(hx, 5.2, bb.boardY + inZ * 4.0);
+          } else {
+            const sideX = hx < 100 ? hx - 20 : hx + 20;
+            desiredPos = new THREE.Vector3(clamp(sideX, 14, 186), 8.6, clamp(bb.boardY + inZ * 26, 16, 84));
+            desiredLook = new THREE.Vector3(hx, 3.8, bb.boardY + inZ * 6.0);
+          }
+        } else if (rc.angleIndex === 0) {
           // Angle 1: Medium-wide broadcast Crunch Cam tracking collision & flying debris field
           const sideX = hx < 100 ? hx + 22 : hx - 22;
           desiredPos = new THREE.Vector3(clamp(sideX, 18, 182), 20.5, clamp(hz + 34, 38, 112));
@@ -5886,6 +5965,610 @@ export class HockeyRenderer3D {
     rig.healerBack.legR.rotation.z = stride;
   }
 
+  _syncArenaGlassBreak(bb) {
+    if (!this.indoorRinkGroup) return;
+    if (!this._rinkGlassMesh) {
+      this._rinkGlassMesh = this.indoorRinkGroup.getObjectByName('ArenaPlexiglassBand') || null;
+    }
+    const gm = this._rinkGlassMesh;
+    if (!gm || !gm.geometry || !gm.userData || !gm.userData.origIndices) return;
+
+    const wantKey = (bb && bb.glassBroken) ? `${Math.round(bb.x)}_${bb.boardY}` : '';
+    if ((this._glassHoleKey || '') === wantKey) return;
+    this._glassHoleKey = wantKey;
+
+    const orig = gm.userData.origIndices;
+    if (!wantKey) {
+      gm.geometry.setIndex(orig);
+      gm.geometry.index.needsUpdate = true;
+      return;
+    }
+
+    const pos = gm.geometry.attributes.position;
+    const bx = bb.x;
+    const bz = bb.boardY;
+    const filtered = [];
+    for (let i = 0; i < orig.length; i += 3) {
+      const a = orig[i];
+      const b = orig[i + 1];
+      const c = orig[i + 2];
+      let inside = 0;
+      if (Math.abs(pos.getX(a) - bx) < 8.8 && Math.abs(pos.getZ(a) - bz) < 4.5) inside++;
+      if (Math.abs(pos.getX(b) - bx) < 8.8 && Math.abs(pos.getZ(b) - bz) < 4.5) inside++;
+      if (Math.abs(pos.getX(c) - bx) < 8.8 && Math.abs(pos.getZ(c) - bz) < 4.5) inside++;
+      if (inside < 2) {
+        filtered.push(a, b, c);
+      }
+    }
+    gm.geometry.setIndex(filtered);
+    gm.geometry.index.needsUpdate = true;
+  }
+
+  _ensureBigBenRig() {
+    if (this.bigBenRig) return this.bigBenRig;
+
+    const root = new THREE.Group();
+    root.name = 'BigBenSuperfanRoot';
+    root.visible = false;
+    this.scene.add(root);
+
+    // 1. Procedural Face Texture: Chubby Caucasian face with 5:00 shadow stubble & deep upper hood shadow
+    let faceTex = null;
+    if (typeof document !== 'undefined') {
+      const fc = document.createElement('canvas');
+      fc.width = 256;
+      fc.height = 256;
+      const fctx = fc.getContext('2d');
+      // Warm fair Caucasian skin tone matching hands & nose
+      fctx.fillStyle = '#f8d5bd';
+      fctx.fillRect(0, 0, 256, 256);
+
+      // Soft rosy chubby cheeks
+      for (const cx of [86, 170]) {
+        const rg = fctx.createRadialGradient(cx, 134, 4, cx, 134, 30);
+        rg.addColorStop(0, 'rgba(232, 150, 132, 0.42)');
+        rg.addColorStop(1, 'rgba(232, 150, 132, 0.0)');
+        fctx.fillStyle = rg;
+        fctx.fillRect(cx - 32, 102, 64, 64);
+      }
+
+      // 5:00 shadow beard/mustache stubble zone strictly on lower jaw, chin & upper lip
+      const sg = fctx.createRadialGradient(128, 192, 10, 128, 188, 74);
+      sg.addColorStop(0, 'rgba(68, 64, 62, 0.30)');
+      sg.addColorStop(0.75, 'rgba(68, 64, 62, 0.22)');
+      sg.addColorStop(1, 'rgba(68, 64, 62, 0.0)');
+      fctx.fillStyle = sg;
+      fctx.fillRect(42, 146, 172, 102);
+
+      // Upper-lip 5:00 shadow mustache band
+      fctx.fillStyle = 'rgba(62, 58, 56, 0.30)';
+      fctx.beginPath();
+      fctx.ellipse(128, 156, 30, 8.5, 0, 0, Math.PI * 2);
+      fctx.fill();
+
+      // Deterministic fine 5:00 shadow stubble follicles across lower jaw & chin
+      fctx.fillStyle = 'rgba(48, 44, 42, 0.55)';
+      for (let k = 0; k < 460; k++) {
+        const u = ((k * 73 + 19) % 148) + 54;
+        const v = ((k * 127 + 31) % 86) + 150;
+        const dx = (u - 128) / 70;
+        const dy = (v - 190) / 46;
+        if (dx * dx + dy * dy <= 1.0) {
+          fctx.fillRect(u, v, 2, 2);
+        }
+      }
+
+      // Mouth & chubby double-chin contour crease
+      fctx.strokeStyle = 'rgba(124, 72, 60, 0.72)';
+      fctx.lineWidth = 3.2;
+      fctx.beginPath();
+      fctx.arc(128, 162, 16, 0.16 * Math.PI, 0.84 * Math.PI);
+      fctx.stroke();
+
+      fctx.strokeStyle = 'rgba(156, 112, 92, 0.45)';
+      fctx.lineWidth = 2.8;
+      fctx.beginPath();
+      fctx.arc(128, 192, 32, 0.22 * Math.PI, 0.78 * Math.PI);
+      fctx.stroke();
+
+      // Eyes & brows tucked beneath overhanging white hood shadow
+      fctx.fillStyle = '#292524';
+      for (const ex of [105, 151]) {
+        fctx.beginPath();
+        fctx.ellipse(ex, 110, 6.0, 4.2, 0, 0, Math.PI * 2);
+        fctx.fill();
+        fctx.fillRect(ex - 10, 99, 20, 3.5);
+      }
+
+      // Soft overhanging hood shadow across forehead/eyes while keeping chubby fair cheeks clearly visible!
+      const hg = fctx.createLinearGradient(0, 52, 0, 116);
+      hg.addColorStop(0, 'rgba(15, 23, 42, 0.55)');
+      hg.addColorStop(0.55, 'rgba(15, 23, 42, 0.26)');
+      hg.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
+      fctx.fillStyle = hg;
+      fctx.fillRect(0, 0, 256, 118);
+
+      faceTex = new THREE.CanvasTexture(fc);
+      faceTex.colorSpace = THREE.SRGBColorSpace;
+    }
+
+    // 2. Materials (cozy oversized white fleece hoodie, trim, dark hood recess, sweatpants, sneakers)
+    const hoodieMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.86, metalness: 0.02 });
+    const hoodieTrimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.88, metalness: 0.02 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf4cab0, roughness: 0.60 });
+    const faceMat = faceTex
+      ? new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.62, emissive: 0x261a14, emissiveIntensity: 0.14 })
+      : skinMat;
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.60 });
+    const soleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.80 });
+
+    // Soft ground/ice shadow under Big Ben
+    const shadow = new THREE.Mesh(_SHARED_UNIT_PLANE_XZ, this.playerShadowMat);
+    shadow.position.set(0, 0.024, 0);
+    shadow.scale.set(13.5, 13.5, 1);
+    root.add(shadow);
+
+    // 3.5x Human Scale Actor Mount (+Z = Big Ben's front!)
+    const actorMount = new THREE.Group();
+    actorMount.scale.setScalar(3.5);
+    root.add(actorMount);
+
+    const hipPiv = new THREE.Group();
+    hipPiv.position.set(0, 2.35, 0);
+    actorMount.add(hipPiv);
+
+    // Chubby Upper Torso & Round Belly in Oversized White Hoodie
+    const torsoGrp = new THREE.Group();
+    hipPiv.add(torsoGrp);
+
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(1.18, 18, 14), hoodieMat);
+    chest.position.set(0, 1.55, 0.04);
+    chest.scale.set(1.26, 1.05, 1.04);
+    chest.castShadow = true;
+    torsoGrp.add(chest);
+
+    // Big round chubby belly bulging out front under the white hoodie!
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(1.34, 20, 16), hoodieMat);
+    belly.position.set(0, 0.72, 0.28);
+    belly.scale.set(1.20, 1.06, 1.16);
+    belly.castShadow = true;
+    torsoGrp.add(belly);
+
+    // Kangaroo front pouch pocket & ribbed waistband hem
+    const pouch = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.28, 0.74, 16, 1, false, -0.85, 1.70), hoodieTrimMat);
+    pouch.rotation.y = 0;
+    pouch.position.set(0, 0.48, 0.50);
+    pouch.scale.set(1.14, 1.0, 1.02);
+    torsoGrp.add(pouch);
+
+    const hem = new THREE.Mesh(new THREE.CylinderGeometry(1.36, 1.30, 0.28, 18), hoodieTrimMat);
+    hem.position.set(0, -0.04, 0.14);
+    hem.scale.set(1.18, 1.0, 1.08);
+    torsoGrp.add(hem);
+
+    // White hoodie drawstrings hanging down front of chest
+    for (const sx of [-0.24, 0.24]) {
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.86, 8), hoodieTrimMat);
+      cord.position.set(sx, 1.88, 1.06);
+      cord.rotation.x = -0.14;
+      torsoGrp.add(cord);
+    }
+
+    // Deep Pulled-Up White Hoodie Cowl & Recessed Chubby 5:00-Shadow Face
+    const headPiv = new THREE.Group();
+    headPiv.position.set(0, 2.52, 0.18);
+    torsoGrp.add(headPiv);
+
+    const hoodOuter = new THREE.Mesh(new THREE.SphereGeometry(1.04, 18, 14), hoodieMat);
+    hoodOuter.position.set(0, 0.58, -0.34);
+    hoodOuter.scale.set(1.12, 1.08, 0.96);
+    hoodOuter.castShadow = true;
+    headPiv.add(hoodOuter);
+
+    const hoodInner = new THREE.Mesh(
+      new THREE.SphereGeometry(0.96, 14, 12),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.96, side: THREE.BackSide })
+    );
+    hoodInner.position.set(0, 0.58, -0.22);
+    headPiv.add(hoodInner);
+
+    // Rolled white hood opening framing his chubby face + overhanging upper hood brow casting shadow!
+    const hoodRim = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.18, 12, 26), hoodieTrimMat);
+    hoodRim.position.set(0, 0.56, 0.72);
+    hoodRim.rotation.x = 0.14;
+    hoodRim.scale.set(1.08, 1.02, 0.95);
+    headPiv.add(hoodRim);
+
+    const hoodVisor = new THREE.Mesh(new THREE.TorusGeometry(0.77, 0.21, 12, 16, Math.PI), hoodieMat);
+    hoodVisor.position.set(0, 0.60, 0.88);
+    hoodVisor.rotation.x = 0.24;
+    hoodVisor.scale.set(1.08, 0.96, 1.15);
+    headPiv.add(hoodVisor);
+
+    // Chubby Caucasian head rotated so u=0.5 faces +Z out of the hood opening
+    const headMesh = new THREE.Mesh(new THREE.SphereGeometry(0.74, 20, 16), faceMat);
+    headMesh.position.set(0, 0.55, 0.28);
+    headMesh.rotation.y = -Math.PI * 0.5;
+    headMesh.scale.set(1.08, 1.0, 1.12);
+    headPiv.add(headMesh);
+
+    // Chubby 5:00-shadow double-chin / round lower jaw + nose tip peeking out from under hood shadow
+    const stubbleChinMat = new THREE.MeshStandardMaterial({ color: 0xb99680, roughness: 0.78 });
+    const doubleChin = new THREE.Mesh(new THREE.SphereGeometry(0.50, 14, 10), stubbleChinMat);
+    doubleChin.position.set(0, 0.20, 0.44);
+    doubleChin.scale.set(1.18, 0.58, 0.96);
+    headPiv.add(doubleChin);
+
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), skinMat);
+    nose.position.set(0, 0.53, 1.10);
+    headPiv.add(nose);
+
+    // Thick Baggy White-Hoodie Arms & Chubby Fists
+    const buildArm = (xSign) => {
+      const armPiv = new THREE.Group();
+      armPiv.position.set(xSign * 1.46, 2.12, 0.06);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.42, 1.24, 12), hoodieMat);
+      upper.position.set(0, -0.56, 0);
+      upper.castShadow = true;
+      armPiv.add(upper);
+
+      const elbowPiv = new THREE.Group();
+      elbowPiv.position.set(0, -1.14, 0);
+      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 1.16, 12), hoodieMat);
+      fore.position.set(0, -0.52, 0);
+      fore.castShadow = true;
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.35, 0.20, 12), hoodieTrimMat);
+      cuff.position.set(0, -1.06, 0);
+      const fist = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), skinMat);
+      fist.position.set(0, -1.30, 0.04);
+      fist.scale.set(1.08, 0.95, 1.12);
+      elbowPiv.add(fore, cuff, fist);
+      armPiv.add(elbowPiv);
+      torsoGrp.add(armPiv);
+      return { armPiv, elbowPiv };
+    };
+    const armL = buildArm(1);
+    const armR = buildArm(-1);
+
+    // Chubby Sweatpants Legs & Chunky Sneakers
+    const buildLeg = (xSign) => {
+      const legPiv = new THREE.Group();
+      legPiv.position.set(xSign * 0.68, -0.05, 0.04);
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.46, 1.22, 12), pantsMat);
+      thigh.position.set(0, -0.58, 0);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.40, 1.12, 12), pantsMat);
+      shin.position.set(0, -1.58, 0);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.42, 1.24), shoeMat);
+      shoe.position.set(0, -2.14, 0.22);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.14, 1.28), soleMat);
+      sole.position.set(0, -2.32, 0.22);
+      legPiv.add(thigh, shin, shoe, sole);
+      hipPiv.add(legPiv);
+      return legPiv;
+    };
+    const legL = buildLeg(1);
+    const legR = buildLeg(-1);
+
+    // Floating "BIG BEN" Name Sprite above his hood
+    let nameSprite = null;
+    if (typeof document !== 'undefined') {
+      const nc = document.createElement('canvas');
+      nc.width = 512;
+      nc.height = 128;
+      const nctx = nc.getContext('2d');
+      nctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+      nctx.beginPath();
+      nctx.roundRect(46, 18, 420, 92, 46);
+      nctx.fill();
+      nctx.lineWidth = 6;
+      nctx.strokeStyle = '#facc15';
+      nctx.stroke();
+      nctx.fillStyle = '#ffffff';
+      nctx.font = '900 54px system-ui, -apple-system, "Segoe UI", sans-serif';
+      nctx.textAlign = 'center';
+      nctx.textBaseline = 'middle';
+      nctx.fillText('🍔 BIG BEN', 256, 66);
+      const nTex = new THREE.CanvasTexture(nc);
+      nTex.colorSpace = THREE.SRGBColorSpace;
+      const sMat = new THREE.SpriteMaterial({ map: nTex, transparent: true, depthTest: false });
+      nameSprite = new THREE.Sprite(sMat);
+      nameSprite.scale.set(14.5, 3.6, 1);
+      root.add(nameSprite);
+    }
+
+    // 3. Spiderweb Cracking Plexiglass Panel Decal (visible during 'banging'!)
+    const glassFxGroup = new THREE.Group();
+    this.scene.add(glassFxGroup);
+
+    let crackMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+    if (typeof document !== 'undefined') {
+      const cc = document.createElement('canvas');
+      cc.width = 512;
+      cc.height = 256;
+      const cctx = cc.getContext('2d');
+      cctx.strokeStyle = 'rgba(240, 249, 255, 0.95)';
+      cctx.shadowColor = '#bae6fd';
+      cctx.shadowBlur = 4;
+      const ox = 256, oy = 116;
+      for (let r = 0; r < 18; r++) {
+        const ang = (r / 18) * Math.PI * 2 + ((r * 7) % 5) * 0.06;
+        cctx.lineWidth = r % 3 === 0 ? 3.4 : 2.0;
+        cctx.beginPath();
+        let px = ox, py = oy;
+        cctx.moveTo(px, py);
+        for (let st = 1; st <= 5; st++) {
+          const rad = st * 44;
+          const jigg = ((r * 13 + st * 29) % 19) - 9;
+          px = ox + Math.cos(ang) * rad * 1.15 + jigg;
+          py = oy + Math.sin(ang) * rad * 0.72 + jigg * 0.5;
+          cctx.lineTo(px, py);
+        }
+        cctx.stroke();
+      }
+      for (const ringR of [36, 76, 122]) {
+        cctx.lineWidth = 1.8;
+        cctx.beginPath();
+        for (let a = 0; a <= 18; a++) {
+          const th = (a / 18) * Math.PI * 2;
+          const rr = ringR + ((a * 11) % 12) - 6;
+          const x = ox + Math.cos(th) * rr * 1.15;
+          const y = oy + Math.sin(th) * rr * 0.70;
+          if (a === 0) cctx.moveTo(x, y);
+          else cctx.lineTo(x, y);
+        }
+        cctx.stroke();
+      }
+      const cTex = new THREE.CanvasTexture(cc);
+      cTex.colorSpace = THREE.SRGBColorSpace;
+      crackMat = new THREE.MeshBasicMaterial({
+        map: cTex,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      });
+    }
+    const crackPlane = new THREE.Mesh(new THREE.PlaneGeometry(16.2, 5.05), crackMat);
+    glassFxGroup.add(crackPlane);
+
+    // 4. Jagged Broken Glass Frame Teeth + 42 Glittering 3D Flying Plexiglass Shards!
+    const shardMat = new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.20,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.08,
+      metalness: 0.25,
+      side: THREE.DoubleSide
+    });
+    const teethGroup = new THREE.Group();
+    const toothGeo = new THREE.ConeGeometry(0.58, 1.05, 3);
+    for (let ti = 0; ti < 14; ti++) {
+      const tm = new THREE.Mesh(toothGeo, shardMat);
+      const u = -7.6 + (ti / 13) * 15.2;
+      const hScale = 0.55 + ((ti * 7) % 9) * 0.11;
+      tm.position.set(u, 4.02 + 0.42 * hScale, 0);
+      tm.scale.set(0.95, hScale, 0.14);
+      tm.rotation.z = (((ti * 13) % 7) - 3) * 0.08;
+      teethGroup.add(tm);
+    }
+    teethGroup.visible = false;
+    glassFxGroup.add(teethGroup);
+
+    const shardGeo = new THREE.ConeGeometry(0.62, 1.15, 3);
+    shardGeo.scale(1.0, 1.0, 0.10);
+    const shards = [];
+    for (let si = 0; si < 42; si++) {
+      const sm = new THREE.Mesh(shardGeo, shardMat);
+      sm.visible = false;
+      this.scene.add(sm);
+      shards.push(sm);
+    }
+
+    this.bigBenRig = {
+      root,
+      shadow,
+      actorMount,
+      hipPiv,
+      torsoGrp,
+      headPiv,
+      belly,
+      armL,
+      armR,
+      legL,
+      legR,
+      nameSprite,
+      glassFxGroup,
+      crackPlane,
+      crackMat,
+      teethGroup,
+      shards
+    };
+    return this.bigBenRig;
+  }
+
+  _updateBigBen(state, dt) {
+    const bb = state && state.bigBen;
+    const hideAll = !bb || state.isExteriorSkyShot || state.isLockerRoomShot;
+    this._syncArenaGlassBreak(hideAll ? null : bb);
+
+    if (hideAll) {
+      if (this.bigBenRig) {
+        this.bigBenRig.root.visible = false;
+        this.bigBenRig.glassFxGroup.visible = false;
+        for (const sm of this.bigBenRig.shards) sm.visible = false;
+      }
+      return;
+    }
+
+    const rig = this._ensureBigBenRig();
+    rig.root.visible = true;
+    rig.glassFxGroup.visible = true;
+
+    const inZ = bb.boardY === 0 ? 1 : -1;
+    const glassZ = bb.boardY === 0 ? -0.62 : 100.62;
+    const rotY = bb.boardY === 0 ? 0 : Math.PI;
+    rig.root.rotation.y = rotY;
+
+    // Position glass FX plane & jagged broken frame teeth right along the impacted panel
+    rig.glassFxGroup.position.set(bb.x, 0, glassZ + inZ * 0.06);
+    rig.glassFxGroup.rotation.y = rotY;
+
+    if (bb.phase === 'banging' && !bb.glassBroken) {
+      const t = bb.timer || 0;
+      // Compute impulsive bang slam curve synced with BIG_BEN_BANG_TIMES = [0.28, 1.05, 1.80, 2.52, 3.22]
+      const bangTimes = [0.25, 0.98, 1.70, 2.42, 3.04];
+      let slam = 0;
+      let glassShake = 0;
+      for (const bt of bangTimes) {
+        const d = t - bt;
+        if (d >= -0.18 && d < 0.34) {
+          if (d < 0) {
+            slam = Math.min(slam, (d / 0.18) * 0.45); // wind-up pull back!
+          } else {
+            const decay = Math.exp(-d * 11.0);
+            slam = Math.max(slam, decay);
+            glassShake += Math.sin(d * 58.0) * decay * 0.32;
+          }
+        }
+      }
+
+      const standZ = glassZ - inZ * (4.15 - slam * 0.65);
+      const bounceY = Math.abs(Math.sin(t * 7.5)) * 0.38;
+      rig.root.position.set(bb.x, 0, standZ);
+      rig.shadow.position.set(0, 0.024, 0);
+      rig.shadow.scale.set(13.5, 13.5, 1);
+
+      rig.hipPiv.position.set(0, 2.18 + bounceY * 0.12, 0);
+      rig.hipPiv.rotation.set(0.34 + slam * 0.18, Math.sin(t * 4.2) * 0.08, 0);
+      rig.headPiv.rotation.set(-0.26 + slam * 0.10, Math.sin(t * 3.1) * 0.12, 0);
+      rig.belly.scale.set(1.20 + slam * 0.06, 1.06 - slam * 0.04, 1.16 + slam * 0.08);
+
+      // Both giant white-hoodied fists raise up and pound directly onto the plexiglass pane (y ≈ 7.8 ft)!
+      const armPitch = -1.12 - slam * 0.42;
+      const elbowBend = -0.58 + slam * 0.30;
+      rig.armL.armPiv.rotation.set(armPitch, 0, -0.18);
+      rig.armL.elbowPiv.rotation.set(elbowBend, 0, 0.14);
+      rig.armR.armPiv.rotation.set(armPitch, 0, 0.18);
+      rig.armR.elbowPiv.rotation.set(elbowBend, 0, -0.14);
+      rig.legL.rotation.set(-0.26, 0, 0.08);
+      rig.legR.rotation.set(-0.26, 0, -0.08);
+
+      if (rig.nameSprite) {
+        rig.nameSprite.position.set(0, 19.6 + bounceY, 0);
+      }
+
+      rig.crackPlane.visible = true;
+      rig.crackPlane.position.set(0, 6.55, glassShake);
+      const cLvl = clamp(bb.crackLevel || 0.15, 0.12, 1.0);
+      rig.crackPlane.scale.set(0.45 + 0.55 * cLvl, 0.50 + 0.50 * cLvl, 1);
+      rig.crackMat.opacity = clamp(0.22 + cLvl * 0.72, 0, 0.95);
+      rig.teethGroup.visible = false;
+      for (const sm of rig.shards) sm.visible = false;
+    } else {
+      // GLASS SHATTERED! ('falling' belly-flop over boards -> 'on_ice' groggy giant sprawl!)
+      rig.crackPlane.visible = false;
+      rig.teethGroup.visible = true;
+
+      const isFalling = bb.phase === 'falling';
+      const u = isFalling ? clamp((bb.timer || 0) / (bb.fallDuration || 0.72), 0, 1) : 1.0;
+      const startZ = glassZ - inZ * 3.8;
+      const endZ = bb.landingY ?? (bb.boardY + inZ * 8.2);
+      const curZ = lerp(startZ, endZ, clamp(u * 1.06, 0, 1));
+      // Arc clean over the 4.0-ft dasher boards and crash belly-first onto the ice!
+      const arcH = isFalling ? Math.sin(clamp(u / 0.78, 0, 1) * Math.PI) * 4.4 : 0;
+      const settleBounce = (!isFalling && (bb.timer || 0) < 0.45)
+        ? Math.abs(Math.sin((bb.timer || 0) * 14.0)) * Math.exp(-(bb.timer || 0) * 6.0) * 0.55
+        : 0;
+
+      rig.root.position.set(bb.x, 0, curZ);
+      rig.shadow.position.set(0, 0.024, 0.6);
+      rig.shadow.scale.set(15.5, 18.5, 1);
+
+      const pitchFwd = lerp(0.52, Math.PI * 0.5, clamp(u * 1.25, 0, 1));
+      const hipHeight = lerp(2.15, 0.52, clamp(u * 1.18, 0, 1)) + (arcH + settleBounce) / 3.5;
+      rig.hipPiv.position.set(0, hipHeight, 0);
+      rig.hipPiv.rotation.set(pitchFwd, 0, (!isFalling ? Math.sin((bb.timer || 0) * 2.2) * 0.04 : 0));
+
+      if (isFalling) {
+        // Frantic windmilling arms & kicking legs mid-air!
+        const flail = Math.sin(u * 24.0);
+        rig.headPiv.rotation.set(-0.35, 0, 0);
+        rig.armL.armPiv.rotation.set(-2.1 + flail * 0.55, 0, -0.65);
+        rig.armL.elbowPiv.rotation.set(-0.25, 0, 0);
+        rig.armR.armPiv.rotation.set(-2.1 - flail * 0.55, 0, 0.65);
+        rig.armR.elbowPiv.rotation.set(-0.25, 0, 0);
+        rig.legL.rotation.set(0.35 * flail, 0, 0.22);
+        rig.legR.rotation.set(-0.35 * flail, 0, -0.22);
+      } else {
+        // Sprawled belly-down on the ice: snow-angel arms & groggy weakly kicking sneaker!
+        const gt = bb.timer || 0;
+        const jiggle = Math.exp(-gt * 3.5) * Math.sin(gt * 18.0) * 0.10;
+        rig.belly.scale.set(1.28 + jiggle, 0.96 - jiggle * 0.5, 1.18 + jiggle);
+        rig.headPiv.rotation.set(-0.42, Math.sin(gt * 1.9) * 0.22, 0);
+        rig.armL.armPiv.rotation.set(-2.35 + Math.sin(gt * 2.8) * 0.18, 0, -0.78);
+        rig.armL.elbowPiv.rotation.set(-0.32, 0, 0);
+        rig.armR.armPiv.rotation.set(-1.95, 0, 0.85);
+        rig.armR.elbowPiv.rotation.set(-0.48, 0, 0);
+        rig.legL.rotation.set(Math.max(0, Math.sin(gt * 3.4)) * 0.32, 0, 0.26);
+        rig.legR.rotation.set(0.06, 0, -0.26);
+      }
+
+      if (rig.nameSprite) {
+        rig.nameSprite.position.set(0, (isFalling ? 12.5 + arcH : 7.4), 0.5);
+      }
+
+      // Deterministic 3D glittering plexiglass shard shower exploding across the ice!
+      const bt = Math.max(0, bb.breakElapsed || 0);
+      const seed = bb.seed || 1337;
+      for (let si = 0; si < rig.shards.length; si++) {
+        const sm = rig.shards[si];
+        sm.visible = true;
+        const h1 = ((si * 97 + seed) % 100) / 100;
+        const h2 = ((si * 53 + seed * 3) % 100) / 100;
+        const h3 = ((si * 131 + seed * 7) % 100) / 100;
+
+        const x0 = bb.x + (h1 - 0.5) * 15.2;
+        const y0 = 4.2 + h2 * 4.7;
+        const vx = (h1 - 0.5) * 15.0 + (h3 - 0.5) * 6.0;
+        const vz = inZ * (8.5 + h2 * 24.0 + h3 * 8.0);
+        const vy0 = 2.2 + h3 * 6.8;
+        const grav = 28.0;
+
+        // Time when shard first hits ice y = 0.07
+        const disc = Math.max(0, vy0 * vy0 + 2 * grav * (y0 - 0.07));
+        const tHit = (vy0 + Math.sqrt(disc)) / grav;
+
+        let sx, sy, sz, rx, ry, rz;
+        if (bt < tHit) {
+          sx = x0 + vx * bt;
+          sz = glassZ + vz * bt;
+          sy = y0 + vy0 * bt - 0.5 * grav * bt * bt;
+          rx = bt * (6.0 + h1 * 9.0);
+          ry = bt * (5.0 + h2 * 8.0);
+          rz = bt * (7.0 + h3 * 8.0);
+        } else {
+          const slideT = bt - tHit;
+          const slideDist = (1 - Math.exp(-slideT * 2.6)) / 2.6;
+          sx = x0 + vx * tHit + vx * 0.45 * slideDist;
+          sz = glassZ + vz * tHit + vz * 0.52 * slideDist;
+          const bounceT = slideT;
+          sy = bounceT < 0.24 ? 0.07 + Math.sin((bounceT / 0.24) * Math.PI) * (0.45 * h3) : 0.07;
+          const settle = clamp(slideT / 0.35, 0, 1);
+          rx = lerp(tHit * (6.0 + h1 * 9.0), Math.PI * 0.5, settle);
+          ry = tHit * (5.0 + h2 * 8.0) + slideDist * 2.2;
+          rz = lerp(tHit * (7.0 + h3 * 8.0), h2 * Math.PI * 2, settle);
+        }
+        sm.position.set(clamp(sx, 4, 196), sy, clamp(sz, 1.2, 98.8));
+        sm.rotation.set(rx, ry, rz);
+        const sScale = 0.65 + h3 * 0.85;
+        sm.scale.setScalar(sScale);
+      }
+    }
+  }
+
   render(state, dt, simDt = dt) {
     ensureMatchJerseys(state);
     this._simTime = (this._simTime || 0) + simDt;
@@ -5905,6 +6588,7 @@ export class HockeyRenderer3D {
       this._animateActor(actor, state, dt, simDt);
     }
     this._updateStretcherCrew(state);
+    this._updateBigBen(state, dt);
 
     if (!isSky && !isLocker && this.coachesBench) {
       this.coachesBench.update(state, simDt);

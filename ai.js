@@ -1334,6 +1334,7 @@ export function syncRatingsFromSkills(p) {
  * Returns a player's live effective skill:
  *  - +50% (`1.50x` original skill, up to 150!) for 10:00 after returning restored from Elrond's House of Healing (`healedBoostClock > 0`)
  *  - ~24% temporary reduction (`0.76x`) whenever `player.rattledTimer > 0` after a 10:00 Major Brawl
+ *  - ~22% temporary reduction (`0.78x`) whenever `player.dazedTimer > 0` after Big Ben crashes through the glass
  */
 export function getEffectiveSkill(p, skillName, fallback = 84) {
   const raw = (p && p.skills && typeof p.skills[skillName] === 'number')
@@ -1342,8 +1343,11 @@ export function getEffectiveSkill(p, skillName, fallback = 84) {
   if (p && (p.healedBoostClock || 0) > 0) {
     return clamp(Math.round(raw * 1.50), 45, 150);
   }
-  if (p && (p.rattledTimer || 0) > 0) {
-    return clamp(Math.round(raw * 0.76), 24, 99);
+  let mult = 1.0;
+  if (p && (p.rattledTimer || 0) > 0) mult *= 0.76;
+  if (p && (p.dazedTimer || 0) > 0) mult *= 0.78;
+  if (mult < 0.999) {
+    return clamp(Math.round(raw * mult), 24, 99);
   }
   return raw;
 }

@@ -199,6 +199,7 @@ export class InstantReplayController {
       dp.saveSide = p.saveSide || 1;
       dp.penaltyState = p.penaltyState || null;
       dp.penaltyClock = p.penaltyClock || 0;
+      dp.dazedTimer = p.dazedTimer || 0;
       dp.shatteredState = p.shatteredState || null;
       dp.shatterPieces = Array.isArray(p.shatterPieces)
         ? p.shatterPieces.map(pc => ({
@@ -212,6 +213,8 @@ export class InstantReplayController {
           }))
         : null;
     }
+
+    snap.bigBen = state.bigBen ? { ...state.bigBen } : null;
 
     const cutoff = this.simClock - this.maxHistorySimSec;
     while (this._ringCount > 2) {
@@ -239,6 +242,7 @@ export class InstantReplayController {
       const s = this._ring[(this._ringHead + k) % this._ringCap];
       out[k] = {
         t: s.t,
+        bigBen: s.bigBen ? { ...s.bigBen } : null,
         puck: {
           x: s.puck.x,
           y: s.puck.y,
@@ -344,11 +348,12 @@ export class InstantReplayController {
     }
 
     this.pendingTrigger = null;
+    const isBigBen = Boolean(meta && meta.isBigBen);
     const minT = clipFrames[0].t;
     const maxT = clipFrames[clipFrames.length - 1].t;
     const clipEnd = Math.min(maxT, eventSimTime + 1.15);
-    const angle1Start = Math.max(minT, eventSimTime - 1.35);
-    const angle2Start = Math.max(minT, eventSimTime - 0.85);
+    const angle1Start = Math.max(minT, eventSimTime - (isBigBen ? 1.55 : 1.35));
+    const angle2Start = Math.max(minT, eventSimTime - (isBigBen ? 0.95 : 0.85));
     if (clipEnd - angle1Start < 0.30) return false;
 
     const hitterStr = (meta.hitterName || 'CLEAN CHECK').toUpperCase();
@@ -357,7 +362,9 @@ export class InstantReplayController {
     this.activeReplay = {
       id,
       kind: 'clean_shatter_hit',
-      title: `LEGAL MONSTER HIT: ${hitterStr} SHATTERS ${victimStr}`,
+      title: isBigBen
+        ? `FAN DISASTER: BIG BEN CRASHES THROUGH THE GLASS!`
+        : `LEGAL MONSTER HIT: ${hitterStr} SHATTERS ${victimStr}`,
       goalSide: (meta.impactX || 100) < 100 ? 'left' : 'right',
       scoringSide: null,
       eventSimTime,
@@ -367,10 +374,15 @@ export class InstantReplayController {
       shatterVictimId: (victim && victim.id) || meta.victimId || null,
       shatterMeta: meta,
       clipFrames,
-      angles: [
-        { index: 0, label: 'ANGLE 1/2 • CRUNCH CAM (CLEAN CHECK)', startSim: angle1Start, endSim: clipEnd },
-        { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL IMPACT CAM',     startSim: angle2Start, endSim: clipEnd }
-      ],
+      angles: isBigBen
+        ? [
+            { index: 0, label: 'ANGLE 1/2 • GLASS-SHATTER CAM (BIG BEN)', startSim: angle1Start, endSim: clipEnd },
+            { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL BELLY-FLOP CAM',    startSim: angle2Start, endSim: clipEnd }
+          ]
+        : [
+            { index: 0, label: 'ANGLE 1/2 • CRUNCH CAM (CLEAN CHECK)', startSim: angle1Start, endSim: clipEnd },
+            { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL IMPACT CAM',     startSim: angle2Start, endSim: clipEnd }
+          ],
       angleIdx: 0,
       cursor: angle1Start,
       holdTimer: 0
@@ -590,6 +602,7 @@ export class InstantReplayController {
         saveSide: pickSnap.saveSide,
         penaltyState: pickSnap.penaltyState || null,
         penaltyClock: pickSnap.penaltyClock || 0,
+        dazedTimer: lerp(sa.dazedTimer || 0, sb.dazedTimer || 0, alpha),
         shatteredState: pickSnap.shatteredState || null,
         shatterPieces: interpPieces
       };
@@ -613,6 +626,17 @@ export class InstantReplayController {
       trail: ownerSnap.trail
     };
 
+    let interpBigBen = null;
+    const bbPick = alpha < 0.5 ? fA.bigBen : fB.bigBen;
+    if (bbPick) {
+      interpBigBen = { ...bbPick };
+      if (fA.bigBen && fB.bigBen && fA.bigBen.phase === fB.bigBen.phase) {
+        interpBigBen.timer = lerp(fA.bigBen.timer || 0, fB.bigBen.timer || 0, alpha);
+        interpBigBen.breakElapsed = lerp(fA.bigBen.breakElapsed || 0, fB.bigBen.breakElapsed || 0, alpha);
+        interpBigBen.crackLevel = lerp(fA.bigBen.crackLevel || 0, fB.bigBen.crackLevel || 0, alpha);
+      }
+    }
+
     const goalX = rep.goalSide === 'left' ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
     const goalScoredYet =
       rep.kind === 'goal' &&
@@ -627,6 +651,7 @@ export class InstantReplayController {
       showOverlay: false,
       selectedId: null,
       lightningBolt: null,
+      bigBen: interpBigBen,
       players: interpPlayers,
       puck: interpPuck,
       replayCam: {

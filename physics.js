@@ -34,11 +34,12 @@ import {
 // across the 200-ft rink, crisp trackable passes & shots) while keeping 100% identical game stats & balance.
 export const LIVE_BROADCAST_PACE = 0.75;
 
-// 5:00 minor penalty, 10:00 major brawl penalty, 10:00 House of Healing villager sub & 10:00 150% healed boost
+// 5:00 minor penalty, 10:00 major brawl penalty, 10:00 House of Healing villager sub, 10:00 150% healed boost & 2:30 Big Ben dazed timer
 export const PENALTY_GAME_CLOCK_SECONDS = 300;
 export const MAJOR_PENALTY_GAME_CLOCK_SECONDS = 600;
 export const HEALING_GAME_CLOCK_SECONDS = 600;
 export const HEALED_BOOST_GAME_CLOCK_SECONDS = 600;
+export const BIG_BEN_DAZED_GAME_CLOCK_SECONDS = 150;
 
 const STANDARD_REFEREE_BY_RACE = {
   man: [
@@ -556,6 +557,399 @@ export function restoreHealedPlayerFromSub(state, player, onLog) {
     });
   }
   return true;
+}
+
+// ============================================================================
+// BIG BEN — Giant Chubby White-Hoodied Superfan Glass-Shatter Event (~1x/game)
+// ============================================================================
+const BIG_BEN_BANG_TIMES = [0.25, 0.98, 1.70, 2.42];
+const BIG_BEN_SHATTER_RADIUS = 19.5;
+const BIG_BEN_DAZE_RADIUS = 52.0;
+
+function getTotalGameSimSeconds(state) {
+  const rules = (state && state.gameRules) || {};
+  const periodSec = Number(rules.periodDurationSec) || 1200;
+  const periods = Number(rules.periods) || 3;
+  const rate = Number(state.clockRate || rules.clockRate) || 20;
+  return Math.max(45, (periodSec * periods) / Math.max(rate, 0.25));
+}
+
+function pickBigBenGlassSpot(state) {
+  // Clear straight-glass fan sections (avoiding far-side coaches' benches & sin bins x = 62..138)
+  const candidates = [
+    { x: 40, boardY: 0 }, { x: 49, boardY: 0 }, { x: 57, boardY: 0 },
+    { x: 143, boardY: 0 }, { x: 151, boardY: 0 }, { x: 160, boardY: 0 },
+    { x: 40, boardY: 100 }, { x: 54, boardY: 100 }, { x: 74, boardY: 100 },
+    { x: 100, boardY: 100 }, { x: 126, boardY: 100 }, { x: 146, boardY: 100 }, { x: 160, boardY: 100 }
+  ];
+  const px = (state.puck && Number.isFinite(state.puck.x)) ? state.puck.x : 100;
+  const py = (state.puck && Number.isFinite(state.puck.y)) ? state.puck.y : 50;
+
+  let totalW = 0;
+  const weights = candidates.map(c => {
+    const dp = Math.hypot(c.x - px, c.boardY - py);
+    let nearSkaters = 0;
+    if (Array.isArray(state.players)) {
+      for (const pl of state.players) {
+        if (pl.isGoalie || isPlayerUnavailable(pl)) continue;
+        const ds = Math.hypot(c.x - pl.x, c.boardY - pl.y);
+        if (ds < 36) nearSkaters += (36 - ds) / 36;
+      }
+    }
+    // Strongly favor glass sections near active play so Big Ben bangs right where the action is!
+    const w = Math.max(0.15, (1.55 - clamp(dp / 95, 0, 1.25)) + nearSkaters * 0.85);
+    totalW += w;
+    return w;
+  });
+
+  let r = Math.random() * totalW;
+  let picked = candidates[0];
+  for (let i = 0; i < candidates.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      picked = candidates[i];
+      break;
+    }
+  }
+  const jitterX = clamp(picked.x + (Math.random() - 0.5) * 6.0, 34, 166);
+  const safeX = (picked.boardY === 0 && jitterX > 59 && jitterX < 141)
+    ? (jitterX < 100 ? 58 : 142)
+    : jitterX;
+  const inwardY = picked.boardY === 0 ? 1 : -1;
+  return { x: Math.round(safeX * 10) / 10, boardY: picked.boardY, inwardY };
+}
+
+export function triggerBigBenGlassEvent(state, opts = {}, onLog = null) {
+  if (!state || state.bigBen || state.bigBenPendingStoppage) return null;
+  const spot = (typeof opts.x === 'number' && (opts.boardY === 0 || opts.boardY === 100))
+    ? { x: opts.x, boardY: opts.boardY, inwardY: opts.boardY === 0 ? 1 : -1 }
+    : pickBigBenGlassSpot(state);
+
+  const seq = (state.bigBenCount || 0) + 1;
+  state.bigBenCount = seq;
+  const bb = {
+    seq,
+    name: 'Big Ben',
+    phase: 'banging',
+    x: spot.x,
+    boardY: spot.boardY,
+    inwardY: spot.inwardY,
+    timer: 0,
+    bangDuration: typeof opts.bangDuration === 'number' ? opts.bangDuration : 3.20,
+    fallDuration: 0.72,
+    bangCount: 0,
+    crackLevel: 0.08,
+    glassBroken: false,
+    breakElapsed: 0,
+    impactApplied: false,
+    landingX: spot.x,
+    landingY: spot.boardY + spot.inwardY * 8.2,
+    seed: Math.floor(Math.random() * 9000) + 1000
+  };
+  state.bigBen = bb;
+  state.crowdExcitement = Math.max(state.crowdExcitement || 0.2, 0.72);
+  if (onLog) {
+    onLog(
+      `👀 UH-OH! Giant white-hoodied superfan BIG BEN is leaning over the glass and hammering both huge fists on the plexiglass!`,
+      null,
+      true
+    );
+  }
+  if (typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({ stage: 'big_ben_banging', bigBen: bb });
+  }
+  return bb;
+}
+
+function applyBigBenIceImpact(state, onLog) {
+  const bb = state.bigBen;
+  if (!bb || bb.impactApplied) return;
+  bb.impactApplied = true;
+  state.bigBenPendingStoppage = true;
+  state._bigBenStoppageReplayLaunched = false;
+
+  const lx = bb.landingX;
+  const ly = bb.landingY;
+  const shatteredVictims = [];
+  const dazedVictims = [];
+
+  const candidates = (state.players || [])
+    .filter(p => !isPlayerUnavailable(p))
+    .map(p => ({ p, dist: Math.hypot(p.x - lx, p.y - ly) }))
+    .sort((a, b) => a.dist - b.dist);
+
+  for (const { p, dist } of candidates) {
+    const dx = p.x - lx;
+    const dy = p.y - ly;
+    const dSafe = Math.max(0.5, dist);
+    const nx = dx / dSafe;
+    const ny = Math.abs(dy) < 0.2 ? bb.inwardY : (dy / dSafe);
+
+    if (!p.isGoalie && dist <= BIG_BEN_SHATTER_RADIUS) {
+      // Keep at least 1 active non-goalie skater on each team so play can always continue to the next stoppage!
+      const activeMatesLeft = state.players.filter(
+        m => m.team === p.team && !m.isGoalie && m.id !== p.id && !isPlayerUnavailable(m)
+      ).length;
+
+      if (activeMatesLeft >= 1) {
+        p.shatteredState = 'on_ice';
+        p.shatteredByBigBen = true;
+        p.bigBenAffected = true;
+        p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
+        p.dazedBy = 'Big Ben';
+        p.shatteredOnIceTimer = 0;
+        p._stoppageSequenceLaunched = false;
+        p.knockdownTimer = 0;
+        p.stumbleTimer = 0;
+        p.slapWindupTimer = 0;
+        p.pickupCooldown = 2.0;
+        p.vx = 0;
+        p.vy = 0;
+        p.shatterPieces = createShatterPieces(p, nx, ny, 50);
+        p.shatteredMeta = {
+          isBigBen: true,
+          seq: bb.seq,
+          hitterId: 'BIG_BEN',
+          hitterName: 'Big Ben',
+          victimId: p.id,
+          victimName: p.name,
+          victimNum: p.num,
+          victimTeam: p.team,
+          victimTeamName: (state.teamNames && state.teamNames[p.team]) || p.team,
+          impactX: lx,
+          impactY: ly,
+          boardY: bb.boardY,
+          closingSpeed: 52
+        };
+        p.aiTag = '💥 SHATTERED!';
+        p.aiDetail = 'Shattered when Big Ben crashed through the glass — play continues until stoppage!';
+
+        if (state.puck && state.puck.owner === p) {
+          state.puck.owner = null;
+          const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 0.9;
+          state.puck.vx = Math.cos(popAng) * 40;
+          state.puck.vy = Math.sin(popAng) * 40;
+          state.puck.isShot = false;
+          state.puck.isSlapshot = false;
+          state.puck.passTargetId = null;
+        }
+        shatteredVictims.push(p);
+        continue;
+      }
+    }
+
+    if (dist <= BIG_BEN_DAZE_RADIUS) {
+      p.bigBenAffected = true;
+      p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
+      p.dazedBy = 'Big Ben';
+      p.aiTag = '😵 DAZED!';
+      p.aiDetail = 'Dazed by Big Ben crashing through the arena glass!';
+
+      if (!p.isGoalie) {
+        if (dist <= 27.5) {
+          p.knockdownStyle = 'back_slide';
+          p.knockdownDir = nx >= 0 ? 1 : -1;
+          p.knockdownTotal = 1.05;
+          p.knockdownTimer = Math.max(p.knockdownTimer || 0, 1.05);
+          p.vx += nx * 18;
+          p.vy += ny * 18;
+          if (state.puck && state.puck.owner === p) {
+            state.puck.owner = null;
+            p.pickupCooldown = 0.95;
+            state.puck.vx = nx * 32;
+            state.puck.vy = ny * 32;
+            state.puck.isShot = false;
+            state.puck.isSlapshot = false;
+            state.puck.passTargetId = null;
+          }
+        } else if (dist <= 38.0) {
+          p.stumbleStyle = 'side_stagger';
+          p.stumbleDir = nx >= 0 ? 1 : -1;
+          p.stumbleTotal = 0.75;
+          p.stumbleTimer = Math.max(p.stumbleTimer || 0, 0.75);
+          p.vx += nx * 9;
+          p.vy += ny * 9;
+        }
+      }
+      dazedVictims.push(p);
+    }
+  }
+
+  state.crowdExcitement = 1.0;
+  state.crowdSplash = { x: bb.x, y: 6.0, z: bb.boardY === 0 ? -16 : 116, intensity: 1.35 };
+
+  const shNames = shatteredVictims.map(v => v.name);
+  const dzNames = dazedVictims.map(v => v.name);
+  const primaryVictim = shatteredVictims[0] || dazedVictims[0] || null;
+
+  state.bigBenCrashMeta = {
+    isBigBen: true,
+    seq: bb.seq,
+    hitterId: 'BIG_BEN',
+    hitterName: 'Big Ben',
+    victimId: primaryVictim ? primaryVictim.id : null,
+    victimName: shNames.length > 0 ? shNames.join(' & ') : (dzNames.length > 0 ? dzNames.join(', ') : 'THE RINK'),
+    shatteredNames: shNames,
+    dazedNames: dzNames,
+    impactX: lx,
+    impactY: ly,
+    boardY: bb.boardY,
+    closingSpeed: 52
+  };
+  for (const sv of shatteredVictims) {
+    sv.shatteredMeta = state.bigBenCrashMeta;
+  }
+
+  if (onLog) {
+    let impactTail = 'everyone scrambles around him as play continues!';
+    if (shNames.length > 0 && dzNames.length > 0) {
+      impactTail = `${shNames.join(' & ')} ${shNames.length > 1 ? 'are' : 'is'} SHATTERED into pieces and ${dzNames.join(', ')} ${dzNames.length > 1 ? 'are' : 'is'} DAZED — play continues until the whistle!`;
+    } else if (shNames.length > 0) {
+      impactTail = `${shNames.join(' & ')} ${shNames.length > 1 ? 'are' : 'is'} SHATTERED into pieces across the ice — play continues until the whistle!`;
+    } else if (dzNames.length > 0) {
+      impactTail = `the shockwave & flying plexiglass leave ${dzNames.join(', ')} DAZED as play continues until the whistle!`;
+    }
+    onLog(
+      `💥🪟 CRASH!! Giant fan BIG BEN leans too hard in his huge white hoodie and FALLS CLEAN THROUGH THE GLASS onto the ice — ${impactTail}`,
+      primaryVictim ? primaryVictim.team : null,
+      true
+    );
+  }
+
+  if (typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({
+      stage: 'big_ben_crash',
+      bigBen: bb,
+      shatteredVictims,
+      dazedVictims,
+      meta: state.bigBenCrashMeta
+    });
+  }
+}
+
+export function resolveBigBenStoppageCleanup(state, onLog = null) {
+  if (!state) return false;
+  const hadBigBen = Boolean(state.bigBen || state.bigBenPendingStoppage);
+  const meta = state.bigBenCrashMeta || null;
+  state.bigBen = null;
+  state.bigBenPendingStoppage = false;
+  state._bigBenStoppageReplayLaunched = false;
+  state.bigBenCrashMeta = null;
+  state.bigBenCooldown = Math.max(state.bigBenCooldown || 0, Math.min(75, getTotalGameSimSeconds(state) * 0.34));
+
+  const reassembled = [];
+  const allAffected = [];
+  if (Array.isArray(state.players)) {
+    for (const p of state.players) {
+      const wasShatteredByBen = Boolean(p.shatteredByBigBen);
+      const wasAffected = Boolean(wasShatteredByBen || p.bigBenAffected);
+      if (wasShatteredByBen) {
+        p.shatteredState = null;
+        p.shatterPieces = null;
+        p.shatteredMeta = null;
+        p.shatteredOnIceTimer = 0;
+        p.shatteredByBigBen = false;
+        p._stoppageSequenceLaunched = false;
+        p.knockdownTimer = 0;
+        p.vx = 0;
+        p.vy = 0;
+        reassembled.push(p);
+      }
+      if (wasAffected) {
+        p.bigBenAffected = false;
+        p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
+        p.dazedBy = 'Big Ben';
+        p.aiTag = '😵 DAZED!';
+        p.aiDetail = 'Dazed for a couple minutes after Big Ben crashed through the glass!';
+        allAffected.push(p);
+      }
+    }
+  }
+
+  if (hadBigBen && onLog) {
+    if (allAffected.length > 0) {
+      const reStr = reassembled.length > 0
+        ? `patches ${reassembled.map(p => p.name).join(' & ')} back together, and `
+        : '';
+      onLog(
+        `🧹 GLASS REPAIR! Arena crew hauls Big Ben off the ice, installs a fresh plexiglass pane, ${reStr}${allAffected.map(p => p.name).join(', ')} will remain DAZED for the next 2:30!`,
+        null,
+        true
+      );
+    } else {
+      onLog(`🧹 GLASS REPAIR! Arena crew helps Big Ben off the ice and replaces the shattered plexiglass pane before the faceoff!`, null);
+    }
+  }
+
+  if (hadBigBen && typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({
+      stage: 'big_ben_cleanup',
+      meta,
+      reassembledNames: reassembled.map(p => p.name),
+      affectedNames: allAffected.map(p => p.name)
+    });
+  }
+  return hadBigBen;
+}
+
+function stepBigBenEvent(state, dt, onLog) {
+  if (!state) return;
+  if (state.phase === 'play') {
+    state.bigBenPlayElapsed = (state.bigBenPlayElapsed || 0) + dt;
+    if ((state.bigBenCooldown || 0) > 0) {
+      state.bigBenCooldown = Math.max(0, state.bigBenCooldown - dt);
+    }
+    if (!state.bigBen && !state.bigBenPendingStoppage) {
+      if (state.forceBigBenSpawn) {
+        state.forceBigBenSpawn = false;
+        triggerBigBenGlassEvent(state, {}, onLog);
+      } else if ((state.bigBenCooldown || 0) <= 0 && state.bigBenPlayElapsed >= 6.0 && (state.bigBenCount || 0) < 3) {
+        // Calibrated Poisson arrival rate averaging ~1.0 Big Ben glass crashes per game across all period-length settings!
+        const totalSimSec = getTotalGameSimSeconds(state);
+        const hazardPerSec = 1.28 / totalSimSec;
+        if (Math.random() < hazardPerSec * dt) {
+          triggerBigBenGlassEvent(state, {}, onLog);
+        }
+      }
+    }
+  }
+
+  const bb = state.bigBen;
+  if (!bb) return;
+
+  if (bb.phase === 'banging') {
+    if (state.phase !== 'play') return;
+    bb.timer += dt;
+    while (bb.bangCount < BIG_BEN_BANG_TIMES.length && bb.timer >= BIG_BEN_BANG_TIMES[bb.bangCount]) {
+      bb.bangCount++;
+      bb.crackLevel = clamp(bb.bangCount / BIG_BEN_BANG_TIMES.length, 0.18, 0.98);
+      const intensity = 0.80 + bb.bangCount * 0.14;
+      if (state.sfx && state.sfx.glassBang) state.sfx.glassBang(intensity);
+      state.crowdSplash = { x: bb.x, y: 6.0, z: bb.boardY === 0 ? -16 : 116, intensity: 0.75 + bb.bangCount * 0.1 };
+    }
+    if (bb.timer >= bb.bangDuration) {
+      bb.phase = 'falling';
+      bb.timer = 0;
+      bb.glassBroken = true;
+      bb.breakElapsed = 0;
+      bb.crackLevel = 1.0;
+      if (state.sfx && state.sfx.glassShatterCrash) state.sfx.glassShatterCrash();
+    }
+  } else if (bb.phase === 'falling') {
+    bb.timer += dt;
+    bb.breakElapsed = (bb.breakElapsed || 0) + dt;
+    if (!bb.impactApplied && bb.timer >= 0.36) {
+      applyBigBenIceImpact(state, onLog);
+    }
+    if (bb.timer >= (bb.fallDuration || 0.72)) {
+      if (!bb.impactApplied) applyBigBenIceImpact(state, onLog);
+      bb.phase = 'on_ice';
+      bb.timer = 0;
+    }
+  } else if (bb.phase === 'on_ice') {
+    bb.timer += dt;
+    bb.breakElapsed = (bb.breakElapsed || 0) + dt;
+  }
 }
 
 export function releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog) {
@@ -1646,6 +2040,23 @@ export function stepSimulation(state, dt, callbacks) {
   state._onShatterStoppageHook = onShatterStoppage || null;
 
   const resolveShatteredBeforeResume = () => {
+    if (state.bigBenPendingStoppage) {
+      if (typeof state._onShatterStoppageHook === 'function' && !state._bigBenStoppageReplayLaunched) {
+        state._bigBenStoppageReplayLaunched = true;
+        const repTarget = state.players.find(pl => pl.shatteredByBigBen) || {
+          id: 'BIG_BEN',
+          name: 'Big Ben',
+          isBigBenStoppage: true,
+          shatteredMeta: state.bigBenCrashMeta || { isBigBen: true, hitterName: 'Big Ben' }
+        };
+        const handledVisually = state._onShatterStoppageHook(repTarget);
+        if (handledVisually) {
+          return true; // Pause phase exit while Big Ben Glass-Crash Stoppage Replay plays!
+        }
+      }
+      resolveBigBenStoppageCleanup(state, onLog);
+    }
+
     const shatteredPl = state.players.find(pl => isPlayerShatteredOnIce(pl));
     if (!shatteredPl) return false;
     if (typeof state._onShatterStoppageHook === 'function' && !shatteredPl._stoppageSequenceLaunched) {
@@ -1707,6 +2118,14 @@ export function stepSimulation(state, dt, callbacks) {
   if ((state.coachUpsetTimer || 0) > 0) {
     state.coachUpsetTimer = Math.max(0, state.coachUpsetTimer - dt);
     if (state.coachUpsetTimer <= 0) state.coachUpsetSide = null;
+  }
+
+  if (state.phase !== 'play' && state.bigBen) {
+    if (state.phase === 'final') {
+      state.bigBen = null;
+    } else if (state.bigBen.phase !== 'banging') {
+      stepBigBenEvent(state, dt, onLog);
+    }
   }
 
   if (state.phase === 'final') {
@@ -2326,6 +2745,9 @@ export function stepSimulation(state, dt, callbacks) {
       clearGoalCelebrationState(state);
       if (state.pendingFinalAfterGoal) {
         state.pendingFinalAfterGoal = false;
+        if (state.bigBenPendingStoppage) {
+          resolveBigBenStoppageCleanup(state, onLog);
+        }
         for (const pl of state.players) {
           if (isPlayerShatteredOnIce(pl)) activateEmergencyVillagerSub(state, pl, onLog);
         }
@@ -2347,6 +2769,7 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   stepShatteredPieces(state, dt);
+  stepBigBenEvent(state, dt, onLog);
 
   // A clean shatter hit never blows play dead on a timer or possession change — play continues
   // uninterrupted until a genuine stoppage of play (goal, goalie freeze/penalty whistle, or period horn).
@@ -2357,9 +2780,21 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   const clockRate = state.clockRate || 1;
-  // Tick active penalties, 10:00 House of Healing villager subs, 10:00 150% healed boosts & rattled timers in exact lockstep!
+  // Tick active penalties, 10:00 House of Healing villager subs, 10:00 150% healed boosts, rattled & dazed timers in exact lockstep!
   const effPenaltyRate = Math.max(clockRate, 16.5);
   for (const p of state.players) {
+    if ((p.dazedTimer || 0) > 0) {
+      if (p.bigBenAffected) {
+        // Keep dazedTimer pinned while play continues before the stoppage so the full couple-minute daze lasts AFTER stoppage!
+        p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
+      } else {
+        p.dazedTimer = Math.max(0, p.dazedTimer - dt * effPenaltyRate);
+        if (p.dazedTimer <= 0) {
+          p.dazedBy = null;
+          onLog(`${p.name} shakes off the daze from Big Ben's glass crash and is back to 100%!`, p.team);
+        }
+      }
+    }
     if ((p.rattledTimer || 0) > 0) {
       p.rattledTimer = Math.max(0, p.rattledTimer - dt * effPenaltyRate);
       if (p.rattledTimer <= 0) {
@@ -2745,6 +3180,8 @@ export function stepSimulation(state, dt, callbacks) {
         ? clamp((spdSkill - 60) / 39, -0.65, 1.0)
         : 1.0 + clamp((spdSkill - 99) / 51, 0, 0.68);
       const rattledDrag = (p.rattledTimer || 0) > 0 ? 0.89 : 1.0;
+      const dazedDrag = (p.dazedTimer || 0) > 0 ? 0.86 : 1.0;
+      const dazedTurnMult = (p.dazedTimer || 0) > 0 ? 0.82 : 1.0;
       const bp = state.puck.owner === p ? clamp(p.backcheckPressure || 0, 0, 1) : 0;
       const backcheckSpeedMult = 1.0 - bp * 0.14;
       const backcheckAccelMult = 1.0 - bp * 0.10;
@@ -2752,11 +3189,11 @@ export function stepSimulation(state, dt, callbacks) {
       const stumbleFrac = (p.stumbleTimer || 0) > 0 ? clamp(p.stumbleTimer / (p.stumbleTotal || 0.65), 0.25, 1.0) : 0;
       const balanceSpeedMult = (1.0 - offBalFrac * 0.28) * (1.0 - stumbleFrac * 0.42);
       const balanceAccelMult = (1.0 - offBalFrac * 0.42) * (1.0 - stumbleFrac * 0.52);
-      const balanceTurnMult = (1.0 - offBalFrac * 0.35) * (1.0 - stumbleFrac * 0.45);
+      const balanceTurnMult = (1.0 - offBalFrac * 0.35) * (1.0 - stumbleFrac * 0.45) * dazedTurnMult;
       const humanSpd = p.humanCtrl ? (p.humanSpeedMult || 1.0) : 1.0;
       const humanAcc = p.humanCtrl ? (p.humanAccelMult || 1.0) : 1.0;
-      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * backcheckSpeedMult * balanceSpeedMult * humanSpd;
-      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * backcheckAccelMult * balanceAccelMult * humanAcc;
+      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * dazedDrag * backcheckSpeedMult * balanceSpeedMult * humanSpd;
+      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * dazedDrag * backcheckAccelMult * balanceAccelMult * humanAcc;
       const arriveFactor = dist < 4.2 ? clamp(dist / 4.2, 0.22, 1) : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
       const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
@@ -3573,6 +4010,48 @@ export function stepSimulation(state, dt, callbacks) {
             a.vx -= vn * (-nx);
             a.vy -= vn * (-ny);
           }
+        }
+      }
+    }
+  }
+
+  // Sprawled Big Ben on the ice acts as a giant chubby soft obstacle until the next stoppage!
+  if (state.bigBen && state.bigBen.impactApplied) {
+    const bbx = state.bigBen.landingX;
+    const bby = state.bigBen.landingY;
+    const bbR = 4.2;
+    for (const pl of state.players) {
+      if (pl.penaltyState === 'box' || isPlayerShatteredOnIce(pl)) continue;
+      const dx = pl.x - bbx;
+      const dy = pl.y - bby;
+      const d = Math.hypot(dx, dy);
+      const minD = pl.r + bbR;
+      if (d < minD && d > 0.01) {
+        const nx = dx / d;
+        const ny = dy / d;
+        pl.x += nx * (minD - d + 0.06);
+        pl.y += ny * (minD - d + 0.06);
+        const vn = pl.vx * nx + pl.vy * ny;
+        if (vn < 0) {
+          pl.vx -= vn * nx * 1.15;
+          pl.vy -= vn * ny * 1.15;
+        }
+      }
+    }
+    if (state.puck && !state.puck.owner && (state.puck.z || 0) < 3.6) {
+      const dx = state.puck.x - bbx;
+      const dy = state.puck.y - bby;
+      const d = Math.hypot(dx, dy);
+      const minD = bbR + 0.65;
+      if (d < minD && d > 0.01) {
+        const nx = dx / d;
+        const ny = dy / d;
+        state.puck.x = bbx + nx * (minD + 0.05);
+        state.puck.y = bby + ny * (minD + 0.05);
+        const vn = state.puck.vx * nx + state.puck.vy * ny;
+        if (vn < 0) {
+          state.puck.vx -= vn * nx * 1.38;
+          state.puck.vy -= vn * ny * 1.38;
         }
       }
     }

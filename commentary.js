@@ -1777,8 +1777,102 @@ export class CommentaryDirector {
       return;
     }
 
+    if (stage === 'big_ben_banging') {
+      const pbpLine = pick([
+        `Hold on — look down by the plexiglass! That is BIG BEN in the giant white hoodie hammering both massive fists against the glass!`,
+        `Uh-oh, look behind the boards — arena legend BIG BEN, about four times the size of a normal fan in that huge white hoodie, is pounding away on the glass!`,
+        `Listen to that plexiglass rattle! Big Ben is leaning his whole massive chubby frame into the glass and banging away right behind the play!`
+      ]);
+      const colorLine = pick([
+        `That tempered glass was built for slapshots, NOT for Big Ben leaning his full weight into it! Look at the pane flexing!`,
+        `You can barely see his face under that oversized white hood except the five-o'clock shadow — easy on the glass, Big Ben!!`
+      ]);
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 140 },
+          { speaker: 'color', text: colorLine }
+        ],
+        3,
+        false
+      );
+      return;
+    }
+
+    if (stage === 'big_ben_crash') {
+      const meta = info.meta || {};
+      const sh = Array.isArray(meta.shatteredNames) ? meta.shatteredNames : [];
+      const dz = Array.isArray(meta.dazedNames) ? meta.dazedNames : [];
+      const aftermath = sh.length > 0
+        ? `${sh.join(' and ')} literally shattered into pieces beneath him${dz.length > 0 ? `, and ${dz.join(', ')} are completely dazed` : ''}!`
+        : (dz.length > 0
+            ? `The shockwave and flying plexiglass just left ${dz.join(', ')} wobbling around completely dazed!`
+            : `Glass shards are everywhere and Big Ben is sprawled right across the ice!`);
+      const pbpLine = pick([
+        `OH NO!! BIG BEN JUST FELL RIGHT THROUGH THE GLASS!! The entire plexiglass panel exploded and Big Ben belly-flopped onto the ice — ${aftermath}`,
+        `CRASH!! DOWN GOES THE GLASS AND DOWN GOES BIG BEN!! That giant white hoodie just came crashing straight onto the ice surface — ${aftermath}`,
+        `SWEET MERCY!! Big Ben pounded one time too many and toppled clean through the tempered glass onto the rink — ${aftermath}`
+      ]);
+      const colorLine = pick([
+        `And the referees are keeping their whistles in their pockets! Play continues right around Big Ben sprawled on the ice until the next stoppage!`,
+        `No whistle! Skaters are literally having to stickhandle around Big Ben's giant white hoodie and broken glass until we get a stoppage of play!`
+      ]);
+      this.pbpExciteCooldown = 4.5;
+      this.banterCooldown = Math.max(this.banterCooldown, 12.0);
+      this._stopCurrentAudioOnly();
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 185 },
+          { speaker: 'color', text: colorLine }
+        ],
+        4,
+        false,
+        { majorInterrupt: true }
+      );
+      return;
+    }
+
+    if (stage === 'big_ben_cleanup') {
+      const aff = Array.isArray(info.affectedNames) ? info.affectedNames : [];
+      const reas = Array.isArray(info.reassembledNames) ? info.reassembledNames : [];
+      if (aff.length === 0) return;
+      const pbpLine = reas.length > 0
+        ? `The ice crew has hauled Big Ben back into the stands, popped in a fresh sheet of glass, and put ${reas.join(' and ')} back together!`
+        : `Arena maintenance finally got Big Ben off the ice and locked a brand-new plexiglass panel into the stanchions!`;
+      const colorLine = `Everyone caught in Big Ben's crash zone — ${aff.join(', ')} — still has stars spinning around their helmets and is going to be dazed for the next couple minutes!`;
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 165 },
+          { speaker: 'color', text: colorLine }
+        ],
+        3,
+        false
+      );
+      return;
+    }
+
     if (stage === 'stoppage_replay') {
       const meta = info.meta || {};
+      if (meta.isBigBen) {
+        const pbpLine = pick([
+          `Now that we finally have a stoppage, let's roll the instant replay of Big Ben crashing straight through the arena glass!`,
+          `Whistle on the play — take another look at the moment Big Ben leaned too hard and brought the entire plexiglass panel down onto the ice!`
+        ]);
+        const colorLine = pick([
+          `Watch the glass flex — one pound, two pounds, and then three-plus-times-human-sized Big Ben in that big white hoodie comes belly-flopping right onto the rink!`,
+          `That is pure chaos — tempered glass flying everywhere, skaters shattered and dazed, and play just kept right on rolling around Big Ben!`
+        ]);
+        this._stopCurrentAudioOnly();
+        this.enqueueExchange(
+          [
+            { speaker: 'pbp', text: pbpLine, delayAfter: 180 },
+            { speaker: 'color', text: colorLine }
+          ],
+          4,
+          false,
+          { majorInterrupt: true }
+        );
+        return;
+      }
       const hitterName = meta.hitterName || 'the hitter';
       const victimName = meta.victimName || 'the puck carrier';
 

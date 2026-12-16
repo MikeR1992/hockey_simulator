@@ -33,6 +33,7 @@ import {
   clearGoalCelebrationState,
   callMinorPenalty,
   activateEmergencyVillagerSub,
+  resolveBigBenStoppageCleanup,
   triggerCleanShatterHit,
   LIVE_BROADCAST_PACE
 } from './physics.js';
@@ -433,8 +434,16 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
   });
   function launchStretcherAndVillagerForVictim(vic, metaOverride = null) {
+    const meta = metaOverride || (vic && vic.shatteredMeta) || state.bigBenCrashMeta || {};
+    if (meta.isBigBen || (vic && (vic.isBigBenStoppage || vic.shatteredByBigBen))) {
+      resolveBigBenStoppageCleanup(state, onLog);
+      updateHeaderVisuals();
+      renderInspectorPills();
+      updateInspectorHeader();
+      updateUI(true);
+      return false;
+    }
     if (!vic) return false;
-    const meta = metaOverride || vic.shatteredMeta || {};
     const finishVillagerSwap = () => {
       if (isPlayerShatteredOnIce(vic)) {
         activateEmergencyVillagerSub(state, vic, onLog);
@@ -475,6 +484,11 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     onAngle2Start: meta => commentary.onReplayAngle2(meta),
     onReplayComplete: rep => {
       if (rep && rep.kind === 'clean_shatter_hit') {
+        const rMeta = rep.shatterMeta || state.bigBenCrashMeta;
+        if (rMeta && rMeta.isBigBen) {
+          launchStretcherAndVillagerForVictim({ isBigBenStoppage: true }, rMeta);
+          return;
+        }
         const vic = state.players.find(pl => pl.id === rep.shatterVictimId || isPlayerShatteredOnIce(pl));
         if (vic) {
           launchStretcherAndVillagerForVictim(vic, rep.shatterMeta || vic.shatteredMeta);
@@ -1601,9 +1615,9 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
             onShatterEvent: info => {
               if (!isFastSimming && visible) {
                 commentary.onShatterEvent(state, info);
-                if (info.stage === 'live_hit') {
+                if (info.stage === 'live_hit' || info.stage === 'big_ben_crash') {
                   replay.captureDeferredShatterHit(state, info.meta);
-                } else if (info.stage === 'healed_return') {
+                } else if (info.stage === 'healed_return' || info.stage === 'big_ben_cleanup') {
                   updateHeaderVisuals();
                   renderInspectorPills();
                   updateInspectorHeader();
