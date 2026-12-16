@@ -267,10 +267,14 @@ export class HockeyAudioEngine {
   // --------------------------------------------------------------------------
   pass(speed = 80) {
     if (!this.ctx || !this.enabled || this.ctx.state !== 'running') return;
-    const pwr = clamp(speed / 95, 0.5, 1.15);
-    // Crisp stick-blade snap on rubber
-    this._playToneDrop({ type: 'triangle', fStart: 220, fEnd: 82, duration: 0.036, gain: 0.15 * pwr });
-    this._playNoiseBurst({ duration: 0.032, filterType: 'bandpass', freq: 1450, freqEnd: 820, q: 1.8, gain: 0.13 * pwr });
+    const pwr = clamp(speed / 95, 0.5, 1.65);
+    // Crisp stick-blade snap on rubber (louder & punchier on charged bullet passes!)
+    this._playToneDrop({ type: 'triangle', fStart: speed > 118 ? 265 : 220, fEnd: 78, duration: 0.042, gain: 0.15 * pwr });
+    this._playNoiseBurst({ duration: 0.036, filterType: 'bandpass', freq: speed > 118 ? 1750 : 1450, freqEnd: 820, q: 1.8, gain: 0.13 * pwr });
+    if (speed > 118) {
+      // Extra hard carbon-shaft whip crack for charged passes!
+      this._playToneDrop({ type: 'sine', fStart: 155, fEnd: 48, duration: 0.055, gain: 0.12 * pwr });
+    }
   }
 
   passReceive(speed = 70) {

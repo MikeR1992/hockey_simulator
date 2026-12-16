@@ -40,6 +40,8 @@ const _SHARED_UNIT_PLANE_XZ = (() => {
   return g;
 })();
 
+const _kdGroundBox = new THREE.Box3();
+
 function createSoftIceShadowTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -3223,6 +3225,17 @@ export class HockeyRenderer3D {
     slapRing.visible = false;
     root.add(slapRing);
 
+    // Pass charge-up indicator ring on ice (~1s hold shifts cyan -> emerald -> gold!)
+    const passRingGeo = new THREE.RingGeometry(player.r + 0.30, player.r + 1.05, 36);
+    passRingGeo.rotateX(-Math.PI / 2);
+    const passRing = new THREE.Mesh(
+      passRingGeo,
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.88, side: THREE.DoubleSide, toneMapped: false })
+    );
+    passRing.position.y = 0.066;
+    passRing.visible = false;
+    root.add(passRing);
+
     // Crackling electric ring & 3D arcs when immobilized by Wizard Referee Lightning Penalty!
     const elecRingGeo = new THREE.RingGeometry(player.r + 0.25, player.r + 1.25, 28);
     elecRingGeo.rotateX(-Math.PI / 2);
@@ -3280,6 +3293,7 @@ export class HockeyRenderer3D {
       humanTag,
       humanTagKey: null,
       slapRing,
+      passRing,
       electricRing,
       electricArcs,
       healedRing,
@@ -4088,6 +4102,7 @@ export class HockeyRenderer3D {
         }
       }
       actor.slapRing.visible = false;
+      if (actor.passRing) actor.passRing.visible = false;
     } else {
       const hScale = ((p.build && p.build.heightFt) || 6.0) / 6.0;
       const cadenceMult = clamp(1.0 / Math.pow(hScale, 0.55), 0.92, 1.50);
@@ -4121,24 +4136,29 @@ export class HockeyRenderer3D {
       let wantKdRoll = 0;
       let wantKdPitch = 0;
       let wantMountYaw = 0;
+      let barrelSpinY = 0;
       if (isKnockedDown) {
         if (kdStyle === 'barrel_roll') {
+          // Pitch body horizontal onto the ice and log-roll 360° around the skater's horizontal spine (n.hip.rotation.y)
+          // instead of cartwheeling VisualMount.rotation.x vertically underneath the ice!
           const spinFrac = clamp(kdProg / 0.76, 0, 1);
-          const standFade = p.knockdownTimer > 0.30 ? 1.0 : clamp(p.knockdownTimer / 0.30, 0, 1);
-          wantKdRoll = kdDir * spinFrac * Math.PI * 2 * standFade;
-          wantKdPitch = 0.28 * kdEnv;
+          const standFade = p.knockdownTimer > 0.34 ? 1.0 : clamp(p.knockdownTimer / 0.34, 0, 1);
+          barrelSpinY = kdDir * spinFrac * Math.PI * 2 * standFade;
+          wantKdPitch = 1.40 * kdEnv;
+          wantKdRoll = 0;
+          wantMountYaw = kdDir * 0.32 * kdEnv;
         } else if (kdStyle === 'spin_sprawl') {
           wantKdPitch = -1.36 * kdEnv;
-          wantKdRoll = kdDir * 0.22 * kdEnv;
+          wantKdRoll = kdDir * 0.16 * kdEnv;
           wantMountYaw = kdDir * clamp(kdProg / 0.62, 0, 1) * 3.6 * (p.knockdownTimer > 0.34 ? 1.0 : clamp(p.knockdownTimer / 0.34, 0, 1));
         } else if (kdStyle === 'board_crumple') {
           wantKdRoll = kdDir * 1.38 * kdEnv;
-          wantKdPitch = -0.36 * kdEnv;
+          wantKdPitch = -0.24 * kdEnv;
           wantMountYaw = -kdDir * 0.42 * kdEnv;
         } else {
           // 'back_slide': flat-on-back yard-sale slide
           wantKdPitch = 1.40 * kdEnv;
-          wantKdRoll = kdDir * 0.20 * kdEnv;
+          wantKdRoll = kdDir * 0.16 * kdEnv;
           wantMountYaw = kdDir * 0.32 * kdEnv;
         }
       }
@@ -4171,21 +4191,41 @@ export class HockeyRenderer3D {
         extraPitch += Math.cos(dzPh * 0.85) * 0.07;
       }
 
-      actor.knockdownRoll = lerp(actor.knockdownRoll || 0, wantKdRoll, clamp(dt * (kdStyle === 'barrel_roll' ? 22 : 14), 0, 1));
+      actor.knockdownRoll = lerp(actor.knockdownRoll || 0, wantKdRoll, clamp(dt * 14, 0, 1));
       actor.knockdownTilt = lerp(actor.knockdownTilt || 0, wantKdPitch, clamp(dt * 14, 0, 1));
       actor.mountYaw = lerp(actor.mountYaw || 0, wantMountYaw, clamp(dt * 15, 0, 1));
 
       const brawlPitch = p.brawlPitch || 0;
       const brawlRoll = p.brawlRoll || 0;
-      const effRoll = Math.abs(brawlRoll) > 0.01 ? brawlRoll : (actor.knockdownRoll + extraRoll);
-      const effPitch = Math.abs(brawlPitch) > 0.01 ? -brawlPitch : (actor.knockdownTilt + extraPitch);
-      actor.VisualMount.rotation.x = actor.smoothBank + effRoll;
-      actor.VisualMount.rotation.y = Math.abs(brawlRoll) > 0.01 || Math.abs(brawlPitch) > 0.01 ? 0 : actor.mountYaw;
+      const hasBrawlPose = Math.abs(brawlRoll) > 0.01 || Math.abs(brawlPitch) > 0.01;
+      const effRoll = hasBrawlPose ? brawlRoll : clamp(actor.knockdownRoll + extraRoll, -1.44, 1.44);
+      const effPitch = hasBrawlPose ? -brawlPitch : clamp(actor.knockdownTilt + extraPitch, -1.44, 1.44);
+      const totalRoll = hasBrawlPose ? (actor.smoothBank + effRoll) : clamp(actor.smoothBank + effRoll, -1.44, 1.44);
+
+      // Apply horizontal spin yaw on actor.root (pure world +Y vertical axis) and pivot VisualMount around
+      // the skater's waist so knocked-down spins never precess into the ice or orbit around the skate blades!
+      if (!inSinBin && !isZapped && !hasBrawlPose && !state.isLockerRoomShot) {
+        actor.root.rotation.y = -effectiveFacing + (actor.mountYaw || 0);
+      }
+      actor.VisualMount.rotation.x = totalRoll;
+      actor.VisualMount.rotation.y = 0;
       actor.VisualMount.rotation.z = effPitch;
-      actor.VisualMount.position.y =
-        (isKnockedDown || Math.abs(brawlRoll) > 0.15 || Math.abs(brawlPitch) > 0.25) && !(p.brawlLiftY > 0.5)
-          ? Math.max(Math.abs(Math.sin(effRoll)), Math.abs(Math.sin(effPitch))) * 0.95 * hScale
+
+      if (!(p.brawlLiftY > 0.5) && !inSinBin && !state.isLockerRoomShot) {
+        const comPivot = (!hasBrawlPose && (isKnockedDown || Math.abs(actor.knockdownTilt) > 0.02 || Math.abs(actor.knockdownRoll) > 0.02))
+          ? (2.55 * hScale * clamp(Math.max(kdEnv, Math.abs(actor.knockdownTilt) / 1.4, Math.abs(actor.knockdownRoll) / 1.4), 0, 1))
           : 0;
+        const baseLift = (isKnockedDown || hasBrawlPose)
+          ? Math.max(Math.abs(Math.sin(totalRoll)), Math.abs(Math.sin(effPitch))) * 1.15 * hScale
+          : 0;
+        actor.VisualMount.position.set(
+          Math.sin(effPitch) * comPivot,
+          baseLift,
+          -Math.sin(totalRoll) * Math.cos(effPitch) * comPivot
+        );
+      } else {
+        actor.VisualMount.position.set(0, 0, 0);
+      }
 
       // Local forward & lateral velocity in skater's facing frame
       const fwdCos = Math.cos(effectiveFacing);
@@ -4226,6 +4266,9 @@ export class HockeyRenderer3D {
       const isWindingSlap = p.slapWindupTimer > 0 && hasPuck;
       const slapCharge = isWindingSlap
         ? clamp(1 - p.slapWindupTimer / (p.slapWindupTotal || 0.45), 0, 1)
+        : 0;
+      const passCharge = (hasPuck && !isWindingSlap)
+        ? clamp(p.passChargeRatio || (p.humanCtrl && p.humanCtrl.passCharge) || 0, 0, 1)
         : 0;
       const relTimer = actor.shotReleaseTimer || 0;
       const isReleasingShot = relTimer > 0 && !hasPuck && !isWindingSlap;
@@ -4418,14 +4461,14 @@ export class HockeyRenderer3D {
           const dribbleZ = Math.sin(weavePhase) * (0.16 + 0.10 * strideRatio) * (1 - dekeAmt * 0.7);
           const dribbleX = Math.cos(weavePhase * 0.5) * 0.10;
 
-          wantHeelX = clamp(puckFwd - 0.32 + dribbleX + dekeAmt * 0.28, 3.10, 4.75);
+          wantHeelX = clamp(puckFwd - 0.32 + dribbleX + dekeAmt * 0.28 - 0.58 * passCharge, 2.55, 4.75);
           wantHeelY = 0.10;
-          wantHeelZ = clamp(puckLat + dribbleZ + 0.24 * hs * handSign + humanDeke * 0.65, -latLim, latLim);
+          wantHeelZ = clamp(puckLat + dribbleZ + (0.24 + 0.34 * passCharge) * hs * handSign + humanDeke * 0.65, -latLim, latLim);
 
-          wantTopX = 1.64 + 0.14 * backhandFrac + dekeAmt * 0.22;
-          wantTopY = hipY + 0.92 - dekeAmt * 0.08;
+          wantTopX = 1.64 + 0.14 * backhandFrac + dekeAmt * 0.22 - 0.18 * passCharge;
+          wantTopY = hipY + 0.92 - dekeAmt * 0.08 + 0.06 * passCharge;
           wantTopZ = lerp(-0.74, 0.24, backhandFrac) * handSign + humanDeke * 0.78;
-          gripDist = 1.46 + dekeAmt * 0.12;
+          gripDist = 1.46 + dekeAmt * 0.12 + 0.10 * passCharge;
           twoHandWeight = 1.0;
           bladeOnIceFrac = 1.0;
           if (n.torso && dekeAmt > 0.1) {
@@ -4700,40 +4743,40 @@ export class HockeyRenderer3D {
           let stickPosX = 0.95, stickPosY = 1.15, stickPosZ = 1.18 * handSign, stickRotZ = -0.72;
 
           if (kdStyle === 'barrel_roll') {
-            // Tucked rolling tumble across the ice!
-            legLX = 0.14; legLZ = 0.68 + 0.18 * flail; kneeLZ = -0.95;
-            legRX = -0.14; legRZ = 0.52 - 0.18 * flail; kneeRZ = -0.88;
-            armLX = 0.28; armLZ = 1.05; foreLZ = 0.95;
-            armRX = -0.28; armRZ = 0.92; foreRZ = 0.90;
-            stickPosX = 1.12; stickPosY = 1.05; stickPosZ = 0.78 * handSign; stickRotZ = -0.35;
+            // Tucked log-roll tumble spinning 360° around horizontal spine (stick tucked lengthwise along body!)
+            legLX = 0.10; legLZ = 0.34 + 0.12 * flail; kneeLZ = -0.68;
+            legRX = -0.10; legRZ = 0.24 - 0.12 * flail; kneeRZ = -0.62;
+            armLX = 0.16; armLZ = 0.48; foreLZ = 1.12;
+            armRX = -0.16; armRZ = 0.42; foreRZ = 1.08;
+            stickPosX = 0.38; stickPosY = 0.55; stickPosZ = 0.48 * handSign; stickRotZ = 1.38;
           } else if (kdStyle === 'spin_sprawl') {
-            // Face-down eagle-spread belly slide after spinning out!
-            legLX = 0.42; legLZ = -0.22 + 0.14 * flail; kneeLZ = -0.38;
-            legRX = -0.42; legRZ = -0.18 - 0.14 * flail; kneeRZ = -0.32;
-            armLX = 0.68; armLZ = 1.82 + 0.16 * flail; foreLZ = 0.42;
-            armRX = -0.68; armRZ = 1.74 - 0.16 * flail; foreRZ = 0.38;
-            stickPosX = 1.48; stickPosY = 0.72; stickPosZ = 1.65 * handSign; stickRotZ = -1.18;
+            // Face-down eagle-spread belly slide after spinning out (arms & stick spread flat along the ice!)
+            legLX = 0.40; legLZ = 0.10 + 0.10 * flail; kneeLZ = -0.24;
+            legRX = -0.40; legRZ = 0.08 - 0.10 * flail; kneeRZ = -0.20;
+            armLX = 0.86; armLZ = 2.62 + 0.14 * flail; foreLZ = 0.28;
+            armRX = -0.86; armRZ = 2.54 - 0.14 * flail; foreRZ = 0.25;
+            stickPosX = -0.12; stickPosY = 1.25; stickPosZ = 1.18 * handSign; stickRotZ = 1.50;
           } else if (kdStyle === 'board_crumple') {
             // Folded side-crunch collapse along the boards!
-            legLX = 0.10; legLZ = 0.88; kneeLZ = -1.18;
-            legRX = -0.18; legRZ = 0.62; kneeRZ = -0.96;
-            armLX = 0.22; armLZ = 0.85 + 0.12 * flail; foreLZ = 1.08;
-            armRX = -0.32; armRZ = 1.22; foreRZ = 0.92;
-            stickPosX = 0.78; stickPosY = 0.85; stickPosZ = 1.32 * handSign; stickRotZ = -0.95;
+            legLX = 0.10; legLZ = 0.72; kneeLZ = -1.04;
+            legRX = -0.16; legRZ = 0.52; kneeRZ = -0.88;
+            armLX = 0.18; armLZ = 0.72 + 0.10 * flail; foreLZ = 1.05;
+            armRX = -0.24; armRZ = 0.96; foreRZ = 0.92;
+            stickPosX = 0.42; stickPosY = 0.58; stickPosZ = 0.38 * handSign; stickRotZ = 1.32;
           } else {
-            // 'back_slide': flat-on-back yard-sale with skates kicked up & arms flung wide!
+            // 'back_slide': flat-on-back yard-sale with skates kicked up & arms flung wide along the ice!
             const kick = Math.max(0, 1 - kdProg * 1.45);
-            legLX = 0.32; legLZ = 0.72 * kick + 0.16 * flail; kneeLZ = -0.42 - 0.28 * kick;
-            legRX = -0.32; legRZ = 0.56 * kick - 0.16 * flail; kneeRZ = -0.36 - 0.22 * kick;
-            armLX = 0.76; armLZ = 1.35 + 0.24 * flail; foreLZ = 0.48;
-            armRX = -0.76; armRZ = 1.25 - 0.24 * flail; foreRZ = 0.44;
-            stickPosX = 0.65; stickPosY = 1.35; stickPosZ = 1.85 * handSign; stickRotZ = -0.42;
+            legLX = 0.30; legLZ = 0.56 * kick + 0.14 * flail; kneeLZ = -0.28 - 0.18 * kick;
+            legRX = -0.30; legRZ = 0.44 * kick - 0.14 * flail; kneeRZ = -0.24 - 0.14 * kick;
+            armLX = 1.08; armLZ = 0.72 + 0.18 * flail; foreLZ = 0.38;
+            armRX = -1.08; armRZ = 0.64 - 0.18 * flail; foreRZ = 0.34;
+            stickPosX = 0.28; stickPosY = 0.62; stickPosZ = 1.22 * handSign; stickRotZ = 1.36;
           }
 
           // Smooth blend into athletic one-knee push-up get-up during final 0.38s!
           if (n.hip) {
             n.hip.position.y = lerp(actor.baseHipY - 0.18, actor.baseHipY - 0.48 + 0.38 * getUp, getUp);
-            n.hip.rotation.set(0, 0, lerp(0, -0.46 * (1 - getUp * 0.65), getUp));
+            n.hip.rotation.set(0, barrelSpinY * downW, lerp(0, -0.46 * (1 - getUp * 0.65), getUp));
           }
           if (n.head) n.head.rotation.z = lerp(-0.18, 0.26, getUp);
           if (n.legL) n.legL.rotation.set(legLX * downW, 0, lerp(legLZ, 0.92, getUp));
@@ -5086,10 +5129,37 @@ export class HockeyRenderer3D {
         if (n.armR) n.armR.rotation.z = -0.58 - Math.cos(performance.now() * 0.05) * 0.14;
       }
 
+      if (
+        !inSinBin &&
+        !state.isLockerRoomShot &&
+        !(p.brawlLiftY > 0.5) &&
+        !hasBrawlPose &&
+        (isKnockedDown || isStumbling || Math.abs(actor.knockdownTilt) > 0.015 || Math.abs(actor.knockdownRoll) > 0.015)
+      ) {
+        actor.root.updateMatrixWorld(true);
+        _kdGroundBox.setFromObject(actor.VisualMount);
+        if (isFinite(_kdGroundBox.min.y)) {
+          const floorY = liftY + (isKnockedDown ? 0.025 : 0.0);
+          if (isKnockedDown || _kdGroundBox.min.y < floorY) {
+            actor.VisualMount.position.y += floorY - _kdGroundBox.min.y;
+          }
+        }
+      }
+
       actor.slapRing.visible = isWindingSlap && !state.isLockerRoomShot;
       if (isWindingSlap) {
         actor.slapRing.scale.setScalar(0.85 + slapCharge * 0.35);
         actor.slapRing.material.color.setHex(slapCharge > 0.65 ? 0xef4444 : 0xf97316);
+      }
+      if (actor.passRing) {
+        const showPassCharge = passCharge > 0.06 && !isWindingSlap && !state.isLockerRoomShot;
+        actor.passRing.visible = showPassCharge;
+        if (showPassCharge) {
+          actor.passRing.scale.setScalar(0.80 + passCharge * 0.44);
+          actor.passRing.material.color.setHex(
+            passCharge >= 0.88 ? 0xfacc15 : (passCharge >= 0.45 ? 0x22c55e : 0x38bdf8)
+          );
+        }
       }
     }
 
@@ -5113,7 +5183,12 @@ export class HockeyRenderer3D {
 
     // Rings & Ice-level Nameplate underneath skates
     actor.selRing.visible = !inSinBin && !state.isLockerRoomShot && p.id === state.selectedId;
-    actor.possRing.visible = !inSinBin && !state.isLockerRoomShot && hasPuck && !(p.slapWindupTimer > 0);
+    actor.possRing.visible =
+      !inSinBin &&
+      !state.isLockerRoomShot &&
+      hasPuck &&
+      !(p.slapWindupTimer > 0) &&
+      !((p.passChargeRatio || (p.humanCtrl && p.humanCtrl.passCharge) || 0) > 0.06);
     if (actor.humanRing) {
       const hc = p.humanCtrl;
       const showHc = Boolean(hc) && !inSinBin && !state.isLockerRoomShot;

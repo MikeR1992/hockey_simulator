@@ -4659,7 +4659,8 @@ export function stepSimulation(state, dt, callbacks) {
           }
 
           if (isOpponentPassOrShot && puckSpeed > 40) {
-            const intProb = clamp(0.52 * defAbility, 0.08, 0.72);
+            const bulletFactor = puckSpeed > 98 ? clamp(1.0 - (puckSpeed - 98) / 145, 0.42, 1.0) : 1.0;
+            const intProb = clamp(0.52 * defAbility * bulletFactor, 0.08, 0.72);
             if (Math.random() > intProb) {
               p.pickupCooldown = 0.32;
               continue;

@@ -24,9 +24,12 @@ export const SLOT_COLORS = ['#38bdf8', '#f87171', '#4ade80', '#facc15', '#c084fc
 
 const SLAP_HOLD_THRESHOLD = 0.2; // seconds RB must be held before it becomes a slapshot windup
 const SLAP_FULL_CHARGE = 0.45;
+const PASS_TAP_THRESHOLD = 0.09; // quick click <= 0.09s fires at exact baseline 1.0x pass speed
+const PASS_FULL_CHARGE = 1.0;    // ~1.0s hold charges up to full bullet-pass speed
 const ACTION_TTL = 0.3;
 
 function down(intent, bit) { return Boolean(intent && (intent.btn & bit)); }
+function passDown(intent) { return Boolean(intent && ((intent.btn & BTN.RT) || (intent.rt || 0) > 0.48)); }
 
 export class HumanControlDirector {
   constructor() {
@@ -61,6 +64,9 @@ export class HumanControlDirector {
         bHeld: 0,
         slapCharging: false,
         slapCharge: 0,
+        passArmed: false,
+        passHeld: 0,
+        passCharge: 0,
         rsWindup: false,
         rsWindupGrace: 0,
         rsSlapCharge: 0,
@@ -124,6 +130,9 @@ export class HumanControlDirector {
       s.rsSlapCharge = 0;
       s.slapCharging = false;
       s.slapCharge = 0;
+      s.passArmed = false;
+      s.passHeld = 0;
+      s.passCharge = 0;
       s.rbHeld = 0;
       s.bHeld = 0;
     }
@@ -141,6 +150,7 @@ export class HumanControlDirector {
       p.humanCtrl = null;
       p.humanSpeedMult = 1;
       p.humanAccelMult = 1;
+      p.passChargeRatio = 0;
       if (p.slapWindupTimer > 0 && p.humanSlapCharging) p.slapWindupTimer = 0;
       p.humanSlapCharging = false;
       p.thinkTimer = Math.min(p.thinkTimer || 0, 0.05);
@@ -244,6 +254,9 @@ export class HumanControlDirector {
           s.slapCharge = 0;
           s.rbHeld = 0;
           s.bHeld = 0;
+          s.passArmed = false;
+          s.passHeld = 0;
+          s.passCharge = 0;
         }
       }
 
@@ -261,7 +274,8 @@ export class HumanControlDirector {
           locked: Boolean(s.lockId),
           dekeSide: prev.dekeSide || 0,
           protecting: Boolean(prev.protecting),
-          aimSide: prev.aimSide || 0
+          aimSide: prev.aimSide || 0,
+          passCharge: prev.passCharge || 0
         };
       }
       if (owner) {
@@ -307,6 +321,10 @@ export class HumanControlDirector {
       const prev = s.prev;
       const pressed = bit => down(cur, bit) && !down(prev, bit);
       const released = bit => !down(cur, bit) && down(prev, bit);
+      const pDown = passDown(cur);
+      const pPrevDown = passDown(prev);
+      const passJustPressed = pDown && !pPrevDown;
+      const passJustReleased = !pDown && pPrevDown;
       // consume edges once per frame (setIntent may not be called every frame for remote devices)
       s.prev = cur;
       if (cur.ry > -0.35) s.rsShotLatch = false;
@@ -326,6 +344,11 @@ export class HumanControlDirector {
       const rsFwd = cur.ry < -0.68 && -cur.ry >= Math.abs(cur.rx) * 1.22;
 
       if (state.phase === 'faceoff') {
+        s.passArmed = false;
+        s.passHeld = 0;
+        s.passCharge = 0;
+        p.passChargeRatio = 0;
+        if (p.humanCtrl) p.humanCtrl.passCharge = 0;
         if (!state.faceoffInput) state.faceoffInput = { left: null, right: null };
         if (rsFaceoffFlick && !state.faceoffInput[s.side]) {
           const [fdx, fdy] = this._stickToWorld(s, cur.rx, cur.ry);
@@ -346,6 +369,7 @@ export class HumanControlDirector {
       }
 
       if (hasPuck) {
+        let shotQueued = false;
         // --- OFFENSE (carrying): Right-Stick Skill-Stick + Button shortcuts ---
         if (rsBack) {
           s.rsWindup = true;
@@ -355,6 +379,7 @@ export class HumanControlDirector {
           s.rsWindupGrace = Math.max(0, (s.rsWindupGrace || 0) - rawDt);
           if (rsFwd && !s.rsShotLatch) {
             this._queue(s, 'slap', { charge: Math.max(0.12, s.rsSlapCharge || 0) });
+            shotQueued = true;
             s.rsShotLatch = true;
             s.rsWindup = false;
             s.rsWindupGrace = 0;
@@ -365,6 +390,7 @@ export class HumanControlDirector {
           }
         } else if (rsFwd && !s.rsShotLatch) {
           this._queue(s, 'wrist');
+          shotQueued = true;
           s.rsShotLatch = true;
         }
 
@@ -375,6 +401,7 @@ export class HumanControlDirector {
         const isKeyboard = down(cur, BTN.KB);
         if (!isKeyboard && down(cur, BTN.RB) && rsFwd && !s.rsShotLatch && !s.rsWindup) {
           this._queue(s, 'wrist');
+          shotQueued = true;
           s.rsShotLatch = true;
         }
         if (isKeyboard && pressed(BTN.RB)) s.rbArmed = true; // must be pressed AFTER gaining the puck
@@ -395,33 +422,71 @@ export class HumanControlDirector {
           s.slapCharge = 0;
         }
         if (isKeyboard && released(BTN.RB) && s.rbHeld > 0) {
-          if ((s.rbHeld >= SLAP_HOLD_THRESHOLD) && !down(cur, BTN.B)) this._queue(s, 'slap', { charge: s.slapCharge });
-          else if (s.rbHeld < SLAP_HOLD_THRESHOLD && !s.rsWindup) this._queue(s, 'wrist');
+          if ((s.rbHeld >= SLAP_HOLD_THRESHOLD) && !down(cur, BTN.B)) { this._queue(s, 'slap', { charge: s.slapCharge }); shotQueued = true; }
+          else if (s.rbHeld < SLAP_HOLD_THRESHOLD && !s.rsWindup) { this._queue(s, 'wrist'); shotQueued = true; }
           s.rbHeld = 0;
           if (!down(cur, BTN.B) && !s.rsWindup) { s.slapCharging = false; s.slapCharge = 0; }
         }
         if (released(BTN.B)) {
-          if (!rbCharging) this._queue(s, 'slap', { charge: s.slapCharge });
+          if (!rbCharging) { this._queue(s, 'slap', { charge: s.slapCharge }); shotQueued = true; }
           s.bHeld = 0;
           if (!rbCharging && !s.rsWindup) { s.slapCharging = false; s.slapCharge = 0; }
         }
-        if (pressed(BTN.X)) this._queue(s, 'wrist');
-        if (pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT))) {
-          s.rsWindup = false;
-          s.rsWindupGrace = 0;
-          s.rsSlapCharge = 0;
-          this._queue(s, 'pass');
+        if (pressed(BTN.X)) { this._queue(s, 'wrist'); shotQueued = true; }
+
+        // Hold-to-charge Passing (RT on controller, F on keyboard):
+        // Quick click (<= 0.09s) fires at exact baseline 1.0x pass speed upon release;
+        // holding charges up over ~1.0s to launch a considerably faster bullet pass!
+        if (shotQueued) {
+          s.passArmed = false;
+          s.passHeld = 0;
+          s.passCharge = 0;
+        } else {
+          if (passJustPressed) {
+            s.passArmed = true;
+            s.passHeld = 0;
+            s.passCharge = 0;
+            s.rsWindup = false;
+            s.rsWindupGrace = 0;
+            s.rsSlapCharge = 0;
+          }
+          if (s.passArmed && pDown) {
+            s.passHeld = (s.passHeld || 0) + rawDt;
+            s.passCharge = s.passHeld <= PASS_TAP_THRESHOLD
+              ? 0
+              : clamp((s.passHeld - PASS_TAP_THRESHOLD) / (PASS_FULL_CHARGE - PASS_TAP_THRESHOLD), 0, 1);
+          } else if (passJustReleased && s.passArmed) {
+            const relCharge = s.passHeld <= PASS_TAP_THRESHOLD
+              ? 0
+              : clamp((s.passHeld - PASS_TAP_THRESHOLD) / (PASS_FULL_CHARGE - PASS_TAP_THRESHOLD), 0, 1);
+            this._queue(s, 'pass', { charge: relCharge });
+            s.passArmed = false;
+            s.passHeld = 0;
+            s.passCharge = 0;
+          } else if (!pDown) {
+            s.passArmed = false;
+            s.passHeld = 0;
+            s.passCharge = 0;
+          }
         }
+        const visRatio = (s.passArmed && pDown) ? clamp((s.passHeld || 0) / PASS_FULL_CHARGE, 0, 1) : 0;
+        p.passChargeRatio = visRatio;
+        if (p.humanCtrl) p.humanCtrl.passCharge = visRatio;
       } else {
         s.rbHeld = 0;
         s.rbArmed = false;
         s.bHeld = 0;
+        s.passArmed = false;
+        s.passHeld = 0;
+        s.passCharge = 0;
+        p.passChargeRatio = 0;
+        if (p.humanCtrl) p.humanCtrl.passCharge = 0;
         s.rsWindup = false;
         s.rsWindupGrace = 0;
         s.rsSlapCharge = 0;
         s.slapCharging = false;
         s.slapCharge = 0;
-        const rtPress = pressed(BTN.RT) || (cur.rt > 0.55 && prev.rt <= 0.55 && !down(prev, BTN.RT));
+        const rtPress = passJustPressed;
         if (teamHasPuck) {
           // --- OFFENSE (teammate carrying): A / RT / B taps stick & calls for pass; RS flick checks ---
           if (pressed(BTN.A) || rtPress || pressed(BTN.B)) this._queue(s, 'callPass');
@@ -624,7 +689,11 @@ export class HumanControlDirector {
         if (!hasPuck) return;
         const tm = this._pickPassTarget(state, s, p, i);
         if (!tm) return;
-        this._runHumanExec(state, () => executePass(p, { target: tm, score: 1 }, state, log));
+        const charge = clamp(Number(a.charge) || 0, 0, 1);
+        p.passChargeRatio = 0;
+        if (p.humanCtrl) p.humanCtrl.passCharge = 0;
+        this._runHumanExec(state, () => executePass(p, { target: tm, score: 1, charge }, state, log));
+        if (this.onEvent) this.onEvent('pass', s, { player: p, target: tm, charge });
         return;
       }
       case 'callPass': {

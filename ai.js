@@ -2162,6 +2162,7 @@ export function executePenaltyKillClear(clearer, state, onLog) {
 export function executePass(passer, option, state, onLog) {
   if (passer && passer.humanCtrl && !state._allowHumanAction) return;
   const tm = option.target;
+  const passCharge = clamp(Number(option.charge) || 0, 0, 1);
   const dist = Math.hypot(tm.x - passer.x, tm.y - passer.y);
   const style = passer.style || 'balanced';
   const goalX = getOpponentGoalX(passer.team);
@@ -2170,7 +2171,10 @@ export function executePass(passer, option, state, onLog) {
   const pckSkill = getEffectiveSkill(passer, 'puckControl', passer.ratings.passing || 84);
   const passAbility = clamp(pckSkill / 100, 0.30, 1.32);
   const backPress = clamp(passer.backcheckPressure || 0, 0, 1);
-  const passSpeed = 98.0 * passAbility * (1.0 - backPress * 0.12);
+  const basePassSpeed = 98.0 * passAbility * (1.0 - backPress * 0.12);
+  // Quick click (passCharge = 0) keeps exact current pass speed; ~1s hold (passCharge = 1) fires a 1.90x bullet pass!
+  const chargeSpeedMult = 1.0 + 0.90 * Math.pow(passCharge, 1.08);
+  const passSpeed = basePassSpeed * chargeSpeedMult;
   const flightTime = dist / passSpeed;
 
   const leadX = clamp(tm.x + tm.vx * flightTime * 0.65, 14, 186);
@@ -2180,7 +2184,8 @@ export function executePass(passer, option, state, onLog) {
   const maxAngleErr =
     Math.max(0.002, lerp(0.18, 0.008, clamp((passAbility - 0.25) / 0.85, 0, 1.15))) *
     (style === 'playmaker' ? 0.80 : 1.0) *
-    (1.0 + backPress * 0.65);
+    (1.0 + backPress * 0.65) *
+    (1.0 - passCharge * 0.28);
   angle += (Math.random() - 0.5) * 2 * maxAngleErr;
 
   const puck = state.puck;
@@ -2191,6 +2196,7 @@ export function executePass(passer, option, state, onLog) {
   puck.vy = Math.sin(angle) * passSpeed;
   puck.isShot = false;
   puck.isSlapshot = false;
+  puck.passCharge = passCharge;
   puck.shotVariant = null;
   puck.dekeQuality = 0;
   puck.sogCountedForShot = false;
@@ -2203,12 +2209,18 @@ export function executePass(passer, option, state, onLog) {
 
   passer.facing = angle;
   passer.slapWindupTimer = 0;
+  passer.passChargeRatio = 0;
+  if (passCharge >= 0.45) {
+    passer.slapFollowTimer = Math.max(passer.slapFollowTimer || 0, 0.20 + 0.12 * passCharge);
+  }
   passer.pickupCooldown = 0.42;
   passer.breakawayPlan = null;
-  passer.aiTag = fromBehindNet ? `CENTER -> ${tm.name}` : `PASS -> ${tm.name}`;
+  passer.aiTag = fromBehindNet
+    ? `CENTER -> ${tm.name}`
+    : (passCharge >= 0.65 ? `BULLET PASS -> ${tm.name}` : `PASS -> ${tm.name}`);
   passer.aiDetail = fromBehindNet
     ? `Centering feed from behind the net to ${tm.name}!`
-    : `Tape-to-tape pass toward ${tm.name}`;
+    : (passCharge >= 0.65 ? `Charged hard pass toward ${tm.name}!` : `Tape-to-tape pass toward ${tm.name}`);
   if (fromBehindNet && onLog) {
     onLog(`${passer.name} threads a centering pass from behind the net to ${tm.name}!`, passer.team);
   }

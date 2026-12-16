@@ -94,10 +94,13 @@ class PlayHub {
     this._lastViewAt = 0;
     this._buildDom();
     this._wrapSfx();
-    this.director.onEvent = (type, slot) => {
+    this.director.onEvent = (type, slot, info) => {
       const dev = this.devices.get(slot.key);
       if (!dev) return;
       if (type === 'shot') this._rumble(dev, 0.35, 0.5, 90);
+      if (type === 'pass' && info && info.charge > 0.25) {
+        this._rumble(dev, 0.16 + 0.32 * info.charge, 0.24 + 0.38 * info.charge, 75);
+      }
       if (type === 'check') this._rumble(dev, 0.45, 0.65, 110);
       if (type === 'switch') this._rumble(dev, 0.1, 0.25, 50);
     };
