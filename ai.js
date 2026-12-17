@@ -1352,6 +1352,21 @@ export function getEffectiveSkill(p, skillName, fallback = 84) {
   return raw;
 }
 
+/**
+ * Composite check-resistance & on-puck balance rating:
+ * Combines Puck Control / Balance on the puck (46%), Physical Strength (38%),
+ * and Edgework / Skating Agility (16%), plus an elusive-skater poise bonus.
+ * Skilled stars slip/absorb checks without being easily flattened, while strong
+ * skaters brace through contact and stay on their skates!
+ */
+export function getCheckResistance(p) {
+  const pck = getEffectiveSkill(p, 'puckControl', (p && p.ratings && p.ratings.passing) || 84);
+  const str = getEffectiveSkill(p, 'strength', 84);
+  const spd = getEffectiveSkill(p, 'speed', (p && p.ratings && p.ratings.skating) || 84);
+  const elusiveBonus = p && p.style === 'elusive' ? 3.5 : 0;
+  return pck * 0.46 + str * 0.38 + spd * 0.16 + elusiveBonus;
+}
+
 // Permanent, lore-authentic sweater numbers for all 68 Middle-earth players (never change across seasons or slots!)
 export const PLAYER_JERSEY_NUMBERS = {
   // Fellowship & Rangers

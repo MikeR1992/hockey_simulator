@@ -246,8 +246,11 @@ class PlayHub {
             this._savedGuestDevs.delete(savedKey);
           }
           if (saved && saved.exp > performance.now()) {
-            dev.side = saved.side;
-            dev.lockIdx = saved.lockIdx;
+            const allowed = this._allowedSidesForMatchup();
+            dev.side = (saved.side && allowed.includes(saved.side))
+              ? saved.side
+              : (allowed.length === 1 ? allowed[0] : null);
+            dev.lockIdx = dev.side === saved.side ? saved.lockIdx : null;
             dev.joinedAt = saved.joinedAt;
             if (saved.customTag) dev.customTag = saved.customTag;
             this._syncDeviceOrder();
@@ -334,24 +337,72 @@ class PlayHub {
     return dev;
   }
 
+  _allowedSidesForMatchup(ts = this.model && this.model.ts) {
+    const isLeague = Boolean(
+      (ts && ts.mode === 'league') ||
+      (this.match && (this.match.kind === 'season' || this.match.kind === 'playoffs'))
+    );
+    if (!isLeague) return ['left', 'right'];
+    const userIds = (this.save && Array.isArray(this.save.userTeamIds)) ? this.save.userTeamIds : [];
+    const awayKey = (ts && ts.away) || (this.match && this.match.config && this.match.config.away && this.match.config.away.teamId);
+    const homeKey = (ts && ts.home) || (this.match && this.match.config && this.match.config.home && this.match.config.home.teamId);
+    const out = [];
+    if (awayKey && userIds.includes(awayKey)) out.push('left');
+    if (homeKey && userIds.includes(homeKey)) out.push('right');
+    return out;
+  }
+
+  _moveDeviceSide(dev, dir) {
+    if (!dev || !dir) return false;
+    const allowed = this._allowedSidesForMatchup();
+    const stops = [
+      ...(allowed.includes('left') ? ['left'] : []),
+      null,
+      ...(allowed.includes('right') ? ['right'] : [])
+    ];
+    const curSide = (dev.side && allowed.includes(dev.side)) ? dev.side : null;
+    const curIdx = stops.indexOf(curSide);
+    const nextIdx = curIdx + (dir < 0 ? -1 : 1);
+    if (nextIdx < 0 || nextIdx >= stops.length) {
+      if ((dir < 0 && !allowed.includes('left')) || (dir > 0 && !allowed.includes('right'))) {
+        this._toast('🔒 Season mode: you can only control your human-selected team(s)', 'warn');
+      }
+      if (dev.side !== curSide) {
+        dev.side = curSide;
+        dev.lockIdx = null;
+        dev.ready = false;
+        this.dirty = true;
+        return true;
+      }
+      return false;
+    }
+    dev.side = stops[nextIdx];
+    if (dev.owner === 'local' && dev.side) this._lastLocalSide = dev.side;
+    dev.lockIdx = null;
+    dev.ready = false;
+    this.dirty = true;
+    return true;
+  }
+
   _ensureMidMatchSide(dev) {
     if (!this.match || !dev || dev.side) return false;
     const ownerHasSide = Array.from(this.devices.values()).some(x => x !== dev && x.owner === dev.owner && x.side);
     if (ownerHasSide) return false;
 
+    const allowed = this._allowedSidesForMatchup();
+    if (allowed.length === 0) return false;
+
     let pick = null;
-    if (dev.owner === 'local' && (this._lastLocalSide === 'left' || this._lastLocalSide === 'right')) {
-      pick = this._lastLocalSide;
-    }
-    if (!pick && this.save && Array.isArray(this.save.userTeamIds) && this.save.userTeamIds.length) {
-      const awayId = this.match.config && this.match.config.away && this.match.config.away.teamId;
-      const homeId = this.match.config && this.match.config.home && this.match.config.home.teamId;
-      if (awayId && this.save.userTeamIds.includes(awayId)) pick = 'left';
-      else if (homeId && this.save.userTeamIds.includes(homeId)) pick = 'right';
-    }
-    if (!pick) {
-      const leftTaken = Array.from(this.devices.values()).some(x => x !== dev && x.side === 'left');
-      pick = leftTaken ? 'right' : 'left';
+    if (allowed.length === 1) {
+      pick = allowed[0];
+    } else {
+      if (dev.owner === 'local' && allowed.includes(this._lastLocalSide)) {
+        pick = this._lastLocalSide;
+      }
+      if (!pick) {
+        const leftTaken = Array.from(this.devices.values()).some(x => x !== dev && x.side === 'left');
+        pick = leftTaken && allowed.includes('right') ? 'right' : (allowed.includes('left') ? 'left' : allowed[0]);
+      }
     }
     dev.side = pick;
     if (dev.owner === 'local') {
@@ -664,9 +715,15 @@ class PlayHub {
   _applySlots() {
     const slots = [];
     const localCam = this._localCamMode();
+    const allowed = this._allowedSidesForMatchup();
     for (const key of this.deviceOrder) {
       const d = this.devices.get(key);
-      if (!d || !d.side || d.connected === false) continue;
+      if (!d || d.connected === false) continue;
+      if (d.side && !allowed.includes(d.side)) {
+        d.side = allowed.length === 1 ? allowed[0] : null;
+        d.lockIdx = null;
+      }
+      if (!d.side) continue;
       const prefix = d.side === 'left' ? 'L' : 'R';
       const cam = d.owner === 'local' ? localCam : (d.camMode || 'game');
       slots.push({
@@ -881,8 +938,8 @@ class PlayHub {
   _teamSelectInput(dev, P) {
     const ts = this.model.ts;
     let changed = false;
-    if (P(BTN.LEFT)) { dev.side = dev.side === 'right' ? null : 'left'; if (dev.owner === 'local' && dev.side) this._lastLocalSide = dev.side; dev.ready = false; dev.lockIdx = null; changed = true; }
-    if (P(BTN.RIGHT)) { dev.side = dev.side === 'left' ? null : 'right'; if (dev.owner === 'local' && dev.side) this._lastLocalSide = dev.side; dev.ready = false; dev.lockIdx = null; changed = true; }
+    if (P(BTN.LEFT)) { if (this._moveDeviceSide(dev, -1)) changed = true; }
+    if (P(BTN.RIGHT)) { if (this._moveDeviceSide(dev, 1)) changed = true; }
     if ((P(BTN.UP) || P(BTN.DOWN)) && dev.side && !ts.locked) {
       this._cycleTeam(dev.side, P(BTN.UP) ? -1 : 1);
       changed = true;
@@ -1021,19 +1078,16 @@ class PlayHub {
       case 'nextAngle': if (this.api.nextReplayAngle) this.api.nextReplayAngle(); break;
       case 'classic': this.hide(); this.api.openClassicMenu(); break;
       case 'exhibition':
-        m.ts = { mode: 'exhibition', away: m.ts.away || 'buckland', home: m.ts.home || 'rivendell', locked: false, title: 'Exhibition' };
+        m.ts = { mode: 'exhibition', away: m.ts.away || 'buckland', home: m.ts.home || 'rivendell', locked: false, allowedSides: ['left', 'right'], title: 'Exhibition' };
         this._go('teamselect');
         break;
       case 'chipMove': {
         const [key, dirS] = String(arg).split('|');
         if (!this._ownsDevice(from, key)) break;
         const d = this.devices.get(key);
-        const dir = Number(dirS);
-        if (dir < 0) d.side = d.side === 'right' ? null : 'left';
-        else d.side = d.side === 'left' ? null : 'right';
-        if (d.owner === 'local' && d.side) this._lastLocalSide = d.side;
-        d.lockIdx = null; d.ready = false;
-        this._applySlots();
+        if (d && this._moveDeviceSide(d, Number(dirS))) {
+          this._applySlots();
+        }
         break;
       }
       case 'chipLock': {
@@ -1073,14 +1127,21 @@ class PlayHub {
         break;
       }
       case 'swapTeams':
-        if (!m.ts.locked) [m.ts.away, m.ts.home] = [m.ts.home, m.ts.away];
+        if (m.ts.locked) break;
+        [m.ts.away, m.ts.home] = [m.ts.home, m.ts.away];
         for (const d of this.devices.values()) if (d.side) { d.side = d.side === 'left' ? 'right' : 'left'; d.lockIdx = null; }
         this._applySlots();
         break;
       case 'startMatch': this._startMatch(); break;
       case 'resume': this._resume(); break;
       case 'pause': this._pause(); break;
-      case 'changeControls': m.screen = 'teamselect'; m.focus = 0; m.ts.midGame = true; this.dirty = true; break;
+      case 'changeControls':
+        m.ts.allowedSides = this._allowedSidesForMatchup(m.ts);
+        m.screen = 'teamselect';
+        m.focus = 0;
+        m.ts.midGame = true;
+        this.dirty = true;
+        break;
       case 'simToEnd': this._resume(); this.api.simToFinal(); break;
       case 'quitMatch': this._endMatch(true); break;
       case 'toggleHelp': m.showHelp = !m.showHelp; break;
@@ -1463,11 +1524,31 @@ class PlayHub {
     const g = this.save && League.getGame(this.save, gameId);
     if (!g || g.status === 'final') return;
     const banner = League.buildMatchupInput(this.save, g).meta.seriesBanner;
-    this.model.ts = { mode: 'league', away: g.away, home: g.home, locked: true, gameId: g.id, title: `${this.save.name} • ${banner}` };
-    // put controllers on the user team side by default
-    const userSide = (this.save.userTeamIds || []).includes(g.away) ? 'left' : ((this.save.userTeamIds || []).includes(g.home) ? 'right' : null);
-    if (userSide) for (const d of this.devices.values()) if (!d.side) d.side = userSide;
-    for (const d of this.devices.values()) d.lockIdx = null;
+    const userIds = (this.save && Array.isArray(this.save.userTeamIds)) ? this.save.userTeamIds : [];
+    const allowedSides = [];
+    if (userIds.includes(g.away)) allowedSides.push('left');
+    if (userIds.includes(g.home)) allowedSides.push('right');
+    this.model.ts = {
+      mode: 'league',
+      away: g.away,
+      home: g.home,
+      locked: true,
+      allowedSides,
+      gameId: g.id,
+      title: `${this.save.name} • ${banner}`
+    };
+    // Assign controllers strictly to human-selected team(s) (or Spectate if watching a CPU-vs-CPU game)
+    const defaultSide = allowedSides.length === 1 ? allowedSides[0] : null;
+    for (const d of this.devices.values()) {
+      if (d.side && !allowedSides.includes(d.side)) {
+        d.side = defaultSide;
+      } else if (!d.side && defaultSide) {
+        d.side = defaultSide;
+      }
+      if (d.owner === 'local' && d.side) this._lastLocalSide = d.side;
+      d.lockIdx = null;
+      d.ready = false;
+    }
     this._go('teamselect');
   }
 
@@ -1935,7 +2016,7 @@ class PlayHub {
           }).join('')}
           ${goalie ? `<li class="ph-goalie"><b>#${esc(goalie.num)}</b> <span class="ph-pname">${esc(goalie.name)}</span> <span class="ph-povr">${esc(fmtRating(goalie.overall))}</span> <em>G • AI</em></li>` : ''}
         </ul>
-        <div class="ph-chips">${devs.map(d => this._renderChip(d)).join('') || '<div class="ph-chip-empty">CPU controlled</div>'}</div>
+        <div class="ph-chips">${devs.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${Array.isArray(m.ts && m.ts.allowedSides) && !m.ts.allowedSides.includes(side) ? '🤖 CPU Team (Season locked)' : 'CPU controlled'}</div>`}</div>
       </div>`;
   }
 
@@ -1948,6 +2029,11 @@ class PlayHub {
       const s = sk.find(x => x.idx === d.lockIdx);
       return s ? `Locked • ${s.name}` : 'Auto • follows puck';
     })();
+    const allowed = Array.isArray(this._chipAllowedSides) ? this._chipAllowedSides : ['left', 'right'];
+    const stops = [...(allowed.includes('left') ? ['left'] : []), null, ...(allowed.includes('right') ? ['right'] : [])];
+    const curIdx = stops.indexOf(d.side || null);
+    const canLeft = curIdx > 0;
+    const canRight = curIdx >= 0 && curIdx < stops.length - 1;
     const myOwner = this.mode === 'guest' ? (this.net ? this.net.id : null) : 'local';
     const ownedByMe = Boolean(myOwner && d.owner === myOwner);
     const sameOwnerCount = (this._chipDevices || []).filter(x => x.owner === d.owner).length;
@@ -1955,20 +2041,21 @@ class PlayHub {
     const slotBadge = d.slotCode && d.slotCode !== d.label ? ` <span class="ph-slot-badge">${esc(d.slotCode)}</span>` : '';
     const ownerSuffix = (!slotBadge && d.ownerName && String(d.ownerName).toLowerCase() !== String(d.label).toLowerCase()) ? ` ${esc(d.ownerName)}` : '';
     return `<div class="ph-chip ${d.ready ? 'ph-ready' : ''} ${d.connected === false ? 'ph-chip-off' : ''}" style="--c:${d.color}">
-        <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|-1" title="Move left">◀</button>
+        <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|-1" title="${canLeft ? 'Move left' : 'CPU team locked in Season mode'}" ${canLeft ? '' : 'disabled style="opacity:0.25;cursor:not-allowed"'}>◀</button>
         <div class="ph-chip-body">
           <div><b>${esc(d.label)}</b>${slotBadge}${ownerSuffix} ${d.ready ? '✔' : ''}</div>
           <div class="ph-chip-sub">${d.kind === 'keyboard' ? '⌨️' : '🎮'} ${esc(lockTxt)}</div>
           ${showDevTagInput ? `<input class="ph-chip-taginput" data-act="setName" data-dev-tag="${esc(d.key)}" maxlength="14" value="${esc(d.customTag || '')}" placeholder="Tag for ${esc(d.slotCode || d.label)}…"/>` : ''}
           ${d.side ? `<button class="ph-chip-lock" data-act="chipLock" data-arg="${esc(d.key)}">🔒 Toggle player (X)</button>` : ''}
         </div>
-        <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|1" title="Move right">▶</button>
+        <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|1" title="${canRight ? 'Move right' : 'CPU team locked in Season mode'}" ${canRight ? '' : 'disabled style="opacity:0.25;cursor:not-allowed"'}>▶</button>
       </div>`;
   }
 
   _renderTeamSelect(m) {
     this._chipSk = m.tsSkaters || {};
     this._chipDevices = m.devices || [];
+    this._chipAllowedSides = Array.isArray(m.ts && m.ts.allowedSides) ? m.ts.allowedSides : ['left', 'right'];
     const unassigned = (m.devices || []).filter(d => !d.side);
     const editName = this._editablePlayerName();
     return `
@@ -1978,7 +2065,7 @@ class PlayHub {
           ${this._renderTeamPanel(m, 'left')}
           <div class="ph-ts-center">
             <div class="ph-venue">SPECTATE</div>
-            <div class="ph-chips">${unassigned.map(d => this._renderChip(d)).join('') || '<div class="ph-chip-empty">Move a controller left or right to pick a team</div>'}</div>
+            <div class="ph-chips">${unassigned.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${this._chipAllowedSides.length === 2 ? 'Move a controller left or right to pick a team' : (this._chipAllowedSides.length === 1 ? 'Only your human-selected Season team can be controlled' : 'CPU vs CPU matchup — spectating only')}</div>`}</div>
             <label class="ph-ts-namebox" for="phTsPlayerName">
               <span>🏷️ Your On-Ice Name <small>(replaces P1)</small></span>
               <input id="phTsPlayerName" data-act="setName" maxlength="14" value="${esc(editName)}" placeholder="Enter your name…"/>
@@ -2055,7 +2142,7 @@ class PlayHub {
     if (!L) return '<p>No league loaded.</p>';
     const gameRow = g => `<div class="ph-game ${g.isUser ? 'ph-usergame' : ''}">
         <img src="${this._crest(g.away)}" alt=""/><span>${esc(g.awayShort)}</span><b>@</b><span>${esc(g.homeShort)}</span><img src="${this._crest(g.home)}" alt=""/>
-        <span class="ph-game-act">${g.status === 'final' ? `<b>${esc(g.score)}</b> <em>${g.playedBy === 'human' ? 'played' : 'sim'}</em>` : `${g.isUser ? this._btn('▶ Play', 'playGame', g.id, 'ph-primary ph-sm') : this._btn('▶ Play', 'playGame', g.id, 'ph-sm')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}`}</span>
+        <span class="ph-game-act">${g.status === 'final' ? `<b>${esc(g.score)}</b> <em>${g.playedBy === 'human' ? 'played' : 'sim'}</em>` : `${g.isUser ? this._btn('▶ Play', 'playGame', g.id, 'ph-primary ph-sm') : this._btn('👁 Watch', 'playGame', g.id, 'ph-sm')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}`}</span>
       </div>`;
     const standings = L.standings ? `<table class="ph-table ph-standings"><thead><tr><th>#</th><th>Team</th><th>GP</th><th>W</th><th>L</th><th>OTL</th><th>PTS</th><th>GF</th><th>GA</th><th>STRK</th></tr></thead><tbody>
         ${L.standings.map(r => `<tr class="${r.isUser ? 'ph-user' : ''}"><td>${r.rank}</td><td><img src="${this._crest(r.teamId)}" alt=""/> ${esc(r.name)}</td><td>${r.gp}</td><td>${r.w}</td><td>${r.l}</td><td>${r.otl}</td><td><b>${r.pts}</b></td><td>${r.gf}</td><td>${r.ga}</td><td>${esc(r.streak)}</td></tr>`).join('')}
