@@ -28,14 +28,30 @@ const GAME_LENGTHS = {
   real300: { label: '5:00 real periods (~20 min)', periodDurationSec: 300, clockRate: 1 }
 };
 
+const CRAZINESS_LABELS = {
+  0: '0 — Regular Penalties Only',
+  1: '1 — +10-Min Majors & Shatter/Healing',
+  2: '2 — All Crazy Events (Big Ben + RingDudes)'
+};
+const CRAZINESS_SHORT = {
+  0: '0 (Regular Only)',
+  1: '1 (Majors + Shatter)',
+  2: '2 (Full: Big Ben + RingDudes)'
+};
+
 const SNAP_INTERVAL_MS = 33;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pingClass = ms => (ms == null ? 'ph-dot-gray' : ms < 80 ? 'ph-dot-green' : ms < 160 ? 'ph-dot-yellow' : 'ph-dot-red');
 const SFX_LOCAL_ONLY = new Set(['updateSkating', 'ensureContext', 'setEnabled', 'setVolume', 'setCommentaryDucking']);
 
 function loadSettings() {
-  const def = { gameLength: 'broadcast20', overtime: true, pregame: false, replays: true, cutscenes: true, camera: 'game', immersive: true, seriesLength: 7, playoffTeams: 8, gamesPerTeam: 16 };
-  try { return { ...def, ...(JSON.parse(localStorage.getItem('hsim_play_settings') || '{}')) }; } catch (_) { return def; }
+  const def = { gameLength: 'broadcast20', craziness: 2, overtime: true, pregame: false, replays: true, cutscenes: true, camera: 'game', immersive: true, seriesLength: 7, playoffTeams: 8, gamesPerTeam: 16 };
+  try {
+    const merged = { ...def, ...(JSON.parse(localStorage.getItem('hsim_play_settings') || '{}')) };
+    const cz = Number(merged.craziness);
+    merged.craziness = (cz === 0 || cz === 1 || cz === 2) ? cz : 2;
+    return merged;
+  } catch (_) { return def; }
 }
 
 export function createPlayHub(api) {
@@ -1195,6 +1211,15 @@ class PlayHub {
     if (field === 'gameLength') {
       const keys = Object.keys(GAME_LENGTHS);
       s.gameLength = keys[(keys.indexOf(s.gameLength) + 1) % keys.length];
+    } else if (field === 'craziness') {
+      const cur = (s.craziness === 0 || s.craziness === 1 || s.craziness === 2) ? s.craziness : 2;
+      s.craziness = (cur + 1) % 3;
+      if (this.state) {
+        this.state.craziness = s.craziness;
+        if (this.state.gameRules) this.state.gameRules.craziness = s.craziness;
+        if (s.craziness < 2) this.state.ringDudes = null;
+      }
+      if (typeof this.api.syncCrazinessUi === 'function') this.api.syncCrazinessUi(s.craziness);
     } else if (field === 'camera') {
       const cams = ['game', 'broadcast', 'action'];
       s.camera = cams[(cams.indexOf(s.camera) + 1) % cams.length];
@@ -1233,7 +1258,14 @@ class PlayHub {
   // ==========================================================================
   _rulesFromSettings(base = {}) {
     const len = GAME_LENGTHS[this.settings.gameLength] || GAME_LENGTHS.broadcast20;
-    return { periods: base.periods || 3, periodDurationSec: len.periodDurationSec, clockRate: len.clockRate, overtime: base.overtime !== undefined ? base.overtime : this.settings.overtime };
+    const cz = base.craziness !== undefined ? base.craziness : (this.settings.craziness ?? 2);
+    return {
+      periods: base.periods || 3,
+      periodDurationSec: len.periodDurationSec,
+      clockRate: len.clockRate,
+      overtime: base.overtime !== undefined ? base.overtime : this.settings.overtime,
+      craziness: cz
+    };
   }
 
   _startMatch() {
@@ -1556,7 +1588,12 @@ class PlayHub {
     if (!this.save || !gameIds.length || this.model.busy) return;
     const games = gameIds.map(id => League.getGame(this.save, id)).filter(g => g && g.status !== 'final');
     if (!games.length) return;
-    const inputs = games.map(g => League.buildMatchupInput(this.save, g));
+    const cz = this.settings.craziness ?? 2;
+    const inputs = games.map(g => {
+      const inp = League.buildMatchupInput(this.save, g);
+      inp.rules = { ...(inp.rules || {}), craziness: cz };
+      return inp;
+    });
     this._simAbort = new AbortController();
     this.model.busy = { text: `Simulating ${games.length} game${games.length > 1 ? 's' : ''}…`, done: 0, total: games.length };
     this.dirty = true;
@@ -2074,6 +2111,7 @@ class PlayHub {
               ${this._btn(m.ts.midGame ? '▶ Back to the game' : '🏒 Drop the Puck', 'startMatch', '', 'ph-primary')}
               ${m.ts.locked ? '' : this._btn('⇄ Swap teams', 'swapTeams')}
               ${this._btn(`⏱ ${esc((GAME_LENGTHS[(m.settings || this.settings).gameLength] || GAME_LENGTHS.broadcast20).label)}`, 'setting', 'gameLength')}
+              ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}
               ${this._btn('Back', 'back')}
             </div>
           </div>
@@ -2196,6 +2234,7 @@ class PlayHub {
           ${this._btn(isFs ? '✕ Exit Full Screen' : '⛶ Full Screen', 'toggleFullscreen')}
           ${this._btn(`🖥 Screen mode: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
           ${this._btn(`⏱ Game length: ${esc((GAME_LENGTHS[s.gameLength] || GAME_LENGTHS.broadcast20).label)}`, 'setting', 'gameLength')}
+          ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_LABELS[s.craziness ?? 2])}`, 'setting', 'craziness')}
           ${this._btn(`Overtime: ${s.overtime ? 'Sudden death' : 'Allow ties'}`, 'setting', 'overtime')}
           ${this._btn(`🎥 Camera: ${esc(s.camera === 'game' ? 'Game cam' : s.camera === 'action' ? 'Action' : 'Broadcast')}`, 'setting', 'camera')}
           ${this._btn(`Pre-game show: ${onOff(s.pregame)}`, 'setting', 'pregame')}
@@ -2204,6 +2243,7 @@ class PlayHub {
           ${this._btn(`Playoff teams from season: ${s.playoffTeams}`, 'setting', `playoffTeams|${s.playoffTeams === 8 ? 4 : s.playoffTeams === 4 ? 16 : 8}`)}
           ${this._btn(`Playoff series: best of ${s.seriesLength}`, 'setting', `seriesLength|${s.seriesLength === 7 ? 5 : s.seriesLength === 5 ? 3 : s.seriesLength === 3 ? 1 : 7}`)}
         </div>
+        <p class="ph-note"><b>Craziness:</b> 0 = Regular penalties only • 1 = +10-minute Majors &amp; breaking apart / House-of-Healing comeback • 2 = +Big Ben glass crash &amp; The RingDudes fan invasion.</p>
         <p class="ph-note">Online games skip the pre-game show. Instant replays and cutscenes play for everyone (the host's screen is mirrored to guests); cutscenes skip once more than 50% of players press Start / A.</p>
         <div class="ph-controls">
           <div><h3>🎮 Xbox controller</h3><table class="ph-table">${PAD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>
@@ -2225,6 +2265,7 @@ class PlayHub {
           ${this._btn(`🖥 Screen: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
           ${this._btn('🎮 Change sides / locked players', 'changeControls')}
           ${this._btn(`🎥 Camera: ${esc((m.settings || this.settings).camera)}`, 'setting', 'camera')}
+          ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}
           ${this._btn('⏩ Sim to end of game', 'simToEnd')}
           ${this._btn('✖ Quit to menu', 'quitMatch', '', 'ph-danger')}
         </div>

@@ -28,6 +28,7 @@ import {
 import { getTeamLogoImage, getTeamLogoSrc, onLogoLoaded } from './logos.js';
 import {
   applyProceduralPlayerCustomization,
+  applyRingDudeRigUpgrades,
   createCoachesBenchController,
   createRefereeController,
   mergeStaticLeafMeshes
@@ -1355,7 +1356,9 @@ function getModelSignature(player, hasCustomLoaded = false) {
   const charId = player.player_id || player.name || '';
   const hand = player.hand || 'R';
   const num = player.num || '';
-  const villKey = player.isEmergencyVillager ? `V:${player.villagerHatStyle || 'straw'}` : 'P';
+  const villKey = player.isRingDude
+    ? `RD:${player.ringDudeKey || ''}`
+    : (player.isEmergencyVillager ? `V:${player.villagerHatStyle || 'straw'}` : 'P');
   return `${charId}|${num}|${villKey}|${player.model || ''}|${hasCustomLoaded ? 1 : 0}|${colorKey}|${pal.isAlternate ? 1 : 0}|${pal.hex}|${pal.secondaryHex || ''}|${pal.trimHex || ''}|${pal.collarHex || ''}|${pal.jerseyPattern || ''}|${pal.logoUrl || ''}|${player.isGoalie ? 1 : 0}|${player.isCaptain ? 1 : 0}|${hand}|${b.heightFt || 6}|${b.widthScale || 1}|${b.reachScale || 1}`;
 }
 
@@ -3076,6 +3079,9 @@ export class HockeyRenderer3D {
     applyTeamStyleAndNormalize(instance, actor.player, crestTex);
     applyProceduralPlayerCustomization(instance, actor.player);
     upgradeSkaterBiomechanicsRig(instance, actor.player);
+    if (actor.player.isRingDude) {
+      applyRingDudeRigUpgrades(instance, actor.player);
+    }
 
     // Cache named articulation pivots for real-time procedural skating/stick/save animation
     const n = {
@@ -3476,7 +3482,12 @@ export class HockeyRenderer3D {
         if (!entry) continue;
         const y3d = Math.max(0.20, (sp.z ?? 0.5) * 1.12);
         entry.wrapper.position.set(sp.x, y3d, sp.y);
-        entry.wrapper.rotation.set(sp.rx || 0, -(sp.ry || 0), sp.rz || 0);
+        if (p.isRingDude && p.bootsNeverStop && (sp.part === 'legL' || sp.part === 'legR')) {
+          const kick = Math.sin(performance.now() * 0.022 + (sp.part === 'legL' ? 0 : Math.PI)) * 0.68;
+          entry.wrapper.rotation.set((sp.rx || 0) + kick, -(sp.ry || 0), (sp.rz || 0) + kick * 0.38);
+        } else {
+          entry.wrapper.rotation.set(sp.rx || 0, -(sp.ry || 0), sp.rz || 0);
+        }
         entry.shadow.visible = y3d < 4.5 && !p.onStretcher;
         if (entry.shadow.visible) {
           entry.shadow.position.set(sp.x + 0.32, 0.021, sp.y - 0.52);
@@ -3490,9 +3501,13 @@ export class HockeyRenderer3D {
       if (lbl && lbl.mesh) {
         lbl.mesh.visible = !p.onStretcher && torsoY >= 0 && torsoY <= 100;
         if (lbl.mesh.visible) {
-          const numPrefix = p.num !== undefined && p.num !== null ? `#${p.num} ` : '';
+          const numPrefix = (!p.isRingDude && p.num !== undefined && p.num !== null) ? `#${p.num} ` : '';
           const dispName = `${numPrefix}${p.name}`;
-          const tagStr = '💥 SHATTERED!';
+          const tagStr = p.isRingDude
+            ? (p.bootsNeverStop
+                ? `💥 SHATTERED! (BOOTS STILL GOING!)`
+                : `💥 SHATTERED FAN! (GO ${p.cheerShort || 'TEAM'}!)`)
+            : '💥 SHATTERED!';
           const cacheKey = `${dispName}|${tagStr}|9`;
           lbl.mesh.position.set(clamp(torsoX, 12, RINK.W - 12), 0.035, clamp(torsoY + 4.4, 5.0, RINK.H - 3.0));
           if (lbl.lastKey !== cacheKey) {
@@ -4249,7 +4264,9 @@ export class HockeyRenderer3D {
 
       const chopCadence = (isStumbling || isCheckerOffBalance) ? 1.45 : 1.0;
       const strideRatio = isKnockedDown ? 0 : clamp((speed / 35) + (isStumbling ? 0.35 * stEnv : 0), 0, 1);
-      if ((speed > 1.0 || isStumbling) && !isKnockedDown && !(p.slapWindupTimer > 0)) {
+      if (p.isRingDude && p.bootsNeverStop && !isKnockedDown) {
+        actor.stridePhase += (simDt > 0 ? simDt : dt * 0.5) * 16.5;
+      } else if ((speed > 1.0 || isStumbling) && !isKnockedDown && !(p.slapWindupTimer > 0)) {
         const dirSign = isBackwardSkating ? -0.85 : 1.0;
         actor.stridePhase += simDt * (4.6 + strideRatio * 8.2) * cadenceMult * chopCadence * dirSign;
       }
@@ -5280,11 +5297,15 @@ export class HockeyRenderer3D {
     if (!lbl.mesh.visible) return;
 
     const isRattled = (p.rattledTimer || 0) > 0;
-    const numPrefix = p.num !== undefined && p.num !== null ? `#${p.num} ` : '';
+    const numPrefix = (!p.isRingDude && p.num !== undefined && p.num !== null) ? `#${p.num} ` : '';
     const dispName = `${numPrefix}${p.name}${p.isCaptain ? ' (C)' : ''}`;
     let tagStr = '';
     let tagMode = 0;
-    if (isZapped) {
+    if (p.isRingDude) {
+      const shoutTxt = p.shout ? ` • ${p.shout}` : '';
+      tagStr = `📣 GO ${p.cheerShort || 'TEAM'}!${shoutTxt}`;
+      tagMode = 6;
+    } else if (isZapped) {
       const rem = Math.max(0, Math.ceil(p.penaltyClock || 0));
       const mm = Math.floor(rem / 60);
       const ss = String(rem % 60).padStart(2, '0');
@@ -5354,19 +5375,22 @@ export class HockeyRenderer3D {
       // Pure black player number + name with no background
       ctx.fillStyle = '#000000';
       ctx.font = '800 42px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-      ctx.fillText(dispName, canvas.width / 2, 50);
+      ctx.fillText(dispName, canvas.width / 2, 50, canvas.width - 24);
 
-      // Optional AI state tag, electric zapped timer, healed boost, villager sub, dazed, or rattled status underneath name on ice
+      // Optional AI state tag, electric zapped timer, healed boost, villager sub, dazed, rattled, or RingDude cheer status underneath name on ice
       if (tagStr) {
         ctx.fillStyle =
           tagMode === 1 ? '#0369a1' :
           tagMode === 3 ? '#047857' :
           tagMode === 4 ? '#7c2d12' :
           tagMode === 5 ? '#9333ea' :
+          tagMode === 6 ? '#be123c' :
           tagMode === 2 ? '#b45309' :
           'rgba(0, 0, 0, 0.68)';
-        ctx.font = '800 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-        ctx.fillText(tagStr, canvas.width / 2, 102);
+        ctx.font = tagMode === 6
+          ? '800 24px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+          : '800 29px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.fillText(tagStr, canvas.width / 2, 102, canvas.width - 24);
       }
       texture.needsUpdate = true;
     }
@@ -6661,6 +6685,23 @@ export class HockeyRenderer3D {
     for (const p of state.players) {
       const actor = this._ensureActor(p);
       this._animateActor(actor, state, dt, simDt);
+    }
+    const ringInvaders = (state.ringDudes && Array.isArray(state.ringDudes.invaders) && !isSky && !isLocker)
+      ? state.ringDudes.invaders
+      : [];
+    const activeRingIds = ringInvaders.length > 0 ? new Set() : null;
+    for (const dude of ringInvaders) {
+      activeRingIds.add(dude.id);
+      const actor = this._ensureActor(dude);
+      this._animateActor(actor, state, dt, simDt);
+    }
+    for (const [aid, actor] of this.playerActors.entries()) {
+      if (typeof aid === 'string' && aid.startsWith('RD_') && (!activeRingIds || !activeRingIds.has(aid))) {
+        actor.root.visible = false;
+        if (actor.shatterRig) actor.shatterRig.group.visible = false;
+        if (actor.iceShadow) actor.iceShadow.visible = false;
+        if (actor.iceLabel && actor.iceLabel.mesh) actor.iceLabel.mesh.visible = false;
+      }
     }
     this._updateStretcherCrew(state);
     this._updateBigBen(state, dt);

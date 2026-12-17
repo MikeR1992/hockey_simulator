@@ -215,6 +215,28 @@ export class InstantReplayController {
     }
 
     snap.bigBen = state.bigBen ? { ...state.bigBen } : null;
+    snap.ringDudes = (state.ringDudes && Array.isArray(state.ringDudes.invaders) && state.ringDudes.invaders.length > 0)
+      ? {
+          phase: state.ringDudes.phase,
+          cheerSide: state.ringDudes.cheerSide,
+          cheerTeamId: state.ringDudes.cheerTeamId,
+          cheerShort: state.ringDudes.cheerShort,
+          invaders: state.ringDudes.invaders.map(d => ({
+            ...d,
+            shatterPieces: Array.isArray(d.shatterPieces)
+              ? d.shatterPieces.map(pc => ({
+                  part: pc.part,
+                  x: pc.x,
+                  y: pc.y,
+                  z: pc.z,
+                  rx: pc.rx || 0,
+                  ry: pc.ry || 0,
+                  rz: pc.rz || 0
+                }))
+              : null
+          }))
+        }
+      : null;
 
     const cutoff = this.simClock - this.maxHistorySimSec;
     while (this._ringCount > 2) {
@@ -243,6 +265,15 @@ export class InstantReplayController {
       out[k] = {
         t: s.t,
         bigBen: s.bigBen ? { ...s.bigBen } : null,
+        ringDudes: s.ringDudes
+          ? {
+              ...s.ringDudes,
+              invaders: s.ringDudes.invaders.map(d => ({
+                ...d,
+                shatterPieces: d.shatterPieces ? d.shatterPieces.map(pc => ({ ...pc })) : null
+              }))
+            }
+          : null,
         puck: {
           x: s.puck.x,
           y: s.puck.y,
@@ -637,6 +668,45 @@ export class InstantReplayController {
       }
     }
 
+    let interpRingDudes = null;
+    const rdPick = alpha < 0.5 ? fA.ringDudes : fB.ringDudes;
+    if (rdPick && Array.isArray(rdPick.invaders) && rdPick.invaders.length > 0) {
+      const aInv = (fA.ringDudes && Array.isArray(fA.ringDudes.invaders)) ? fA.ringDudes.invaders : null;
+      const bInv = (fB.ringDudes && Array.isArray(fB.ringDudes.invaders)) ? fB.ringDudes.invaders : null;
+      interpRingDudes = {
+        ...rdPick,
+        invaders: rdPick.invaders.map(dPick => {
+          const dA = aInv ? aInv.find(x => x.id === dPick.id) : null;
+          const dB = bInv ? bInv.find(x => x.id === dPick.id) : null;
+          if (!dA || !dB) return { ...dPick };
+          let pieces = dPick.shatterPieces;
+          if (Array.isArray(dA.shatterPieces) && Array.isArray(dB.shatterPieces) && dA.shatterPieces.length === dB.shatterPieces.length) {
+            pieces = dA.shatterPieces.map((pa, idx) => {
+              const pb = dB.shatterPieces[idx];
+              return {
+                part: pa.part,
+                x: lerp(pa.x, pb.x, alpha),
+                y: lerp(pa.y, pb.y, alpha),
+                z: lerp(pa.z, pb.z, alpha),
+                rx: lerp(pa.rx || 0, pb.rx || 0, alpha),
+                ry: lerpAngle(pa.ry || 0, pb.ry || 0, alpha),
+                rz: lerp(pa.rz || 0, pb.rz || 0, alpha)
+              };
+            });
+          }
+          return {
+            ...dPick,
+            x: lerp(dA.x, dB.x, alpha),
+            y: lerp(dA.y, dB.y, alpha),
+            vx: lerp(dA.vx || 0, dB.vx || 0, alpha),
+            vy: lerp(dA.vy || 0, dB.vy || 0, alpha),
+            facing: lerpAngle(dA.facing || 0, dB.facing || 0, alpha),
+            shatterPieces: pieces
+          };
+        })
+      };
+    }
+
     const goalX = rep.goalSide === 'left' ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
     const goalScoredYet =
       rep.kind === 'goal' &&
@@ -652,6 +722,7 @@ export class InstantReplayController {
       selectedId: null,
       lightningBolt: null,
       bigBen: interpBigBen,
+      ringDudes: interpRingDudes,
       players: interpPlayers,
       puck: interpPuck,
       replayCam: {

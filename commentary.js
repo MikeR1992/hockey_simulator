@@ -1850,6 +1850,83 @@ export class CommentaryDirector {
       return;
     }
 
+    if (stage === 'ring_dudes_invasion') {
+      const rd = info.ringDudes || {};
+      const cheer = rd.cheerTeamName || 'their favorite team';
+      const opp = rd.oppTeamName || 'the opposing team';
+      const pbpLine = pick([
+        `WAIT A SECOND — FANS ON THE ICE!! It's THE RINGDUDES! Kinship leader Jory, Sly Mathee, Odo, Sal, Big Mouth Shadow, Crazy Tal, and Pwnage just hopped the boards in ${cheer} jerseys and scarves, and they are going right after ${opp}!`,
+        `OH MY GOODNESS, WE HAVE A FAN INVASION! Here come THE RINGDUDES wearing ${cheer} colors! Blonde Hobbit minstrel Jory is leading Crazy Tal, Pwnage's unstoppable boots, and the whole kinship straight at ${opp}!`,
+        `HOLD EVERYTHING — THE RINGDUDES HAVE BROKEN ONTO THE ICE!! Seven die-hard ${cheer} kinship fans led by Jory and red-bearded Crazy Tal are swarming ${opp} right in the middle of live play!`
+      ]);
+      const colorLine = pick([
+        `They're only about thirty overall, so watch out — one solid body check and any RingDude is going to shatter into pieces, while Sly Mathee tries to sneak behind ${opp}'s backs!`,
+        `Look at Pwnage's boots churning non-stop, Big Mouth Shadow yelling through a megaphone, and Crazy Tal picking a fight he definitely cannot finish!`
+      ]);
+      this.pbpExciteCooldown = 4.0;
+      this.banterCooldown = Math.max(this.banterCooldown, 11.0);
+      this._stopCurrentAudioOnly();
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 175 },
+          { speaker: 'color', text: colorLine }
+        ],
+        4,
+        false,
+        { majorInterrupt: true }
+      );
+      return;
+    }
+
+    if (stage === 'big_ben_scolds_sal') {
+      const pbpLine = pick([
+        `Listen to the stands — even BIG BEN, great warrior and raid leader in that giant white hoodie, is bellowing down at Guardian Sal because Sal's hateful trash-talk is way out of line!`,
+        `Big Ben is visibly fed up in the front row! Raid leader Big Ben is yelling at Sal to cut out the toxic remarks — you know Sal is way out of line when Big Ben loses patience with him!`
+      ]);
+      const colorLine = pick([
+        `Big Ben runs a tight raid, folks, and hateful Guardian Sal has pushed every last one of his buttons tonight!`,
+        `When a warrior and raid leader the size of Big Ben tells you to watch your mouth, Sal, you really ought to listen!`
+      ]);
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 150 },
+          { speaker: 'color', text: colorLine }
+        ],
+        3,
+        false
+      );
+      return;
+    }
+
+    if (stage === 'ring_dude_shattered') {
+      const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      if (this._lastRingDudeShatterCallAt && (nowMs - this._lastRingDudeShatterCallAt) < 5500) {
+        return;
+      }
+      this._lastRingDudeShatterCallAt = nowMs;
+      const dude = info.dude || {};
+      const hitterName = (info.hitter && info.hitter.name) ? info.hitter.name : 'a thunderous hit';
+      const key = dude.ringDudeKey || '';
+      let pbpLine;
+      if (key === 'pwnage') {
+        pbpLine = `BOOM! ${hitterName} blasts sturdy Elf Pwnage into seven pieces — and look at the ice, Pwnage's famous boots STILL won't stop moving!!`;
+      } else if (key === 'crazytal') {
+        pbpLine = `WHAM!! Crazy Tal jumped beard-first into ${hitterName}, a fight he was NOT prepared to finish, and shattered across the rink!`;
+      } else if (key === 'jory') {
+        pbpLine = `CRUNCH! Kinship leader Jory took himself way too seriously and ${hitterName} just sent him and his lute flying into seven pieces!`;
+      } else if (key === 'sal') {
+        pbpLine = `KABOOM! ${hitterName} obliterates hateful Guardian Sal into pieces — and Big Ben up in the white hoodie isn't shedding a single tear!`;
+      } else if (key === 'slymathee') {
+        pbpLine = `CAUGHT IN THE ACT! Sly Mathee tried sneaking behind ${hitterName}'s back and got shattered into pieces on contact!`;
+      } else if (key === 'bigmouthshadow') {
+        pbpLine = `SMASH! ${hitterName} explodes Big Mouth Shadow into pieces — and somehow he was STILL yelling something nobody needed to hear!`;
+      } else {
+        pbpLine = `BOOM! ${hitterName} trucks thirty-overall RingDude ${dude.name || 'Odo'} and shatters him into pieces right on the ice!`;
+      }
+      this.enqueueExchange([{ speaker: 'pbp', text: pbpLine }], 3, false);
+      return;
+    }
+
     if (stage === 'stoppage_replay') {
       const meta = info.meta || {};
       if (meta.isBigBen) {

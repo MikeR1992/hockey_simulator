@@ -4036,4 +4036,203 @@ export function pickEmergencyVillagerSpec(teamId, victimPlayer = null, seq = 0) 
   };
 }
 
+// ============================================================================
+// CRAZINESS SETTING (0 = Regular Penalties, 1 = +Majors/Shatters/Healing, 2 = +Big Ben & RingDudes)
+// ============================================================================
+export const CRAZINESS_LEVELS = {
+  0: { level: 0, shortLabel: '0 (Regular Penalties)', label: '0 — Regular Penalties Only' },
+  1: { level: 1, shortLabel: '1 (Majors & Shatters)', label: '1 — 10-Min Majors + Shatter & Healing' },
+  2: { level: 2, shortLabel: '2 (Full Chaos + Fans)', label: '2 — Full Craziness (Big Ben + RingDudes)' }
+};
+
+export function resolveCrazinessLevel(stateOrRules) {
+  let raw = undefined;
+  if (typeof stateOrRules === 'number') {
+    raw = stateOrRules;
+  } else if (stateOrRules && typeof stateOrRules === 'object') {
+    if (stateOrRules.craziness !== undefined && stateOrRules.craziness !== null) {
+      raw = stateOrRules.craziness;
+    } else if (
+      stateOrRules.gameRules &&
+      stateOrRules.gameRules.craziness !== undefined &&
+      stateOrRules.gameRules.craziness !== null
+    ) {
+      raw = stateOrRules.gameRules.craziness;
+    } else if (
+      stateOrRules.rules &&
+      stateOrRules.rules.craziness !== undefined &&
+      stateOrRules.rules.craziness !== null
+    ) {
+      raw = stateOrRules.rules.craziness;
+    }
+  }
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 2;
+  return clamp(Math.round(n), 0, 2);
+}
+
+// ============================================================================
+// THE RINGDUDES — 30-OVR Fan Kinship Invaders (Craziness Level 2)
+// ============================================================================
+export const RING_DUDES_ROSTER = [
+  {
+    key: 'jory',
+    name: 'Jory',
+    title: 'Kinship Leader • Minstrel',
+    classRole: 'minstrel',
+    race: 'hobbit',
+    hand: 'R',
+    num: 1,
+    overall: 30,
+    maxSpeed: 17.8,
+    disruptBonus: 0.04,
+    build: { heightFt: 4.06, widthScale: 1.22, reachScale: 0.78, mass: 0.90, radius: 2.86 },
+    skills: { speed: 29, strength: 29, shotPower: 28, shotAccuracy: 31, puckControl: 34, checking: 29 },
+    shouts: [
+      '"FORM UP RINGDUDES! THIS IS SERIOUS!"',
+      '"RESPECT THE KINSHIP LEADER!"',
+      '"HEAR MY EPIC MINSTREL LUTE SOLO!"',
+      '"STICK TO MY RAID PLAN, PEOPLE!"'
+    ],
+    attackLog: (vic) => `🎵 Kinship leader Jory takes himself DEADLY seriously and blasts a pompous Minstrel lute chord right in ${vic.name}'s ear!`,
+    shatterLog: (hit) => `💥🪕 POP! ${hit.name} trucks pompous Hobbit Minstrel Jory — Jory and his lute explode into pieces mid-ballad!`
+  },
+  {
+    key: 'slymathee',
+    name: 'Sly Mathee',
+    title: 'Backstabbing Burglar',
+    classRole: 'backstab_burglar',
+    race: 'man',
+    gender: 'female',
+    hand: 'L',
+    num: 7,
+    overall: 30,
+    maxSpeed: 20.6,
+    disruptBonus: 0.14,
+    build: { heightFt: 5.56, widthScale: 0.80, reachScale: 0.94, mass: 0.78, radius: 2.94 },
+    skills: { speed: 34, strength: 25, shotPower: 28, shotAccuracy: 32, puckControl: 33, checking: 28 },
+    shouts: [
+      '"Never confront from the front..."',
+      '"Sneak attack behind the back!"',
+      '"Surprise from the blind spot!"'
+    ],
+    attackLog: (vic) => `🗡️ Burglar Sly Mathee circles around behind ${vic.name}'s back and lands a sneaky blind-side trip-poke!`,
+    shatterLog: (hit) => `💥💨 CAUGHT IN STEALTH! ${hit.name} spins and levels burglar Sly Mathee into flying pieces!`
+  },
+  {
+    key: 'odo',
+    name: 'Odo',
+    title: 'Spy Burglar • Trustworthy Fella',
+    classRole: 'spy_burglar',
+    race: 'man',
+    hand: 'R',
+    num: 13,
+    overall: 30,
+    maxSpeed: 19.8,
+    disruptBonus: 0.08,
+    build: { heightFt: 5.48, widthScale: 0.86, reachScale: 0.92, mass: 0.82, radius: 2.96 },
+    skills: { speed: 33, strength: 27, shotPower: 27, shotAccuracy: 31, puckControl: 34, checking: 28 },
+    shouts: [
+      '"Trust me fella, I\'m totally friendly!"',
+      '"Just a trustworthy guy doing spy stuff!"',
+      '"Nothing to see here... YOINK!"'
+    ],
+    attackLog: (vic) => `🕵️ Trustworthy spy Odo smiles politely at ${vic.name} before pulling a sneaky burglar pickpocket swipe at their stick!`,
+    shatterLog: (hit) => `💥🕵️ COVER BLOWN! ${hit.name} clobbers spy burglar Odo into seven scattered pieces across the ice!`
+  },
+  {
+    key: 'sal',
+    name: 'Sal',
+    title: 'Hateful Trash-Talking Guardian',
+    classRole: 'guardian',
+    race: 'man',
+    hand: 'R',
+    num: 66,
+    overall: 30,
+    maxSpeed: 17.6,
+    disruptBonus: 0.05,
+    build: { heightFt: 5.95, widthScale: 1.14, reachScale: 0.98, mass: 0.96, radius: 3.16 },
+    skills: { speed: 27, strength: 34, shotPower: 28, shotAccuracy: 26, puckControl: 29, checking: 36 },
+    shouts: [
+      '"YOU SKATE LIKE GARBAGE! TRASH!"',
+      '"WORST TEAM IN MIDDLE-EARTH, LOSERS!"',
+      '"PATHETIC! MY GRANDMA HITS HARDER!"',
+      '"ABSOLUTE SCRUBS! UNINSTALL HOCKEY!"'
+    ],
+    bigBenScolds: [
+      '😤 BIG BEN yells down at Sal from the glass: "DAMMIT SAL, SHUT YOUR MOUTH!! Even as raid leader I\'m sick of your trash talk — you\'re way out of line!"',
+      '😤 Raid leader BIG BEN facepalms in his giant white hoodie: "SAL, SERIOUSLY?! Knock off the hateful garbage or I\'m kicking you out of the raid group!"',
+      '😤 BIG BEN booms across the rink at Sal: "CHILL OUT, SAL!! You always say the worst things — even I can\'t put up with you anymore!"'
+    ],
+    attackLog: (vic) => `🛡️ Hateful Guardian Sal hurls a stream of unprintable insults and shield-bumps ${vic.name}!`,
+    shatterLog: (hit) => `💥🛡️ KARMA!! ${hit.name} obliterates hateful Guardian Sal into pieces (and Big Ben nods approvingly from the stands)!`
+  },
+  {
+    key: 'bigmouthshadow',
+    name: 'Big Mouth Shadow',
+    title: 'Oversharing Loudmouth Elf',
+    classRole: 'yeller_elf',
+    race: 'elf',
+    hand: 'L',
+    num: 99,
+    overall: 30,
+    maxSpeed: 20.2,
+    disruptBonus: 0.05,
+    build: { heightFt: 6.22, widthScale: 0.84, reachScale: 1.01, mass: 0.82, radius: 3.04 },
+    skills: { speed: 34, strength: 26, shotPower: 30, shotAccuracy: 31, puckControl: 31, checking: 28 },
+    shouts: [
+      '"HEY EVERYONE, JORY CRIED IN MORIA!!"',
+      '"I DIDN\'T WASH THIS JERSEY FOR A YEAR!!"',
+      '"SAL GOT MUTED IN KINSHIP CHAT AGAIN!!"',
+      '"ODO IS SECRETLY SPYING ON YOU GUYS—OOPS!"'
+    ],
+    attackLog: (vic) => `📢 Elf loudmouth Big Mouth Shadow screams awkward things nobody needed to hear right into ${vic.name}'s ear!`,
+    shatterLog: (hit) => `💥📢 FINALLY QUIET! ${hit.name} blasts Big Mouth Shadow mid-sentence into flying Elf pieces!`
+  },
+  {
+    key: 'crazytal',
+    name: 'Crazy Tal',
+    title: 'Reckless Red-Bearded Dwarf',
+    classRole: 'reckless_dwarf',
+    race: 'dwarf',
+    hand: 'R',
+    num: 44,
+    overall: 30,
+    maxSpeed: 20.8,
+    disruptBonus: 0.03,
+    build: { heightFt: 4.95, widthScale: 1.28, reachScale: 0.89, mass: 0.98, radius: 3.16 },
+    skills: { speed: 31, strength: 33, shotPower: 30, shotAccuracy: 26, puckControl: 27, checking: 33 },
+    shouts: [
+      '"FIGHT ME BIG GUY!! BARUK KHAZAD!!"',
+      '"I\'LL SOLO YOUR WHOLE TEAM—UH OH!"',
+      '"LEEROOOOY TAL!! WAIT HE\'S HUGE—"'
+    ],
+    attackLog: (vic) => `🪓 Red-bearded Dwarf Crazy Tal leaps recklessly into a fight with ${vic.name} that he is NOT prepared to finish!`,
+    shatterLog: (hit) => `💥🪓 BITE OFF MORE THAN HE COULD CHEW! ${hit.name} flattens reckless Dwarf Crazy Tal — his big red beard goes flying across the rink!`
+  },
+  {
+    key: 'pwnage',
+    name: 'Pwnage',
+    title: 'Sturdy Elf • Boots That Don\'t Stop',
+    classRole: 'sturdy_boots_elf',
+    race: 'elf',
+    hand: 'R',
+    num: 88,
+    overall: 30,
+    maxSpeed: 22.4,
+    disruptBonus: 0.11,
+    bootsNeverStop: true,
+    build: { heightFt: 6.28, widthScale: 1.20, reachScale: 1.03, mass: 1.12, radius: 3.24 },
+    skills: { speed: 35, strength: 36, shotPower: 29, shotAccuracy: 27, puckControl: 26, checking: 27 },
+    shouts: [
+      '"THESE BOOTS DON\'T STOP!!"',
+      '"STURDY ELF COMING THROUGH—STOMP STOMP!"',
+      '"CAN\'T STOP WON\'T STOP THESE BOOTS!"'
+    ],
+    attackLog: (vic) => `🥾 Sturdy Elf Pwnage barrels straight into ${vic.name} with his legendary unstoppable stomping boots!`,
+    shatterLog: (hit) => `💥🥾 SHATTERED—BUT LOOK AT HIS FEET! ${hit.name} blasts sturdy Elf Pwnage apart, yet his detached boots STILL won't stop churning on the ice!`
+  }
+];
+
+
 

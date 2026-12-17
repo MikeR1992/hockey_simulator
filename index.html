@@ -250,6 +250,7 @@
           <button id="btnPreGame" title="Toggle Pre-Game Warmups, Coaches &amp; Player Spotlight Broadcast">Pre-Game: On</button>
           <button id="btnReplays" title="Toggle Automatic 0.5x Instant Replays on Goals &amp; Huge Saves">Replays: On</button>
           <button id="btnCutscenes" title="Toggle On-Ice Drama Cutscenes (Penalty Anger, Scrums &amp; Frustration)">Cutscenes: On</button>
+          <button id="btnCraziness" title="Cycle Craziness (0 = Regular Penalties Only • 1 = +10-Min Majors &amp; Shatter/Healing • 2 = +Big Ben &amp; RingDudes)">Craziness: 2 (Full)</button>
           <select id="shotModelSelect" title="Shooting &amp; Goaltending Engine (3D Physics Silhouette vs Classic)">
             <option value="physics" selected>Shots: Physics 3D</option>
             <option value="classic">Shots: Classic</option>
@@ -575,6 +576,9 @@
       clearGoalCelebrationState,
       activateEmergencyVillagerSub,
       resolveBigBenStoppageCleanup,
+      resolveRingDudesStoppageCleanup,
+      triggerRingDudesInvasion,
+      shatterRingDude,
       triggerCleanShatterHit,
       LIVE_BROADCAST_PACE
     } from './physics.js';
@@ -630,6 +634,7 @@
     }
 
     function launchStretcherAndVillagerForVictim(vic, metaOverride = null) {
+      resolveRingDudesStoppageCleanup(state, onLog);
       const meta = metaOverride || (vic && vic.shatteredMeta) || state.bigBenCrashMeta || {};
       if (meta.isBigBen || (vic && (vic.isBigBenStoppage || vic.shatteredByBigBen))) {
         resolveBigBenStoppageCleanup(state, onLog);
@@ -810,7 +815,8 @@
       showOverlay: true,
       gameId: 'sandbox',
       gameMeta: {},
-      gameRules: { regulationPeriods: 3, periodDurationSec: 1200, clockRate: 12, overtimeEnabled: true, overtimeDurationSec: 1200 },
+      craziness: 2,
+      gameRules: { regulationPeriods: 3, periodDurationSec: 1200, clockRate: 12, overtimeEnabled: true, overtimeDurationSec: 1200, craziness: 2 },
       period: 1,
       isOvertime: false,
       clockRate: 1,
@@ -1106,6 +1112,12 @@
       state.shatterCooldown = 0;
       state.cleanShatterCount = 0;
       state.healingHistory = [];
+      state.bigBen = null;
+      state.bigBenCount = 0;
+      state.bigBenCooldown = 0;
+      state.ringDudes = null;
+      state.ringDudesCount = 0;
+      state.ringDudesCooldown = 0;
       lastGameResult = null;
 
       for (const p of state.players) {
@@ -1960,6 +1972,15 @@
 
     function launchGameModeFromConfig(rawMatchupInput) {
       const config = normalizeMatchupInput(rawMatchupInput);
+      const hasExplicitCraziness = rawMatchupInput && (
+        rawMatchupInput.craziness !== undefined ||
+        (rawMatchupInput.rules && rawMatchupInput.rules.craziness !== undefined)
+      );
+      if (!hasExplicitCraziness && typeof state.craziness === 'number') {
+        config.rules.craziness = state.craziness;
+      }
+      state.craziness = config.rules.craziness;
+      syncCrazinessBtn(state.craziness);
       activeGameConfig = config;
       teamRegistry.set(config.away.teamId, config.away);
       teamRegistry.set(config.home.teamId, config.home);
@@ -2386,6 +2407,38 @@
       cutscenes.toggleEnabled();
       e.target.textContent = cutscenes.getButtonLabel();
     };
+    const CRAZINESS_BTN_LABELS = {
+      0: 'Craziness: 0 (Regular)',
+      1: 'Craziness: 1 (Majors+Shatter)',
+      2: 'Craziness: 2 (Full)'
+    };
+    function syncCrazinessBtn(val = state.craziness) {
+      const btn = document.getElementById('btnCraziness');
+      if (!btn) return;
+      const cz = (val === 0 || val === 1 || val === 2) ? val : 2;
+      btn.textContent = CRAZINESS_BTN_LABELS[cz];
+    }
+    syncCrazinessBtn();
+    document.getElementById('btnCraziness').onclick = () => {
+      const cur = (state.craziness === 0 || state.craziness === 1 || state.craziness === 2) ? state.craziness : 2;
+      const next = (cur + 1) % 3;
+      state.craziness = next;
+      if (state.gameRules) state.gameRules.craziness = next;
+      if (next < 2) state.ringDudes = null;
+      if (playHubRef && playHubRef.settings) {
+        playHubRef.settings.craziness = next;
+        playHubRef.dirty = true;
+        try { localStorage.setItem('hsim_play_settings', JSON.stringify(playHubRef.settings)); } catch (_) {}
+      }
+      ensureMatchReferee(state);
+      syncCrazinessBtn(next);
+      const desc = next === 0
+        ? 'Craziness set to 0 — Regular penalties only.'
+        : (next === 1
+            ? 'Craziness set to 1 — +10-minute Major brawls & breaking apart / House-of-Healing comeback.'
+            : 'Craziness set to 2 — All events enabled (+Big Ben glass crash & The RingDudes fan invasion)!');
+      onLog(desc, null, true);
+    };
     document.getElementById('btnCutsceneSkip').onclick = e => {
       e.stopPropagation();
       if (playHubRef && (playHubRef.match || playHubRef.isGuestGame())) playHubRef.requestSkipPresentation();
@@ -2611,6 +2664,10 @@
       simToFinal: simRemainingGameInstant,
       triggerCleanShatterHit: (hitter, victim, nx = 1, ny = 0, closing = 42) =>
         triggerCleanShatterHit(hitter, victim, nx, ny, closing, state, onLog),
+      triggerRingDudesInvasion: (opts = {}) =>
+        triggerRingDudesInvasion(state, opts, onLog),
+      shatterRingDude: (dude, hitter = null, nx = 1, ny = 0, spd = 42) =>
+        shatterRingDude(dude, hitter, nx, ny, spd, state, onLog),
       openMainMenu
     };
 
@@ -2768,9 +2825,15 @@
             document.getElementById('btnShowBoxScore').classList.remove('hidden');
             renderAndOpenBoxScoreModal(result);
           },
-          setHubContinueVisible
+          setHubContinueVisible,
+          syncCrazinessUi: syncCrazinessBtn
         });
         window.__sim.playHub = playHubRef;
+        if (playHubRef && playHubRef.settings && typeof playHubRef.settings.craziness === 'number') {
+          state.craziness = playHubRef.settings.craziness;
+          if (state.gameRules) state.gameRules.craziness = state.craziness;
+          syncCrazinessBtn(state.craziness);
+        }
       } catch (err) {
         console.error('Play Hub failed to start', err);
       }

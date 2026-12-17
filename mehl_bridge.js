@@ -22,6 +22,7 @@ import {
   resolvePlayerNumber,
   syncRatingsFromSkills,
   registerTeamPalette,
+  resolveCrazinessLevel,
   clamp,
   isLeftSide
 } from './ai.js';
@@ -797,6 +798,10 @@ export function normalizeMatchupInput(rawInput = {}) {
   const regulationPeriods = clamp(Number(rules.periods || rawInput.periods || 3), 1, 5);
   const overtimeEnabled = rules.overtime !== undefined ? Boolean(rules.overtime) : true;
   const overtimeDurationSec = clamp(Number(rules.overtimeDurationSec || periodDurationSec), 30, 1200);
+  const rawCraziness = rules.craziness !== undefined
+    ? rules.craziness
+    : (rawInput.craziness !== undefined ? rawInput.craziness : 2);
+  const craziness = resolveCrazinessLevel({ craziness: rawCraziness });
 
   return {
     gameId: rawInput.gameId || rawInput.game_id || `mehl-${Date.now()}`,
@@ -808,7 +813,8 @@ export function normalizeMatchupInput(rawInput = {}) {
       periodDurationSec,
       clockRate,
       overtimeEnabled,
-      overtimeDurationSec
+      overtimeDurationSec,
+      craziness
     }
   };
 }
@@ -1335,6 +1341,9 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
     sfx: null,
     gameId: config.gameId,
     gameMeta: config.meta || {},
+    craziness: options.craziness !== undefined
+      ? resolveCrazinessLevel({ craziness: options.craziness })
+      : config.rules.craziness,
     gameRules: config.rules,
     shotModel: options.shotModel || 'physics',
     refereeForceType: options.refereeType || null,

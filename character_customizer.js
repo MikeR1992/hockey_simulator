@@ -278,7 +278,16 @@ export const CUSTOM_PLAYER_BUILDS = {
   shagrat:      { heightFt: 6.12, widthScale: 1.18, reachScale: 1.03, mass: 1.24, radius: 3.60 },
   grishnakh:    { heightFt: 5.62, widthScale: 0.98, reachScale: 1.09, mass: 1.02, radius: 3.32 },
   torchorc:     { heightFt: 6.18, widthScale: 1.16, reachScale: 1.03, mass: 1.24, radius: 3.50 },
-  snaga:        { heightFt: 5.68, widthScale: 0.95, reachScale: 0.98, mass: 0.96, radius: 3.28 }
+  snaga:        { heightFt: 5.68, widthScale: 0.95, reachScale: 0.98, mass: 0.96, radius: 3.28 },
+
+  // The RingDudes (Fan Kinship Invaders)
+  jory:           { heightFt: 4.06, widthScale: 1.22, reachScale: 0.78, mass: 0.90, radius: 2.86 },
+  slymathee:      { heightFt: 5.56, widthScale: 0.80, reachScale: 0.94, mass: 0.78, radius: 2.94 },
+  odo:            { heightFt: 5.48, widthScale: 0.86, reachScale: 0.92, mass: 0.82, radius: 2.96 },
+  sal:            { heightFt: 5.95, widthScale: 1.14, reachScale: 0.98, mass: 0.96, radius: 3.16 },
+  bigmouthshadow: { heightFt: 6.22, widthScale: 0.84, reachScale: 1.01, mass: 0.82, radius: 3.04 },
+  crazytal:       { heightFt: 4.95, widthScale: 1.28, reachScale: 0.89, mass: 0.98, radius: 3.16 },
+  pwnage:         { heightFt: 6.28, widthScale: 1.20, reachScale: 1.03, mass: 1.12, radius: 3.24 }
 };
 
 // Shared material cache (prevents duplicate GPU shaders across frames/re-mounts)
@@ -521,6 +530,142 @@ export function applyProceduralPlayerCustomization(modelRoot, player) {
     const headMesh = headPiv.getObjectByName('Head');
     if (headMesh && skinMat) headMesh.material = skinMat;
   };
+
+  // ==========================================================================
+  // THE RINGDUDES — 30-OVR FAN KINSHIP INVADERS (Team Scarf + Headband + Lore Looks!)
+  // ==========================================================================
+  if (player.isRingDude) {
+    const rdKey = normalizeCharKey(player.ringDudeKey || player.player_id || player.name);
+    const colorKey = player.teamId || player.team || 'blue';
+    const pal = TEAM_PALETTES[colorKey] || TEAM_PALETTES.blue;
+    const priHex = typeof pal.skater === 'number' ? pal.skater : 0x2563eb;
+    const secHex = typeof pal.secondary === 'number' ? pal.secondary : 0xfacc15;
+    const priMat = getMat(priHex, 0.50, 0.08);
+    const secMat = getMat(secHex, 0.52, 0.08);
+
+    // Every RingDude wears a thick knitted Team-Colored Fan Scarf (striped in cheered team's primary & secondary colors!)
+    if (tg) {
+      const scarfRing = new THREE.Mesh(new THREE.TorusGeometry(0.94, 0.24, 10, 20), priMat);
+      scarfRing.rotation.x = Math.PI / 2;
+      scarfRing.position.set(0.06, 1.12, 0);
+      tg.add(scarfRing);
+      // Striped scarf tails hanging down chest & back showing team allegiance clearly!
+      addBox(tg, 0.22, 1.25, 0.44, 0.92, 0.44, 0.34, priMat, 0, 0, -0.16);
+      addBox(tg, 0.24, 0.22, 0.46, 0.96, 0.62, 0.34, secMat, 0, 0, -0.16);
+      addBox(tg, 0.24, 0.22, 0.46, 1.02, 0.14, 0.34, secMat, 0, 0, -0.16);
+      addBox(tg, 0.20, 1.15, 0.42, -0.88, 0.48, -0.28, secMat, 0, 0, 0.20);
+      addBox(tg, 0.22, 0.24, 0.44, -0.92, 0.30, -0.28, priMat, 0, 0, 0.20);
+    }
+
+    // Team-colored fan headband around forehead + trailing knot
+    const addTeamFanHeadband = (y = 0.86) => {
+      addCone(cg, 0.88, 0.88, 0.20, -0.01, y, 0, priMat, 0, 0, 0, 16);
+      addBox(cg, 0.14, 0.16, 0.44, 0.82, y + 0.01, 0, secMat);
+      addBox(cg, 0.45, 0.12, 0.16, -0.94, y - 0.14, 0.16, priMat, 0.18, 0, 0.42);
+      addBox(cg, 0.42, 0.11, 0.15, -0.92, y - 0.18, -0.16, secMat, -0.18, 0, 0.48);
+    };
+
+    if (rdKey === 'jory') {
+      // Jory: short semi-fat Hobbit Minstrel kinship leader, short blonde hair, takes himself way too seriously!
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x1e3a8a, hairGold);
+      addPointedEars(cg, skinRuddy, 0.80);
+      // Short neat parted blonde hair (not long curls — cropped short blonde hobbit hair!)
+      addSphere(cg, 0.85, -0.05, 0.80, 0, hairGold, 1.04, 0.86, 1.03);
+      addBox(cg, 0.48, 0.22, 1.18, 0.46, 1.02, 0, hairGold, 0, 0, -0.12);
+      for (const s of [-1, 1]) {
+        addBox(cg, 0.44, 0.42, 0.20, 0.18, 0.62, s * 0.72, hairGold);
+        // Upturned pompous "I am the Kinship Leader" eyebrows!
+        addBox(cg, 0.14, 0.08, 0.28, 0.78, 0.82, s * 0.26, hairMedBr, s * -0.22, 0, 0);
+      }
+      addTeamFanHeadband(0.90);
+      addCirclet(cg, gold, 0.96); // pompous little gold kinship-leader crownlet!
+      if (tg) {
+        // Semi-fat Hobbit belly under his team jersey!
+        addSphere(tg, 0.98, 0.36, -0.22, 0, priMat, 1.08, 0.92, 1.14);
+      }
+      return;
+    }
+
+    if (rdKey === 'slymathee') {
+      // Sly Mathee: female Burglar, attacks from behind, medium-length black hair!
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x0f766e, hairBlack);
+      addCollarHair(cg, hairBlack); // medium-length black hair reaching collar/shoulders!
+      // Sly burglar domino mask band + team headband!
+      addBox(cg, 0.20, 0.22, 1.24, 0.70, 0.64, 0, ironBlack);
+      addTeamFanHeadband(0.90);
+      return;
+    }
+
+    if (rdKey === 'odo') {
+      // Odo: spy Burglar & "trustworthy fella", medium-length black hair!
+      setSkaterBareHead(skinFair);
+      addFace(cg, skinFair, 0x1e293b, hairBlack);
+      addCollarHair(cg, hairBlack); // medium-length black hair!
+      // Friendly "trustworthy fella" smile + spy popped cloak collar + team headband
+      addBox(cg, 0.14, 0.08, 0.36, 0.78, 0.34, 0, getMat(0xf8fafc, 0.3, 0));
+      addTeamFanHeadband(0.88);
+      if (tg) {
+        addCone(tg, 1.16, 1.30, 0.52, -0.08, 1.22, 0, ironBlack, 0, 0, 0, 14);
+      }
+      return;
+    }
+
+    if (rdKey === 'sal') {
+      // Sal: hateful Guardian with bad things to say (whom Big Ben gets frustrated with!)
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x7f1d1d, hairDarkBr, { unibrow: true });
+      // Short dark buzz-cut + furious scowling mouth + armored Guardian pauldrons in team colors
+      addSphere(cg, 0.84, -0.05, 0.80, 0, hairDarkBr, 1.03, 0.84, 1.02);
+      addBox(cg, 0.18, 0.16, 0.38, 0.78, 0.30, 0, getMat(0x450a0a, 0.6, 0));
+      addTeamFanHeadband(0.88);
+      if (tg) {
+        for (const s of [-1, 1]) {
+          addSphere(tg, 0.62, 0.08, 0.96, s * 1.32, darkSteel, 1.05, 0.78, 1.05);
+          addBox(tg, 0.72, 0.16, 0.68, 0.08, 1.18, s * 1.32, secMat);
+        }
+      }
+      return;
+    }
+
+    if (rdKey === 'bigmouthshadow') {
+      // Big Mouth Shadow: Elf always yelling and saying what doesn't need to be said!
+      setSkaterBareHead(skinElf);
+      addFace(cg, skinElf, 0x2563eb, hairSilver);
+      addPointedEars(cg, skinElf, 1.08);
+      addLongFlowingHair(cg, hairSilver, 1.65, true);
+      // Giant wide-open YELLING mouth!
+      addBox(cg, 0.22, 0.28, 0.36, 0.78, 0.30, 0, getMat(0x3b0712, 0.65, 0));
+      addBox(cg, 0.23, 0.06, 0.30, 0.80, 0.41, 0, getMat(0xf8fafc, 0.3, 0));
+      addTeamFanHeadband(0.90);
+      return;
+    }
+
+    if (rdKey === 'crazytal') {
+      // Crazy Tal: Dwarf with a BIG RED BEARD, wild eyes, jumping into fights he can't finish!
+      setSkaterBareHead(skinRuddy);
+      addFace(cg, skinRuddy, 0x111827, hairGinger, { bigEyes: true });
+      addSphere(cg, 0.86, -0.06, 0.78, 0, hairGinger, 1.06, 0.92, 1.06);
+      // Huge extra-wide fiery red dwarf beard!
+      addDwarfLongBeard(cg, hairGinger, gold, true, true);
+      addTeamFanHeadband(0.90);
+      return;
+    }
+
+    // Pwnage: Elf who is VERY sturdy & strong and known for his boots that don't stop!
+    setSkaterBareHead(skinElf);
+    addFace(cg, skinElf, 0x1d4ed8, hairPlat);
+    addPointedEars(cg, skinElf, 1.05);
+    addCollarHair(cg, hairPlat);
+    addTeamFanHeadband(0.90);
+    if (tg) {
+      // Broad sturdy Elf chestplate & shoulder bolsters in team colors!
+      addBox(tg, 1.56, 1.38, 2.28, 0.14, 0.42, 0, priMat);
+      addBox(tg, 1.60, 0.26, 2.34, 0.15, 0.62, 0, gold);
+    }
+    return;
+  }
 
   // ==========================================================================
   // EMERGENCY 30-OVR HOMETOWN VILLAGER SUBSTITUTE CUSTOMIZATION
@@ -2234,3 +2379,105 @@ export function createRefereeController(scene, maxAnisotropy = 4) {
 
   return { update, refGroup };
 }
+
+/**
+ * Post-biomechanics rig upgrade for RingDude fan invaders:
+ *  - Replaces ice-skate blades with fan street/adventurer boots (and gives Pwnage huge
+ *    gleaming gold-and-team-trimmed Unstoppable Boots on both ankles!)
+ *  - Replaces the pro hockey stick on `StickPivot` with each RingDude's signature
+ *    team-colored fan prop / LOTRO class weapon (which also flies apart as their 7th shatter piece!)
+ */
+export function applyRingDudeRigUpgrades(modelRoot, player) {
+  if (!modelRoot || !player || !player.isRingDude) return;
+
+  const rdKey = normalizeCharKey(player.ringDudeKey || player.player_id || player.name);
+  const colorKey = player.teamId || player.team || 'blue';
+  const pal = TEAM_PALETTES[colorKey] || TEAM_PALETTES.blue;
+  const priHex = typeof pal.skater === 'number' ? pal.skater : 0x2563eb;
+  const secHex = typeof pal.secondary === 'number' ? pal.secondary : 0xfacc15;
+  const trimHex = pal.trimHex ? parseInt(String(pal.trimHex).replace('#', ''), 16) : 0xffffff;
+
+  const priMat = getMat(priHex, 0.42, 0.12);
+  const secMat = getMat(secHex, 0.44, 0.12);
+  const trimMat = getMat(Number.isFinite(trimHex) ? trimHex : 0xffffff, 0.45, 0.08);
+  const woodMat = getMat(0x7c4a21, 0.62, 0.04);
+  const darkWood = getMat(0x4a2a12, 0.68, 0.03);
+  const goldMat = getMat(0xf59e0b, 0.24, 0.72);
+  const steelMat = getMat(0xdbe4ef, 0.25, 0.70);
+  const darkLeather = getMat(0x29221e, 0.72, 0.05);
+
+  // 1. Boots: hide steel skate blades; give Pwnage oversized legendary Unstoppable Boots!
+  for (const side of ['Left', 'Right']) {
+    const ankle = modelRoot.getObjectByName(`SkaterAnkle${side}Pivot`);
+    if (!ankle) continue;
+    for (const ch of [...ankle.children]) {
+      if (/blade/i.test(ch.name || '')) ch.visible = false;
+    }
+    if (rdKey === 'pwnage') {
+      // Oversized gleaming gold & team-armored Unstoppable Sabaton Boots!
+      addBox(ankle, 1.38, 0.62, 0.92, 0.18, 0.16, 0, goldMat);
+      addBox(ankle, 0.92, 0.88, 0.96, -0.02, 0.56, 0, priMat);
+      addBox(ankle, 0.98, 0.20, 1.00, 0.0, 0.88, 0, secMat);
+      addSphere(ankle, 0.44, 0.64, 0.18, 0, goldMat, 1.15, 0.75, 0.98);
+      // Winged speed fins on the sides of Pwnage's unstoppable boots!
+      const zS = side === 'Left' ? -1 : 1;
+      addBox(ankle, 0.68, 0.34, 0.10, -0.18, 0.74, zS * 0.52, goldMat, 0, zS * -0.18, 0.28);
+    } else {
+      // Adventurer leather fan boots with team-colored cuff trim
+      addBox(ankle, 1.04, 0.44, 0.70, 0.10, 0.12, 0, darkLeather);
+      addBox(ankle, 0.72, 0.16, 0.72, -0.02, 0.42, 0, priMat);
+    }
+  }
+
+  // 2. Replace pro hockey stick with custom Team-Colored Fan / Kinship Prop on `StickPivot`
+  const stickPiv = modelRoot.getObjectByName('StickPivot');
+  if (!stickPiv) return;
+  for (const ch of [...stickPiv.children]) {
+    if (ch.name === 'StickBladePivot') {
+      ch.clear();
+    } else {
+      stickPiv.remove(ch);
+    }
+  }
+
+  if (rdKey === 'jory') {
+    // Minstrel Lute decked out in cheered-team ribbons!
+    addBox(stickPiv, 2.35, 0.16, 0.16, 1.05, 0, 0, darkWood);
+    addSphere(stickPiv, 0.68, 2.35, 0.04, 0, woodMat, 1.28, 0.48, 0.92);
+    addSphere(stickPiv, 0.24, 2.30, 0.36, 0, darkLeather, 1.0, 0.25, 1.0);
+    // Team-colored ribbons fluttering from the lute pegbox!
+    addBox(stickPiv, 0.16, 0.95, 0.22, 0.15, -0.45, 0.14, priMat, 0.15, 0, 0.24);
+    addBox(stickPiv, 0.14, 0.82, 0.18, 0.22, -0.40, -0.14, secMat, -0.15, 0, 0.18);
+  } else if (rdKey === 'slymathee' || rdKey === 'odo') {
+    // Burglar foam dagger + waving Team-Colored Fan Pennant!
+    addBox(stickPiv, 1.85, 0.12, 0.12, 0.85, 0, 0, darkWood);
+    addCone(stickPiv, 0.22, 0.03, 1.05, 2.15, 0, 0, steelMat, 0, 0, -Math.PI / 2, 8);
+    // Triangular team pennant flag near hilt
+    addBox(stickPiv, 0.95, 0.62, 0.07, 1.25, 0.36, 0, priMat);
+    addBox(stickPiv, 0.96, 0.14, 0.08, 1.25, 0.36, 0, secMat);
+  } else if (rdKey === 'sal') {
+    // Hateful Guardian's heavy painted Team-Colored Kite Shield & Club!
+    addBox(stickPiv, 2.05, 0.18, 0.18, 0.95, 0, 0, darkWood);
+    addBox(stickPiv, 0.20, 1.55, 1.25, 1.55, 0.22, 0.32, priMat, 0, 0.22, 0);
+    addBox(stickPiv, 0.23, 1.62, 0.18, 1.55, 0.22, 0.32, secMat, 0, 0.22, 0);
+    addBox(stickPiv, 0.23, 0.20, 1.30, 1.55, 0.34, 0.32, trimMat, 0, 0.22, 0);
+  } else if (rdKey === 'bigmouthshadow') {
+    // Giant Team-Colored Stadium Yelling Megaphone + Team Flag!
+    addCone(stickPiv, 0.66, 0.18, 1.75, 1.45, 0.15, 0, priMat, 0, 0, -Math.PI / 2, 14);
+    addCone(stickPiv, 0.68, 0.64, 0.18, 2.28, 0.15, 0, secMat, 0, 0, -Math.PI / 2, 14);
+    addBox(stickPiv, 0.95, 0.13, 0.13, 0.42, 0, 0, trimMat);
+  } else if (rdKey === 'crazytal') {
+    // Reckless Dwarf's Big Team-Colored Foam Battle-Axe!
+    addBox(stickPiv, 2.65, 0.16, 0.14, 1.22, 0, 0, woodMat);
+    addBox(stickPiv, 0.68, 1.38, 0.16, 2.32, 0.05, 0, priMat);
+    addBox(stickPiv, 0.74, 0.26, 0.18, 2.32, 0.05, 0, secMat);
+    addSphere(stickPiv, 0.20, 2.32, 0.05, 0, goldMat);
+  } else {
+    // Pwnage: Tall waving Team-Colored Rally Banner Pole!
+    addBox(stickPiv, 3.15, 0.14, 0.14, 1.45, 0, 0, goldMat);
+    addBox(stickPiv, 1.18, 0.86, 0.08, 2.42, 0.48, 0, priMat);
+    addBox(stickPiv, 1.20, 0.20, 0.09, 2.42, 0.48, 0, secMat);
+    addBox(stickPiv, 0.20, 0.88, 0.09, 2.15, 0.48, 0, trimMat);
+  }
+}
+

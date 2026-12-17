@@ -34,6 +34,7 @@ import {
   callMinorPenalty,
   activateEmergencyVillagerSub,
   resolveBigBenStoppageCleanup,
+  resolveRingDudesStoppageCleanup,
   triggerCleanShatterHit,
   LIVE_BROADCAST_PACE
 } from './physics.js';
@@ -190,6 +191,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
               <button id="btnPreGame" title="Toggle Pre-Game Warmups, Coaches &amp; Player Spotlight Broadcast">Pre-Game: On</button>
               <button id="btnReplays" title="Toggle Automatic 0.5x Instant Replays on Goals &amp; Huge Saves">Replays: On</button>
               <button id="btnCutscenes" title="Toggle On-Ice Drama Cutscenes (Penalty Anger, Scrums &amp; Frustration)">Cutscenes: On</button>
+              <button id="btnCraziness" title="Cycle Craziness (0 = Regular Penalties Only • 1 = +10-Min Majors &amp; Shatter/Healing • 2 = +Big Ben &amp; RingDudes)">Craziness: 2 (Full)</button>
               <select id="shotModelSelect" title="Shooting &amp; Goaltending Engine (3D Physics Silhouette vs Classic)">
                 <option value="physics" selected>Shots: Physics 3D</option>
                 <option value="classic">Shots: Classic</option>
@@ -434,6 +436,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
   });
   function launchStretcherAndVillagerForVictim(vic, metaOverride = null) {
+    resolveRingDudesStoppageCleanup(state, onLog);
     const meta = metaOverride || (vic && vic.shatteredMeta) || state.bigBenCrashMeta || {};
     if (meta.isBigBen || (vic && (vic.isBigBenStoppage || vic.shatteredByBigBen))) {
       resolveBigBenStoppageCleanup(state, onLog);
@@ -575,7 +578,8 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     showOverlay: true,
     gameId: 'mehl-embed',
     gameMeta: {},
-    gameRules: { regulationPeriods: 3, periodDurationSec: 1200, clockRate: 20, overtimeEnabled: true, overtimeDurationSec: 1200 },
+    craziness: 2,
+    gameRules: { regulationPeriods: 3, periodDurationSec: 1200, clockRate: 20, overtimeEnabled: true, overtimeDurationSec: 1200, craziness: 2 },
     period: 1,
     isOvertime: false,
     clockRate: 20,
@@ -1411,6 +1415,33 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     cutscenes.toggleEnabled();
     $('btnCutscenes').textContent = cutscenes.getButtonLabel();
   };
+  const CRAZINESS_BTN_LABELS = {
+    0: 'Craziness: 0 (Regular)',
+    1: 'Craziness: 1 (Majors+Shatter)',
+    2: 'Craziness: 2 (Full)'
+  };
+  function syncCrazinessBtn() {
+    const btn = $('btnCraziness');
+    if (!btn) return;
+    const cz = (state.craziness === 0 || state.craziness === 1 || state.craziness === 2) ? state.craziness : 2;
+    btn.textContent = CRAZINESS_BTN_LABELS[cz];
+  }
+  syncCrazinessBtn();
+  $('btnCraziness').onclick = () => {
+    const cur = (state.craziness === 0 || state.craziness === 1 || state.craziness === 2) ? state.craziness : 2;
+    const next = (cur + 1) % 3;
+    state.craziness = next;
+    if (state.gameRules) state.gameRules.craziness = next;
+    if (next < 2) state.ringDudes = null;
+    ensureMatchReferee(state);
+    syncCrazinessBtn();
+    const desc = next === 0
+      ? 'Craziness set to 0 — Regular penalties only.'
+      : (next === 1
+          ? 'Craziness set to 1 — +10-minute Major brawls & breaking apart / House-of-Healing comeback.'
+          : 'Craziness set to 2 — All events enabled (+Big Ben glass crash & The RingDudes fan invasion)!');
+    onLog(desc, null, true);
+  };
   $('btnCutsceneSkip').onclick = e => {
     e.stopPropagation();
     cutscenes.skip();
@@ -1496,9 +1527,18 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     cutscenes.cancel();
     replay.reset();
 
+    const hasExplicitCraziness = rawMatchupInput && (
+      rawMatchupInput.craziness !== undefined ||
+      (rawMatchupInput.rules && rawMatchupInput.rules.craziness !== undefined)
+    );
+    if (!hasExplicitCraziness && typeof state.craziness === 'number') {
+      config.rules.craziness = state.craziness;
+    }
+    state.craziness = config.rules.craziness;
     state.gameId = config.gameId;
     state.gameMeta = config.meta || {};
     state.gameRules = config.rules;
+    syncCrazinessBtn();
     state.teamCoaches = { left: config.away.coach || '', right: config.home.coach || '' };
     state.matchup.left = config.away.teamId;
     state.matchup.right = config.home.teamId;
@@ -1533,6 +1573,12 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     state.shatterCooldown = 0;
     state.cleanShatterCount = 0;
     state.healingHistory = [];
+    state.bigBen = null;
+    state.bigBenCount = 0;
+    state.bigBenCooldown = 0;
+    state.ringDudes = null;
+    state.ringDudesCount = 0;
+    state.ringDudesCooldown = 0;
     lastGameResult = null;
 
     $('boxScoreModal').classList.add('hidden');

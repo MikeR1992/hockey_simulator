@@ -28,7 +28,9 @@ import {
   ensureMatchJerseys,
   updateAllSkaterStickSides,
   selectHealingDestination,
-  pickEmergencyVillagerSpec
+  pickEmergencyVillagerSpec,
+  resolveCrazinessLevel,
+  RING_DUDES_ROSTER
 } from './ai.js';
 
 // Calibrates 1x live visual playback to authentic TV hockey broadcast pace (~18–20.5 mph skating
@@ -131,6 +133,17 @@ function makeRefereeInstance(spec, isWizard, slotIdx) {
 
 export function ensureMatchReferee(state) {
   ensureMatchJerseys(state);
+  const craziness = resolveCrazinessLevel(state);
+  if (
+    !state.refereeForceType &&
+    craziness === 0 &&
+    state.referee &&
+    state.referee.type === 'wizard' &&
+    !(Array.isArray(state.players) && state.players.some(p => p && p.penaltyState === 'lightning'))
+  ) {
+    state.referees = null;
+    state.referee = null;
+  }
   if (
     Array.isArray(state.referees) &&
     state.referees.length >= 2 &&
@@ -158,7 +171,7 @@ export function ensureMatchReferee(state) {
   }
 
   const forced = state.refereeForceType;
-  const isWizard = forced ? forced === 'wizard' : Math.random() < 0.5;
+  const isWizard = forced ? forced === 'wizard' : (craziness >= 1 && Math.random() < 0.5);
 
   const busyNames = new Set();
   if (state.coaches) {
@@ -294,6 +307,7 @@ export function createShatterPieces(victim, nx, ny, closingSpeed = 38) {
 }
 
 export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, state, onLog) {
+  if (resolveCrazinessLevel(state) < 1) return false;
   if (!hitter || !victim || hitter.isGoalie || victim.isGoalie) return false;
   if (isPlayerUnavailable(hitter) || isPlayerUnavailable(victim)) return false;
   if (victim.isEmergencyVillager || (victim.healingClock || 0) > 0) return false;
@@ -895,6 +909,7 @@ export function resolveBigBenStoppageCleanup(state, onLog = null) {
 
 function stepBigBenEvent(state, dt, onLog) {
   if (!state) return;
+  const craziness = resolveCrazinessLevel(state);
   if (state.phase === 'play') {
     state.bigBenPlayElapsed = (state.bigBenPlayElapsed || 0) + dt;
     if ((state.bigBenCooldown || 0) > 0) {
@@ -904,7 +919,12 @@ function stepBigBenEvent(state, dt, onLog) {
       if (state.forceBigBenSpawn) {
         state.forceBigBenSpawn = false;
         triggerBigBenGlassEvent(state, {}, onLog);
-      } else if ((state.bigBenCooldown || 0) <= 0 && state.bigBenPlayElapsed >= 6.0 && (state.bigBenCount || 0) < 3) {
+      } else if (
+        craziness >= 2 &&
+        (state.bigBenCooldown || 0) <= 0 &&
+        state.bigBenPlayElapsed >= 6.0 &&
+        (state.bigBenCount || 0) < 3
+      ) {
         // Calibrated Poisson arrival rate averaging ~1.0 Big Ben glass crashes per game across all period-length settings!
         const totalSimSec = getTotalGameSimSeconds(state);
         const hazardPerSec = 1.28 / totalSimSec;
@@ -950,6 +970,507 @@ function stepBigBenEvent(state, dt, onLog) {
   } else if (bb.phase === 'on_ice') {
     bb.timer += dt;
     bb.breakElapsed = (bb.breakElapsed || 0) + dt;
+  }
+}
+
+// ============================================================================
+// THE RINGDUDES — 30-OVR Fan Kinship Invaders (Craziness Level 2)
+// ============================================================================
+function findRingDudeSpec(key) {
+  return RING_DUDES_ROSTER.find(r => r.key === key) || RING_DUDES_ROSTER[0];
+}
+
+export function triggerRingDudesInvasion(state, opts = {}, onLog = null) {
+  if (typeof opts === 'function') {
+    const fn = opts;
+    opts = (onLog && typeof onLog === 'object') ? onLog : {};
+    onLog = fn;
+  }
+  opts = opts || {};
+  if (typeof onLog !== 'function') onLog = null;
+  if (!state || state.ringDudes) return null;
+  if (!opts.force && resolveCrazinessLevel(state) < 2) return null;
+
+  const cheerSide = (opts.cheerSide === 'left' || opts.cheerSide === 'right')
+    ? opts.cheerSide
+    : (Math.random() < 0.5 ? 'left' : 'right');
+  const oppSide = cheerSide === 'left' ? 'right' : 'left';
+  const cheerTeamId = (state.matchup && state.matchup[cheerSide]) || (cheerSide === 'left' ? 'red' : 'blue');
+  const cheerTeamName = (state.teamNames && state.teamNames[cheerSide]) || cheerTeamId;
+  const oppTeamName = (state.teamNames && state.teamNames[oppSide]) || oppSide;
+  const cheerShort = String(cheerTeamName).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'FAN';
+
+  const boardY = (opts.boardY === 0 || opts.boardY === 100)
+    ? opts.boardY
+    : (Math.random() < 0.70 ? 100 : 0);
+  const inwardY = boardY === 0 ? 1 : -1;
+  const baseEntryX = typeof opts.entryX === 'number'
+    ? clamp(opts.entryX, 34, 166)
+    : (boardY === 0 ? (Math.random() < 0.5 ? 46 : 154) : clamp(78 + (Math.random() - 0.5) * 44, 42, 158));
+
+  const roster = Array.isArray(opts.keys) && opts.keys.length > 0
+    ? RING_DUDES_ROSTER.filter(r => opts.keys.includes(r.key))
+    : RING_DUDES_ROSTER;
+
+  const seq = (state.ringDudesCount || 0) + 1;
+  state.ringDudesCount = seq;
+
+  const invaders = roster.map((spec, idx) => {
+    const spreadX = (idx - (roster.length - 1) * 0.5) * 4.8;
+    const rawX = clamp(baseEntryX + spreadX, 26, 174);
+    const entryX = (boardY === 0 && rawX > 60 && rawX < 140)
+      ? (rawX < 100 ? 58 - (idx % 3) * 4 : 142 + (idx % 3) * 4)
+      : rawX;
+    const entryY = boardY + inwardY * (4.2 + (idx % 2) * 2.4);
+    return {
+      id: `RD_${spec.key}`,
+      player_id: spec.key,
+      ringDudeKey: spec.key,
+      isRingDude: true,
+      isGoalie: false,
+      name: spec.name,
+      title: spec.title,
+      classRole: spec.classRole,
+      team: cheerSide,
+      teamId: cheerTeamId,
+      cheerSide,
+      oppSide,
+      cheerShort,
+      cheerTeamName,
+      race: spec.race,
+      gender: spec.gender || 'male',
+      hand: spec.hand || 'R',
+      num: spec.num,
+      overall: 30,
+      maxSpeed: spec.maxSpeed || 19.5,
+      disruptBonus: spec.disruptBonus || 0.05,
+      bootsNeverStop: Boolean(spec.bootsNeverStop),
+      build: { ...spec.build },
+      r: spec.build.radius || 3.0,
+      skills: { ...spec.skills },
+      ratings: {
+        overall: 30,
+        skating: spec.skills.speed,
+        shooting: 29,
+        passing: spec.skills.puckControl,
+        defense: spec.skills.checking,
+        iq: 30
+      },
+      x: entryX,
+      y: entryY,
+      vx: (Math.random() - 0.5) * 4,
+      vy: inwardY * (13 + (idx % 3) * 2),
+      facing: inwardY > 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+      targetX: 100,
+      targetY: 50,
+      shout: spec.shouts[0] || '',
+      shoutIdx: 0,
+      shoutTimer: 1.8 + idx * 0.55,
+      attackCooldown: 0.45 + idx * 0.12,
+      hitAnimTimer: 0,
+      hitAnimTotal: 0.45,
+      knockdownTimer: 0,
+      stumbleTimer: 0,
+      slapWindupTimer: 0,
+      slapFollowTimer: 0,
+      aiTag: `GO ${cheerShort}!`,
+      shatteredState: null,
+      shatterPieces: null
+    };
+  });
+
+  const rd = {
+    seq,
+    cheerSide,
+    oppSide,
+    cheerTeamId,
+    cheerTeamName,
+    oppTeamName,
+    cheerShort,
+    boardY,
+    timer: 0,
+    benScoldedSal: false,
+    invaders
+  };
+  state.ringDudes = rd;
+  state.crowdExcitement = 1.0;
+
+  if (onLog) {
+    onLog(
+      `🚨🎉 RINGDUDES ON THE ICE!! Kinship leader Jory and the 30-OVR RINGDUDES (${invaders.map(d => d.name).join(', ')}) leap over the boards decked out in ${cheerTeamName} jerseys & scarves to cheer for ${cheerTeamName} and attack ${oppTeamName}!`,
+      cheerSide,
+      true
+    );
+  }
+  if (typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({ stage: 'ring_dudes_invasion', ringDudes: rd });
+  }
+  return rd;
+}
+
+export function shatterRingDude(dude, hitter, nx, ny, impactSpeed = 40, state = null, onLog = null) {
+  if (!dude || dude.shatteredState === 'on_ice') return false;
+  const dLen = Math.hypot(nx, ny) || 1;
+  const ux = nx / dLen;
+  const uy = ny / dLen;
+
+  dude.shatteredState = 'on_ice';
+  dude.vx = 0;
+  dude.vy = 0;
+  dude.knockdownTimer = 0;
+  dude.stumbleTimer = 0;
+  dude.hitAnimTimer = 0;
+  dude.aiTag = '💥 SHATTERED!';
+  dude.shatterPieces = createShatterPieces(dude, ux, uy, Math.max(impactSpeed, 38));
+
+  if (hitter && state && Array.isArray(state.players) && state.players.includes(hitter) && !hitter.isGoalie) {
+    hitter.hitAnimTotal = 0.48;
+    hitter.hitAnimTimer = Math.max(hitter.hitAnimTimer || 0, 0.42);
+    if (state.stats && state.stats.hits && hitter.team) {
+      state.stats.hits[hitter.team] = (state.stats.hits[hitter.team] || 0) + 1;
+    }
+    ensurePlayerGameStats(hitter).hits++;
+  }
+
+  const nearBoards = dude.y < 15 || dude.y > 85 || dude.x < 19 || dude.x > 181;
+  if (state && state.sfx && state.sfx.bodyCheck) {
+    state.sfx.bodyCheck(Math.max(impactSpeed, 44), nearBoards);
+  }
+
+  const spec = findRingDudeSpec(dude.ringDudeKey);
+  const msg = spec && typeof spec.shatterLog === 'function'
+    ? spec.shatterLog(hitter || { name: 'A thunderous hit' })
+    : `💥 ${dude.name} gets trucked and shatters into seven pieces across the ice!`;
+  if (onLog) {
+    onLog(msg, hitter && hitter.team ? hitter.team : null, true);
+  }
+  if (state && typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({
+      stage: 'ring_dude_shattered',
+      dude,
+      hitter: hitter || null,
+      ringDudes: state.ringDudes || null
+    });
+  }
+  return true;
+}
+
+export function resolveRingDudesStoppageCleanup(state, onLog = null) {
+  if (!state || !state.ringDudes) return false;
+  const rd = state.ringDudes;
+  const shatteredCount = Array.isArray(rd.invaders)
+    ? rd.invaders.filter(d => d.shatteredState === 'on_ice').length
+    : 0;
+  const intactCount = Array.isArray(rd.invaders) ? rd.invaders.length - shatteredCount : 0;
+  state.ringDudes = null;
+  state.ringDudesCooldown = Math.max(state.ringDudesCooldown || 0, Math.min(80, getTotalGameSimSeconds(state) * 0.36));
+
+  if (onLog) {
+    const summary = shatteredCount > 0 && intactCount > 0
+      ? `sweeps up ${shatteredCount} shattered RingDude${shatteredCount > 1 ? 's' : ''} in pieces and escorts the other ${intactCount}`
+      : (shatteredCount > 0
+          ? `sweeps all ${shatteredCount} shattered RingDudes' scattered pieces (including Pwnage's still-twitching boots!)`
+          : `escorts Jory and the RingDudes`);
+    onLog(`🧹 SECURITY SWEEP! Arena guards rush out at the whistle and ${summary} off the ice!`, null);
+  }
+  if (typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({ stage: 'ring_dudes_cleanup', shatteredCount, intactCount });
+  }
+  return true;
+}
+
+function stepRingDudesEvent(state, dt, onLog) {
+  if (!state) return;
+  const craziness = resolveCrazinessLevel(state);
+
+  if (state.phase === 'play') {
+    state.ringDudesPlayElapsed = (state.ringDudesPlayElapsed || 0) + dt;
+    if ((state.ringDudesCooldown || 0) > 0) {
+      state.ringDudesCooldown = Math.max(0, state.ringDudesCooldown - dt);
+    }
+    if (!state.ringDudes) {
+      if (state.forceRingDudesSpawn) {
+        state.forceRingDudesSpawn = false;
+        triggerRingDudesInvasion(state, { force: true }, onLog);
+      } else if (
+        craziness >= 2 &&
+        !(state.bigBen && state.bigBen.phase !== 'on_ice') &&
+        (state.ringDudesCooldown || 0) <= 0 &&
+        state.ringDudesPlayElapsed >= 10.0 &&
+        (state.ringDudesCount || 0) < 2
+      ) {
+        const totalSimSec = getTotalGameSimSeconds(state);
+        const hazardPerSec = 1.12 / totalSimSec;
+        if (Math.random() < hazardPerSec * dt) {
+          triggerRingDudesInvasion(state, {}, onLog);
+        }
+      }
+    }
+  }
+
+  const rd = state.ringDudes;
+  if (!rd || !Array.isArray(rd.invaders)) return;
+  if (state.phase !== 'play') return;
+
+  rd.timer = (rd.timer || 0) + dt;
+
+  // Raid Leader Big Ben gets audibly frustrated with hateful Guardian Sal's out-of-line trash talk!
+  if (!rd.benScoldedSal && rd.timer >= 1.5) {
+    const sal = rd.invaders.find(d => d.ringDudeKey === 'sal');
+    if (sal) {
+      rd.benScoldedSal = true;
+      const salSpec = findRingDudeSpec('sal');
+      const scolds = (salSpec && salSpec.bigBenScolds) || [];
+      const scoldLine = sal.shatteredState === 'on_ice'
+        ? '😤 BIG BEN facepalms in his huge white hoodie at shattered Sal: "DAMMIT SAL, THAT\'S WHAT YOU GET! You were way out of line!"'
+        : (scolds[Math.floor(Math.random() * scolds.length)] ||
+           '😤 BIG BEN yells down at Sal: "DAMMIT SAL, CUT IT OUT! You\'re way out of line!"');
+      if (sal.shatteredState !== 'on_ice') {
+        sal.shout = '"YOU ALL SUCK! ABSOLUTE GARBAGE!!"';
+      }
+      if (onLog) onLog(scoldLine, rd.cheerSide, true);
+      if (typeof state._onShatterEventHook === 'function') {
+        state._onShatterEventHook({ stage: 'big_ben_scolds_sal', sal, line: scoldLine, ringDudes: rd });
+      }
+    }
+  }
+
+  const oppSkaters = state.players.filter(
+    p => p.team === rd.oppSide && !p.isGoalie && !isPlayerUnavailable(p)
+  );
+  const allActiveSkaters = state.players.filter(
+    p => !p.isGoalie && !isPlayerUnavailable(p)
+  );
+
+  // If Big Ben just landed on the ice near any intact RingDude, Big Ben shatters them too!
+  if (state.bigBen && state.bigBen.impactApplied) {
+    const bbx = state.bigBen.landingX;
+    const bby = state.bigBen.landingY;
+    for (const dude of rd.invaders) {
+      if (dude.shatteredState === 'on_ice') continue;
+      const db = Math.hypot(dude.x - bbx, dude.y - bby);
+      if (db <= BIG_BEN_SHATTER_RADIUS) {
+        const dSafe = Math.max(0.5, db);
+        shatterRingDude(dude, { name: 'Big Ben' }, (dude.x - bbx) / dSafe, (dude.y - bby) / dSafe, 50, state, onLog);
+      }
+    }
+  }
+
+  const puck = state.puck;
+  const loosePuckSpd = (!puck.owner) ? Math.hypot(puck.vx || 0, puck.vy || 0) : 0;
+
+  for (let i = 0; i < rd.invaders.length; i++) {
+    const dude = rd.invaders[i];
+    if (dude.shatteredState === 'on_ice') continue;
+
+    if (dude.attackCooldown > 0) dude.attackCooldown = Math.max(0, dude.attackCooldown - dt);
+    if (dude.hitAnimTimer > 0) dude.hitAnimTimer = Math.max(0, dude.hitAnimTimer - dt);
+    if (dude.stumbleTimer > 0) dude.stumbleTimer = Math.max(0, dude.stumbleTimer - dt);
+
+    // Cycle hilarious character battle-cries above the ice
+    const spec = findRingDudeSpec(dude.ringDudeKey);
+    dude.shoutTimer = (dude.shoutTimer || 2.5) - dt;
+    if (dude.shoutTimer <= 0 && spec && Array.isArray(spec.shouts) && spec.shouts.length > 0) {
+      dude.shoutIdx = ((dude.shoutIdx || 0) + 1) % spec.shouts.length;
+      dude.shout = spec.shouts[dude.shoutIdx];
+      dude.shoutTimer = 2.8 + Math.random() * 1.6;
+    }
+
+    // Blistering slapshot / hard shot hitting a 30-OVR RingDude shatters them on impact!
+    if (loosePuckSpd >= 68 && Math.hypot(puck.x - dude.x, puck.y - dude.y) <= dude.r + 0.9) {
+      shatterRingDude(dude, { name: 'A blistering slapshot' }, puck.vx / loosePuckSpd, puck.vy / loosePuckSpd, loosePuckSpd, state, onLog);
+      continue;
+    }
+
+    // 1. Personality-Driven Target Selection against the Opposing Team!
+    let target = null;
+    if (oppSkaters.length > 0) {
+      if (dude.ringDudeKey === 'crazytal') {
+        // Crazy Tal: ALWAYS jumps into a fight with the strongest/toughest opponent on the ice!
+        let maxTough = -Infinity;
+        for (const op of oppSkaters) {
+          const tough = getEffectiveSkill(op, 'strength', 84) + getEffectiveSkill(op, 'checking', 82) * 0.5;
+          if (tough > maxTough) { maxTough = tough; target = op; }
+        }
+      } else if (dude.ringDudeKey === 'odo') {
+        // Spy Burglar Odo: shadows the opposing puck carrier (or top playmaker) to pickpocket them!
+        target = (puck.owner && puck.owner.team === rd.oppSide && !puck.owner.isGoalie)
+          ? puck.owner
+          : oppSkaters[i % oppSkaters.length];
+      } else {
+        // Nearest opposing skater (with slight spread so all 7 don't stack on 1 pixel)
+        let bestScore = Infinity;
+        for (let oi = 0; oi < oppSkaters.length; oi++) {
+          const op = oppSkaters[oi];
+          const d = Math.hypot(op.x - dude.x, op.y - dude.y) + ((oi === i % oppSkaters.length) ? -5.5 : 0);
+          if (d < bestScore) { bestScore = d; target = op; }
+        }
+      }
+    }
+
+    // 2. Movement Steering (including Sly Mathee's strict behind-the-back flanking AI!)
+    let goalX = target ? target.x : 100;
+    let goalY = target ? target.y : 50;
+    if (target && dude.ringDudeKey === 'slymathee') {
+      const tfx = Math.cos(target.facing || 0);
+      const tfy = Math.sin(target.facing || 0);
+      const relX = dude.x - target.x;
+      const relY = dude.y - target.y;
+      const relD = Math.hypot(relX, relY) || 1;
+      const frontCos = (relX * tfx + relY * tfy) / relD;
+      if (frontCos > 0.15 && relD < 16.0) {
+        // Target is facing Sly Mathee! Circle wide laterally around their flank instead of confronting openly!
+        const sideSign = (relX * (-tfy) + relY * tfx) >= 0 ? 1 : -1;
+        goalX = clamp(target.x - tfx * 7.5 + (-tfy) * sideSign * 9.5, 16, 184);
+        goalY = clamp(target.y - tfy * 7.5 + tfx * sideSign * 9.5, 10, 90);
+      } else {
+        // Approach from right behind their back!
+        goalX = clamp(target.x - tfx * 2.2, 16, 184);
+        goalY = clamp(target.y - tfy * 2.2, 10, 90);
+      }
+    }
+
+    // Keep RingDudes out of the goal creases so goalies can play cleanly
+    if (goalX < 23 && Math.abs(goalY - 50) < 12) goalX = 23;
+    if (goalX > 177 && Math.abs(goalY - 50) < 12) goalX = 177;
+
+    dude.targetX = goalX;
+    dude.targetY = goalY;
+    const toGX = goalX - dude.x;
+    const toGY = goalY - dude.y;
+    const distG = Math.hypot(toGX, toGY) || 1;
+    const maxSpd = dude.maxSpeed || 19.5;
+    const wantVx = (toGX / distG) * maxSpd;
+    const wantVy = (toGY / distG) * maxSpd;
+    const accel = dude.bootsNeverStop ? 7.5 : 5.4;
+    dude.vx = lerp(dude.vx || 0, wantVx, clamp(dt * accel, 0, 1));
+    dude.vy = lerp(dude.vy || 0, wantVy, clamp(dt * accel, 0, 1));
+
+    // Gentle fan-to-fan spacing so all 7 RingDudes stay distinct & visible
+    for (let j = 0; j < i; j++) {
+      const other = rd.invaders[j];
+      if (other.shatteredState === 'on_ice') continue;
+      const sx = dude.x - other.x;
+      const sy = dude.y - other.y;
+      const sd = Math.hypot(sx, sy);
+      const minD = dude.r + other.r + 0.6;
+      if (sd > 0.01 && sd < minD) {
+        const push = (minD - sd) * 0.5;
+        dude.x += (sx / sd) * push;
+        dude.y += (sy / sd) * push;
+        other.x -= (sx / sd) * push;
+        other.y -= (sy / sd) * push;
+      }
+    }
+
+    dude.x += dude.vx * dt;
+    dude.y += dude.vy * dt;
+    constrainCircleToRink(dude, 0.35);
+    if (Math.hypot(dude.vx, dude.vy) > 0.8) {
+      dude.facing = Math.atan2(dude.vy, dude.vx);
+    }
+
+    // 3. Collision, Getting-Hit Instant Shatter, & 30-OVR Opponent Harassment!
+    for (const sk of allActiveSkaters) {
+      if (sk.knockdownTimer > 0) continue;
+      const dx = dude.x - sk.x;
+      const dy = dude.y - sk.y;
+      const d = Math.hypot(dx, dy);
+      if (d > sk.r + dude.r + 1.15 || d < 0.01) continue;
+
+      const nx = dx / d; // points from sk -> dude
+      const ny = dy / d;
+      const skSpd = Math.hypot(sk.vx || 0, sk.vy || 0);
+      const skAlign = skSpd > 1.0 ? ((sk.vx * nx + sk.vy * ny) / skSpd) : 0;
+      const closing = ((sk.vx || 0) - dude.vx) * nx + ((sk.vy || 0) - dude.vy) * ny;
+
+      const humanChecking = Boolean(sk.humanCtrl) && ((sk.checkIntentTimer || 0) > 0 || (sk.checkLungeTimer || 0) > 0);
+      const skaterTrucking = skSpd >= 14.5 && skAlign >= 0.45 && closing >= 13.5;
+      const aiSelfDefense =
+        sk.team === rd.oppSide &&
+        !sk.humanCtrl &&
+        puck.owner !== sk &&
+        (sk.hitCooldown || 0) <= 0 &&
+        Math.random() < (dude.ringDudeKey === 'crazytal' ? 0.82 : 0.58);
+
+      // A) Whenever a RingDude gets hit/checked/trucked, they IMMEDIATELY SHATTER into 7 pieces!
+      if (humanChecking || skaterTrucking || aiSelfDefense) {
+        if (aiSelfDefense) sk.hitCooldown = 0.85;
+        if (humanChecking) {
+          sk.checkLanded = true;
+          sk.checkLungeTimer = 0;
+          sk.checkIntentTimer = 0;
+        }
+        shatterRingDude(dude, sk, nx, ny, Math.max(closing, skSpd, 38), state, onLog);
+        break;
+      }
+
+      // B) Intact RingDude attacks an opposing player with their ~30-OVR abilities!
+      if (sk.team === rd.oppSide && dude.attackCooldown <= 0 && d <= sk.r + dude.r + 0.95) {
+        // Sly Mathee ONLY strikes from behind the back — if opponent is looking right at her, she slips away!
+        if (dude.ringDudeKey === 'slymathee') {
+          const tfx = Math.cos(sk.facing || 0);
+          const tfy = Math.sin(sk.facing || 0);
+          const frontDot = (dx * tfx + dy * tfy) / d;
+          if (frontDot > 0.25) {
+            dude.vx += nx * 10;
+            dude.vy += ny * 10;
+            continue;
+          }
+        }
+
+        dude.attackCooldown = 1.55;
+        dude.hitAnimTimer = 0.44;
+        const resist = getCheckResistance(sk);
+        const messUpChance = clamp(
+          0.30 + (dude.disruptBonus || 0) - (resist - 84) * 0.005,
+          0.16,
+          0.48
+        );
+
+        if (Math.random() < messUpChance) {
+          // 30-OVR RingDude manages to mess up the opposing player!
+          const toSkX = -nx;
+          const toSkY = -ny;
+          sk.stumbleStyle = 'side_stagger';
+          sk.stumbleDir = (toSkX * Math.sin(sk.facing || 0) - toSkY * Math.cos(sk.facing || 0)) >= 0 ? 1 : -1;
+          sk.stumbleTotal = 0.62;
+          sk.stumbleTimer = Math.max(sk.stumbleTimer || 0, 0.62);
+          sk.vx = (sk.vx || 0) * 0.56 + toSkX * 11.5;
+          sk.vy = (sk.vy || 0) * 0.56 + toSkY * 11.5;
+          sk.rattledTimer = Math.max(sk.rattledTimer || 0, 12.0);
+          sk.aiTag = 'HARASSED!';
+          if (state.sfx && state.sfx.bump) state.sfx.bump();
+
+          const stripBonus = (dude.ringDudeKey === 'slymathee' || dude.ringDudeKey === 'odo') ? 0.48 : 0.34;
+          if (puck.owner === sk && Math.random() < stripBonus) {
+            puck.owner = null;
+            sk.pickupCooldown = Math.max(sk.pickupCooldown || 0, 0.72);
+            sk.slapWindupTimer = 0;
+            const popAng = Math.atan2(toSkY, toSkX) + (Math.random() - 0.5) * 1.1;
+            puck.vx = Math.cos(popAng) * 28;
+            puck.vy = Math.sin(popAng) * 28;
+            puck.isShot = false;
+            puck.isSlapshot = false;
+            puck.passTargetId = null;
+          }
+          if (onLog && spec && typeof spec.attackLog === 'function') {
+            onLog(spec.attackLog(sk), rd.cheerSide);
+          }
+          dude.vx = nx * 9.5;
+          dude.vy = ny * 9.5;
+        } else if (dude.ringDudeKey === 'crazytal' || Math.random() < 0.55) {
+          // Jumping a pro hockey player at 30 OVR backfires — the pro shrugs and shatters the RingDude!
+          shatterRingDude(dude, sk, nx, ny, 38, state, onLog);
+          break;
+        } else {
+          // Bounces harmlessly off the pro skater
+          if (state.sfx && state.sfx.bump) state.sfx.bump();
+          dude.vx = nx * 13;
+          dude.vy = ny * 13;
+        }
+      }
+    }
   }
 }
 
@@ -1526,6 +2047,7 @@ function buildBrawlJustification(attacker, victim, state, originKind) {
  *   - Dramatic 3D Cutscene + Referees & Full-Team Outrage + Booth Commentary!
  */
 export function triggerMajorBrawl(attacker, victim, originKind, state, onLog) {
+  if (resolveCrazinessLevel(state) < 1) return false;
   if (!attacker || !victim || attacker.isGoalie || victim.isGoalie) return false;
   if (isPlayerUnavailable(attacker) || isPlayerUnavailable(victim)) return false;
   if (state.delayedPenalty) return false;
@@ -1914,7 +2436,10 @@ function updateRefereePosition(state, dt) {
 
 export function stepShatteredPieces(state, dt) {
   if (!state || !Array.isArray(state.players) || dt <= 0) return;
-  for (const p of state.players) {
+  const allEntities = (state.ringDudes && Array.isArray(state.ringDudes.invaders))
+    ? [...state.players, ...state.ringDudes.invaders]
+    : state.players;
+  for (const p of allEntities) {
     if (!Array.isArray(p.shatterPieces) || p.shatterPieces.length === 0) continue;
     const pieces = p.shatterPieces;
     for (const sp of pieces) {
@@ -2058,6 +2583,10 @@ export function stepSimulation(state, dt, callbacks) {
       resolveBigBenStoppageCleanup(state, onLog);
     }
 
+    if (state.ringDudes) {
+      resolveRingDudesStoppageCleanup(state, onLog);
+    }
+
     const shatteredPl = state.players.find(pl => isPlayerShatteredOnIce(pl));
     if (!shatteredPl) return false;
     if (typeof state._onShatterStoppageHook === 'function' && !shatteredPl._stoppageSequenceLaunched) {
@@ -2127,6 +2656,9 @@ export function stepSimulation(state, dt, callbacks) {
     } else if (state.bigBen.phase !== 'banging') {
       stepBigBenEvent(state, dt, onLog);
     }
+  }
+  if (state.phase === 'final' && state.ringDudes) {
+    state.ringDudes = null;
   }
 
   if (state.phase === 'final') {
@@ -2749,6 +3281,9 @@ export function stepSimulation(state, dt, callbacks) {
         if (state.bigBenPendingStoppage) {
           resolveBigBenStoppageCleanup(state, onLog);
         }
+        if (state.ringDudes) {
+          resolveRingDudesStoppageCleanup(state, onLog);
+        }
         for (const pl of state.players) {
           if (isPlayerShatteredOnIce(pl)) activateEmergencyVillagerSub(state, pl, onLog);
         }
@@ -2771,6 +3306,7 @@ export function stepSimulation(state, dt, callbacks) {
 
   stepShatteredPieces(state, dt);
   stepBigBenEvent(state, dt, onLog);
+  stepRingDudesEvent(state, dt, onLog);
 
   // A clean shatter hit never blows play dead on a timer or possession change — play continues
   // uninterrupted until a genuine stoppage of play (goal, goalie freeze/penalty whistle, or period horn).

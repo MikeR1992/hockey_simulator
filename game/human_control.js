@@ -725,19 +725,24 @@ export class HumanControlDirector {
           ux = a.dx / dm;
           uy = a.dy / dm;
         }
-        // Prefer an opponent aligned within a tighter forward aim cone (favoring legal puck carriers over off-puck skaters)
+        // Prefer an opponent (or invading RingDude) aligned within a tighter forward aim cone
         let target = null;
         let bestScore = -Infinity;
-        for (const o of state.players) {
-          if (o.team === p.team || o.isGoalie || isPlayerUnavailable(o) || o.knockdownTimer > 0) continue;
+        const ringInvaders = (state.ringDudes && Array.isArray(state.ringDudes.invaders))
+          ? state.ringDudes.invaders.filter(d => d && !d.shatteredState)
+          : [];
+        const candidates = ringInvaders.length > 0 ? state.players.concat(ringInvaders) : state.players;
+        for (const o of candidates) {
+          if (!o.isRingDude && (o.team === p.team || o.isGoalie || isPlayerUnavailable(o) || o.knockdownTimer > 0)) continue;
+          if (o.isRingDude && o.shatteredState) continue;
           const ox = (o.x + (o.vx || 0) * 0.05) - p.x;
           const oy = (o.y + (o.vy || 0) * 0.05) - p.y;
           const d = Math.hypot(ox, oy);
           if (d > (hasDir ? 9.8 : 8.4) || d < 0.01) continue;
-          const carrierBonus = (puck.owner === o || (o.recentPuckTimer || 0) > 0) ? 5.5 : 0;
+          const carrierBonus = (puck.owner === o || (o.recentPuckTimer || 0) > 0) ? 5.5 : (o.isRingDude ? 3.5 : 0);
           if (hasDir) {
             const dot = (ox * ux + oy * uy) / d;
-            if (dot < 0.80) continue;
+            if (dot < (o.isRingDude ? 0.70 : 0.80)) continue;
             const sc = dot * 13 - d + carrierBonus;
             if (sc > bestScore) { bestScore = sc; target = o; }
           } else {
