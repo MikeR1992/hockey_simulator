@@ -2372,8 +2372,13 @@
     document.getElementById('btnSound').onclick = toggleSound;
     document.getElementById('btnMenuSound').onclick = toggleSound;
     document.getElementById('btnBooth').onclick = e => {
-      commentary.cycleMode();
+      const nextMode = commentary.cycleMode();
       e.target.textContent = commentary.getModeLabel();
+      if (playHubRef && playHubRef.settings) {
+        playHubRef.settings.booth = nextMode;
+        playHubRef.dirty = true;
+        try { localStorage.setItem('hsim_play_settings', JSON.stringify(playHubRef.settings)); } catch (_) {}
+      }
     };
     document.getElementById('btnPreGame').textContent = pregame.getButtonLabel();
     document.getElementById('btnPreGame').onclick = e => {
@@ -2797,6 +2802,7 @@
           exitGuestView: () => {
             applyReplayHud(null);
             applyCutsceneHud(null);
+            commentary.stopAll(true);
             document.body.classList.remove('ph-guest', 'ph-in-match', 'ph-immersive');
             document.getElementById('boxScoreModal').classList.add('hidden');
             const ticker = document.getElementById('boothTicker');
@@ -2820,6 +2826,26 @@
             else if (which === 'cutscene') applyCutsceneHud(hud);
           },
           showSubtitle: showBoothSubtitle,
+          speakGuestSubtitle: line => {
+            if (commentary.mode === 'off') {
+              showBoothSubtitle(null);
+              return;
+            }
+            showBoothSubtitle(line);
+            commentary.speakRemoteSubtitle(line);
+          },
+          setBoothMode: mode => {
+            commentary.setMode(mode);
+            const btn = document.getElementById('btnBooth');
+            if (btn) btn.textContent = commentary.getModeLabel();
+            if (mode === 'off') showBoothSubtitle(null);
+          },
+          getBoothMode: () => commentary.mode,
+          isAudioLocked: () => commentary.isAudioLocked(),
+          unlockAudio: () => {
+            sfx.ensureContext();
+            commentary.unlockAudio();
+          },
           showBoxScore: result => {
             lastGameResult = result;
             document.getElementById('btnShowBoxScore').classList.remove('hidden');
@@ -2829,10 +2855,17 @@
           syncCrazinessUi: syncCrazinessBtn
         });
         window.__sim.playHub = playHubRef;
-        if (playHubRef && playHubRef.settings && typeof playHubRef.settings.craziness === 'number') {
-          state.craziness = playHubRef.settings.craziness;
-          if (state.gameRules) state.gameRules.craziness = state.craziness;
-          syncCrazinessBtn(state.craziness);
+        if (playHubRef && playHubRef.settings) {
+          if (typeof playHubRef.settings.craziness === 'number') {
+            state.craziness = playHubRef.settings.craziness;
+            if (state.gameRules) state.gameRules.craziness = state.craziness;
+            syncCrazinessBtn(state.craziness);
+          }
+          if (playHubRef.settings.booth) {
+            commentary.setMode(playHubRef.settings.booth);
+            const btn = document.getElementById('btnBooth');
+            if (btn) btn.textContent = commentary.getModeLabel();
+          }
         }
       } catch (err) {
         console.error('Play Hub failed to start', err);

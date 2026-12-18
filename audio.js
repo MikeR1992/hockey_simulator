@@ -33,7 +33,7 @@ export class HockeyAudioEngine {
       if (!this.enabled) return;
       this.ensureContext();
     };
-    ['pointerdown', 'keydown', 'touchstart'].forEach(evt => {
+    ['pointerdown', 'click', 'keydown', 'touchstart'].forEach(evt => {
       window.addEventListener(evt, unlock, { passive: true });
     });
   }

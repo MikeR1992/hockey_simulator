@@ -6,7 +6,7 @@ A dependency-free playable **3-on-3 + Goalies** hockey game and AI simulator fea
 
 ## Quick Start — How to Launch the Game (Host / Solo)
 
-> **One-time setup (Host PC only):** Install **[Node.js LTS](https://nodejs.org)** (Windows PowerShell: `winget install OpenJS.NodeJS.LTS`). No `npm install` is needed — the server uses only built-in Node modules. For the neural announcer voices, also have **[Python 3.9+](https://www.python.org/downloads/)** installed (`winget install Python.Python.3.12`) — the server sets up the voices automatically on first launch (see *Commentary Voices* below).
+> **One-time setup (Host PC only):** Install **[Node.js LTS](https://nodejs.org)** (Windows PowerShell: `winget install OpenJS.NodeJS.LTS`). No `npm install` or Python installation is needed — `play.bat` sets up the built-in Piper neural announcer voices automatically on first launch (see *Commentary Voices* below).
 
 1. **Download or clone this repository** to your PC:
    ```bash
@@ -100,15 +100,18 @@ All menus work with the mouse. In-game keyboard bindings:
 - **Controller not showing up:** Make sure the browser tab is focused, then press any button on the Xbox controller (browsers only expose gamepads after the first button press).
 - **Port 8080 already in use:** Close any previous server window or launch with a different port (`set PORT=8081` then `play.bat`, or `PORT=8081 ./play.sh`).
 - **Game shows the flat 2D rink instead of 3D:** A red banner explains when 3D (WebGL) couldn't start. In Chrome/Edge open **Settings → System**, turn on **"Use graphics acceleration when available"**, relaunch the browser and reload the page (check `chrome://gpu` — WebGL should say *Hardware accelerated*). The game also retries 3D automatically when a match starts or you press **🎥 Cam** (which now only cycles the 3D cameras), and recovers on its own if the graphics driver resets mid-game.
-- **Commentary voices sound robotic:** See *Commentary Voices* below — usually Python isn't installed on the host PC, or the voices are still downloading on first launch.
+- **Commentary voices sound robotic:** On the very first launch, the server downloads the built-in Piper neural voice engine & voice models in the background (~140 MB total, one time); once ready, Halbarad & Bilbo switch automatically to their neural voices. If a guest joins online using only an Xbox controller, click anywhere on the browser page once so Chrome/Edge unlocks audio.
 
-### Commentary Voices (built in)
-The announcers (Halbarad & Bilbo) use local **Piper neural voices** — the same ones as the MEHL broadcast booth. If the MEHL server is running, the game uses it; otherwise the game server starts its own voice engine automatically (`scripts/tts_sidecar.py`). This needs **Python 3.9+** on the host PC ([python.org](https://www.python.org/downloads/) — tick *"Add python.exe to PATH"*). On the very first launch it installs `piper-tts` into a private `.tts/venv` folder and downloads the two voice models (~120 MB total); until then commentary shows as captions. Friends connected over Radmin hear the same voices (served by the host).
+### Commentary Voices (built in — no Python required!)
+The announcers (Halbarad & Bilbo) use local **Piper neural voices** — the same ones as the MEHL broadcast booth. If the MEHL server is running, the game uses it; otherwise `scripts/game_server.mjs` starts its own voice engine automatically:
+- If **Python 3.9+** is on the PC (even if not added to `PATH`), it uses `scripts/tts_sidecar.py`.
+- If Python is **not** installed, `scripts/game_server.mjs` automatically downloads the official standalone **Piper** native binary once into `.tts/piper_bin/` plus the two voice models (`en_US-ryan-medium` & `en_GB-alan-medium`, ~120 MB) — **zero Python installation required**.
+- **Online Multiplayer Guests (`?play=1`)** hear the exact same neural voices as the host, served directly from the host's cached `/api/tts` endpoint in sync with the on-screen captions (click anywhere on the page once after joining so the browser unlocks audio).
 
 The server window tells you which voices are active:
 - `[voices] Using MEHL server voices …` — MEHL is running and provides the voices.
-- `[voices] Neural commentary voices ready (Halbarad + Bilbo).` — the built-in voice engine is running.
-- `[voices] Built-in neural voices unavailable: …` — read the reason (usually Python missing); the browser's built-in voices are used instead.
+- `[voices] Neural commentary voices ready …` — the built-in voice engine is running.
+- `[voices] Built-in neural voices unavailable: …` — read the reason; the browser's built-in voices are used instead.
 
 Voice models are cached in `~/.cache/mehl_piper_voices` (shared with MEHL). Set `HSIM_LOCAL_TTS=0` to disable the built-in engine, or `HSIM_TTS_PYTHON=C:\path\to\python.exe` to choose a specific Python.
 

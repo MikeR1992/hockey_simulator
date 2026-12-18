@@ -197,23 +197,104 @@ function notFound(res, status, msg) {
 //     venv is created in <repo>/.tts/venv and piper-tts is installed there once.
 // ---------------------------------------------------------------------------
 
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+
 const TTS_DIR = path.join(ROOT, '.tts');
 const TTS_SIDECAR = path.join(ROOT, 'scripts', 'tts_sidecar.py');
 const LOCAL_TTS_ENABLED = process.env.HSIM_LOCAL_TTS !== '0';
+const FORCE_NATIVE_PIPER = process.env.HSIM_FORCE_NATIVE_PIPER === '1';
+const VOICE_CACHE_DIR = process.env.MEHL_PIPER_VOICES_DIR
+  ? path.resolve(process.env.MEHL_PIPER_VOICES_DIR)
+  : path.join(os.homedir(), '.cache', 'mehl_piper_voices');
+const HF_VOICE_BASE = 'https://huggingface.co/rhasspy/piper-voices/resolve/main';
+const PIPER_RELEASE_BASE = 'https://github.com/rhasspy/piper/releases/download/2023.11.14-2';
+
+const SPEAKER_CONFIGS = {
+  pbp: {
+    voiceName: 'en_US-ryan-medium',
+    hfPath: 'en/en_US/ryan/medium',
+    displayName: 'Halbarad',
+    role: 'Play-by-Play',
+    lengthScale: 0.84,
+    noiseScale: 0.667,
+    noiseW: 0.80,
+  },
+  color: {
+    voiceName: 'en_GB-alan-medium',
+    hfPath: 'en/en_GB/alan/medium',
+    displayName: 'Bilbo',
+    role: 'Color & Lore Analyst',
+    lengthScale: 0.95,
+    noiseScale: 0.667,
+    noiseW: 0.80,
+  },
+};
+
+const PRONUNCIATION_RULES = [
+  [/\bMEHL\b/gi, 'M. E. H. L.'],
+  [/\b[ÉE]owyn\b/gi, 'Ay-oh-win'],
+  [/\b[ÉE]omer\b/gi, 'Ay-oh-mair'],
+  [/\bTh[ée]oden\b/gi, 'Thay-oh-den'],
+  [/\bOsgiliath\b/gi, 'Oz-gilly-ath'],
+  [/\bMinas\s+Tirith\b/gi, 'Minnas Teerith'],
+  [/\bLothl[óo]rien\b/gi, 'Loth-lorien'],
+  [/\bC[íi]rdan\b/gi, 'Keer-dahn'],
+  [/\bD[áa]in\b/gi, 'Dah-in'],
+  [/\bSm[ée]agol\b/gi, 'Smee-gull'],
+  [/\bD[ée]agol\b/gi, 'Day-gull'],
+  [/\bGl[óo]in\b/gi, 'Glow-in'],
+  [/\b[ÓO]in\b/gi, 'Oh-in'],
+  [/\bCeleborn\b/gi, 'Kell-eh-born'],
+  [/\bR[úu]mil\b/gi, 'Roo-mill'],
+  [/\bUgl[úu]k\b/gi, 'Oog-look'],
+  [/\bGrishn[áa]kh\b/gi, 'Grish-nahk'],
+  [/\bBeregond\b/gi, 'Bair-eh-gond'],
+  [/\bBeregrond\b/gi, 'Bair-eh-gond'],
+  [/\bHalbarad\b/gi, 'Hal-bah-rad'],
+  [/\bCaras\s+Galadhon\b/gi, 'Kah-ras Gah-lah-don'],
+  [/\b2OT\b/gi, 'double overtime'],
+  [/\b3OT\b/gi, 'triple overtime'],
+  [/\bSOG\b/gi, 'shots on goal'],
+  [/\bSV%/gi, 'save percentage'],
+  [/\bGAA\b/gi, 'goals against average'],
+];
+
+function normalizeSpokenText(raw) {
+  let txt = String(raw || '').trim();
+  if (!txt) return '';
+  txt = txt.replace(/—/g, ', ').replace(/–/g, ' to ').replace(/•/g, ',');
+  for (const [re, repl] of PRONUNCIATION_RULES) txt = txt.replace(re, repl);
+  txt = txt.replace(/\s+/g, ' ').trim();
+  return txt.slice(0, 340);
+}
+
 const ttsState = {
   upstreamOk: null,
   upstreamCheckedAt: 0,
-  local: { state: 'idle', stage: '', port: 0, proc: null, error: null, python: null, restarts: 0 },
+  local: {
+    state: 'idle',
+    mode: null, // 'python' | 'native'
+    stage: '',
+    port: 0,
+    proc: null,
+    workers: null,
+    cache: new Map(),
+    tmpSeq: 0,
+    error: null,
+    python: null,
+    restarts: 0,
+  },
 };
 
 function ttsLog(msg) { console.log(`[voices] ${msg}`); }
 
-function runCmd(cmd, args, { timeoutMs = 20000, onLine = null } = {}) {
+function runCmd(cmd, args, { timeoutMs = 20000, onLine = null, cwd = ROOT } = {}) {
   return new Promise((resolve) => {
     let out = '';
     let child;
     try {
-      child = spawn(cmd, args, { cwd: ROOT, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       return resolve({ code: -1, out: String(e.message || e) });
     }
@@ -237,12 +318,76 @@ function venvPython() {
     : path.join(TTS_DIR, 'venv', 'bin', 'python');
 }
 
+function discoverWindowsPythons() {
+  if (process.platform !== 'win32') return [];
+  const found = [];
+  const seen = new Set();
+  const addExe = (exe, extra = []) => {
+    if (!exe) return;
+    const key = exe.toLowerCase();
+    if (seen.has(key)) return;
+    try {
+      if (fs.existsSync(exe) && fs.statSync(exe).isFile()) {
+        seen.add(key);
+        found.push([exe, ...extra]);
+      }
+    } catch { /* ignore */ }
+  };
+
+  const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const progFiles = process.env.ProgramFiles || 'C:\\Program Files';
+  const progFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const userHome = os.homedir();
+
+  addExe(path.join(process.env.SystemRoot || 'C:\\Windows', 'py.exe'), ['-3']);
+  addExe(path.join(localApp, 'Programs', 'Python', 'Launcher', 'py.exe'), ['-3']);
+
+  const scanPythonSubdirs = (parentDir) => {
+    try {
+      if (!fs.existsSync(parentDir)) return;
+      const entries = fs.readdirSync(parentDir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && /^Python3\d+/i.test(d.name))
+        .map((d) => d.name)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const dirName of entries) {
+        addExe(path.join(parentDir, dirName, 'python.exe'));
+      }
+    } catch { /* ignore */ }
+  };
+
+  scanPythonSubdirs(path.join(localApp, 'Programs', 'Python'));
+  scanPythonSubdirs(progFiles);
+  scanPythonSubdirs(progFilesX86);
+  scanPythonSubdirs('C:\\');
+
+  // Microsoft Store real Python installs (skipping the 0-byte WindowsApps stub)
+  try {
+    const pkgDir = path.join(localApp, 'Packages');
+    if (fs.existsSync(pkgDir)) {
+      for (const d of fs.readdirSync(pkgDir, { withFileTypes: true })) {
+        if (d.isDirectory() && /^PythonSoftwareFoundation\.Python\.3\./i.test(d.name)) {
+          const localCachePy = path.join(localApp, 'Microsoft', 'WindowsApps', d.name, 'python.exe');
+          addExe(localCachePy);
+        }
+      }
+    }
+  } catch { /* ignore */ }
+
+  for (const condaDir of ['miniconda3', 'anaconda3', 'miniforge3']) {
+    addExe(path.join(userHome, condaDir, 'python.exe'));
+    addExe(path.join('C:\\ProgramData', condaDir, 'python.exe'));
+  }
+  return found;
+}
+
 async function findPiperPython() {
   const L = ttsState.local;
   const candidates = [];
   if (process.env.HSIM_TTS_PYTHON) candidates.push([process.env.HSIM_TTS_PYTHON]);
   if (fs.existsSync(venvPython())) candidates.push([venvPython()]);
-  const system = process.platform === 'win32' ? [['py', '-3'], ['python'], ['python3']] : [['python3'], ['python']];
+  const system = process.platform === 'win32'
+    ? [['py', '-3'], ['python'], ['python3'], ...discoverWindowsPythons()]
+    : [['python3'], ['python']];
   candidates.push(...system);
 
   L.stage = 'checking Python for piper-tts';
@@ -256,7 +401,7 @@ async function findPiperPython() {
     const r = await runCmd(c[0], [...c.slice(1), '-c', 'import sys; assert sys.version_info >= (3, 9); print(sys.version)']);
     if (r.code === 0) { basePy = c; break; }
   }
-  if (!basePy) throw new Error('Python 3.9+ was not found (install it from python.org and tick "Add python.exe to PATH")');
+  if (!basePy) throw new Error('Python 3.9+ was not found');
   await fsp.mkdir(TTS_DIR, { recursive: true });
   if (!fs.existsSync(venvPython())) {
     L.stage = 'creating .tts/venv';
@@ -273,20 +418,317 @@ async function findPiperPython() {
   return [venvPython()];
 }
 
+// ---------------------------------------------------------------------------
+// Zero-Python Standalone Native Piper Engine (Windows / Linux / macOS)
+// ---------------------------------------------------------------------------
+
+function resolveNativePiperAsset() {
+  const plat = process.platform;
+  const arch = process.arch;
+  if (plat === 'win32') {
+    return { asset: 'piper_windows_amd64.zip', exeRel: path.join('piper', 'piper.exe'), isZip: true };
+  }
+  if (plat === 'linux') {
+    if (arch === 'x64') return { asset: 'piper_linux_x86_64.tar.gz', exeRel: path.join('piper', 'piper'), isZip: false };
+    if (arch === 'arm64') return { asset: 'piper_linux_aarch64.tar.gz', exeRel: path.join('piper', 'piper'), isZip: false };
+  }
+  if (plat === 'darwin') {
+    if (arch === 'arm64') return { asset: 'piper_macos_aarch64.tar.gz', exeRel: path.join('piper', 'piper'), isZip: false };
+    if (arch === 'x64') return { asset: 'piper_macos_x64.tar.gz', exeRel: path.join('piper', 'piper'), isZip: false };
+  }
+  return null;
+}
+
+async function downloadFileToDisk(url, destPath) {
+  await fsp.mkdir(path.dirname(destPath), { recursive: true });
+  const tmpPath = `${destPath}.${process.pid}.part`;
+  const resp = await fetch(url, {
+    redirect: 'follow',
+    headers: { 'User-Agent': 'hockey-simulator-tts' },
+    signal: AbortSignal.timeout(10 * 60000),
+  });
+  if (!resp.ok || !resp.body) {
+    throw new Error(`HTTP ${resp.status} downloading ${url}`);
+  }
+  const fileOut = fs.createWriteStream(tmpPath);
+  try {
+    await pipeline(Readable.fromWeb(resp.body), fileOut);
+    await fsp.rename(tmpPath, destPath);
+  } catch (e) {
+    try { await fsp.unlink(tmpPath); } catch { /* ignore */ }
+    throw e;
+  }
+}
+
+async function ensureNativePiperBinary() {
+  const spec = resolveNativePiperAsset();
+  if (!spec) throw new Error(`No standalone Piper binary for ${process.platform}/${process.arch}`);
+  const binDir = path.join(TTS_DIR, 'piper_bin');
+  const exePath = path.join(binDir, spec.exeRel);
+  const espeakDir = path.join(path.dirname(exePath), 'espeak-ng-data');
+  if (fs.existsSync(exePath) && fs.existsSync(espeakDir)) {
+    return { exePath, espeakDir };
+  }
+
+  const L = ttsState.local;
+  await fsp.mkdir(binDir, { recursive: true });
+  const archivePath = path.join(binDir, spec.asset);
+  if (!fs.existsSync(archivePath)) {
+    L.stage = `downloading standalone Piper voice engine (${spec.asset})`;
+    ttsLog(`No Python needed — downloading standalone Piper voice engine (${spec.asset}, ~22 MB, one time)…`);
+    await downloadFileToDisk(`${PIPER_RELEASE_BASE}/${spec.asset}`, archivePath);
+  }
+
+  L.stage = 'extracting standalone Piper voice engine';
+  ttsLog('Extracting standalone Piper voice engine…');
+  if (spec.isZip) {
+    let extracted = false;
+    const tarRes = await runCmd('tar', ['-xf', archivePath, '-C', binDir], { timeoutMs: 120000 });
+    if (tarRes.code === 0 && fs.existsSync(exePath)) {
+      extracted = true;
+    }
+    if (!extracted && process.platform === 'win32') {
+      const psCmd = `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${binDir.replace(/'/g, "''")}' -Force`;
+      const psRes = await runCmd('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], { timeoutMs: 180000 });
+      if (psRes.code !== 0 && !fs.existsSync(exePath)) {
+        throw new Error('Could not extract Piper zip: ' + psRes.out.slice(-400));
+      }
+    }
+  } else {
+    const tarRes = await runCmd('tar', ['-xzf', archivePath, '-C', binDir], { timeoutMs: 120000 });
+    if (tarRes.code !== 0) throw new Error('Could not extract Piper tar.gz: ' + tarRes.out.slice(-400));
+  }
+
+  if (!fs.existsSync(exePath)) {
+    throw new Error(`Piper binary missing after extraction (${exePath})`);
+  }
+  if (process.platform !== 'win32') {
+    try { await fsp.chmod(exePath, 0o755); } catch { /* ignore */ }
+  }
+  try { await fsp.unlink(archivePath); } catch { /* ignore */ }
+  return { exePath, espeakDir };
+}
+
+async function ensureVoiceModelsDownloaded() {
+  const L = ttsState.local;
+  await fsp.mkdir(VOICE_CACHE_DIR, { recursive: true });
+  for (const cfg of Object.values(SPEAKER_CONFIGS)) {
+    for (const ext of ['.onnx.json', '.onnx']) {
+      const dest = path.join(VOICE_CACHE_DIR, cfg.voiceName + ext);
+      if (!fs.existsSync(dest)) {
+        L.stage = `downloading ${cfg.voiceName}${ext}`;
+        ttsLog(`Downloading voice model ${cfg.voiceName}${ext} …`);
+        await downloadFileToDisk(`${HF_VOICE_BASE}/${cfg.hfPath}/${cfg.voiceName}${ext}?download=true`, dest);
+      }
+    }
+  }
+}
+
+async function readCompleteWavFile(wavPath) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try {
+      const buf = await fsp.readFile(wavPath);
+      if (buf.length >= 44 && buf.toString('ascii', 0, 4) === 'RIFF') {
+        const expected = 8 + buf.readUInt32LE(4);
+        if (buf.length >= expected && expected > 44) return buf;
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+    await new Promise((r) => setTimeout(r, 8));
+  }
+  throw lastErr || new Error('Timed out reading synthesized WAV output');
+}
+
+function prepareNativeVoiceConfigSync(voiceName) {
+  const srcJson = path.join(VOICE_CACHE_DIR, `${voiceName}.onnx.json`);
+  const outJson = path.join(TTS_DIR, `${voiceName}.native.onnx.json`);
+  try {
+    const raw = JSON.parse(fs.readFileSync(srcJson, 'utf8'));
+    if (raw && raw.phoneme_id_map && typeof raw.phoneme_id_map === 'object') {
+      const cleanMap = {};
+      for (const [k, v] of Object.entries(raw.phoneme_id_map)) {
+        // Standalone C++ Piper requires single-codepoint phoneme keys (espeak-ng emits individual IPA codepoints)
+        if (Array.from(k).length === 1) cleanMap[k] = v;
+      }
+      raw.phoneme_id_map = cleanMap;
+    }
+    fs.mkdirSync(TTS_DIR, { recursive: true });
+    fs.writeFileSync(outJson, JSON.stringify(raw));
+    return outJson;
+  } catch {
+    return srcJson;
+  }
+}
+
+function spawnNativePiperWorker(speakerKey, exePath, espeakDir) {
+  const cfg = SPEAKER_CONFIGS[speakerKey];
+  const onnxPath = path.join(VOICE_CACHE_DIR, `${cfg.voiceName}.onnx`);
+  const jsonPath = prepareNativeVoiceConfigSync(cfg.voiceName);
+  const exeDir = path.dirname(exePath);
+  const env = { ...process.env };
+  if (process.platform === 'linux') {
+    env.LD_LIBRARY_PATH = exeDir + (env.LD_LIBRARY_PATH ? `:${env.LD_LIBRARY_PATH}` : '');
+  }
+  const args = [
+    '--model', onnxPath,
+    '--config', jsonPath,
+    '--espeak_data', espeakDir,
+    '--length_scale', String(cfg.lengthScale),
+    '--noise_scale', String(cfg.noiseScale),
+    '--noise_w', String(cfg.noiseW),
+    '--json-input',
+  ];
+  const child = spawn(exePath, args, {
+    cwd: exeDir,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env,
+  });
+
+  const pending = [];
+  let outBuf = '';
+  let deadErr = null;
+
+  child.stdout.on('data', (d) => {
+    outBuf += d.toString();
+    let nl;
+    while ((nl = outBuf.indexOf('\n')) >= 0) {
+      const line = outBuf.slice(0, nl).replace(/\r$/, '').trim();
+      outBuf = outBuf.slice(nl + 1);
+      if (!line) continue;
+      const waiter = pending.shift();
+      if (waiter) waiter.resolve(line);
+    }
+  });
+  child.stderr.on('data', () => { /* spdlog / onnxruntime info */ });
+  const failAll = (err) => {
+    deadErr = err;
+    while (pending.length) pending.shift().reject(err);
+  };
+  child.on('error', (e) => failAll(new Error(String(e.message || e))));
+  child.on('exit', (code) => failAll(new Error(`Piper worker (${speakerKey}) exited with code ${code}`)));
+
+  let chain = Promise.resolve();
+  const synthesizeToBuffer = (spokenText) => {
+    const run = async () => {
+      if (deadErr) throw deadErr;
+      const tmpDir = path.join(TTS_DIR, 'tmp');
+      await fsp.mkdir(tmpDir, { recursive: true });
+      const tmpWav = path.join(tmpDir, `${speakerKey}_${process.pid}_${++ttsState.local.tmpSeq}.wav`);
+      const waitLine = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const idx = pending.findIndex((p) => p.resolve === onRes);
+          if (idx >= 0) pending.splice(idx, 1);
+          reject(new Error(`Piper synthesis timed out (${speakerKey})`));
+        }, 25000);
+        const onRes = (val) => { clearTimeout(timer); resolve(val); };
+        const onRej = (err) => { clearTimeout(timer); reject(err); };
+        pending.push({ resolve: onRes, reject: onRej });
+      });
+      child.stdin.write(JSON.stringify({ text: spokenText, output_file: tmpWav }) + '\n');
+      await waitLine;
+      try {
+        return await readCompleteWavFile(tmpWav);
+      } finally {
+        fsp.unlink(tmpWav).catch(() => {});
+      }
+    };
+    const p = chain.then(run, run);
+    chain = p.catch(() => {});
+    return p;
+  };
+
+  return { child, synthesizeToBuffer };
+}
+
+async function startNativePiperTts() {
+  const L = ttsState.local;
+  L.mode = 'native';
+  L.state = 'starting';
+  L.error = null;
+  const { exePath, espeakDir } = await ensureNativePiperBinary();
+  await ensureVoiceModelsDownloaded();
+
+  L.state = 'loading';
+  L.stage = 'warming neural voices (Halbarad + Bilbo)';
+  const pbpWorker = spawnNativePiperWorker('pbp', exePath, espeakDir);
+  const colorWorker = spawnNativePiperWorker('color', exePath, espeakDir);
+  L.workers = { pbp: pbpWorker, color: colorWorker };
+
+  await Promise.all([
+    pbpWorker.synthesizeToBuffer('Game on.'),
+    colorWorker.synthesizeToBuffer('Game on.'),
+  ]);
+  L.state = 'ready';
+  L.stage = 'ready';
+  ttsLog('Neural commentary voices ready via standalone Piper (Halbarad + Bilbo, no Python required).');
+}
+
+async function synthesizeNativeWav(speaker, rawText) {
+  const L = ttsState.local;
+  const spk = String(speaker || '').toLowerCase().trim() === 'color' ? 'color' : 'pbp';
+  const spoken = normalizeSpokenText(rawText);
+  if (!spoken) {
+    const err = new Error('Empty commentary text.');
+    err.status = 400;
+    throw err;
+  }
+  const cacheKey = `${spk}|${spoken}`;
+  if (L.cache.has(cacheKey)) {
+    const hit = L.cache.get(cacheKey);
+    L.cache.delete(cacheKey);
+    L.cache.set(cacheKey, hit);
+    return hit;
+  }
+  if (L.state !== 'ready' || !L.workers || !L.workers[spk]) {
+    const err = new Error(L.error || `voices not ready (${L.stage})`);
+    err.status = 503;
+    throw err;
+  }
+  const wav = await L.workers[spk].synthesizeToBuffer(spoken);
+  L.cache.set(cacheKey, wav);
+  if (L.cache.size > 384) {
+    const oldest = L.cache.keys().next().value;
+    L.cache.delete(oldest);
+  }
+  return wav;
+}
+
 async function startLocalTts() {
   const L = ttsState.local;
   if (!LOCAL_TTS_ENABLED || L.state === 'starting' || L.state === 'loading' || L.state === 'ready') return;
   L.state = 'starting';
   L.error = null;
-  try {
-    if (!L.python) L.python = await findPiperPython();
-  } catch (e) {
-    L.state = 'failed';
-    L.error = String(e.message || e);
-    ttsLog(`Built-in neural voices unavailable: ${L.error}`);
-    ttsLog('Commentary will use the browser\'s built-in voices instead.');
-    return;
+
+  let pyErr = null;
+  if (!FORCE_NATIVE_PIPER) {
+    try {
+      if (!L.python) L.python = await findPiperPython();
+    } catch (e) {
+      pyErr = e;
+      L.python = null;
+    }
   }
+
+  // If Python isn't installed (or piper-tts couldn't install), automatically use standalone Native Piper!
+  if (!L.python) {
+    try {
+      await startNativePiperTts();
+      return;
+    } catch (nativeErr) {
+      L.state = 'failed';
+      L.mode = null;
+      const pyMsg = pyErr ? `${String(pyErr.message || pyErr)}; ` : '';
+      L.error = `${pyMsg}standalone Piper failed: ${String(nativeErr.message || nativeErr)}`;
+      ttsLog(`Built-in neural voices unavailable: ${L.error}`);
+      ttsLog('Commentary will use the browser\'s built-in voices instead.');
+      return;
+    }
+  }
+
+  L.mode = 'python';
   const [cmd, ...pre] = L.python;
   L.stage = 'launching voice engine';
   const child = spawn(cmd, [...pre, TTS_SIDECAR, '--port', '0'], {
@@ -332,6 +774,15 @@ function stopLocalTts() {
   shuttingDown = true;
   const p = ttsState.local.proc;
   if (p) { try { p.stdin.end(); } catch { /* ignore */ } try { p.kill(); } catch { /* ignore */ } }
+  const workers = ttsState.local.workers;
+  if (workers) {
+    for (const w of Object.values(workers)) {
+      if (w && w.child) {
+        try { w.child.stdin.end(); } catch { /* ignore */ }
+        try { w.child.kill(); } catch { /* ignore */ }
+      }
+    }
+  }
 }
 process.on('exit', stopLocalTts);
 process.on('SIGHUP', () => process.exit(0)); // console window closed (Windows) / terminal hangup
@@ -351,7 +802,7 @@ async function checkUpstreamTts(force = false) {
 }
 
 async function initTts() {
-  if (await checkUpstreamTts(true)) {
+  if (!FORCE_NATIVE_PIPER && await checkUpstreamTts(true)) {
     ttsLog(`Using MEHL server voices at ${TTS_URL}`);
     return;
   }
@@ -383,18 +834,67 @@ async function proxyTo(base, req, res, url, body, timeoutMs) {
   res.end(req.method === 'HEAD' ? undefined : data);
 }
 
+async function handleNativeTtsHttp(req, res, url, body, isStatus) {
+  const L = ttsState.local;
+  if (isStatus) {
+    const speakers = {};
+    for (const [k, v] of Object.entries(SPEAKER_CONFIGS)) {
+      speakers[k] = { name: v.displayName, role: v.role, voice: v.voiceName };
+    }
+    return sendJson(res, 200, {
+      available: L.state === 'ready' || L.state === 'starting' || L.state === 'loading',
+      ready: L.state === 'ready',
+      loading: L.state === 'starting' || L.state === 'loading',
+      stage: L.stage,
+      error: L.error,
+      engine: 'piper-native (built-in game server voices, zero Python)',
+      speakers,
+    });
+  }
+  let speaker = 'pbp';
+  let text = '';
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    speaker = url.searchParams.get('speaker') || 'pbp';
+    text = url.searchParams.get('text') || '';
+  } else {
+    let payload = {};
+    try { payload = body && body.length ? JSON.parse(body.toString('utf8')) : {}; } catch {
+      return sendJson(res, 400, { detail: 'Invalid JSON body.' });
+    }
+    speaker = payload.speaker || 'pbp';
+    text = payload.text || '';
+  }
+  try {
+    const wav = await synthesizeNativeWav(speaker, text);
+    res.writeHead(200, {
+      'Content-Type': 'audio/wav',
+      'Content-Length': wav.length,
+      'Cache-Control': 'no-cache',
+      'Access-Control-Allow-Origin': '*',
+    });
+    return res.end(req.method === 'HEAD' ? undefined : wav);
+  } catch (e) {
+    const code = e.status || 503;
+    return sendJson(res, code, { detail: String(e.message || e), stage: L.stage });
+  }
+}
+
 async function proxyTts(req, res, url) {
   const isStatus = url.pathname.replace(/\/+$/, '') === '/api/tts/status';
   try {
     let body;
     if (req.method !== 'GET' && req.method !== 'HEAD') body = await readBody(req, 256 * 1024);
     const L = ttsState.local;
-    // Built-in voices already warm → use them.
-    if (L.state === 'ready' && L.port) {
+    // Built-in standalone native Piper voices ready → serve directly from Node!
+    if (L.mode === 'native' && L.state === 'ready') {
+      return await handleNativeTtsHttp(req, res, url, body, isStatus);
+    }
+    // Built-in Python sidecar voices already warm → use them.
+    if (L.mode === 'python' && L.state === 'ready' && L.port) {
       return await proxyTo(`http://127.0.0.1:${L.port}/api/tts`, req, res, url, body, 30000);
     }
     // MEHL server running → use it.
-    if (await checkUpstreamTts()) {
+    if (!FORCE_NATIVE_PIPER && await checkUpstreamTts()) {
       try {
         return await proxyTo(TTS_URL, req, res, url, body, TTS_TIMEOUT_MS);
       } catch (e) {
@@ -404,8 +904,11 @@ async function proxyTts(req, res, url) {
     }
     // Otherwise make sure the built-in engine is (being) started.
     if (L.state === 'idle') startLocalTts();
-    if (L.state === 'loading' && L.port && isStatus) {
+    if (L.mode === 'python' && L.state === 'loading' && L.port && isStatus) {
       return await proxyTo(`http://127.0.0.1:${L.port}/api/tts`, req, res, url, body, 5000);
+    }
+    if (L.mode === 'native' && (L.state === 'starting' || L.state === 'loading') && isStatus) {
+      return await handleNativeTtsHttp(req, res, url, body, true);
     }
     const warming = L.state === 'starting' || L.state === 'loading';
     if (isStatus) {
@@ -415,7 +918,7 @@ async function proxyTts(req, res, url) {
         loading: warming,
         stage: L.stage || L.state,
         error: L.error,
-        engine: 'piper-tts (built-in game server voices)',
+        engine: L.mode === 'native' ? 'piper-native (built-in game server voices)' : 'piper-tts (built-in game server voices)',
       });
     }
     return sendJson(res, warming ? 503 : 502, { ok: false, available: warming, stage: L.stage, error: L.error || 'voices not ready' });

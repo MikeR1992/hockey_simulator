@@ -38,6 +38,11 @@ const CRAZINESS_SHORT = {
   1: '1 (Majors + Shatter)',
   2: '2 (Full: Big Ben + RingDudes)'
 };
+const BOOTH_LABELS = {
+  voice: 'Voice + Captions',
+  captions: 'Captions Only',
+  off: 'Off'
+};
 
 const SNAP_INTERVAL_MS = 33;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -45,11 +50,12 @@ const pingClass = ms => (ms == null ? 'ph-dot-gray' : ms < 80 ? 'ph-dot-green' :
 const SFX_LOCAL_ONLY = new Set(['updateSkating', 'ensureContext', 'setEnabled', 'setVolume', 'setCommentaryDucking']);
 
 function loadSettings() {
-  const def = { gameLength: 'broadcast20', craziness: 2, overtime: true, pregame: false, replays: true, cutscenes: true, camera: 'game', immersive: true, seriesLength: 7, playoffTeams: 8, gamesPerTeam: 16 };
+  const def = { gameLength: 'broadcast20', craziness: 2, booth: 'voice', overtime: true, pregame: false, replays: true, cutscenes: true, camera: 'game', immersive: true, seriesLength: 7, playoffTeams: 8, gamesPerTeam: 16 };
   try {
     const merged = { ...def, ...(JSON.parse(localStorage.getItem('hsim_play_settings') || '{}')) };
     const cz = Number(merged.craziness);
     merged.craziness = (cz === 0 || cz === 1 || cz === 2) ? cz : 2;
+    if (!['voice', 'captions', 'off'].includes(merged.booth)) merged.booth = 'voice';
     return merged;
   } catch (_) { return def; }
 }
@@ -312,7 +318,11 @@ class PlayHub {
       if (JSON.stringify([this.state.matchup, this.state.teamNames]) !== prevMatchup) this.api.refreshScoreboardHeader();
     });
     net.on('log', msg => { if (this.mode === 'guest') this.api.pushGuestLog(msg.text, msg.side, msg.hl); });
-    net.on('sub', msg => { if (this.mode === 'guest') this.api.showSubtitle(msg.line); });
+    net.on('sub', msg => {
+      if (this.mode !== 'guest') return;
+      if (this.api.speakGuestSubtitle) this.api.speakGuestSubtitle(msg.line);
+      else this.api.showSubtitle(msg.line);
+    });
     net.on('final', msg => { if (this.mode === 'guest' && msg.result) this.api.showBoxScore(msg.result); });
     net.on('toast', msg => { if (this.mode === 'guest') this._toast(msg.text, msg.kind || 'ok'); });
     net.on('phud', msg => {
@@ -830,7 +840,14 @@ class PlayHub {
   }
 
   onSubtitle(line) {
-    if (this.isOnlineHost && this.match && this.guestCount > 0) this.net.send({ t: 'sub', line: line ? { text: line.text, name: line.name, badge: line.badge, color: line.color, speaker: line.speaker } : null });
+    if (this.isOnlineHost && this.match && this.guestCount > 0) {
+      this.net.send({
+        t: 'sub',
+        line: line
+          ? { text: line.text, name: line.name, badge: line.badge, color: line.color, speaker: line.speaker, major: Boolean(line.major) }
+          : null
+      });
+    }
   }
 
   _wrapSfx() {
@@ -1077,6 +1094,20 @@ class PlayHub {
         if (this.api.setImmersiveMode && ((this.mode === 'host' && this.match) || (this.mode === 'guest' && this.guestInGame))) {
           this.api.setImmersiveMode(Boolean(this.settings.immersive));
         }
+        this.dirty = true;
+      }
+      return;
+    }
+    if (act === 'cycleBooth') {
+      if (!from) {
+        const order = ['voice', 'captions', 'off'];
+        const cur = order.includes(this.settings.booth) ? this.settings.booth : 'voice';
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        this.settings.booth = next;
+        try { localStorage.setItem('hsim_play_settings', JSON.stringify(this.settings)); } catch (_) { /* ignore */ }
+        if (this.api.setBoothMode) this.api.setBoothMode(next);
+        if (next === 'voice' && this.api.unlockAudio) this.api.unlockAudio();
+        this._syncFocusBanner();
         this.dirty = true;
       }
       return;
@@ -1758,9 +1789,27 @@ class PlayHub {
     const focusBanner = document.createElement('div');
     focusBanner.className = 'ph-focus-banner ph-hidden';
     focusBanner.textContent = '🎮 Game window unfocused — click anywhere on the ice so Chrome/Edge receives Xbox controller input';
-    focusBanner.addEventListener('click', () => { window.focus(); this._syncFocusBanner(); });
+    focusBanner.addEventListener('click', () => { window.focus(); if (this.api.unlockAudio) this.api.unlockAudio(); this._syncFocusBanner(); });
     document.body.appendChild(focusBanner);
     this.focusBanner = focusBanner;
+
+    const audioBanner = document.createElement('div');
+    audioBanner.className = 'ph-focus-banner ph-hidden';
+    audioBanner.style.cursor = 'pointer';
+    audioBanner.textContent = '🔊 Click anywhere once to enable announcer voices & rink audio';
+    audioBanner.addEventListener('click', () => {
+      if (this.api.unlockAudio) this.api.unlockAudio();
+      setTimeout(() => this._syncFocusBanner(), 80);
+    });
+    document.body.appendChild(audioBanner);
+    this.audioBanner = audioBanner;
+
+    const onGestureUnlock = () => {
+      if (this.api.unlockAudio) this.api.unlockAudio();
+      setTimeout(() => this._syncFocusBanner(), 80);
+    };
+    window.addEventListener('pointerdown', onGestureUnlock, { passive: true });
+    window.addEventListener('keydown', onGestureUnlock, { passive: true });
 
     const onWake = () => {
       if (this.mode !== 'guest') this._pollLocalDevices();
@@ -1783,7 +1832,13 @@ class PlayHub {
       ? (Array.from(this.input.devices.values()).some(d => d.kind === 'gamepad') || Boolean(this._announced && Array.from(this._announced).some(id => id !== 'kb')))
       : Array.from(this.devices.values()).some(d => d.owner === 'local' && d.kind === 'gamepad');
     const unfocused = typeof document.hasFocus === 'function' ? !document.hasFocus() : false;
-    this.focusBanner.classList.toggle('ph-hidden', !(inGame && hasLocalPad && unfocused));
+    const showFocus = Boolean(inGame && hasLocalPad && unfocused);
+    this.focusBanner.classList.toggle('ph-hidden', !showFocus);
+    if (this.audioBanner) {
+      const audioLocked = Boolean(this.api.isAudioLocked && this.api.isAudioLocked());
+      const showAudio = Boolean(!showFocus && audioLocked && (inGame || this.mode === 'guest'));
+      this.audioBanner.classList.toggle('ph-hidden', !showAudio);
+    }
   }
 
   open() {
@@ -2225,6 +2280,7 @@ class PlayHub {
   _renderSettings(m) {
     const s = m.settings || this.settings;
     const localImm = this.settings.immersive !== false;
+    const localBooth = BOOTH_LABELS[this.settings.booth || 'voice'] || BOOTH_LABELS.voice;
     const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
     const onOff = v => (v ? 'On' : 'Off');
     return `
@@ -2233,6 +2289,7 @@ class PlayHub {
         <div class="ph-row ph-wrap">
           ${this._btn(isFs ? '✕ Exit Full Screen' : '⛶ Full Screen', 'toggleFullscreen')}
           ${this._btn(`🖥 Screen mode: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
+          ${this._btn(`🎙 Commentary: ${esc(localBooth)}`, 'cycleBooth')}
           ${this._btn(`⏱ Game length: ${esc((GAME_LENGTHS[s.gameLength] || GAME_LENGTHS.broadcast20).label)}`, 'setting', 'gameLength')}
           ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_LABELS[s.craziness ?? 2])}`, 'setting', 'craziness')}
           ${this._btn(`Overtime: ${s.overtime ? 'Sudden death' : 'Allow ties'}`, 'setting', 'overtime')}
@@ -2244,7 +2301,7 @@ class PlayHub {
           ${this._btn(`Playoff series: best of ${s.seriesLength}`, 'setting', `seriesLength|${s.seriesLength === 7 ? 5 : s.seriesLength === 5 ? 3 : s.seriesLength === 3 ? 1 : 7}`)}
         </div>
         <p class="ph-note"><b>Craziness:</b> 0 = Regular penalties only • 1 = +10-minute Majors &amp; breaking apart / House-of-Healing comeback • 2 = +Big Ben glass crash &amp; The RingDudes fan invasion.</p>
-        <p class="ph-note">Online games skip the pre-game show. Instant replays and cutscenes play for everyone (the host's screen is mirrored to guests); cutscenes skip once more than 50% of players press Start / A.</p>
+        <p class="ph-note">Online games skip the pre-game show. Instant replays, cutscenes, and announcer voices play for everyone (click anywhere on the page once after joining so your browser unlocks audio); cutscenes skip once more than 50% of players press Start / A.</p>
         <div class="ph-controls">
           <div><h3>🎮 Xbox controller</h3><table class="ph-table">${PAD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>
           <div><h3>⌨️ Keyboard</h3><table class="ph-table">${KEYBOARD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>
@@ -2255,6 +2312,7 @@ class PlayHub {
 
   _renderPause(m) {
     const localImm = this.settings.immersive !== false;
+    const localBooth = BOOTH_LABELS[this.settings.booth || 'voice'] || BOOTH_LABELS.voice;
     const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
     return `
       <div class="ph-pause">
@@ -2263,6 +2321,7 @@ class PlayHub {
           ${this._btn('▶ Resume', 'resume', '', 'ph-primary')}
           ${this._btn(isFs ? '✕ Exit Full Screen' : '⛶ Full Screen', 'toggleFullscreen')}
           ${this._btn(`🖥 Screen: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
+          ${this._btn(`🎙 Commentary: ${esc(localBooth)}`, 'cycleBooth')}
           ${this._btn('🎮 Change sides / locked players', 'changeControls')}
           ${this._btn(`🎥 Camera: ${esc((m.settings || this.settings).camera)}`, 'setting', 'camera')}
           ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}

@@ -678,12 +678,42 @@ export class CommentaryDirector {
 
   _installAudioUnlock() {
     if (typeof window === 'undefined') return;
+    this._userGestureSeen = false;
     const unlock = () => {
-      if (this.mode === 'voice') this._ensureVoiceContext();
+      this._userGestureSeen = true;
+      if (this.mode === 'voice') this.unlockAudio();
     };
-    ['pointerdown', 'keydown', 'touchstart'].forEach(ev => {
+    ['pointerdown', 'click', 'keydown', 'touchstart'].forEach(ev => {
       window.addEventListener(ev, unlock, { passive: true });
     });
+  }
+
+  unlockAudio() {
+    const ctx = this._ensureVoiceContext();
+    if (this.sfx && typeof this.sfx.ensureContext === 'function') {
+      this.sfx.ensureContext();
+    }
+    if (this._suspendedRemoteLine) {
+      const pending = this._suspendedRemoteLine;
+      this._suspendedRemoteLine = null;
+      if (this.mode === 'voice' && Date.now() - pending.at < 6500 && !this.currentSpeech) {
+        if (ctx && ctx.state === 'suspended') {
+          ctx.resume().then(() => {
+            if (!this.currentSpeech && this.mode === 'voice') this._playRemoteTurn(pending.line);
+          }).catch(() => {});
+        } else {
+          this._playRemoteTurn(pending.line);
+        }
+      }
+    }
+    return ctx;
+  }
+
+  isAudioLocked() {
+    if (this.mode !== 'voice') return false;
+    if (this.audioCtx) return this.audioCtx.state === 'suspended';
+    if (this.sfx && this.sfx.ctx) return this.sfx.ctx.state === 'suspended';
+    return !this._userGestureSeen;
   }
 
   _ensureVoiceContext() {
@@ -778,6 +808,8 @@ export class CommentaryDirector {
     for (const tid of this.pendingTimers) clearTimeout(tid);
     this.pendingTimers.clear();
     this.queue.length = 0;
+    if (this.remoteQueue) this.remoteQueue.length = 0;
+    this._suspendedRemoteLine = null;
     this._stopCurrentAudioOnly();
     if (clearSubtitle && this.onSubtitle) {
       this.onSubtitle(null);
@@ -794,6 +826,7 @@ export class CommentaryDirector {
       try { this.activeSource.stop(); } catch (_) {}
       this.activeSource = null;
     }
+    this._activeBufferEndsAt = 0;
     if (typeof window !== 'undefined' && window.speechSynthesis) {
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
@@ -884,6 +917,171 @@ export class CommentaryDirector {
     }
   }
 
+  /**
+   * Speaks a synchronized commentary subtitle received by an online multiplayer guest
+   * from the host (`net.on('sub', ...)`), using the server's cached Piper neural voices
+   * (or falling back to dual-voice browser Web Speech API when neural voices are unavailable).
+   */
+  speakRemoteSubtitle(line) {
+    if (!line || !line.text) {
+      if (this.remoteQueue) this.remoteQueue.length = 0;
+      this._suspendedRemoteLine = null;
+      this._stopCurrentAudioOnly();
+      return;
+    }
+    if (this.mode !== 'voice') return;
+
+    const spk = line.speaker === 'color' ? 'color' : 'pbp';
+    const cleanText = String(line.text).trim();
+    if (!cleanText) return;
+
+    const nowMs = Date.now();
+    const dedupKey = `${spk}|${cleanText}`;
+    if (this._lastRemoteKey === dedupKey && nowMs - (this._lastRemoteAt || 0) < 1500) {
+      return;
+    }
+    this._lastRemoteKey = dedupKey;
+    this._lastRemoteAt = nowMs;
+
+    if (!this.remoteQueue) this.remoteQueue = [];
+    const item = { speaker: spk, text: cleanText, major: Boolean(line.major) };
+
+    if (this.currentSpeech) {
+      const remSec = (this.audioCtx && this._activeBufferEndsAt)
+        ? Math.max(0, this._activeBufferEndsAt - this.audioCtx.currentTime)
+        : 0;
+      // Interrupt immediately on major calls (Goal, 10-Min Major, Big Ben, RingDudes) or if host interrupted mid-sentence
+      if (item.major || remSec > 1.15) {
+        this.remoteQueue.length = 0;
+        this._stopCurrentAudioOnly();
+      } else {
+        // Turn 2 arrived slightly before Turn 1 finished on the guest: prefetch & chain seamlessly!
+        if (this.remoteQueue.length >= 2) this.remoteQueue.shift();
+        this.remoteQueue.push(item);
+        if (this.neuralAvailable !== false) {
+          this._fetchNeuralAudioBuffer(item.speaker, item.text);
+        }
+        return;
+      }
+    }
+
+    this._playRemoteTurn(item);
+  }
+
+  _advanceRemoteQueue() {
+    if (!this.remoteQueue || this.remoteQueue.length === 0) return;
+    const next = this.remoteQueue.shift();
+    this._playRemoteTurn(next);
+  }
+
+  _playRemoteTurn(turn) {
+    if (this.mode !== 'voice' || !turn || !turn.text) {
+      this._advanceRemoteQueue();
+      return;
+    }
+
+    let cancelled = false;
+    this.currentSpeech = {
+      priority: turn.major ? 4 : 2,
+      isBanter: false,
+      cancelFn: () => {
+        cancelled = true;
+        if (this.activeSource) {
+          try { this.activeSource.stop(); } catch (_) {}
+          this.activeSource = null;
+        }
+        this._activeBufferEndsAt = 0;
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
+      }
+    };
+
+    (async () => {
+      const ctx = this._ensureVoiceContext();
+      if (ctx && ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+      if (cancelled) return;
+
+      // If browser autoplay still holds AudioContext suspended (guest hasn't clicked the tab yet),
+      // save this fresh line so the guest's first click/keypress plays it instead of hanging the queue!
+      if (ctx && ctx.state === 'suspended') {
+        this._suspendedRemoteLine = { line: turn, at: Date.now() };
+        // Prefetch the WAV into RAM cache anyway so it plays instantly on click!
+        if (this.neuralAvailable !== false) {
+          this._fetchNeuralAudioBuffer(turn.speaker, turn.text).catch(() => {});
+        }
+        this.currentSpeech = null;
+        return;
+      }
+
+      const audioBuf = await this._fetchNeuralAudioBuffer(turn.speaker, turn.text);
+      if (cancelled) return;
+
+      if (audioBuf && this.audioCtx && this.audioCtx.state === 'running') {
+        if (this.sfx && this.sfx.setCommentaryDucking) {
+          this.sfx.setCommentaryDucking(true);
+        }
+        const src = this.audioCtx.createBufferSource();
+        src.buffer = audioBuf;
+        src.connect(this._voiceInput || this.audioCtx.destination);
+        this.activeSource = src;
+        this._activeBufferEndsAt = this.audioCtx.currentTime + (audioBuf.duration || 0);
+        src.onended = () => {
+          if (this.activeSource === src) {
+            this.activeSource = null;
+            this._activeBufferEndsAt = 0;
+          }
+          if (cancelled) return;
+          this.currentSpeech = null;
+          if (this.sfx && this.sfx.setCommentaryDucking && (!this.remoteQueue || this.remoteQueue.length === 0)) {
+            this.sfx.setCommentaryDucking(false);
+          }
+          this._advanceRemoteQueue();
+        };
+        src.start(0);
+        return;
+      }
+
+      const neuralWarming = this.neuralAvailable && !this.neuralReady;
+      if (!neuralWarming && typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
+        const utter = new SpeechSynthesisUtterance(this._prepareSpeechText(turn.text));
+        const voices = window.speechSynthesis.getVoices() || [];
+        const enVoices = voices.filter(v => /^en/i.test(v.lang));
+        if (turn.speaker === 'color') {
+          utter.voice = enVoices.find(v => /GB|UK|Daniel|Arthur|George|Oliver/i.test(v.name + v.lang)) || enVoices[1] || enVoices[0] || null;
+          utter.rate = 1.0;
+          utter.pitch = 0.94;
+        } else {
+          utter.voice = enVoices.find(v => /US|Guy|Ryan|Alex|David|Google US/i.test(v.name + v.lang)) || enVoices[0] || null;
+          utter.rate = 1.08;
+          utter.pitch = 1.04;
+        }
+        if (this.sfx && this.sfx.setCommentaryDucking) this.sfx.setCommentaryDucking(true);
+        utter.onend = () => {
+          if (cancelled) return;
+          this.currentSpeech = null;
+          if (this.sfx && this.sfx.setCommentaryDucking && (!this.remoteQueue || this.remoteQueue.length === 0)) {
+            this.sfx.setCommentaryDucking(false);
+          }
+          this._advanceRemoteQueue();
+        };
+        utter.onerror = () => {
+          if (cancelled) return;
+          this.currentSpeech = null;
+          if (this.sfx && this.sfx.setCommentaryDucking) this.sfx.setCommentaryDucking(false);
+          this._advanceRemoteQueue();
+        };
+        window.speechSynthesis.speak(utter);
+        return;
+      }
+
+      this.currentSpeech = null;
+      this._advanceRemoteQueue();
+    })();
+  }
+
   _speakTurn(turn) {
     if (this.mode === 'off' || !turn || !turn.text) {
       this._advanceQueue();
@@ -900,7 +1098,8 @@ export class CommentaryDirector {
         name: meta.name,
         badge: meta.badge,
         color: meta.color,
-        text: cleanText
+        text: cleanText,
+        major: Boolean((turn.priority || 0) >= 4)
       });
     }
 
@@ -932,6 +1131,7 @@ export class CommentaryDirector {
           try { this.activeSource.stop(); } catch (_) {}
           this.activeSource = null;
         }
+        this._activeBufferEndsAt = 0;
         if (typeof window !== 'undefined' && window.speechSynthesis) {
           try { window.speechSynthesis.cancel(); } catch (_) {}
         }
@@ -961,8 +1161,12 @@ export class CommentaryDirector {
         src.buffer = audioBuf;
         src.connect(this._voiceInput || this.audioCtx.destination);
         this.activeSource = src;
+        this._activeBufferEndsAt = this.audioCtx.currentTime + (audioBuf.duration || 0);
         src.onended = () => {
-          if (this.activeSource === src) this.activeSource = null;
+          if (this.activeSource === src) {
+            this.activeSource = null;
+            this._activeBufferEndsAt = 0;
+          }
           if (cancelled) return;
           this.currentSpeech = null;
           if (this.sfx && this.sfx.setCommentaryDucking && this.queue.length === 0) {
