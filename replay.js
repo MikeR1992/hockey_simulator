@@ -221,6 +221,16 @@ export class InstantReplayController {
     }
 
     snap.bigBen = state.bigBen ? { ...state.bigBen } : null;
+    if (snap.bigBen && snap.bigBen.chaseDude) {
+      const cd = snap.bigBen.chaseDude;
+      snap.bigBen.chaseDude = {
+        ...cd,
+        shatterPieces: Array.isArray(cd.shatterPieces) ? cd.shatterPieces.map(pc => ({ ...pc })) : null
+      };
+    }
+    if (snap.bigBen && Array.isArray(snap.bigBen.knockedOutIds)) {
+      snap.bigBen.knockedOutIds = snap.bigBen.knockedOutIds.slice();
+    }
     snap.ringDudes = (state.ringDudes && Array.isArray(state.ringDudes.invaders) && state.ringDudes.invaders.length > 0)
       ? {
           phase: state.ringDudes.phase,
@@ -730,6 +740,19 @@ export class InstantReplayController {
         }
         if (typeof fA.bigBen.landingY === 'number' && typeof fB.bigBen.landingY === 'number') {
           interpBigBen.landingY = lerp(fA.bigBen.landingY, fB.bigBen.landingY, alpha);
+        }
+        if (typeof fA.bigBen.airY === 'number' && typeof fB.bigBen.airY === 'number') {
+          interpBigBen.airY = lerp(fA.bigBen.airY, fB.bigBen.airY, alpha);
+        }
+        const cdA = fA.bigBen.chaseDude;
+        const cdB = fB.bigBen.chaseDude;
+        if (cdA && cdB && interpBigBen.chaseDude && cdA.shatteredState === cdB.shatteredState) {
+          interpBigBen.chaseDude = {
+            ...interpBigBen.chaseDude,
+            x: lerp(cdA.x, cdB.x, alpha),
+            y: lerp(cdA.y, cdB.y, alpha),
+            brawlLiftY: lerp(cdA.brawlLiftY || 0, cdB.brawlLiftY || 0, alpha)
+          };
         }
       }
     }

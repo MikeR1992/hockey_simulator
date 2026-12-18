@@ -2055,10 +2055,98 @@ export class CommentaryDirector {
       return;
     }
 
+    if (stage === 'big_ben_chase_punch') {
+      const dn = (info.dude && info.dude.name) || 'the RingDude';
+      const pbpLine = pick([
+        `MEGATON PUNCH!! BIG BEN FINALLY CATCHES ${dn.toUpperCase()} AND UNLOADS A HAYMAKER — ${dn} JUST EXPLODED INTO PIECES ALL OVER THE RINK!!`,
+        `HE GOT HIM!! Big Ben corners ${dn} and lands the right hook of the century — there are RingDude pieces ricocheting off every board in the building!!`,
+        `KA-POW!! One punch from Big Ben and ${dn} is in seven pieces flying in seven different directions!!`
+      ]);
+      const colorLine = pick([
+        `Heads up on the benches! Those pieces are coming off the boards like pinballs!`,
+        `I've seen raid bosses go down slower than that! Big Ben does NOT miss!`,
+        `${dn} had the wheels, but you can only outrun a raid leader for so long!`
+      ]);
+      this.pbpExciteCooldown = 4.5;
+      this.banterCooldown = Math.max(this.banterCooldown, 10.0);
+      this._stopCurrentAudioOnly();
+      this.enqueueExchange(
+        [
+          { speaker: 'pbp', text: pbpLine, delayAfter: 170 },
+          { speaker: 'color', text: colorLine }
+        ],
+        4,
+        false,
+        { majorInterrupt: true }
+      );
+      return;
+    }
+
+    if (stage === 'big_ben_chase_exit') {
+      this.enqueueExchange(
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `And Big Ben hurdles right back over the glass into the crowd like nothing happened! Job done!`,
+              `Big Ben vaults back into the stands and takes his seat — the crowd is giving him a standing ovation!`
+            ])
+          }
+        ],
+        2,
+        false
+      );
+      return;
+    }
+
+    if (stage === 'big_ben_chase_ko') {
+      const now = Date.now();
+      if (this._lastBigBenKoAt && now - this._lastBigBenKoAt < 2500) return;
+      this._lastBigBenKoAt = now;
+      const vn = (info.victim && info.victim.name) || 'A skater';
+      this.enqueueExchange(
+        [
+          {
+            speaker: 'pbp',
+            text: pick([
+              `OH! ${vn} skated right into Big Ben and bounced off like a pinball — he's out cold on the ice!`,
+              `${vn} gets in Big Ben's way and pays for it — flattened! He's down and he's not getting up anytime soon!`,
+              `Don't get between Big Ben and his target! ${vn} just got knocked clean out!`
+            ])
+          }
+        ],
+        3,
+        false
+      );
+      return;
+    }
+
     if (stage === 'big_ben_banging') {
       const variant = (info.bigBen && info.bigBen.variant) || 'glass_crash';
       let pbpLine;
       let colorLine;
+      if (variant === 'ring_dude_chase') {
+        const dn = (info.bigBen && info.bigBen.chaseDude && info.bigBen.chaseDude.name) || 'a RingDude';
+        pbpLine = pick([
+          `WHAT IN MIDDLE-EARTH — BIG BEN JUST PICKED UP ${dn.toUpperCase()} IN THE STANDS AND HURLED 'EM OVER THE GLASS ONTO THE ICE!!`,
+          `BIG BEN HAS HAD ENOUGH!! He grabs RingDude ${dn} out of the crowd and THROWS him onto the rink — and now Big Ben is jumping the glass after 'em!!`
+        ]);
+        colorLine = pick([
+          `Run, ${dn}, RUN!! He's quicker than Big Ben but Big Ben does not get tired!`,
+          `Everybody stay OUT of Big Ben's way — anyone who bumps into him is going to get flattened!`
+        ]);
+        this._stopCurrentAudioOnly();
+        this.enqueueExchange(
+          [
+            { speaker: 'pbp', text: pbpLine, delayAfter: 140 },
+            { speaker: 'color', text: colorLine }
+          ],
+          4,
+          false,
+          { majorInterrupt: true }
+        );
+        return;
+      }
       if (variant === 'cannonball_splash') {
         pbpLine = pick([
           `HOLD EVERYTHING — LOOK UP IN THE RAFTERS!! Giant superfan BIG BEN in the huge white hoodie just lost his balance on the upper catwalk yelling CANNONBALL!`,

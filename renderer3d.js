@@ -5314,13 +5314,20 @@ export class HockeyRenderer3D {
     const dispName = `${numPrefix}${p.name}${p.isCaptain ? ' (C)' : ''}`;
     let tagStr = '';
     let tagMode = 0;
-    if (p.isRingDude) {
+    if (p.isChasedByBigBen) {
+      const shoutTxt = p.shout ? ` • ${p.shout}` : '';
+      tagStr = `😱 FLEEING BIG BEN!${shoutTxt}`;
+      tagMode = 6;
+    } else if (p.isRingDude) {
       const maxH = Math.max(1, p.maxHits || 2);
       const remH = Math.max(0, maxH - (p.hitsTaken || 0));
       const hpBadge = (p.hitsTaken || 0) > 0 ? ` [${'♥'.repeat(remH)}${'♡'.repeat(maxH - remH)}]` : '';
       const shoutTxt = p.shout ? ` • ${p.shout}` : '';
       tagStr = `📣 GO ${p.cheerShort || 'TEAM'}!${hpBadge}${shoutTxt}`;
       tagMode = 6;
+    } else if (p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0) {
+      tagStr = `💫 KNOCKED OUT BY BIG BEN (${Math.ceil(p.knockdownTimer)}s)`;
+      tagMode = 1;
     } else if (isZapped) {
       const rem = Math.max(0, Math.ceil(p.penaltyClock || 0));
       const mm = Math.floor(rem / 60);
@@ -6588,6 +6595,112 @@ export class HockeyRenderer3D {
       rig.shockwaveMat.opacity = clamp((1 - swU) * 0.78, 0, 0.8);
     }
 
+    // VARIETY 5: Big Ben hurls a RingDude onto the ice, vaults over the glass, chases them down & delivers a MEGATON PUNCH!
+    if (variant === 'ring_dude_chase') {
+      rig.glassFxGroup.visible = false;
+      for (const sm of rig.shards) sm.visible = false;
+      if (bb.benGone || bb.phase === 'aftermath') {
+        rig.root.visible = false;
+        return;
+      }
+      const lx = bb.landingX ?? bb.x;
+      const ly = bb.landingY ?? 50;
+      const airY = Math.max(0, bb.airY || 0);
+      rig.root.position.set(lx, 0, ly);
+      rig.root.rotation.y = Math.PI * 0.5 - (bb.facing || 0);
+      rig.actorMount.position.y = airY;
+      const shS = clamp(15.5 - airY * 0.6, 8.0, 15.5);
+      rig.shadow.position.set(0, 0.024, 0);
+      rig.shadow.scale.set(shS, shS, 1);
+      rig.belly.scale.set(1.22, 1.05, 1.18);
+      rig.headPiv.rotation.set(-0.12, 0, 0);
+      if (rig.nameSprite) rig.nameSprite.position.set(0, 19.0, 0);
+      const t = bb.timer || 0;
+
+      if (bb.phase === 'throwing') {
+        const dur = Math.max(0.30, bb.throwDuration || 1.12);
+        const u = clamp(t / dur, 0, 1);
+        const holdFrac = 0.34;
+        rig.hipPiv.position.set(0, 2.18, 0);
+        if (u < holdFrac) {
+          // Hoisting the squirming RingDude overhead!
+          rig.hipPiv.rotation.set(-0.18, Math.sin(t * 9.0) * 0.08, 0);
+          rig.armL.armPiv.rotation.set(-2.95, 0, -0.22);
+          rig.armL.elbowPiv.rotation.set(-0.45, 0, 0);
+          rig.armR.armPiv.rotation.set(-2.95, 0, 0.22);
+          rig.armR.elbowPiv.rotation.set(-0.45, 0, 0);
+        } else {
+          // Two-handed overhead heave forward!
+          const fu = clamp((u - holdFrac) / 0.30, 0, 1);
+          rig.hipPiv.rotation.set(lerp(-0.18, 0.55, fu), 0, 0);
+          const armP = lerp(-2.95, -0.9, fu);
+          rig.armL.armPiv.rotation.set(armP, 0, -0.22);
+          rig.armL.elbowPiv.rotation.set(lerp(-0.45, -0.05, fu), 0, 0);
+          rig.armR.armPiv.rotation.set(armP, 0, 0.22);
+          rig.armR.elbowPiv.rotation.set(lerp(-0.45, -0.05, fu), 0, 0);
+        }
+        rig.legL.rotation.set(-0.20, 0, 0.08);
+        rig.legR.rotation.set(0.18, 0, -0.08);
+        return;
+      }
+
+      if (bb.phase === 'jumping_in' || bb.phase === 'jumping_out') {
+        // Tucked hurdle vault over the dasher boards & plexiglass!
+        rig.hipPiv.position.set(0, 1.9, 0);
+        rig.hipPiv.rotation.set(0.42, 0, 0);
+        rig.headPiv.rotation.set(-0.30, 0, 0);
+        rig.armL.armPiv.rotation.set(-2.6, 0, -0.55);
+        rig.armL.elbowPiv.rotation.set(-0.2, 0, 0);
+        rig.armR.armPiv.rotation.set(-2.6, 0, 0.55);
+        rig.armR.elbowPiv.rotation.set(-0.2, 0, 0);
+        rig.legL.rotation.set(-1.35, 0, 0.16);
+        rig.legR.rotation.set(-0.55, 0, -0.16);
+        if (rig.nameSprite) rig.nameSprite.position.set(0, 19.0, 0);
+        return;
+      }
+
+      if (bb.phase === 'punching') {
+        const pd = Math.max(0.3, bb.punchDuration || 0.62);
+        rig.hipPiv.position.set(0, 2.1, 0);
+        rig.legL.rotation.set(-0.45, 0, 0.12);
+        rig.legR.rotation.set(0.35, 0, -0.12);
+        rig.armL.armPiv.rotation.set(-0.9, 0, -0.35);
+        rig.armL.elbowPiv.rotation.set(-1.4, 0, 0);
+        if (t < 0.25) {
+          // Wind-up: cock the right fist way back
+          const wu = clamp(t / 0.25, 0, 1);
+          rig.hipPiv.rotation.set(0.05, lerp(0, 0.75, wu), 0);
+          rig.armR.armPiv.rotation.set(lerp(-0.6, 0.55, wu), 0, lerp(0.2, 0.75, wu));
+          rig.armR.elbowPiv.rotation.set(lerp(-0.8, -1.9, wu), 0, 0);
+        } else {
+          // HAYMAKER: full extension straight through the RingDude!
+          const fu = clamp((t - 0.25) / Math.max(0.1, pd - 0.25), 0, 1);
+          const snap = Math.min(1, fu * 4.0);
+          rig.hipPiv.rotation.set(0.32, lerp(0.75, -0.55, snap), 0);
+          rig.armR.armPiv.rotation.set(lerp(0.55, -1.62, snap), 0, lerp(0.75, 0.05, snap));
+          rig.armR.elbowPiv.rotation.set(lerp(-1.9, -0.02, snap), 0, 0);
+        }
+        return;
+      }
+
+      // chasing / running_to_exit: thunderous sprint with pumping arms
+      const spd = Math.hypot(bb.vx || 0, bb.vy || 0);
+      const cadence = 6.5 + spd * 0.26;
+      const ph = (this._simTime || 0) * cadence;
+      const stride = Math.sin(ph);
+      const amp = clamp(spd / 24.0, 0.2, 1.0);
+      rig.hipPiv.position.set(0, 2.12 + Math.abs(Math.cos(ph)) * 0.32 * amp, 0);
+      rig.hipPiv.rotation.set(0.30 * amp, stride * 0.10, 0);
+      rig.headPiv.rotation.set(-0.30, 0, 0);
+      rig.legL.rotation.set(stride * 0.95 * amp, 0, 0.06);
+      rig.legR.rotation.set(-stride * 0.95 * amp, 0, -0.06);
+      rig.armL.armPiv.rotation.set(-stride * 1.05 * amp - 0.25, 0, -0.18);
+      rig.armL.elbowPiv.rotation.set(-1.25, 0, 0);
+      rig.armR.armPiv.rotation.set(stride * 1.05 * amp - 0.25, 0, 0.18);
+      rig.armR.elbowPiv.rotation.set(-1.25, 0, 0);
+      return;
+    }
+
     // VARIETY 2: Rafter Cannonball Splash (pulsing target bullseye -> 33-ft vertical tucked cannonball drop -> seismic shockwave!)
     if (variant === 'cannonball_splash') {
       rig.glassFxGroup.visible = false;
@@ -6979,14 +7092,22 @@ export class HockeyRenderer3D {
     const ringInvaders = (state.ringDudes && Array.isArray(state.ringDudes.invaders) && !isSky && !isLocker)
       ? state.ringDudes.invaders
       : [];
-    const activeRingIds = ringInvaders.length > 0 ? new Set() : null;
+    const activeRingIds = new Set();
     for (const dude of ringInvaders) {
       activeRingIds.add(dude.id);
       const actor = this._ensureActor(dude);
       this._animateActor(actor, state, dt, simDt);
     }
+    const chaseDude = (state.bigBen && state.bigBen.variant === 'ring_dude_chase' && !isSky && !isLocker)
+      ? state.bigBen.chaseDude
+      : null;
+    if (chaseDude) {
+      activeRingIds.add(chaseDude.id);
+      const actor = this._ensureActor(chaseDude);
+      this._animateActor(actor, state, dt, simDt);
+    }
     for (const [aid, actor] of this.playerActors.entries()) {
-      if (typeof aid === 'string' && aid.startsWith('RD_') && (!activeRingIds || !activeRingIds.has(aid))) {
+      if (typeof aid === 'string' && aid.startsWith('RD_') && !activeRingIds.has(aid)) {
         actor.root.visible = false;
         if (actor.shatterRig) actor.shatterRig.group.visible = false;
         if (actor.iceShadow) actor.iceShadow.visible = false;

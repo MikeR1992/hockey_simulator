@@ -226,11 +226,12 @@ export function ensureMatchReferee(state) {
 export function applyPenaltyFaceoffOverrides(state) {
   if (!state || !Array.isArray(state.players)) return;
   const teams = Array.from(new Set(state.players.map(p => p.team)));
+  const isOutForDraw = p => isPlayerUnavailable(p) || Boolean(p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0.5);
 
   for (const team of teams) {
     const center = state.players.find(p => p.team === team && p.role === 'C');
-    if (center && isPlayerUnavailable(center)) {
-      const standIn = state.players.find(p => p.team === team && !p.isGoalie && !isPlayerUnavailable(p));
+    if (center && isOutForDraw(center)) {
+      const standIn = state.players.find(p => p.team === team && !p.isGoalie && !isOutForDraw(p));
       if (standIn) {
         standIn.x = center.x;
         standIn.y = center.y;
@@ -241,6 +242,7 @@ export function applyPenaltyFaceoffOverrides(state) {
     }
   }
 
+  const dot = state.nextFaceoffDot || { x: 100, y: 50 };
   for (const p of state.players) {
     if (p.penaltyState === 'box' && p.penaltyClock > 0) {
       const boxX = isLeftSide(p.team) ? 94.0 : 106.0;
@@ -262,6 +264,27 @@ export function applyPenaltyFaceoffOverrides(state) {
       p.vy = 0;
       p.aiTag = '⚡ ZAPPED!';
       p.aiDetail = `Immobilized on ice (${p.penaltyCall || 'Minor'})`;
+    } else if (p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0.5) {
+      let kx = Number.isFinite(p.knockedOutX) ? p.knockedOutX : p.x;
+      let ky = Number.isFinite(p.knockedOutY) ? p.knockedOutY : p.y;
+      const dx = kx - (dot.x ?? 100);
+      const dy = ky - (dot.y ?? 50);
+      const dist = Math.hypot(dx, dy);
+      if (dist < 14.5) {
+        const ang = dist > 0.2 ? Math.atan2(dy, dx) : 0.7;
+        kx = clamp((dot.x ?? 100) + Math.cos(ang) * 15.5, 18, 182);
+        ky = clamp((dot.y ?? 50) + Math.sin(ang) * 15.5, 10, 90);
+        p.knockedOutX = kx;
+        p.knockedOutY = ky;
+      }
+      p.x = kx;
+      p.y = ky;
+      p.targetX = kx;
+      p.targetY = ky;
+      p.vx = 0;
+      p.vy = 0;
+      p.aiTag = '💫 KNOCKED OUT!';
+      p.aiDetail = 'Knocked out cold after bumping into Big Ben!';
     }
   }
 }
@@ -508,6 +531,47 @@ export function createShatterPieces(victim, nx, ny, closingSpeed = 38, destructi
       vry: (Math.random() - 0.5) * 2 * sp.spin,
       vrz: (Math.random() - 0.5) * 2 * sp.spin,
       sx: 1, sy: 1, sz: 1,
+      radius: sp.radius
+    };
+  });
+}
+
+export function createHighEnergyPunchPieces(victim, nx, ny) {
+  const lx = -ny;
+  const ly = nx;
+  const specs = [
+    { part: 'torso', offF: 0.25, offL: 0.0,   z: 3.4, fwdSpd: 44.0, latSpd: 4.0,   vz: 19.5, spin: 22.0, radius: 0.92 },
+    { part: 'head',  offF: 0.65, offL: 0.20,  z: 5.1, fwdSpd: 64.0, latSpd: 14.0,  vz: 31.0, spin: 34.0, radius: 0.72 },
+    { part: 'armL',  offF: 0.15, offL: -1.35, z: 3.9, fwdSpd: 54.0, latSpd: -32.0, vz: 25.0, spin: 32.0, radius: 0.44 },
+    { part: 'armR',  offF: 0.15, offL: 1.35,  z: 3.9, fwdSpd: 54.0, latSpd: 32.0,  vz: 25.0, spin: 32.0, radius: 0.44 },
+    { part: 'legL',  offF: -0.25, offL: -0.90, z: 1.8, fwdSpd: 46.0, latSpd: -24.0, vz: 18.0, spin: 26.0, radius: 0.50 },
+    { part: 'legR',  offF: -0.25, offL: 0.90,  z: 1.8, fwdSpd: 46.0, latSpd: 24.0,  vz: 18.0, spin: 26.0, radius: 0.50 },
+    { part: 'stick', offF: 0.80, offL: 1.75,  z: 2.5, fwdSpd: 68.0, latSpd: 28.0,  vz: 29.0, spin: 38.0, radius: 0.22 }
+  ];
+  return specs.map(sp => {
+    const jitterAng = (Math.random() - 0.5) * 0.55;
+    const ca = Math.cos(jitterAng);
+    const sa = Math.sin(jitterAng);
+    const dirX = nx * ca - ny * sa;
+    const dirY = nx * sa + ny * ca;
+    const fSpd = sp.fwdSpd * (0.90 + Math.random() * 0.24);
+    const lSpd = sp.latSpd * (0.85 + Math.random() * 0.35);
+    return {
+      part: sp.part,
+      x: clamp(victim.x + nx * sp.offF + lx * sp.offL, 8, 192),
+      y: clamp(victim.y + ny * sp.offF + ly * sp.offL, 6, 94),
+      z: sp.z,
+      vx: dirX * fSpd + lx * lSpd,
+      vy: dirY * fSpd + ly * lSpd,
+      vz: sp.vz * (0.88 + Math.random() * 0.28),
+      rx: (Math.random() - 0.5) * 0.8,
+      ry: victim.facing || 0,
+      rz: (Math.random() - 0.5) * 0.8,
+      vrx: (Math.random() - 0.5) * 2 * sp.spin,
+      vry: (Math.random() - 0.5) * 2 * sp.spin,
+      vrz: (Math.random() - 0.5) * 2 * sp.spin,
+      sx: 1, sy: 1, sz: 1,
+      highEnergyBounce: true,
       radius: sp.radius
     };
   });
@@ -799,25 +863,147 @@ export function restoreHealedPlayerFromSub(state, player, onLog) {
 }
 
 // ============================================================================
-// BIG BEN — Giant Chubby White-Hoodied Superfan Chaos Events (~1x/game, 4 Varieties!)
+// BIG BEN — Giant Chubby White-Hoodied Superfan Chaos Events (~1x/game, 5 Varieties!)
 // ============================================================================
 const BIG_BEN_BANG_TIMES = [0.25, 0.98, 1.70, 2.42];
 const BIG_BEN_SHATTER_RADIUS = 19.5;
 const BIG_BEN_DAZE_RADIUS = 52.0;
+const BIG_BEN_CHASE_SOLID_RADIUS = 5.4;
+const BIG_BEN_KO_DURATION_SEC = 8.0;
 
 export const BIG_BEN_VARIETIES = [
   'glass_crash',
   'cannonball_splash',
   'runaway_cart',
-  'bench_crowd_surf'
+  'bench_crowd_surf',
+  'ring_dude_chase'
 ];
 
 function pickWeightedBigBenVariant() {
   const r = Math.random();
-  if (r < 0.31) return 'glass_crash';
-  if (r < 0.54) return 'cannonball_splash';
-  if (r < 0.77) return 'runaway_cart';
+  if (r < 0.24) return 'glass_crash';
+  if (r < 0.49) return 'ring_dude_chase';
+  if (r < 0.66) return 'cannonball_splash';
+  if (r < 0.83) return 'runaway_cart';
   return 'bench_crowd_surf';
+}
+
+function pickNearestBigBenExitSpot(x, y) {
+  const candidates = [
+    { x: 40, boardY: 0 }, { x: 49, boardY: 0 }, { x: 57, boardY: 0 },
+    { x: 143, boardY: 0 }, { x: 151, boardY: 0 }, { x: 160, boardY: 0 },
+    { x: 40, boardY: 100 }, { x: 56, boardY: 100 }, { x: 76, boardY: 100 },
+    { x: 100, boardY: 100 }, { x: 124, boardY: 100 }, { x: 144, boardY: 100 }, { x: 160, boardY: 100 }
+  ];
+  let best = candidates[0];
+  let bestD = Infinity;
+  for (const c of candidates) {
+    const d = Math.hypot(c.x - x, c.boardY - y);
+    if (d < bestD) {
+      bestD = d;
+      best = c;
+    }
+  }
+  return { x: best.x, boardY: best.boardY, inwardY: best.boardY === 0 ? 1 : -1 };
+}
+
+const CHASED_RINGDUDE_PANIC_SHOUTS = [
+  '"BIG BEN NOOO!! I TAKE IT BACK!!"',
+  '"HE\'S STILL CHASING ME!!"',
+  '"OUT OF THE WAY!! RAID LEADER AGGRO!!"',
+  '"SOMEBODY KITE BIG BEN!!"',
+  '"I DIDN\'T MEAN TO PULL THE BOSS!!"',
+  '"DON\'T PUNCH ME BEN!!"'
+];
+
+function buildBigBenChasedRingDude(state, spot, opts = {}) {
+  const activeKeys = new Set(
+    (state.ringDudes && Array.isArray(state.ringDudes.invaders))
+      ? state.ringDudes.invaders.map(d => d.ringDudeKey)
+      : []
+  );
+  let spec = null;
+  if (opts && opts.ringDudeKey) {
+    spec = RING_DUDES_ROSTER.find(r => r.key === opts.ringDudeKey) || null;
+  }
+  if (!spec) {
+    const avail = RING_DUDES_ROSTER.filter(r => !activeKeys.has(r.key));
+    const pool = avail.length > 0 ? avail : RING_DUDES_ROSTER;
+    // Slight comic bias toward Sal (who always frustrates Big Ben!), Big Mouth Shadow, Crazy Tal, & Jory, while any RingDude can be hurled!
+    const weighted = [];
+    for (const s of pool) {
+      const copies = s.key === 'sal' ? 3 : ((s.key === 'bigmouthshadow' || s.key === 'crazytal' || s.key === 'jory') ? 2 : 1);
+      for (let c = 0; c < copies; c++) weighted.push(s);
+    }
+    spec = weighted[Math.floor(Math.random() * weighted.length)] || RING_DUDES_ROSTER[0];
+  }
+
+  const cheerSide = (opts.cheerSide === 'left' || opts.cheerSide === 'right')
+    ? opts.cheerSide
+    : (Math.random() < 0.5 ? 'left' : 'right');
+  const oppSide = cheerSide === 'left' ? 'right' : 'left';
+  const cheerTeamId = (state.matchup && state.matchup[cheerSide]) || (cheerSide === 'left' ? 'red' : 'blue');
+  const cheerTeamName = (state.teamNames && state.teamNames[cheerSide]) || cheerTeamId;
+  const cheerShort = String(cheerTeamName).replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase() || 'FAN';
+
+  const startY = spot.boardY - spot.inwardY * 3.8;
+  return {
+    id: `RD_CHASE_${spec.key}_${(state._bigBenChaseSerial = (state._bigBenChaseSerial || 0) + 1)}`,
+    player_id: spec.key,
+    ringDudeKey: spec.key,
+    isRingDude: true,
+    isChasedByBigBen: true,
+    invincibleToSkaters: true,
+    isGoalie: false,
+    name: spec.name,
+    title: spec.title,
+    classRole: spec.classRole,
+    team: cheerSide,
+    teamId: cheerTeamId,
+    cheerSide,
+    oppSide,
+    cheerShort,
+    cheerTeamName,
+    race: spec.race,
+    gender: spec.gender || 'male',
+    hand: spec.hand || 'R',
+    overall: 30,
+    maxHits: 999,
+    hitsTaken: 0,
+    hitInvulnTimer: 999,
+    maxSpeed: 25.4,
+    bootsNeverStop: Boolean(spec.bootsNeverStop),
+    build: { ...spec.build },
+    r: (spec.build && spec.build.radius) || 3.1,
+    skills: { ...spec.skills },
+    ratings: {
+      overall: 30,
+      skating: spec.skills.speed,
+      shooting: 29,
+      passing: spec.skills.puckControl,
+      defense: spec.skills.checking,
+      iq: 30
+    },
+    x: spot.x,
+    y: startY,
+    vx: 0,
+    vy: 0,
+    facing: spot.inwardY > 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+    brawlLiftY: 12.6,
+    brawlPitch: 0,
+    brawlRoll: 0,
+    shout: '"BIG BEN NOOO— PUT ME DOWN!!"',
+    shoutIdx: 0,
+    shoutTimer: 1.5,
+    hitAnimTimer: 0,
+    knockdownTimer: 0,
+    stumbleTimer: 0,
+    slapWindupTimer: 0,
+    slapFollowTimer: 0,
+    aiTag: '😱 THROWN BY BEN!',
+    shatteredState: null,
+    shatterPieces: null
+  };
 }
 
 function pickBigBenDestructionKind(variant) {
@@ -925,7 +1111,60 @@ export function triggerBigBenGlassEvent(state, opts = {}, onLog = null) {
   state.bigBenCount = seq;
 
   let bb;
-  if (variant === 'cannonball_splash') {
+  if (variant === 'ring_dude_chase') {
+    const chaseDude = buildBigBenChasedRingDude(state, spot, opts);
+    const throwDirX = spot.x < 100 ? 1 : -1;
+    const throwLandX = typeof opts.throwLandX === 'number'
+      ? opts.throwLandX
+      : Math.round(clamp(spot.x + throwDirX * (16 + Math.random() * 12), 34, 166) * 10) / 10;
+    const throwLandY = typeof opts.throwLandY === 'number'
+      ? opts.throwLandY
+      : Math.round(clamp(spot.boardY + spot.inwardY * (26 + Math.random() * 8), 20, 80) * 10) / 10;
+    const loopSign = (spot.boardY === 100 ? 1 : -1) * (throwDirX >= 0 ? 1 : -1);
+    bb = {
+      seq,
+      variant: 'ring_dude_chase',
+      persistsPastStoppages: true,
+      name: 'Big Ben',
+      phase: 'throwing',
+      x: spot.x,
+      boardY: spot.boardY,
+      inwardY: spot.inwardY,
+      facing: spot.inwardY > 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+      vx: 0,
+      vy: 0,
+      timer: 0,
+      throwDuration: typeof opts.throwDuration === 'number' ? opts.throwDuration : 1.12,
+      jumpInDuration: typeof opts.jumpInDuration === 'number' ? opts.jumpInDuration : 0.66,
+      punchDuration: typeof opts.punchDuration === 'number' ? opts.punchDuration : 0.62,
+      jumpOutDuration: typeof opts.jumpOutDuration === 'number' ? opts.jumpOutDuration : 0.78,
+      throwStartX: spot.x,
+      throwStartY: spot.boardY - spot.inwardY * 3.8,
+      throwLandX,
+      throwLandY,
+      entryLandX: spot.x,
+      entryLandY: spot.boardY + spot.inwardY * 9.8,
+      landingX: spot.x,
+      landingY: spot.boardY - spot.inwardY * 3.8,
+      airY: 0,
+      dudeBaseSpeed: typeof opts.dudeBaseSpeed === 'number' ? opts.dudeBaseSpeed : 25.4,
+      benBaseSpeed: typeof opts.benBaseSpeed === 'number' ? opts.benBaseSpeed : 22.8,
+      fastCatch: Boolean(opts.fastCatch),
+      chaseElapsed: 0,
+      loopIdx: throwLandX >= 100 ? (throwLandY < 50 ? 0 : 1) : (throwLandY >= 50 ? 2 : 3),
+      loopDir: loopSign >= 0 ? 1 : -1,
+      punchLanded: false,
+      benGone: false,
+      glassBroken: false,
+      crackLevel: 0,
+      breakElapsed: 0,
+      shockwaveTimer: 0,
+      impactApplied: false,
+      knockedOutIds: [],
+      chaseDude,
+      seed: Math.floor(Math.random() * 9000) + 1000
+    };
+  } else if (variant === 'cannonball_splash') {
     const lx = typeof opts.landingX === 'number'
       ? opts.landingX
       : (typeof opts.x === 'number' ? opts.x : Math.round(clamp(puckX + (Math.random() - 0.5) * 16, 40, 160) * 10) / 10);
@@ -1042,9 +1281,17 @@ export function triggerBigBenGlassEvent(state, opts = {}, onLog = null) {
   }
 
   state.bigBen = bb;
-  state.crowdExcitement = Math.max(state.crowdExcitement || 0.2, 0.75);
+  state.crowdExcitement = Math.max(state.crowdExcitement || 0.2, 0.80);
   if (onLog) {
-    if (variant === 'cannonball_splash') {
+    if (variant === 'ring_dude_chase') {
+      const cd = bb.chaseDude;
+      const objPron = cd && cd.gender === 'female' ? 'her' : 'him';
+      onLog(
+        `😱🤾‍♂️ BIG BEN HURLS A RINGDUDE!! Fed-up raid leader BIG BEN hoists RingDude ${cd.name} overhead in the stands, hurls ${objPron} clean over the glass onto the ice, and is vaulting over the boards to chase ${objPron} down!`,
+        null,
+        true
+      );
+    } else if (variant === 'cannonball_splash') {
       onLog(
         `🎯👀 LOOK UP IN THE RAFTERS!! Giant white-hoodied superfan BIG BEN just slipped off the upper catwalk yelling "CANNONBALLLL!!" — a huge shadow is growing on the ice!`,
         null,
@@ -1360,8 +1607,19 @@ function finalizeBigBenRollingCrashAnnouncement(state, onLog) {
   }
 }
 
-export function resolveBigBenStoppageCleanup(state, onLog = null) {
+export function resolveBigBenStoppageCleanup(state, onLog = null, opts = {}) {
   if (!state) return false;
+  const forceAll = Boolean(opts && opts.forceAll);
+  if (state.bigBen && state.bigBen.variant === 'ring_dude_chase' && !forceAll) {
+    // RingDude chase continues right past whistles, goals, and faceoffs until Big Ben catches & punches them and jumps out!
+    if (state.bigBen.phase === 'aftermath' && (state.bigBen.timer || 0) >= 1.5) {
+      state.bigBen = null;
+      state.bigBenCooldown = Math.max(state.bigBenCooldown || 0, Math.min(75, getTotalGameSimSeconds(state) * 0.34));
+      return true;
+    }
+    return false;
+  }
+
   const hadBigBen = Boolean(state.bigBen || state.bigBenPendingStoppage);
   const prevVariant = (state.bigBen && state.bigBen.variant) || (state.bigBenCrashMeta && state.bigBenCrashMeta.variant) || 'glass_crash';
   const glassWasBroken = Boolean(state.bigBen && state.bigBen.glassBroken) || prevVariant === 'glass_crash';
@@ -1402,7 +1660,7 @@ export function resolveBigBenStoppageCleanup(state, onLog = null) {
     }
   }
 
-  if (hadBigBen && onLog) {
+  if (hadBigBen && onLog && prevVariant !== 'ring_dude_chase') {
     const header = glassWasBroken
       ? '🧹 GLASS REPAIR! Arena crew hauls Big Ben off the ice, installs a fresh plexiglass pane, '
       : '🧹 BIG BEN CLEANUP! Arena crew hauls Big Ben off the ice, sweeps up the carnage, ';
@@ -1422,7 +1680,7 @@ export function resolveBigBenStoppageCleanup(state, onLog = null) {
     }
   }
 
-  if (hadBigBen && typeof state._onShatterEventHook === 'function') {
+  if (hadBigBen && prevVariant !== 'ring_dude_chase' && typeof state._onShatterEventHook === 'function') {
     state._onShatterEventHook({
       stage: 'big_ben_cleanup',
       meta,
@@ -1432,6 +1690,543 @@ export function resolveBigBenStoppageCleanup(state, onLog = null) {
     });
   }
   return hadBigBen;
+}
+
+const BIG_BEN_CHASE_LOOP_WAYPOINTS = [
+  { x: 156, y: 20 },
+  { x: 156, y: 80 },
+  { x: 44,  y: 80 },
+  { x: 44,  y: 20 }
+];
+
+function stepBigBenRingDudeChase(state, bb, dt, onLog) {
+  const dude = bb.chaseDude;
+  if (!dude) {
+    state.bigBen = null;
+    return;
+  }
+
+  if (bb.phase === 'throwing') {
+    bb.timer += dt;
+    const dur = Math.max(0.30, bb.throwDuration || 1.12);
+    const holdFrac = 0.34;
+    const u = clamp(bb.timer / dur, 0, 1);
+    bb.landingX = bb.throwStartX;
+    bb.landingY = bb.throwStartY;
+    bb.airY = 0;
+    bb.facing = Math.atan2(bb.throwLandY - bb.throwStartY, bb.throwLandX - bb.throwStartX);
+
+    if (u < holdFrac) {
+      const shake = Math.sin(bb.timer * 24.0) * 0.45;
+      dude.x = bb.throwStartX + shake;
+      dude.y = bb.throwStartY;
+      dude.brawlLiftY = 12.8 + Math.abs(Math.sin(bb.timer * 14.0)) * 0.6;
+      dude.brawlPitch = 0.25 * Math.sin(bb.timer * 18.0);
+      dude.brawlRoll = 0.35 * Math.cos(bb.timer * 18.0);
+      dude.facing = bb.facing;
+    } else {
+      const flightU = clamp((u - holdFrac) / (1 - holdFrac), 0, 1);
+      dude.x = lerp(bb.throwStartX, bb.throwLandX, flightU);
+      dude.y = lerp(bb.throwStartY, bb.throwLandY, flightU);
+      // High parabolic arc clearing the 8-ft plexiglass cleanly and landing on the ice!
+      dude.brawlLiftY = Math.max(0, lerp(13.2, 0, flightU) + Math.sin(flightU * Math.PI) * 7.8);
+      dude.brawlPitch = flightU * Math.PI * 2.0;
+      dude.brawlRoll = Math.sin(flightU * Math.PI * 2.0) * 0.55;
+      dude.facing = bb.facing;
+    }
+
+    if (bb.timer >= dur) {
+      dude.x = bb.throwLandX;
+      dude.y = bb.throwLandY;
+      dude.brawlLiftY = 0;
+      dude.brawlPitch = 0;
+      dude.brawlRoll = 0;
+      dude.aiTag = '😱 FLEEING BIG BEN!';
+      dude.shout = '"OH CRAP HE\'S JUMPING OVER THE GLASS!!"';
+      dude.shoutTimer = 1.8;
+      if (state.sfx && state.sfx.bodyCheck) state.sfx.bodyCheck(40, false);
+
+      bb.phase = 'jumping_in';
+      bb.timer = 0;
+    }
+    return;
+  }
+
+  if (bb.phase === 'jumping_in') {
+    bb.timer += dt;
+    const dur = Math.max(0.25, bb.jumpInDuration || 0.66);
+    const u = clamp(bb.timer / dur, 0, 1);
+    bb.landingX = lerp(bb.throwStartX, bb.entryLandX, u);
+    bb.landingY = lerp(bb.throwStartY, bb.entryLandY, u);
+    bb.airY = Math.sin(u * Math.PI) * 9.4;
+    bb.facing = Math.atan2(dude.y - bb.landingY, dude.x - bb.landingX);
+
+    // Meanwhile the thrown RingDude immediately scrambles away at their faster straightaway speed!
+    const wp = BIG_BEN_CHASE_LOOP_WAYPOINTS[bb.loopIdx || 0];
+    const toWpX = wp.x - dude.x;
+    const toWpY = wp.y - dude.y;
+    const dWp = Math.hypot(toWpX, toWpY) || 1;
+    const dSpd = bb.dudeBaseSpeed || 25.4;
+    dude.vx = lerp(dude.vx || 0, (toWpX / dWp) * dSpd, clamp(dt * 6.5, 0, 1));
+    dude.vy = lerp(dude.vy || 0, (toWpY / dWp) * dSpd, clamp(dt * 6.5, 0, 1));
+    dude.x = clamp(dude.x + dude.vx * dt, 22, 178);
+    dude.y = clamp(dude.y + dude.vy * dt, 10, 90);
+    if (Math.hypot(dude.vx, dude.vy) > 0.6) {
+      dude.facing = Math.atan2(dude.vy, dude.vx);
+    }
+
+    if (bb.timer >= dur) {
+      bb.landingX = bb.entryLandX;
+      bb.landingY = bb.entryLandY;
+      bb.airY = 0;
+      bb.shockwaveTimer = 0.01;
+      bb.phase = 'chasing';
+      bb.timer = 0;
+      if (state.sfx && state.sfx.bodyCheck) state.sfx.bodyCheck(50, false);
+    }
+    return;
+  }
+
+  if (bb.phase === 'chasing') {
+    bb.timer += dt;
+    bb.chaseElapsed = (bb.chaseElapsed || 0) + dt;
+    bb.airY = 0;
+
+    // 1. Terrified RingDude Evasion Steering (faster base speed than Big Ben on straightaways, loses speed slightly on sharp corner cuts!)
+    dude.shoutTimer = (dude.shoutTimer || 1.8) - dt;
+    if (dude.shoutTimer <= 0) {
+      dude.shoutIdx = ((dude.shoutIdx || 0) + 1) % CHASED_RINGDUDE_PANIC_SHOUTS.length;
+      dude.shout = CHASED_RINGDUDE_PANIC_SHOUTS[dude.shoutIdx];
+      dude.shoutTimer = 2.0 + Math.random() * 1.1;
+    }
+
+    let wp = BIG_BEN_CHASE_LOOP_WAYPOINTS[bb.loopIdx || 0];
+    if (Math.hypot(wp.x - dude.x, wp.y - dude.y) < 16.0) {
+      const n = BIG_BEN_CHASE_LOOP_WAYPOINTS.length;
+      bb.loopIdx = (((bb.loopIdx || 0) + (bb.loopDir || 1)) % n + n) % n;
+      wp = BIG_BEN_CHASE_LOOP_WAYPOINTS[bb.loopIdx];
+    }
+
+    const fromBenX = dude.x - bb.landingX;
+    const fromBenY = dude.y - bb.landingY;
+    const distFromBen = Math.hypot(fromBenX, fromBenY) || 1;
+    const awayX = fromBenX / distFromBen;
+    const awayY = fromBenY / distFromBen;
+
+    // Blend loop waypoint with direct flee-from-Ben vector so the RingDude runs laps around the rink away from Ben!
+    const toWpX = wp.x - dude.x;
+    const toWpY = wp.y - dude.y;
+    const dWp = Math.hypot(toWpX, toWpY) || 1;
+    // If Big Ben cuts directly into the waypoint lane ahead, flip loop direction to juke!
+    if ((toWpX * (-awayX) + toWpY * (-awayY)) / dWp > 0.72 && distFromBen < 28.0 && (bb._lastJukeAt || 0) + 1.4 < bb.chaseElapsed) {
+      bb.loopDir = -(bb.loopDir || 1);
+      const n = BIG_BEN_CHASE_LOOP_WAYPOINTS.length;
+      bb.loopIdx = (((bb.loopIdx || 0) + bb.loopDir) % n + n) % n;
+      bb._lastJukeAt = bb.chaseElapsed;
+    }
+
+    const fleeWeight = distFromBen < 26.0 ? 0.52 : 0.25;
+    let dirX = (toWpX / dWp) * (1 - fleeWeight) + awayX * fleeWeight;
+    let dirY = (toWpY / dWp) * (1 - fleeWeight) + awayY * fleeWeight;
+    // Softly push away from outer boards so RingDude doesn't pin themselves flat in 1 pixel
+    if (dude.x < 30) dirX += (30 - dude.x) * 0.08;
+    if (dude.x > 170) dirX -= (dude.x - 170) * 0.08;
+    if (dude.y < 16) dirY += (16 - dude.y) * 0.09;
+    if (dude.y > 84) dirY -= (dude.y - 84) * 0.09;
+    const dirLen = Math.hypot(dirX, dirY) || 1;
+    dirX /= dirLen;
+    dirY /= dirLen;
+
+    const curDudeSpd = Math.hypot(dude.vx || 0, dude.vy || 0);
+    const align = curDudeSpd > 2.0 ? ((dude.vx * dirX + dude.vy * dirY) / curDudeSpd) : 1.0;
+    // On straightaways align ~ 1.0 -> full 25.4 ft/s (faster than Ben's 22.8 ft/s!); on tight corners align drops -> brief turn scrub!
+    const cornerFactor = align < 0.75 ? lerp(0.74, 1.0, clamp((align + 0.2) / 0.95, 0, 1)) : 1.0;
+    const targetDudeSpd = (bb.dudeBaseSpeed || 25.4) * cornerFactor;
+    dude.vx = lerp(dude.vx || 0, dirX * targetDudeSpd, clamp(dt * 7.2, 0, 1));
+    dude.vy = lerp(dude.vy || 0, dirY * targetDudeSpd, clamp(dt * 7.2, 0, 1));
+    dude.x += dude.vx * dt;
+    dude.y += dude.vy * dt;
+    // Keep clear of goal cages
+    if (dude.x < 22 && Math.abs(dude.y - 50) < 11.5) dude.x = 22;
+    if (dude.x > 178 && Math.abs(dude.y - 50) < 11.5) dude.x = 178;
+    constrainCircleToRink(dude, 0.35);
+    if (Math.hypot(dude.vx, dude.vy) > 0.6) {
+      dude.facing = Math.atan2(dude.vy, dude.vx);
+    }
+
+    // 2. Big Ben Pursuit Steering (base 22.8 ft/s < RingDude's 25.4 ft/s, cuts inside pursuit angle & builds raid-leader rage to finally catch them!)
+    const leadSec = clamp(distFromBen / 58.0, 0.08, 0.40);
+    let aimX = clamp(dude.x + (dude.vx || 0) * leadSec, 22, 178);
+    let aimY = clamp(dude.y + (dude.vy || 0) * leadSec, 10, 90);
+    if (aimX < 23 && Math.abs(aimY - 50) < 12) aimX = 23;
+    if (aimX > 177 && Math.abs(aimY - 50) < 12) aimX = 177;
+
+    const toDudeX = aimX - bb.landingX;
+    const toDudeY = aimY - bb.landingY;
+    const toLen = Math.hypot(toDudeX, toDudeY) || 1;
+    const rageBonus = bb.fastCatch
+      ? 9.5
+      : (Math.max(0, bb.chaseElapsed - 3.2) * 0.72 + (bb.chaseElapsed > 5.0 && distFromBen < 18.0 ? 1.8 : 0));
+    const benSpd = Math.min(bb.fastCatch ? 34.0 : 28.6, (bb.benBaseSpeed || 22.8) + rageBonus);
+
+    bb.vx = lerp(bb.vx || 0, (toDudeX / toLen) * benSpd, clamp(dt * 6.4, 0, 1));
+    bb.vy = lerp(bb.vy || 0, (toDudeY / toLen) * benSpd, clamp(dt * 6.4, 0, 1));
+    bb.landingX += bb.vx * dt;
+    bb.landingY += bb.vy * dt;
+    if (bb.landingX < 22.5 && Math.abs(bb.landingY - 50) < 12.5) bb.landingX = 22.5;
+    if (bb.landingX > 177.5 && Math.abs(bb.landingY - 50) < 12.5) bb.landingX = 177.5;
+    const benCircle = { x: bb.landingX, y: bb.landingY, vx: bb.vx, vy: bb.vy, r: BIG_BEN_CHASE_SOLID_RADIUS };
+    constrainCircleToRink(benCircle, 0.25);
+    bb.landingX = benCircle.x;
+    bb.landingY = benCircle.y;
+    bb.x = bb.landingX;
+    bb.vx = benCircle.vx;
+    bb.vy = benCircle.vy;
+    if (Math.hypot(bb.vx, bb.vy) > 0.5) {
+      bb.facing = Math.atan2(bb.vy, bb.vx);
+    }
+
+    const catchDist = Math.hypot(dude.x - bb.landingX, dude.y - bb.landingY);
+    const minChaseSec = bb.fastCatch ? 0.20 : 1.80;
+    if (bb.chaseElapsed >= minChaseSec && (catchDist <= 9.4 || bb.chaseElapsed >= 16.5)) {
+      // If safety cap triggered, pull Big Ben right into punching reach!
+      if (catchDist > 9.4) {
+        const cx = (dude.x - bb.landingX) / Math.max(1, catchDist);
+        const cy = (dude.y - bb.landingY) / Math.max(1, catchDist);
+        bb.landingX = dude.x - cx * 7.2;
+        bb.landingY = dude.y - cy * 7.2;
+        bb.x = bb.landingX;
+      }
+      bb.phase = 'punching';
+      bb.timer = 0;
+      bb.punchLanded = false;
+      dude.shout = '"NOOO NOT THE HAYMAKER—"';
+    }
+    return;
+  }
+
+  if (bb.phase === 'punching') {
+    bb.timer += dt;
+    bb.airY = 0;
+    bb.vx *= Math.pow(0.08, dt);
+    bb.vy *= Math.pow(0.08, dt);
+    const dx = dude.x - bb.landingX;
+    const dy = dude.y - bb.landingY;
+    const d = Math.hypot(dx, dy) || 1;
+    const pnx = dx / d;
+    const pny = dy / d;
+    bb.facing = Math.atan2(pny, pnx);
+
+    if (!bb.punchLanded) {
+      // Cowering RingDude skids right in front of Big Ben's winding-up fist!
+      dude.vx *= Math.pow(0.05, dt);
+      dude.vy *= Math.pow(0.05, dt);
+      dude.facing = Math.atan2(-pny, -pnx);
+      if (bb.timer >= 0.25) {
+        bb.punchLanded = true;
+        bb.shockwaveTimer = 0.01;
+        dude.shatteredState = 'on_ice';
+        dude.destructionKind = 'classic_shatter';
+        dude.vx = 0;
+        dude.vy = 0;
+        dude.aiTag = '💥 PUNCHED INTO ORBIT!';
+        dude.shatterPieces = createHighEnergyPunchPieces(dude, pnx, pny);
+        state.crowdExcitement = 1.0;
+        if (state.sfx && state.sfx.bodyCheck) state.sfx.bodyCheck(66, true);
+        if (onLog) {
+          onLog(
+            `🥊💥 MEGATON PUNCH!! BIG BEN finally corners RingDude ${dude.name} and uncorks a colossal right hook — ${dude.name} SPLITS APART into seven high-velocity pieces ricocheting across the entire rink!!`,
+            null,
+            true
+          );
+        }
+        if (typeof state._onShatterEventHook === 'function') {
+          state._onShatterEventHook({
+            stage: 'big_ben_chase_punch',
+            bigBen: bb,
+            dude
+          });
+        }
+      }
+    }
+
+    if (bb.timer >= (bb.punchDuration || 0.62)) {
+      const exitSpot = pickNearestBigBenExitSpot(bb.landingX, bb.landingY);
+      bb.exitX = exitSpot.x;
+      bb.exitBoardY = exitSpot.boardY;
+      bb.exitInwardY = exitSpot.inwardY;
+      bb.exitApproachY = exitSpot.boardY + exitSpot.inwardY * 7.2;
+      bb.phase = 'running_to_exit';
+      bb.timer = 0;
+    }
+    return;
+  }
+
+  if (bb.phase === 'running_to_exit') {
+    bb.timer += dt;
+    bb.airY = 0;
+    const tx = (bb.exitX ?? bb.landingX) - bb.landingX;
+    const ty = (bb.exitApproachY ?? 92.8) - bb.landingY;
+    const dist = Math.hypot(tx, ty);
+    if (dist <= 3.2 || bb.timer >= 4.2) {
+      bb.jumpStartX = bb.landingX;
+      bb.jumpStartY = bb.landingY;
+      bb.boardY = bb.exitBoardY ?? 100;
+      bb.inwardY = bb.exitInwardY ?? -1;
+      bb.x = bb.exitX ?? bb.landingX;
+      bb.vx = 0;
+      bb.vy = 0;
+      bb.phase = 'jumping_out';
+      bb.timer = 0;
+      return;
+    }
+    const runSpd = 26.0;
+    bb.vx = lerp(bb.vx || 0, (tx / dist) * runSpd, clamp(dt * 8.0, 0, 1));
+    bb.vy = lerp(bb.vy || 0, (ty / dist) * runSpd, clamp(dt * 8.0, 0, 1));
+    bb.landingX = clamp(bb.landingX + bb.vx * dt, 18, 182);
+    bb.landingY = clamp(bb.landingY + bb.vy * dt, 6, 94);
+    bb.x = bb.landingX;
+    if (Math.hypot(bb.vx, bb.vy) > 0.5) {
+      bb.facing = Math.atan2(bb.vy, bb.vx);
+    }
+    return;
+  }
+
+  if (bb.phase === 'jumping_out') {
+    bb.timer += dt;
+    const dur = Math.max(0.30, bb.jumpOutDuration || 0.78);
+    const u = clamp(bb.timer / dur, 0, 1);
+    const destX = bb.exitX ?? bb.jumpStartX ?? bb.landingX;
+    const destY = (bb.exitBoardY ?? 100) - (bb.exitInwardY ?? -1) * 4.4;
+    bb.landingX = lerp(bb.jumpStartX ?? destX, destX, u);
+    bb.landingY = lerp(bb.jumpStartY ?? 92.8, destY, u);
+    bb.x = bb.landingX;
+    bb.airY = Math.sin(u * Math.PI) * 10.8;
+    bb.facing = Math.atan2(destY - (bb.jumpStartY ?? 50), destX - (bb.jumpStartX ?? destX));
+
+    if (bb.timer >= dur) {
+      bb.benGone = true;
+      bb.airY = 0;
+      bb.phase = 'aftermath';
+      bb.timer = 0;
+      if (onLog) {
+        onLog(
+          `🏃‍♂️💨 JOB DONE! Big Ben leaps clean back over the plexiglass into the audience while ${dude.name}'s shattered pieces finish bouncing off the boards!`,
+          null,
+          true
+        );
+      }
+      if (typeof state._onShatterEventHook === 'function') {
+        state._onShatterEventHook({
+          stage: 'big_ben_chase_exit',
+          bigBen: bb,
+          dude
+        });
+      }
+    }
+    return;
+  }
+
+  if (bb.phase === 'aftermath') {
+    bb.timer += dt;
+    if (bb.timer >= 4.5) {
+      state.bigBen = null;
+      state.bigBenCooldown = Math.max(state.bigBenCooldown || 0, Math.min(75, getTotalGameSimSeconds(state) * 0.34));
+    }
+  }
+}
+
+function enforceBigBenChaseCollisions(state, dt, onLog = null) {
+  const bb = state && state.bigBen;
+  if (!bb || bb.variant !== 'ring_dude_chase') return;
+
+  const benOnIce =
+    bb.phase === 'chasing' ||
+    bb.phase === 'punching' ||
+    bb.phase === 'running_to_exit' ||
+    (bb.phase === 'jumping_in' && (bb.airY || 0) < 3.6 && (bb.timer || 0) >= (bb.jumpInDuration || 0.66) * 0.62) ||
+    (bb.phase === 'jumping_out' && (bb.airY || 0) < 3.6 && (bb.timer || 0) <= (bb.jumpOutDuration || 0.78) * 0.32);
+
+  const dude = bb.chaseDude;
+  const dudeOnIce = Boolean(
+    dude &&
+    dude.shatteredState !== 'on_ice' &&
+    (dude.brawlLiftY || 0) < 3.4 &&
+    bb.phase !== 'throwing'
+  );
+
+  if (!benOnIce && !dudeOnIce) return;
+
+  const bbx = bb.landingX;
+  const bby = bb.landingY;
+  const benR = BIG_BEN_CHASE_SOLID_RADIUS;
+  const dudeR = dude ? (dude.r || 3.1) : 3.1;
+
+  for (const pl of state.players || []) {
+    if (pl.penaltyState === 'box' || isPlayerShatteredOnIce(pl)) continue;
+
+    // 1. Solid Indestructible Barrier around Chased RingDude (skaters cannot skate through OR destroy them!)
+    if (dudeOnIce) {
+      const dx = pl.x - dude.x;
+      const dy = pl.y - dude.y;
+      const d = Math.hypot(dx, dy);
+      const minD = pl.r + dudeR;
+      if (d < minD) {
+        const nx = d > 0.01 ? dx / d : Math.cos(dude.facing || 0);
+        const ny = d > 0.01 ? dy / d : Math.sin(dude.facing || 0);
+        const overlap = minD - d + 0.14;
+        pl.x += nx * overlap * 0.65;
+        pl.y += ny * overlap * 0.65;
+        dude.x -= nx * overlap * 0.35;
+        dude.y -= ny * overlap * 0.35;
+        constrainCircleToRink(pl, 0.35);
+        constrainCircleToRink(dude, 0.35);
+        // If pinned against boards, slide skater tangentially around the RingDude so overlap is strictly 0!
+        const reD = Math.hypot(pl.x - dude.x, pl.y - dude.y);
+        if (reD < minD) {
+          const tx = -ny;
+          const ty = nx;
+          const sign = (tx * (100 - pl.x) + ty * (50 - pl.y)) >= 0 ? 1 : -1;
+          pl.x = clamp(dude.x + tx * sign * (minD + 0.2), 6, 194);
+          pl.y = clamp(dude.y + ty * sign * (minD + 0.2), 5, 95);
+          constrainCircleToRink(pl, 0.35);
+        }
+        const vn = (pl.vx || 0) * nx + (pl.vy || 0) * ny;
+        if (vn < 0) {
+          pl.vx -= vn * nx * 1.25;
+          pl.vy -= vn * ny * 1.25;
+        }
+        // Defuse any body-check lunge harmlessly without hurting the chased RingDude!
+        if ((pl.checkLungeTimer || 0) > 0 || (pl.checkIntentTimer || 0) > 0) {
+          pl.checkLanded = true;
+          pl.checkLungeTimer = 0;
+          pl.checkIntentTimer = 0;
+          pl.checkOffBalanceTimer = Math.max(pl.checkOffBalanceTimer || 0, 0.45);
+        }
+      }
+    }
+
+    // 2. Solid Immovable Barrier around Rampaging Big Ben — bumping into Big Ben knocks skaters OUT COLD for a while!
+    if (benOnIce) {
+      const dx = pl.x - bbx;
+      const dy = pl.y - bby;
+      const d = Math.hypot(dx, dy);
+      const minD = pl.r + benR;
+      if (d < minD) {
+        const nx = d > 0.01 ? dx / d : Math.cos(bb.facing || 0);
+        const ny = d > 0.01 ? dy / d : Math.sin(bb.facing || 0);
+        pl.x = bbx + nx * (minD + 0.22);
+        pl.y = bby + ny * (minD + 0.22);
+        constrainCircleToRink(pl, 0.35);
+        collideSkaterWithGoalExterior(pl);
+        const reD = Math.hypot(pl.x - bbx, pl.y - bby);
+        if (reD < minD) {
+          const tx = -ny;
+          const ty = nx;
+          const sign = (tx * (100 - bbx) + ty * (50 - bby)) >= 0 ? 1 : -1;
+          pl.x = clamp(bbx + tx * sign * (minD + 0.25), 6, 194);
+          pl.y = clamp(bby + ty * sign * (minD + 0.25), 5, 95);
+          constrainCircleToRink(pl, 0.35);
+        }
+
+        if (pl.isGoalie) {
+          const vn = (pl.vx || 0) * nx + (pl.vy || 0) * ny;
+          if (vn < 0) {
+            pl.vx -= vn * nx * 1.3;
+            pl.vy -= vn * ny * 1.3;
+          }
+        } else {
+          const alreadyFreshlyKO = Boolean(pl.knockedOutByBigBen && (pl.knockdownTimer || 0) > BIG_BEN_KO_DURATION_SEC - 1.2);
+          pl.knockdownStyle = (pl.y < 15 || pl.y > 85 || pl.x < 18 || pl.x > 182) ? 'board_crumple' : 'back_slide';
+          pl.knockdownDir = nx >= 0 ? 1 : -1;
+          pl.knockdownTotal = BIG_BEN_KO_DURATION_SEC;
+          pl.knockdownTimer = Math.max(pl.knockdownTimer || 0, BIG_BEN_KO_DURATION_SEC);
+          pl.knockedOutByBigBen = true;
+          pl.knockedOutX = pl.x;
+          pl.knockedOutY = pl.y;
+          pl.dazedTimer = Math.max(pl.dazedTimer || 0, 75);
+          pl.dazedBy = 'Big Ben';
+          pl.stumbleTimer = 0;
+          pl.slapWindupTimer = 0;
+          pl.humanSlapCharging = false;
+          pl.checkLungeTimer = 0;
+          pl.checkIntentTimer = 0;
+          pl.pickupCooldown = Math.max(pl.pickupCooldown || 0, 1.5);
+          pl.vx = nx * 23.0 + (bb.vx || 0) * 0.40;
+          pl.vy = ny * 23.0 + (bb.vy || 0) * 0.40;
+          pl.aiTag = '💫 KNOCKED OUT!';
+          pl.aiDetail = 'Knocked out cold after bumping into rampaging Big Ben!';
+
+          if (state.puck && state.puck.owner === pl) {
+            state.puck.owner = null;
+            state.puck.vx = nx * 36.0;
+            state.puck.vy = ny * 36.0;
+            state.puck.isShot = false;
+            state.puck.isSlapshot = false;
+            state.puck.passTargetId = null;
+          }
+
+          if (!alreadyFreshlyKO) {
+            if (!Array.isArray(bb.knockedOutIds)) bb.knockedOutIds = [];
+            if (!bb.knockedOutIds.includes(pl.id)) bb.knockedOutIds.push(pl.id);
+            if (state.sfx && state.sfx.bodyCheck) state.sfx.bodyCheck(52, false);
+            if (onLog) {
+              onLog(
+                `💫💥 KNOCKED OUT!! ${pl.name} bumped into rampaging BIG BEN and got flattened — knocked out cold on the ice!`,
+                pl.team,
+                true
+              );
+            }
+            if (typeof state._onShatterEventHook === 'function') {
+              state._onShatterEventHook({
+                stage: 'big_ben_chase_ko',
+                bigBen: bb,
+                victim: pl
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Loose puck also bounces solidly off Big Ben and the chased RingDude!
+  if (state.puck && !state.puck.owner && (state.puck.z || 0) < 3.6) {
+    if (benOnIce) {
+      const dx = state.puck.x - bbx;
+      const dy = state.puck.y - bby;
+      const d = Math.hypot(dx, dy);
+      const minD = benR + 0.65;
+      if (d < minD && d > 0.01) {
+        const nx = dx / d;
+        const ny = dy / d;
+        state.puck.x = bbx + nx * (minD + 0.06);
+        state.puck.y = bby + ny * (minD + 0.06);
+        const vn = state.puck.vx * nx + state.puck.vy * ny;
+        if (vn < 0) {
+          state.puck.vx -= vn * nx * 1.38;
+          state.puck.vy -= vn * ny * 1.38;
+        }
+      }
+    }
+    if (dudeOnIce) {
+      const dx = state.puck.x - dude.x;
+      const dy = state.puck.y - dude.y;
+      const d = Math.hypot(dx, dy);
+      const minD = dudeR + 0.55;
+      if (d < minD && d > 0.01) {
+        const nx = dx / d;
+        const ny = dy / d;
+        state.puck.x = dude.x + nx * (minD + 0.06);
+        state.puck.y = dude.y + ny * (minD + 0.06);
+        const vn = state.puck.vx * nx + state.puck.vy * ny;
+        if (vn < 0) {
+          state.puck.vx -= vn * nx * 1.30;
+          state.puck.vy -= vn * ny * 1.30;
+        }
+      }
+    }
+  }
 }
 
 function stepBigBenEvent(state, dt, onLog) {
@@ -1469,6 +2264,11 @@ function stepBigBenEvent(state, dt, onLog) {
 
   if (bb.shockwaveTimer > 0) {
     bb.shockwaveTimer += dt;
+  }
+
+  if (variant === 'ring_dude_chase') {
+    stepBigBenRingDudeChase(state, bb, dt, onLog);
+    return;
   }
 
   if (bb.phase === 'banging') {
@@ -3140,9 +3940,13 @@ function updateRefereePosition(state, dt) {
 
 export function stepShatteredPieces(state, dt) {
   if (!state || !Array.isArray(state.players) || dt <= 0) return;
-  const allEntities = (state.ringDudes && Array.isArray(state.ringDudes.invaders))
-    ? [...state.players, ...state.ringDudes.invaders]
-    : state.players;
+  const allEntities = [...state.players];
+  if (state.ringDudes && Array.isArray(state.ringDudes.invaders)) {
+    allEntities.push(...state.ringDudes.invaders);
+  }
+  if (state.bigBen && state.bigBen.chaseDude) {
+    allEntities.push(state.bigBen.chaseDude);
+  }
   for (const p of allEntities) {
     if (!Array.isArray(p.shatterPieces) || p.shatterPieces.length === 0) continue;
     const pieces = p.shatterPieces;
@@ -3261,6 +4065,7 @@ export function stepShatteredPieces(state, dt) {
         continue;
       }
 
+      const hiEnergy = Boolean(sp.highEnergyBounce);
       sp.vz = (sp.vz || 0) - 34.0 * dt;
       sp.x += (sp.vx || 0) * dt;
       sp.y += (sp.vy || 0) * dt;
@@ -3274,21 +4079,24 @@ export function stepShatteredPieces(state, dt) {
       if (sp.z <= floorZ) {
         sp.z = floorZ;
         if (sp.vz < -2.15) {
-          const rest = sp.part === 'head' ? 0.44 : (sp.part === 'stick' ? 0.40 : 0.34);
+          const rest = hiEnergy
+            ? (sp.part === 'head' ? 0.66 : 0.58)
+            : (sp.part === 'head' ? 0.44 : (sp.part === 'stick' ? 0.40 : 0.34));
           sp.vz = -sp.vz * rest;
-          sp.vx *= 0.80;
-          sp.vy *= 0.80;
-          sp.vrx *= 0.72;
-          sp.vry *= 0.76;
-          sp.vrz *= 0.72;
+          const keepV = hiEnergy ? 0.90 : 0.80;
+          sp.vx *= keepV;
+          sp.vy *= keepV;
+          sp.vrx *= hiEnergy ? 0.84 : 0.72;
+          sp.vry *= hiEnergy ? 0.86 : 0.76;
+          sp.vrz *= hiEnergy ? 0.84 : 0.72;
         } else {
           sp.vz = 0;
-          const iceSlide = Math.pow(0.19, dt);
+          const iceSlide = Math.pow(hiEnergy ? 0.40 : 0.19, dt);
           sp.vx *= iceSlide;
           sp.vy *= iceSlide;
-          const spinDamp = Math.pow(0.05, dt);
+          const spinDamp = Math.pow(hiEnergy ? 0.14 : 0.05, dt);
           sp.vrx *= spinDamp;
-          sp.vry *= Math.pow(0.12, dt);
+          sp.vry *= Math.pow(hiEnergy ? 0.24 : 0.12, dt);
           sp.vrz *= spinDamp;
           // Gently settle limbs/torso closer to flat ice attitude rather than balancing on end
           if (sp.part !== 'head' && Math.hypot(sp.vx, sp.vy) < 2.2) {
@@ -3297,12 +4105,12 @@ export function stepShatteredPieces(state, dt) {
           }
         }
       } else {
-        const airDrag = Math.pow(0.62, dt);
+        const airDrag = Math.pow(hiEnergy ? 0.84 : 0.62, dt);
         sp.vx *= airDrag;
         sp.vy *= airDrag;
       }
 
-      constrainCircleToRink(sp, 0.48, Math.max(0.45, sp.radius || 0.5));
+      constrainCircleToRink(sp, hiEnergy ? 0.84 : 0.48, Math.max(0.45, sp.radius || 0.5));
       // Keep scattered parts outside the inside of goal cages
       if (sp.x > 8.8 && sp.x < 14.5 && sp.y > 42.4 && sp.y < 57.6) {
         sp.x = 15.1;
@@ -3475,6 +4283,25 @@ export function stepSimulation(state, dt, callbacks) {
       state.bigBen = null;
     } else if (state.bigBen.phase !== 'banging') {
       stepBigBenEvent(state, dt, onLog);
+      if (state.bigBen && state.bigBen.variant === 'ring_dude_chase') {
+        enforceBigBenChaseCollisions(state, dt, onLog);
+      }
+    }
+  }
+  if (state.phase !== 'play' && state.phase !== 'final') {
+    // Big Ben knockouts keep counting down through stoppages (player stays down on the ice).
+    for (const p of state.players) {
+      if (!p.knockedOutByBigBen) continue;
+      if (state.phase !== 'faceoff') {
+        p.knockedOutX = p.x;
+        p.knockedOutY = p.y;
+      }
+      if ((p.knockdownTimer || 0) > 0) {
+        p.knockdownTimer = Math.max(0.0, p.knockdownTimer - dt);
+      }
+      if ((p.knockdownTimer || 0) <= 0) {
+        p.knockedOutByBigBen = false;
+      }
     }
   }
   if (state.phase === 'final' && state.ringDudes) {
@@ -4280,6 +5107,10 @@ export function stepSimulation(state, dt, callbacks) {
     }
     if (p.knockdownTimer > 0) {
       p.knockdownTimer = Math.max(0, p.knockdownTimer - dt);
+      if (p.knockedOutByBigBen) {
+        p.knockedOutX = p.x;
+        p.knockedOutY = p.y;
+      }
       if (p.knockdownTimer <= 0) {
         p.aiTag = 'RECOVER';
         p.aiDetail = 'Back up on skates';
@@ -5453,6 +6284,11 @@ export function stepSimulation(state, dt, callbacks) {
         }
       }
     }
+  }
+
+  // Big Ben RingDude chase: fleeing dude + charging Ben are solid; bumping Ben = knocked out cold!
+  if (state.bigBen && state.bigBen.variant === 'ring_dude_chase') {
+    enforceBigBenChaseCollisions(state, dt, onLog);
   }
 
   // Sprawled Big Ben on the ice acts as a giant chubby soft obstacle until the next stoppage!
