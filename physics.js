@@ -1237,26 +1237,57 @@ export function shatterRingDude(dude, hitter, nx, ny, impactSpeed = 40, state = 
   return true;
 }
 
-export function resolveRingDudesStoppageCleanup(state, onLog = null) {
+export function resolveRingDudesStoppageCleanup(state, onLog = null, opts = {}) {
   if (!state || !state.ringDudes) return false;
   const rd = state.ringDudes;
-  const shatteredCount = Array.isArray(rd.invaders)
-    ? rd.invaders.filter(d => d.shatteredState === 'on_ice').length
-    : 0;
-  const intactCount = Array.isArray(rd.invaders) ? rd.invaders.length - shatteredCount : 0;
+  const invaders = Array.isArray(rd.invaders) ? rd.invaders : [];
+  const intact = invaders.filter(d => d && d.shatteredState !== 'on_ice');
+  const shatteredCount = invaders.length - intact.length;
+  const forceAll = Boolean(opts && opts.forceAll);
+
+  // If any RingDudes are still standing and the game isn't over, they dodge security and stay on the ice past the whistle!
+  if (!forceAll && intact.length > 0) {
+    const dot = state.nextFaceoffDot || { x: 100, y: 50 };
+    for (let i = 0; i < intact.length; i++) {
+      const d = intact[i];
+      d.vx = 0;
+      d.vy = 0;
+      d.knockdownTimer = 0;
+      d.hitInvulnTimer = 0;
+      const dx = d.x - (dot.x ?? 100);
+      const dy = d.y - (dot.y ?? 50);
+      const dist = Math.hypot(dx, dy);
+      if (dist < 14.5) {
+        const ang = dist > 0.2 ? Math.atan2(dy, dx) : (i * 1.1);
+        d.x = clamp((dot.x ?? 100) + Math.cos(ang) * 16.0, 20, 180);
+        d.y = clamp((dot.y ?? 50) + Math.sin(ang) * 16.0, 12, 88);
+      }
+    }
+    if (shatteredCount > 0) {
+      rd.invaders = intact;
+      if (onLog) {
+        onLog(
+          `🧹 Whistle! Arena crew sweeps up ${shatteredCount} shattered RingDude${shatteredCount === 1 ? '' : 's'}, while the remaining ${intact.length} RingDude${intact.length === 1 ? '' : 's'} dodge security and stay on the ice!`,
+          rd.cheerSide
+        );
+      }
+    }
+    return false;
+  }
+
   state.ringDudes = null;
   state.ringDudesCooldown = Math.max(state.ringDudesCooldown || 0, Math.min(80, getTotalGameSimSeconds(state) * 0.36));
 
-  if (onLog) {
-    const summary = shatteredCount > 0 && intactCount > 0
-      ? `sweeps up ${shatteredCount} shattered RingDude${shatteredCount > 1 ? 's' : ''} in pieces and escorts the other ${intactCount}`
+  if (onLog && (shatteredCount > 0 || intact.length > 0)) {
+    const summary = shatteredCount > 0 && intact.length > 0
+      ? `sweeps up ${shatteredCount} shattered RingDude${shatteredCount > 1 ? 's' : ''} in pieces and escorts the other ${intact.length}`
       : (shatteredCount > 0
-          ? `sweeps all ${shatteredCount} shattered RingDudes' scattered pieces (including Pwnage's still-twitching boots!)`
+          ? `sweeps the last ${shatteredCount} shattered RingDude${shatteredCount === 1 ? "'s" : "s'"} scattered pieces`
           : `escorts Jory and the RingDudes`);
-    onLog(`🧹 SECURITY SWEEP! Arena guards rush out at the whistle and ${summary} off the ice!`, null);
+    onLog(`🧹 SECURITY SWEEP! Arena guards rush out and ${summary} off the ice!`, null);
   }
   if (typeof state._onShatterEventHook === 'function') {
-    state._onShatterEventHook({ stage: 'ring_dudes_cleanup', shatteredCount, intactCount });
+    state._onShatterEventHook({ stage: 'ring_dudes_cleanup', shatteredCount, intactCount: intact.length });
   }
   return true;
 }
@@ -3382,7 +3413,7 @@ export function stepSimulation(state, dt, callbacks) {
           resolveBigBenStoppageCleanup(state, onLog);
         }
         if (state.ringDudes) {
-          resolveRingDudesStoppageCleanup(state, onLog);
+          resolveRingDudesStoppageCleanup(state, onLog, { forceAll: true });
         }
         for (const pl of state.players) {
           if (isPlayerShatteredOnIce(pl)) activateEmergencyVillagerSub(state, pl, onLog);
