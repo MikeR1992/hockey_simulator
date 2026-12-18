@@ -26,6 +26,7 @@ import {
   lerp
 } from './ai.js';
 import { getTeamLogoImage, getTeamLogoSrc, onLogoLoaded } from './logos.js';
+import { getDestructionTag } from './physics.js';
 import {
   applyProceduralPlayerCustomization,
   applyRingDudeRigUpgrades,
@@ -3469,7 +3470,7 @@ export class HockeyRenderer3D {
       return;
     }
 
-    // Detached 3D Body-Component Shatter Physics State (live on ice, slow-mo stoppage replay, OR loaded onto stretcher!)
+    // Detached 3D Body-Component Destruction Physics State (live on ice, slow-mo stoppage replay, OR loaded onto stretcher!)
     if (Array.isArray(p.shatterPieces) && p.shatterPieces.length > 0 && !state.isLockerRoomShot) {
       actor.root.visible = false;
       if (actor.iceShadow) actor.iceShadow.visible = false;
@@ -3477,20 +3478,32 @@ export class HockeyRenderer3D {
       sRig.group.visible = true;
       let torsoX = p.x;
       let torsoY = p.y;
+      const isIceDrill = p.destructionKind === 'ice_drill_bury';
       for (const sp of p.shatterPieces) {
         const entry = sRig.parts[sp.part];
         if (!entry) continue;
-        const y3d = Math.max(0.20, (sp.z ?? 0.5) * 1.12);
+        const y3d = sp.pinnedFlat ? 0.065 : Math.max(0.20, (sp.z ?? 0.5) * 1.12);
         entry.wrapper.position.set(sp.x, y3d, sp.y);
+        entry.wrapper.scale.set(sp.sx || 1, sp.sy || 1, sp.sz || 1);
         if (p.isRingDude && p.bootsNeverStop && (sp.part === 'legL' || sp.part === 'legR')) {
           const kick = Math.sin(performance.now() * 0.022 + (sp.part === 'legL' ? 0 : Math.PI)) * 0.68;
           entry.wrapper.rotation.set((sp.rx || 0) + kick, -(sp.ry || 0), (sp.rz || 0) + kick * 0.38);
+        } else if (sp.buriedLegsUp) {
+          const kick = Math.sin(performance.now() * 0.016 + (sp.part === 'legL' ? 0 : Math.PI)) * 0.42;
+          entry.wrapper.rotation.set((sp.rx || Math.PI) + kick, -(sp.ry || 0), (sp.rz || 0) + kick * 0.22);
         } else {
           entry.wrapper.rotation.set(sp.rx || 0, -(sp.ry || 0), sp.rz || 0);
         }
-        entry.shadow.visible = y3d < 4.5 && !p.onStretcher;
+        entry.shadow.visible = y3d < 4.5 && !p.onStretcher && !sp.pinnedFlat;
         if (entry.shadow.visible) {
-          entry.shadow.position.set(sp.x + 0.32, 0.021, sp.y - 0.52);
+          if (isIceDrill && sp.part === 'head') {
+            entry.shadow.position.set(sp.x, 0.024, sp.y);
+            entry.shadow.scale.set(5.8, 1, 5.8);
+          } else {
+            const shS = sp.part === 'torso' ? 3.8 : (sp.part === 'head' ? 2.6 : 2.2);
+            entry.shadow.position.set(sp.x + 0.32, 0.021, sp.y - 0.52);
+            entry.shadow.scale.set(shS, 1, shS * 0.85);
+          }
         }
         if (sp.part === 'torso') {
           torsoX = sp.x;
@@ -3507,8 +3520,8 @@ export class HockeyRenderer3D {
             ? (p.bootsNeverStop
                 ? `💥 SHATTERED! (BOOTS STILL GOING!)`
                 : `💥 SHATTERED FAN! (GO ${p.cheerShort || 'TEAM'}!)`)
-            : '💥 SHATTERED!';
-          const cacheKey = `${dispName}|${tagStr}|9`;
+            : getDestructionTag(p.destructionKind);
+          const cacheKey = `${dispName}|${tagStr}|10`;
           lbl.mesh.position.set(clamp(torsoX, 12, RINK.W - 12), 0.035, clamp(torsoY + 4.4, 5.0, RINK.H - 3.0));
           if (lbl.lastKey !== cacheKey) {
             lbl.lastKey = cacheKey;
@@ -6469,6 +6482,50 @@ export class HockeyRenderer3D {
       shards.push(sm);
     }
 
+    // Ground warning bullseye (for Big Ben rafter cannonball drop)
+    const targetBullseyeGroup = new THREE.Group();
+    const outerBullGeo = new THREE.RingGeometry(13.5, 16.5, 40);
+    outerBullGeo.rotateX(-Math.PI * 0.5);
+    const innerBullGeo = new THREE.RingGeometry(4.5, 7.2, 32);
+    innerBullGeo.rotateX(-Math.PI * 0.5);
+    const centerBullGeo = new THREE.CircleGeometry(2.2, 24);
+    centerBullGeo.rotateX(-Math.PI * 0.5);
+    const bullMatRed = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.62,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const bullMatAmber = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.58,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    targetBullseyeGroup.add(
+      new THREE.Mesh(outerBullGeo, bullMatRed),
+      new THREE.Mesh(innerBullGeo, bullMatAmber),
+      new THREE.Mesh(centerBullGeo, bullMatRed)
+    );
+    targetBullseyeGroup.visible = false;
+    this.scene.add(targetBullseyeGroup);
+
+    // Expanding 3D ice shockwave ring (for cannonball splash, seismic butt-drop, and barrel-roll bowling)
+    const shockwaveGeo = new THREE.RingGeometry(0.82, 1.0, 44);
+    shockwaveGeo.rotateX(-Math.PI * 0.5);
+    const shockwaveMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const shockwaveRing = new THREE.Mesh(shockwaveGeo, shockwaveMat);
+    shockwaveRing.visible = false;
+    this.scene.add(shockwaveRing);
+
     this.bigBenRig = {
       root,
       shadow,
@@ -6486,7 +6543,10 @@ export class HockeyRenderer3D {
       crackPlane,
       crackMat,
       teethGroup,
-      shards
+      shards,
+      targetBullseyeGroup,
+      shockwaveRing,
+      shockwaveMat
     };
     return this.bigBenRig;
   }
@@ -6500,19 +6560,246 @@ export class HockeyRenderer3D {
       if (this.bigBenRig) {
         this.bigBenRig.root.visible = false;
         this.bigBenRig.glassFxGroup.visible = false;
+        this.bigBenRig.targetBullseyeGroup.visible = false;
+        this.bigBenRig.shockwaveRing.visible = false;
         for (const sm of this.bigBenRig.shards) sm.visible = false;
       }
       return;
     }
 
     const rig = this._ensureBigBenRig();
+    const variant = bb.variant || 'glass_crash';
     rig.root.visible = true;
-    rig.glassFxGroup.visible = true;
+    rig.actorMount.position.set(0, 0, 0);
+    rig.targetBullseyeGroup.visible = false;
+    rig.shockwaveRing.visible = false;
 
     const inZ = bb.boardY === 0 ? 1 : -1;
     const glassZ = bb.boardY === 0 ? -0.62 : 100.62;
     const rotY = bb.boardY === 0 ? 0 : Math.PI;
     rig.root.rotation.y = rotY;
+
+    if ((bb.shockwaveTimer || 0) > 0 && bb.shockwaveTimer < 1.35) {
+      const swU = clamp(bb.shockwaveTimer / 1.15, 0, 1);
+      const swRadius = lerp(5.5, 52.0, 1 - Math.pow(1 - swU, 2.1));
+      rig.shockwaveRing.visible = true;
+      rig.shockwaveRing.position.set(bb.landingX ?? bb.x, 0.055, bb.landingY ?? 50);
+      rig.shockwaveRing.scale.set(swRadius, 1, swRadius);
+      rig.shockwaveMat.opacity = clamp((1 - swU) * 0.78, 0, 0.8);
+    }
+
+    // VARIETY 2: Rafter Cannonball Splash (pulsing target bullseye -> 33-ft vertical tucked cannonball drop -> seismic shockwave!)
+    if (variant === 'cannonball_splash') {
+      rig.glassFxGroup.visible = false;
+      for (const sm of rig.shards) sm.visible = false;
+
+      const lx = bb.landingX ?? bb.x;
+      const ly = bb.landingY ?? 50;
+      rig.root.position.set(lx, 0, ly);
+
+      if (bb.phase === 'banging') {
+        const t = bb.timer || 0;
+        const u = clamp(t / Math.max(0.4, bb.bangDuration || 2.45), 0, 1);
+        const pulse = 1.0 + Math.sin(t * 14.0) * 0.08;
+        rig.targetBullseyeGroup.visible = true;
+        rig.targetBullseyeGroup.position.set(lx, 0.045, ly);
+        rig.targetBullseyeGroup.scale.set(pulse, 1, pulse);
+
+        const shS = lerp(5.5, 16.5, u);
+        rig.shadow.position.set(0, 0.024, 0);
+        rig.shadow.scale.set(shS, shS, 1);
+
+        rig.actorMount.position.y = 33.0;
+        rig.hipPiv.position.set(0, 2.0, 0);
+        rig.hipPiv.rotation.set(0.35 + Math.sin(t * 9.0) * 0.25, t * 1.4, Math.sin(t * 7.5) * 0.22);
+        rig.headPiv.rotation.set(0.42, 0, 0);
+        rig.belly.scale.set(1.22, 1.04, 1.18);
+        const flail = Math.sin(t * 18.0);
+        rig.armL.armPiv.rotation.set(-2.3 + flail * 0.5, 0, -0.55);
+        rig.armL.elbowPiv.rotation.set(-0.3, 0, 0);
+        rig.armR.armPiv.rotation.set(-2.3 - flail * 0.5, 0, 0.55);
+        rig.armR.elbowPiv.rotation.set(-0.3, 0, 0);
+        rig.legL.rotation.set(0.3 * flail, 0, 0.14);
+        rig.legR.rotation.set(-0.3 * flail, 0, -0.14);
+        if (rig.nameSprite) rig.nameSprite.position.set(0, 49.0, 0);
+      } else if (bb.phase === 'falling') {
+        const u = clamp((bb.timer || 0) / Math.max(0.25, bb.fallDuration || 0.68), 0, 1);
+        if (u < 0.72) {
+          rig.targetBullseyeGroup.visible = true;
+          rig.targetBullseyeGroup.position.set(lx, 0.045, ly);
+          rig.targetBullseyeGroup.scale.set(1.0, 1, 1.0);
+        }
+        const airY = Math.max(0, (1 - u * u) * 33.0);
+        rig.actorMount.position.y = airY;
+        const shS = lerp(16.5, 20.5, u);
+        rig.shadow.position.set(0, 0.024, 0);
+        rig.shadow.scale.set(shS, shS, 1);
+
+        // Tucked white-hoodied cannonball spin!
+        rig.hipPiv.position.set(0, 1.25, 0);
+        rig.hipPiv.rotation.set(u * 7.2, u * 3.4, 0);
+        rig.headPiv.rotation.set(0.48, 0, 0);
+        rig.belly.scale.set(1.30, 1.02, 1.24);
+        rig.armL.armPiv.rotation.set(-1.38, 0, -0.28);
+        rig.armL.elbowPiv.rotation.set(-1.12, 0, 0.35);
+        rig.armR.armPiv.rotation.set(-1.38, 0, 0.28);
+        rig.armR.elbowPiv.rotation.set(-1.12, 0, -0.35);
+        rig.legL.rotation.set(-1.48, 0, 0.20);
+        rig.legR.rotation.set(-1.48, 0, -0.20);
+        if (rig.nameSprite) rig.nameSprite.position.set(0, airY + 14.5, 0);
+      } else {
+        const gt = bb.timer || 0;
+        const jiggle = Math.exp(-gt * 3.5) * Math.sin(gt * 18.0) * 0.12;
+        rig.shadow.position.set(0, 0.024, 0);
+        rig.shadow.scale.set(19.5, 19.5, 1);
+        rig.hipPiv.position.set(0, 0.56, 0);
+        rig.hipPiv.rotation.set(-Math.PI * 0.48, 0, Math.sin(gt * 2.2) * 0.05);
+        rig.belly.scale.set(1.34 + jiggle, 0.94 - jiggle * 0.4, 1.24 + jiggle);
+        rig.headPiv.rotation.set(0.32, Math.sin(gt * 2.0) * 0.25, 0);
+        rig.armL.armPiv.rotation.set(-1.65 + Math.sin(gt * 2.6) * 0.16, 0, -1.05);
+        rig.armL.elbowPiv.rotation.set(-0.35, 0, 0);
+        rig.armR.armPiv.rotation.set(-1.65, 0, 1.05);
+        rig.armR.elbowPiv.rotation.set(-0.35, 0, 0);
+        rig.legL.rotation.set(-0.22, 0, 0.36);
+        rig.legR.rotation.set(-0.18, 0, -0.36);
+        if (rig.nameSprite) rig.nameSprite.position.set(0, 7.6, 0);
+      }
+      return;
+    }
+
+    // VARIETY 3: Runaway Nacho-Chase Bowling-Ball Barrel Roll across active ice!
+    if (variant === 'runaway_cart') {
+      rig.glassFxGroup.visible = false;
+      for (const sm of rig.shards) sm.visible = false;
+
+      const rollYaw = Math.atan2(
+        (bb.endX ?? bb.x) - (bb.startX ?? bb.x),
+        (bb.endY ?? 50) - (bb.startY ?? 50)
+      );
+      rig.root.rotation.y = rollYaw;
+
+      if (bb.phase === 'banging') {
+        const t = bb.timer || 0;
+        rig.root.position.set(bb.startX ?? bb.x, 0, bb.startY ?? (bb.boardY + inZ * 3.5));
+        rig.shadow.position.set(0, 0.024, 0);
+        rig.shadow.scale.set(14.5, 14.5, 1);
+
+        rig.hipPiv.position.set(0, 2.08 + Math.abs(Math.sin(t * 14.0)) * 0.18, 0);
+        rig.hipPiv.rotation.set(0.58 + t * 0.38, 0, Math.sin(t * 13.0) * 0.16);
+        rig.headPiv.rotation.set(-0.30, 0, 0);
+        rig.belly.scale.set(1.22, 1.05, 1.18);
+        const flail = Math.sin(t * 22.0);
+        rig.armL.armPiv.rotation.set(-1.75 + flail * 0.75, 0, -0.45);
+        rig.armL.elbowPiv.rotation.set(-0.35, 0, 0);
+        rig.armR.armPiv.rotation.set(-1.75 - flail * 0.75, 0, 0.45);
+        rig.armR.elbowPiv.rotation.set(-0.35, 0, 0);
+        rig.legL.rotation.set(flail * 0.65, 0, 0.10);
+        rig.legR.rotation.set(-flail * 0.65, 0, -0.10);
+        if (rig.nameSprite) rig.nameSprite.position.set(0, 18.8, 0);
+      } else if (bb.phase === 'rolling') {
+        const rt = bb.timer || 0;
+        const lx = bb.landingX ?? bb.x;
+        const ly = bb.landingY ?? 50;
+        rig.root.position.set(lx, 0, ly);
+        rig.shadow.position.set(0, 0.024, 0);
+        rig.shadow.scale.set(17.5, 17.5, 1);
+
+        // Giant white-hoodied bowling ball somersaulting end-over-end across the rink!
+        rig.hipPiv.position.set(0, 1.38 + Math.abs(Math.sin(rt * 10.5)) * 0.24, 0);
+        rig.hipPiv.rotation.set(rt * 10.5, 0, 0);
+        rig.headPiv.rotation.set(0.45, 0, 0);
+        rig.belly.scale.set(1.32, 1.02, 1.26);
+        rig.armL.armPiv.rotation.set(-1.25, 0, -0.25);
+        rig.armL.elbowPiv.rotation.set(-1.05, 0, 0.30);
+        rig.armR.armPiv.rotation.set(-1.25, 0, 0.25);
+        rig.armR.elbowPiv.rotation.set(-1.05, 0, -0.30);
+        rig.legL.rotation.set(-1.35, 0, 0.18);
+        rig.legR.rotation.set(-1.35, 0, -0.18);
+
+        rig.shockwaveRing.visible = true;
+        rig.shockwaveRing.position.set(lx, 0.055, ly);
+        const pulseR = 14.5 + Math.sin(rt * 18.0) * 2.5;
+        rig.shockwaveRing.scale.set(pulseR, 1, pulseR);
+        rig.shockwaveMat.opacity = 0.55;
+        if (rig.nameSprite) rig.nameSprite.position.set(0, 13.0, 0);
+      } else {
+        const gt = bb.timer || 0;
+        const jiggle = Math.exp(-gt * 3.5) * Math.sin(gt * 18.0) * 0.10;
+        rig.root.position.set(bb.landingX ?? bb.x, 0, bb.landingY ?? 50);
+        rig.shadow.position.set(0, 0.024, 0);
+        rig.shadow.scale.set(18.0, 18.5, 1);
+        rig.hipPiv.position.set(0, 0.54, 0);
+        rig.hipPiv.rotation.set(Math.PI * 0.5, gt < 1.2 ? (1.2 - gt) * 1.6 : 0, 0);
+        rig.belly.scale.set(1.28 + jiggle, 0.96 - jiggle * 0.5, 1.18 + jiggle);
+        rig.headPiv.rotation.set(-0.38, Math.sin(gt * 3.2) * 0.30, 0);
+        rig.armL.armPiv.rotation.set(-2.25, 0, -0.82);
+        rig.armL.elbowPiv.rotation.set(-0.32, 0, 0);
+        rig.armR.armPiv.rotation.set(-1.95, 0, 0.85);
+        rig.armR.elbowPiv.rotation.set(-0.45, 0, 0);
+        rig.legL.rotation.set(Math.max(0, Math.sin(gt * 3.6)) * 0.35, 0, 0.26);
+        rig.legR.rotation.set(0.08, 0, -0.26);
+        if (rig.nameSprite) rig.nameSprite.position.set(0, 7.4, 0);
+      }
+      return;
+    }
+
+    // VARIETY 4: Top-of-Boards Wave / Selfie Vault OVER Intact Glass -> Seismic Butt-Drop!
+    if (variant === 'bench_crowd_surf') {
+      rig.glassFxGroup.visible = false;
+      for (const sm of rig.shards) sm.visible = false;
+
+      if (bb.phase === 'banging') {
+        const t = bb.timer || 0;
+        rig.root.position.set(bb.x, 0, glassZ - inZ * 1.55);
+        rig.actorMount.position.y = 4.1;
+        rig.shadow.position.set(0, 0.024, 0);
+        rig.shadow.scale.set(13.5, 13.5, 1);
+
+        rig.hipPiv.position.set(0, 2.22, 0);
+        rig.hipPiv.rotation.set(0.22 + Math.sin(t * 6.5) * 0.26, Math.sin(t * 3.5) * 0.16, Math.sin(t * 5.4) * 0.18);
+        rig.headPiv.rotation.set(-0.18, Math.sin(t * 4.0) * 0.22, 0);
+        rig.belly.scale.set(1.22, 1.05, 1.18);
+        const wave = Math.sin(t * 10.5);
+        rig.armL.armPiv.rotation.set(-2.55 + wave * 0.35, 0, -0.45);
+        rig.armL.elbowPiv.rotation.set(-0.25, 0, 0);
+        rig.armR.armPiv.rotation.set(-2.55 - wave * 0.35, 0, 0.45);
+        rig.armR.elbowPiv.rotation.set(-0.25, 0, 0);
+        rig.legL.rotation.set(-0.18, 0, 0.12);
+        rig.legR.rotation.set(-0.18, 0, -0.12);
+        if (rig.nameSprite) rig.nameSprite.position.set(0, 23.5, 0);
+      } else {
+        const isFalling = bb.phase === 'falling';
+        const u = isFalling ? clamp((bb.timer || 0) / Math.max(0.25, bb.fallDuration || 0.76), 0, 1) : 1.0;
+        const startZ = glassZ - inZ * 1.55;
+        const endZ = bb.landingY ?? (bb.boardY + inZ * 11.5);
+        const curZ = lerp(startZ, endZ, u);
+        const airY = isFalling ? (lerp(4.1, 0, u) + Math.sin(u * Math.PI) * 8.8) : 0;
+
+        rig.root.position.set(bb.landingX ?? bb.x, 0, curZ);
+        rig.actorMount.position.y = airY;
+        rig.shadow.position.set(0, 0.024, 0);
+        rig.shadow.scale.set(18.5, 18.5, 1);
+
+        const gt = isFalling ? 0 : (bb.timer || 0);
+        const jiggle = (!isFalling) ? Math.exp(-gt * 3.2) * Math.sin(gt * 17.0) * 0.12 : 0;
+        // Seated V-sit seismic butt-drop right onto the ice!
+        rig.hipPiv.position.set(0, isFalling ? 1.05 : 0.42, 0);
+        rig.hipPiv.rotation.set(-0.18, 0, (!isFalling) ? Math.sin(gt * 2.5) * 0.05 : 0);
+        rig.belly.scale.set(1.30 + jiggle, 0.98 - jiggle * 0.4, 1.22 + jiggle);
+        rig.headPiv.rotation.set(0.15, (!isFalling) ? Math.sin(gt * 2.4) * 0.28 : 0, 0);
+        rig.armL.armPiv.rotation.set(isFalling ? -2.2 : -0.45, 0, -0.68);
+        rig.armL.elbowPiv.rotation.set(-0.35, 0, 0);
+        rig.armR.armPiv.rotation.set(isFalling ? -2.2 : -0.45, 0, 0.68);
+        rig.armR.elbowPiv.rotation.set(-0.35, 0, 0);
+        rig.legL.rotation.set(-1.42, 0, 0.28);
+        rig.legR.rotation.set(-1.42, 0, -0.28);
+        if (rig.nameSprite) rig.nameSprite.position.set(0, airY + (isFalling ? 16.5 : 13.8), 0);
+      }
+      return;
+    }
+
+    // VARIETY 1 (CLASSIC): Glass-Banging -> Tempered Plexiglass Shatters -> Belly-Flop Sprawl!
+    rig.glassFxGroup.visible = true;
 
     // Position glass FX plane & jagged broken frame teeth right along the impacted panel
     rig.glassFxGroup.position.set(bb.x, 0, glassZ + inZ * 0.06);

@@ -266,7 +266,30 @@ export function applyPenaltyFaceoffOverrides(state) {
   }
 }
 
-export function createShatterPieces(victim, nx, ny, closingSpeed = 38) {
+export const DESTRUCTION_VARIETIES = [
+  'classic_shatter',
+  'pancake_flatten',
+  'sky_launch',
+  'ice_drill_bury',
+  'tornado_yard_sale'
+];
+
+export function pickDestructionVariety(preferredPool = null) {
+  const pool = Array.isArray(preferredPool) && preferredPool.length > 0
+    ? preferredPool
+    : DESTRUCTION_VARIETIES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+export function getDestructionTag(kind) {
+  if (kind === 'pancake_flatten') return '🥞 PANCAKED!';
+  if (kind === 'sky_launch') return '🚀 LAUNCHED!';
+  if (kind === 'ice_drill_bury') return '🕳️ PLANTED IN ICE!';
+  if (kind === 'tornado_yard_sale') return '🌪️ YARD SALE!';
+  return '💥 SHATTERED!';
+}
+
+export function createShatterPieces(victim, nx, ny, closingSpeed = 38, destructionKind = 'classic_shatter') {
   const lx = -ny;
   const ly = nx;
   const baseSpd = clamp(closingSpeed * 0.34, 9.5, 16.5);
@@ -279,6 +302,189 @@ export function createShatterPieces(victim, nx, ny, closingSpeed = 38) {
     { part: 'legR',  offF: -0.35, offL: 0.85,  z: 1.6, spdM: 0.62, latM: 0.58,  vz: 4.8,  spin: 7.8,  radius: 0.50 },
     { part: 'stick', offF: 0.75, offL: 1.75,  z: 2.1, spdM: 1.08, latM: 0.88,  vz: 7.4,  spin: 12.2, radius: 0.22 }
   ];
+
+  const baseX = clamp(victim.x, 12, 188);
+  const baseY = clamp(victim.y, 8, 92);
+  const faceAng = Math.atan2(ny, nx);
+
+  // VARIETY 2: Looney-Tunes Steamroller Pancake Flatten (squashed paper-thin flat onto the ice!)
+  if (destructionKind === 'pancake_flatten') {
+    const flatLayout = {
+      torso: { f: 0.0,   l: 0.0,   rx: Math.PI * 0.5, rz: 0.0 },
+      head:  { f: 1.95,  l: 0.0,   rx: Math.PI * 0.5, rz: 0.0 },
+      armL:  { f: 0.65,  l: -1.85, rx: Math.PI * 0.5, rz: 0.55 },
+      armR:  { f: 0.65,  l: 1.85,  rx: Math.PI * 0.5, rz: -0.55 },
+      legL:  { f: -2.05, l: -0.95, rx: Math.PI * 0.5, rz: 0.25 },
+      legR:  { f: -2.05, l: 0.95,  rx: Math.PI * 0.5, rz: -0.25 }
+    };
+    return specs.map(sp => {
+      if (sp.part === 'stick') {
+        return {
+          part: 'stick',
+          x: clamp(baseX + nx * 1.1 + lx * 1.9, 8, 192),
+          y: clamp(baseY + ny * 1.1 + ly * 1.9, 6, 94),
+          z: 2.2,
+          vx: (nx * 0.6 + lx * 0.9) * baseSpd * 1.1,
+          vy: (ny * 0.6 + ly * 0.9) * baseSpd * 1.1,
+          vz: 13.5,
+          rx: 0.3,
+          ry: faceAng,
+          rz: 0.4,
+          vrx: 11.0,
+          vry: 9.0,
+          vrz: 12.0,
+          sx: 1, sy: 1, sz: 1,
+          radius: 0.22
+        };
+      }
+      const fl = flatLayout[sp.part] || flatLayout.torso;
+      return {
+        part: sp.part,
+        x: clamp(baseX + nx * fl.f + lx * fl.l, 10, 190),
+        y: clamp(baseY + ny * fl.f + ly * fl.l, 7, 93),
+        z: 0.07,
+        vx: nx * 3.5,
+        vy: ny * 3.5,
+        vz: 0,
+        rx: fl.rx,
+        ry: faceAng,
+        rz: fl.rz,
+        vrx: 0,
+        vry: 0,
+        vrz: 0,
+        sx: 1.52,
+        sy: 0.10,
+        sz: 1.46,
+        pinnedFlat: true,
+        radius: sp.radius
+      };
+    });
+  }
+
+  // VARIETY 3: Orbital Uppercut / Hip-Check Sky Launch (soars 26+ ft into the rafters spinning end-over-end, then bursts on landing!)
+  if (destructionKind === 'sky_launch') {
+    const launchVx = clamp(nx * 10.5 + (Math.random() - 0.5) * 4.0, -18, 18);
+    const launchVy = clamp(ny * 10.5 + (Math.random() - 0.5) * 4.0, -18, 18);
+    const launchVz = 38.5 + Math.random() * 4.5;
+    return specs.map(sp => {
+      if (sp.part === 'stick') {
+        return {
+          part: 'stick',
+          x: clamp(baseX + lx * 1.5, 8, 192),
+          y: clamp(baseY + ly * 1.5, 6, 94),
+          z: 2.4,
+          vx: lx * 14.0,
+          vy: ly * 14.0,
+          vz: 18.0,
+          rx: 0.2, ry: faceAng, rz: 0.4,
+          vrx: 14, vry: 11, vrz: 13,
+          sx: 1, sy: 1, sz: 1,
+          radius: 0.22
+        };
+      }
+      return {
+        part: sp.part,
+        x: clamp(baseX + nx * sp.offF * 0.7 + lx * sp.offL * 0.7, 10, 190),
+        y: clamp(baseY + ny * sp.offF * 0.7 + ly * sp.offL * 0.7, 7, 93),
+        z: sp.z + 1.2,
+        vx: launchVx,
+        vy: launchVy,
+        vz: launchVz,
+        rx: 0,
+        ry: faceAng,
+        rz: 0,
+        vrx: 11.5,
+        vry: 7.2,
+        vrz: 5.4,
+        sx: 1, sy: 1, sz: 1,
+        clusterAirborne: true,
+        localOffF: sp.offF * 0.85,
+        localOffL: sp.offL * 0.85,
+        localOffZ: sp.z - 2.9,
+        burstLatM: sp.latM,
+        burstSpdM: sp.spdM,
+        radius: sp.radius
+      };
+    });
+  }
+
+  // VARIETY 4: Cartoon Ostrich / Lawn-Dart Bury (planted upside-down head-first in an ice crater with legs kicking straight up!)
+  if (destructionKind === 'ice_drill_bury') {
+    const craterX = clamp(baseX + nx * 1.8, 13, 187);
+    const craterY = clamp(baseY + ny * 1.8, 9, 91);
+    const drillLayout = {
+      head:  { f: 0.0,   l: 0.0,   z: 0.14, rx: Math.PI,        rz: 0.0,   legsUp: false },
+      torso: { f: -0.10, l: 0.0,   z: 1.15, rx: Math.PI * 0.96, rz: 0.04,  legsUp: false },
+      armL:  { f: 0.15,  l: -1.18, z: 0.30, rx: Math.PI * 0.55, rz: 0.45,  legsUp: false },
+      armR:  { f: 0.15,  l: 1.18,  z: 0.30, rx: Math.PI * 0.55, rz: -0.45, legsUp: false },
+      legL:  { f: -0.18, l: -0.62, z: 2.68, rx: Math.PI,        rz: 0.14,  legsUp: true },
+      legR:  { f: -0.18, l: 0.62,  z: 2.68, rx: Math.PI,        rz: -0.14, legsUp: true }
+    };
+    return specs.map(sp => {
+      if (sp.part === 'stick') {
+        return {
+          part: 'stick',
+          x: clamp(craterX + nx * 1.2 + lx * 1.6, 8, 192),
+          y: clamp(craterY + ny * 1.2 + ly * 1.6, 6, 94),
+          z: 2.2,
+          vx: (nx * 0.8 + lx * 0.7) * baseSpd * 1.2,
+          vy: (ny * 0.8 + ly * 0.7) * baseSpd * 1.2,
+          vz: 12.5,
+          rx: 0.2, ry: faceAng, rz: 0.3,
+          vrx: 12, vry: 10, vrz: 13,
+          sx: 1, sy: 1, sz: 1,
+          radius: 0.22
+        };
+      }
+      const dl = drillLayout[sp.part] || drillLayout.torso;
+      return {
+        part: sp.part,
+        x: clamp(craterX + nx * dl.f + lx * dl.l, 11, 189),
+        y: clamp(craterY + ny * dl.f + ly * dl.l, 8, 92),
+        z: dl.z,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: dl.rx,
+        ry: faceAng,
+        rz: dl.rz,
+        vrx: 0,
+        vry: 0,
+        vrz: 0,
+        sx: 1, sy: 1, sz: 1,
+        buriedAnchor: true,
+        buriedLegsUp: dl.legsUp,
+        radius: sp.radius
+      };
+    });
+  }
+
+  // VARIETY 5: Tornado Yard-Sale Cyclone (spins at 36 rad/s for ~0.62s then flings all 7 pieces radially 360° across the rink!)
+  if (destructionKind === 'tornado_yard_sale') {
+    return specs.map((sp, idx) => ({
+      part: sp.part,
+      x: clamp(baseX + nx * sp.offF * 0.5 + lx * sp.offL * 0.5, 10, 190),
+      y: clamp(baseY + ny * sp.offF * 0.5 + ly * sp.offL * 0.5, 7, 93),
+      z: sp.z,
+      vx: nx * 11.0,
+      vy: ny * 11.0,
+      vz: 0,
+      rx: 0,
+      ry: faceAng,
+      rz: 0,
+      vrx: 0,
+      vry: 38.0,
+      vrz: 0,
+      sx: 1, sy: 1, sz: 1,
+      tornadoFuse: 0.62,
+      tornadoPhase: (idx / specs.length) * Math.PI * 2,
+      tornadoOrbitR: sp.part === 'torso' ? 0.15 : (sp.part === 'head' ? 0.35 : 1.05),
+      tornadoBaseZ: sp.z,
+      radius: sp.radius
+    }));
+  }
+
+  // VARIETY 1 (Default): Classic 7-Piece Forward Shatter Explosion
   return specs.map(sp => {
     const jitterAng = (Math.random() - 0.5) * 0.56;
     const ca = Math.cos(jitterAng);
@@ -301,12 +507,13 @@ export function createShatterPieces(victim, nx, ny, closingSpeed = 38) {
       vrx: (Math.random() - 0.5) * 2 * sp.spin,
       vry: (Math.random() - 0.5) * 2 * sp.spin,
       vrz: (Math.random() - 0.5) * 2 * sp.spin,
+      sx: 1, sy: 1, sz: 1,
       radius: sp.radius
     };
   });
 }
 
-export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, state, onLog) {
+export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, state, onLog, opts = {}) {
   if (resolveCrazinessLevel(state) < 1) return false;
   if (!hitter || !victim || hitter.isGoalie || victim.isGoalie) return false;
   if (isPlayerUnavailable(hitter) || isPlayerUnavailable(victim)) return false;
@@ -319,6 +526,10 @@ export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, sta
   ).length;
   if (activeTeammatesAfter < 2) return false;
 
+  const destructionKind = (opts && DESTRUCTION_VARIETIES.includes(opts.destructionKind))
+    ? opts.destructionKind
+    : pickDestructionVariety();
+
   state.shatterCooldown = 64.0;
   state.cleanShatterCount = (state.cleanShatterCount || 0) + 1;
   const destination = selectHealingDestination(victim);
@@ -327,16 +538,19 @@ export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, sta
   addPlayerFeudHeat(state, hitter, victim, 22, { kind: 'clean_shatter_hit' });
 
   victim.shatteredState = 'on_ice';
+  victim.destructionKind = destructionKind;
   victim.shatteredOnIceTimer = 0;
   victim._stoppageSequenceLaunched = false;
   victim.knockdownTimer = 0;
   victim.slapWindupTimer = 0;
+  victim.humanSlapCharging = false;
   victim.pickupCooldown = 2.0;
   victim.vx = 0;
   victim.vy = 0;
-  victim.shatterPieces = createShatterPieces(victim, nx, ny, closingSpeed);
+  victim.shatterPieces = createShatterPieces(victim, nx, ny, closingSpeed, destructionKind);
   victim.shatteredMeta = {
     seq: state.cleanShatterCount,
+    destructionKind,
     hitterId: hitter.id,
     hitterName: hitter.name,
     hitterTeam: hitter.team,
@@ -352,14 +566,14 @@ export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, sta
     destination,
     villagerSpec
   };
-  victim.aiTag = '💥 SHATTERED!';
-  victim.aiDetail = `Shattered into pieces by ${hitter.name}'s clean hit — out until stoppage!`;
+  victim.aiTag = getDestructionTag(destructionKind);
+  victim.aiDetail = `Destroyed (${destructionKind}) by ${hitter.name}'s clean hit — out until stoppage!`;
 
   hitter.vx *= 0.38;
   hitter.vy *= 0.38;
   hitter.hitAnimTimer = 0.55;
   hitter.aiTag = '💥 MONSTER HIT!';
-  hitter.aiDetail = `Clean shoulder check shattered ${victim.name}!`;
+  hitter.aiDetail = `Clean check destroyed ${victim.name}!`;
 
   if (state.stats) {
     if (state.stats.hits) state.stats.hits[hitter.team] = (state.stats.hits[hitter.team] || 0) + 1;
@@ -383,11 +597,19 @@ export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, sta
   const nearBoards = victim.y < 15 || victim.y > 85 || victim.x < 19 || victim.x > 181;
   if (state.sfx) state.sfx.bodyCheck(Math.max(closingSpeed, 46), nearBoards);
   if (onLog) {
-    onLog(
-      `💥 EARTH-SHATTERING CLEAN HIT! ${hitter.name} levels ${victim.name} with a thunderous legal shoulder check — ${victim.name} breaks apart into head, torso, arms & legs across the ice while play continues!`,
-      hitter.team,
-      true
-    );
+    let hitLog;
+    if (destructionKind === 'pancake_flatten') {
+      hitLog = `🥞 STEAMROLLED FLAT!! ${hitter.name} flattens ${victim.name} like a paper-thin cartoon pancake straight onto the ice — skaters keep playing right over ${victim.name} until the whistle!`;
+    } else if (destructionKind === 'sky_launch') {
+      hitLog = `🚀 ORBITAL LAUNCH!! ${hitter.name} catches ${victim.name} with a colossal clean check that launches ${victim.name} spinning 25 feet up into the rafters before crashing apart on the ice as play continues!`;
+    } else if (destructionKind === 'ice_drill_bury') {
+      hitLog = `🕳️ PLANTED IN THE ICE!! ${hitter.name} drives ${victim.name} head-first upside-down straight into an ice crater — ${victim.name}'s skates are kicking straight up in the air while play continues!`;
+    } else if (destructionKind === 'tornado_yard_sale') {
+      hitLog = `🌪️ YARD-SALE CYCLONE!! ${hitter.name} spins ${victim.name} like a supersonic top until ${victim.name}'s gear and limbs explode outward in a 360-degree yard sale while play continues!`;
+    } else {
+      hitLog = `💥 EARTH-SHATTERING CLEAN HIT! ${hitter.name} levels ${victim.name} with a thunderous legal shoulder check — ${victim.name} breaks apart into head, torso, arms & legs across the ice while play continues!`;
+    }
+    onLog(hitLog, hitter.team, true);
   }
   if (typeof state._onShatterEventHook === 'function') {
     state._onShatterEventHook({
@@ -404,6 +626,7 @@ export function activateEmergencyVillagerSub(state, victim, onLog) {
   if (!victim || !victim.shatteredMeta) {
     if (victim) {
       victim.shatteredState = null;
+      victim.destructionKind = null;
       victim.shatterPieces = null;
       victim._stoppageSequenceLaunched = false;
     }
@@ -433,6 +656,7 @@ export function activateEmergencyVillagerSub(state, victim, onLog) {
   const orig = victim.originalIdentity;
 
   victim.shatteredState = null;
+  victim.destructionKind = null;
   victim.shatterPieces = null;
   victim.shatteredOnIceTimer = 0;
   victim._stoppageSequenceLaunched = false;
@@ -575,11 +799,60 @@ export function restoreHealedPlayerFromSub(state, player, onLog) {
 }
 
 // ============================================================================
-// BIG BEN — Giant Chubby White-Hoodied Superfan Glass-Shatter Event (~1x/game)
+// BIG BEN — Giant Chubby White-Hoodied Superfan Chaos Events (~1x/game, 4 Varieties!)
 // ============================================================================
 const BIG_BEN_BANG_TIMES = [0.25, 0.98, 1.70, 2.42];
 const BIG_BEN_SHATTER_RADIUS = 19.5;
 const BIG_BEN_DAZE_RADIUS = 52.0;
+
+export const BIG_BEN_VARIETIES = [
+  'glass_crash',
+  'cannonball_splash',
+  'runaway_cart',
+  'bench_crowd_surf'
+];
+
+function pickWeightedBigBenVariant() {
+  const r = Math.random();
+  if (r < 0.31) return 'glass_crash';
+  if (r < 0.54) return 'cannonball_splash';
+  if (r < 0.77) return 'runaway_cart';
+  return 'bench_crowd_surf';
+}
+
+function pickBigBenDestructionKind(variant) {
+  if (variant === 'cannonball_splash') {
+    return pickDestructionVariety(['pancake_flatten', 'pancake_flatten', 'ice_drill_bury', 'classic_shatter']);
+  }
+  if (variant === 'bench_crowd_surf') {
+    return pickDestructionVariety(['pancake_flatten', 'ice_drill_bury', 'classic_shatter']);
+  }
+  if (variant === 'runaway_cart') {
+    return pickDestructionVariety(['sky_launch', 'tornado_yard_sale', 'classic_shatter']);
+  }
+  return pickDestructionVariety(['classic_shatter', 'classic_shatter', 'pancake_flatten']);
+}
+
+function getBigBenVariantAiDetail(variant, isShattered) {
+  if (variant === 'cannonball_splash') {
+    return isShattered
+      ? 'Flattened when Big Ben cannonballed down from the rafters — play continues until stoppage!'
+      : 'Dazed by the shockwave of Big Ben cannonballing from the rafters!';
+  }
+  if (variant === 'runaway_cart') {
+    return isShattered
+      ? 'Bowled over by Big Ben barrel-rolling across the ice chasing spilled nachos — play continues until stoppage!'
+      : 'Dazed after Big Ben barrel-rolled past at full speed!';
+  }
+  if (variant === 'bench_crowd_surf') {
+    return isShattered
+      ? 'Crushed when Big Ben vaulted over the top of the glass in a seismic butt-drop — play continues until stoppage!'
+      : 'Dazed by Big Ben vaulting over the glass into a seismic ice quake!';
+  }
+  return isShattered
+    ? 'Shattered when Big Ben crashed through the glass — play continues until stoppage!'
+    : 'Dazed by Big Ben crashing through the arena glass!';
+}
 
 function getTotalGameSimSeconds(state) {
   const rules = (state && state.gameRules) || {};
@@ -611,7 +884,7 @@ function pickBigBenGlassSpot(state) {
         if (ds < 36) nearSkaters += (36 - ds) / 36;
       }
     }
-    // Strongly favor glass sections near active play so Big Ben bangs right where the action is!
+    // Strongly favor glass sections near active play so Big Ben arrives right where the action is!
     const w = Math.max(0.15, (1.55 - clamp(dp / 95, 0, 1.25)) + nearSkaters * 0.85);
     totalW += w;
     return w;
@@ -636,39 +909,166 @@ function pickBigBenGlassSpot(state) {
 
 export function triggerBigBenGlassEvent(state, opts = {}, onLog = null) {
   if (!state || state.bigBen || state.bigBenPendingStoppage) return null;
+  opts = opts || {};
+  const variant = (opts.variant && BIG_BEN_VARIETIES.includes(opts.variant))
+    ? opts.variant
+    : pickWeightedBigBenVariant();
+
+  const puckX = (state.puck && Number.isFinite(state.puck.x)) ? state.puck.x : 100;
+  const puckY = (state.puck && Number.isFinite(state.puck.y)) ? state.puck.y : 50;
+
   const spot = (typeof opts.x === 'number' && (opts.boardY === 0 || opts.boardY === 100))
     ? { x: opts.x, boardY: opts.boardY, inwardY: opts.boardY === 0 ? 1 : -1 }
     : pickBigBenGlassSpot(state);
 
   const seq = (state.bigBenCount || 0) + 1;
   state.bigBenCount = seq;
-  const bb = {
-    seq,
-    name: 'Big Ben',
-    phase: 'banging',
-    x: spot.x,
-    boardY: spot.boardY,
-    inwardY: spot.inwardY,
-    timer: 0,
-    bangDuration: typeof opts.bangDuration === 'number' ? opts.bangDuration : 3.20,
-    fallDuration: 0.72,
-    bangCount: 0,
-    crackLevel: 0.08,
-    glassBroken: false,
-    breakElapsed: 0,
-    impactApplied: false,
-    landingX: spot.x,
-    landingY: spot.boardY + spot.inwardY * 8.2,
-    seed: Math.floor(Math.random() * 9000) + 1000
-  };
+
+  let bb;
+  if (variant === 'cannonball_splash') {
+    const lx = typeof opts.landingX === 'number'
+      ? opts.landingX
+      : (typeof opts.x === 'number' ? opts.x : Math.round(clamp(puckX + (Math.random() - 0.5) * 16, 40, 160) * 10) / 10);
+    const ly = typeof opts.landingY === 'number'
+      ? opts.landingY
+      : Math.round(clamp(puckY + (Math.random() - 0.5) * 16, 22, 78) * 10) / 10;
+    const bY = (opts.boardY === 0 || opts.boardY === 100) ? opts.boardY : (ly < 50 ? 0 : 100);
+    bb = {
+      seq,
+      variant,
+      name: 'Big Ben',
+      phase: 'banging',
+      x: lx,
+      boardY: bY,
+      inwardY: bY === 0 ? 1 : -1,
+      timer: 0,
+      bangDuration: typeof opts.bangDuration === 'number' ? opts.bangDuration : 2.45,
+      fallDuration: 0.68,
+      bangCount: 0,
+      crackLevel: 0,
+      glassBroken: false,
+      breakElapsed: 0,
+      shockwaveTimer: 0,
+      impactApplied: false,
+      landingX: lx,
+      landingY: ly,
+      seed: Math.floor(Math.random() * 9000) + 1000
+    };
+  } else if (variant === 'runaway_cart') {
+    const startX = typeof opts.x === 'number' ? opts.x : spot.x;
+    const startY = typeof opts.landingY === 'number' ? opts.landingY : (spot.boardY + spot.inwardY * 3.5);
+    const dirX = puckX >= startX ? 1 : -1;
+    const endX = typeof opts.endX === 'number'
+      ? opts.endX
+      : Math.round(clamp(startX + dirX * (24 + Math.random() * 18), 34, 166) * 10) / 10;
+    const endY = typeof opts.endY === 'number'
+      ? opts.endY
+      : Math.round(clamp(spot.boardY + spot.inwardY * (56 + Math.random() * 20), 16, 84) * 10) / 10;
+    bb = {
+      seq,
+      variant,
+      name: 'Big Ben',
+      phase: 'banging',
+      x: startX,
+      boardY: spot.boardY,
+      inwardY: spot.inwardY,
+      startX,
+      startY,
+      endX,
+      endY,
+      timer: 0,
+      bangDuration: typeof opts.bangDuration === 'number' ? opts.bangDuration : 1.25,
+      rollDuration: typeof opts.rollDuration === 'number' ? opts.rollDuration : 1.65,
+      fallDuration: 1.65,
+      bangCount: 0,
+      crackLevel: 0,
+      glassBroken: false,
+      breakElapsed: 0,
+      shockwaveTimer: 0,
+      impactApplied: false,
+      crashAnnounced: false,
+      shatteredIds: [],
+      dazedIds: [],
+      landingX: startX,
+      landingY: startY,
+      seed: Math.floor(Math.random() * 9000) + 1000
+    };
+  } else if (variant === 'bench_crowd_surf') {
+    const lx = typeof opts.landingX === 'number' ? opts.landingX : spot.x;
+    const ly = typeof opts.landingY === 'number' ? opts.landingY : (spot.boardY + spot.inwardY * 11.5);
+    bb = {
+      seq,
+      variant,
+      name: 'Big Ben',
+      phase: 'banging',
+      x: spot.x,
+      boardY: spot.boardY,
+      inwardY: spot.inwardY,
+      timer: 0,
+      bangDuration: typeof opts.bangDuration === 'number' ? opts.bangDuration : 2.35,
+      fallDuration: 0.76,
+      bangCount: 0,
+      crackLevel: 0,
+      glassBroken: false,
+      breakElapsed: 0,
+      shockwaveTimer: 0,
+      impactApplied: false,
+      landingX: lx,
+      landingY: ly,
+      seed: Math.floor(Math.random() * 9000) + 1000
+    };
+  } else {
+    bb = {
+      seq,
+      variant: 'glass_crash',
+      name: 'Big Ben',
+      phase: 'banging',
+      x: spot.x,
+      boardY: spot.boardY,
+      inwardY: spot.inwardY,
+      timer: 0,
+      bangDuration: typeof opts.bangDuration === 'number' ? opts.bangDuration : 3.20,
+      fallDuration: 0.72,
+      bangCount: 0,
+      crackLevel: 0.08,
+      glassBroken: false,
+      breakElapsed: 0,
+      shockwaveTimer: 0,
+      impactApplied: false,
+      landingX: typeof opts.landingX === 'number' ? opts.landingX : spot.x,
+      landingY: typeof opts.landingY === 'number' ? opts.landingY : (spot.boardY + spot.inwardY * 8.2),
+      seed: Math.floor(Math.random() * 9000) + 1000
+    };
+  }
+
   state.bigBen = bb;
-  state.crowdExcitement = Math.max(state.crowdExcitement || 0.2, 0.72);
+  state.crowdExcitement = Math.max(state.crowdExcitement || 0.2, 0.75);
   if (onLog) {
-    onLog(
-      `👀 UH-OH! Giant white-hoodied superfan BIG BEN is leaning over the glass and hammering both huge fists on the plexiglass!`,
-      null,
-      true
-    );
+    if (variant === 'cannonball_splash') {
+      onLog(
+        `🎯👀 LOOK UP IN THE RAFTERS!! Giant white-hoodied superfan BIG BEN just slipped off the upper catwalk yelling "CANNONBALLLL!!" — a huge shadow is growing on the ice!`,
+        null,
+        true
+      );
+    } else if (variant === 'runaway_cart') {
+      onLog(
+        `🧀🛒 RUNAWAY BIG BEN!! Giant superfan BIG BEN bursts through the rink gate chasing a spilled jumbo bucket of arena nachos and is losing his footing at full speed!`,
+        null,
+        true
+      );
+    } else if (variant === 'bench_crowd_surf') {
+      onLog(
+        `🤳👀 WHOA BIG BEN!! Giant white-hoodied superfan BIG BEN climbed onto the top rail trying to lead the wave and take a selfie — he's teetering over the top of the glass!`,
+        null,
+        true
+      );
+    } else {
+      onLog(
+        `👀 UH-OH! Giant white-hoodied superfan BIG BEN is leaning over the glass and hammering both huge fists on the plexiglass!`,
+        null,
+        true
+      );
+    }
   }
   if (typeof state._onShatterEventHook === 'function') {
     state._onShatterEventHook({ stage: 'big_ben_banging', bigBen: bb });
@@ -676,15 +1076,143 @@ export function triggerBigBenGlassEvent(state, opts = {}, onLog = null) {
   return bb;
 }
 
+function applyBigBenVictimHit(state, bb, p, dist, lx, ly, shatterRadius, dazeRadius) {
+  const dx = p.x - lx;
+  const dy = p.y - ly;
+  const dSafe = Math.max(0.5, dist);
+  const nx = dx / dSafe;
+  const ny = Math.abs(dy) < 0.2 ? bb.inwardY : (dy / dSafe);
+  const variant = bb.variant || 'glass_crash';
+
+  if (!p.isGoalie && !p.shatteredByBigBen && dist <= shatterRadius) {
+    // Keep at least 1 active non-goalie skater on each team so play can always continue to the next stoppage!
+    const activeMatesLeft = state.players.filter(
+      m => m.team === p.team && !m.isGoalie && m.id !== p.id && !isPlayerUnavailable(m)
+    ).length;
+
+    if (activeMatesLeft >= 1) {
+      const bKind = pickBigBenDestructionKind(variant);
+      p.shatteredState = 'on_ice';
+      p.destructionKind = bKind;
+      p.shatteredByBigBen = true;
+      p.bigBenAffected = true;
+      p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
+      p.dazedBy = 'Big Ben';
+      p.shatteredOnIceTimer = 0;
+      p._stoppageSequenceLaunched = false;
+      p.knockdownTimer = 0;
+      p.stumbleTimer = 0;
+      p.slapWindupTimer = 0;
+      p.pickupCooldown = 2.0;
+      p.vx = 0;
+      p.vy = 0;
+      p.shatterPieces = createShatterPieces(p, nx, ny, 50, bKind);
+      p.shatteredMeta = {
+        isBigBen: true,
+        variant,
+        destructionKind: bKind,
+        seq: bb.seq,
+        hitterId: 'BIG_BEN',
+        hitterName: 'Big Ben',
+        victimId: p.id,
+        victimName: p.name,
+        victimNum: p.num,
+        victimTeam: p.team,
+        victimTeamName: (state.teamNames && state.teamNames[p.team]) || p.team,
+        impactX: lx,
+        impactY: ly,
+        boardY: bb.boardY,
+        closingSpeed: 52
+      };
+      p.aiTag = getDestructionTag(bKind);
+      p.aiDetail = getBigBenVariantAiDetail(variant, true);
+
+      if (state.puck && state.puck.owner === p) {
+        state.puck.owner = null;
+        const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 0.9;
+        state.puck.vx = Math.cos(popAng) * 40;
+        state.puck.vy = Math.sin(popAng) * 40;
+        state.puck.isShot = false;
+        state.puck.isSlapshot = false;
+        state.puck.passTargetId = null;
+      }
+      return 'shattered';
+    }
+  }
+
+  if (!p.shatteredByBigBen && !p.bigBenAffected && dist <= dazeRadius) {
+    p.bigBenAffected = true;
+    p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
+    p.dazedBy = 'Big Ben';
+    p.aiTag = '😵 DAZED!';
+    p.aiDetail = getBigBenVariantAiDetail(variant, false);
+
+    if (!p.isGoalie) {
+      if (dist <= 27.5) {
+        p.knockdownStyle = 'back_slide';
+        p.knockdownDir = nx >= 0 ? 1 : -1;
+        p.knockdownTotal = 1.05;
+        p.knockdownTimer = Math.max(p.knockdownTimer || 0, 1.05);
+        p.vx += nx * 18;
+        p.vy += ny * 18;
+        if (state.puck && state.puck.owner === p) {
+          state.puck.owner = null;
+          p.pickupCooldown = 0.95;
+          state.puck.vx = nx * 32;
+          state.puck.vy = ny * 32;
+          state.puck.isShot = false;
+          state.puck.isSlapshot = false;
+          state.puck.passTargetId = null;
+        }
+      } else if (dist <= 38.0) {
+        p.stumbleStyle = 'side_stagger';
+        p.stumbleDir = nx >= 0 ? 1 : -1;
+        p.stumbleTotal = 0.75;
+        p.stumbleTimer = Math.max(p.stumbleTimer || 0, 0.75);
+        p.vx += nx * 9;
+        p.vy += ny * 9;
+      }
+    }
+    return 'dazed';
+  }
+  return null;
+}
+
+function formatBigBenCrashLog(variant, shNames, dzNames) {
+  let impactTail = 'everyone scrambles around him as play continues!';
+  if (shNames.length > 0 && dzNames.length > 0) {
+    impactTail = `${shNames.join(' & ')} ${shNames.length > 1 ? 'are' : 'is'} DESTROYED and ${dzNames.join(', ')} ${dzNames.length > 1 ? 'are' : 'is'} DAZED — play continues until the whistle!`;
+  } else if (shNames.length > 0) {
+    impactTail = `${shNames.join(' & ')} ${shNames.length > 1 ? 'are' : 'is'} DESTROYED on impact — play continues until the whistle!`;
+  } else if (dzNames.length > 0) {
+    impactTail = `the seismic shockwave leaves ${dzNames.join(', ')} DAZED as play continues until the whistle!`;
+  }
+
+  if (variant === 'cannonball_splash') {
+    return `💣❄️ CANNONBALL IMPACT!! Giant fan BIG BEN drops straight out of the rafters in a massive white-hoodied cannonball onto the ice — ${impactTail}`;
+  }
+  if (variant === 'runaway_cart') {
+    return `🎳🧀 STRIKE!! BIG BEN trips chasing his nachos and BARREL-ROLLS across the ice like a 4-ton bowling ball — ${impactTail}`;
+  }
+  if (variant === 'bench_crowd_surf') {
+    return `🌊💥 SEISMIC BUTT-DROP!! BIG BEN vaults clean over the top of the glass and lands in a monstrous ice-rattling seat-drop — ${impactTail}`;
+  }
+  return `💥🪟 CRASH!! Giant fan BIG BEN leans too hard in his huge white hoodie and FALLS CLEAN THROUGH THE GLASS onto the ice — ${impactTail}`;
+}
+
 function applyBigBenIceImpact(state, onLog) {
   const bb = state.bigBen;
   if (!bb || bb.impactApplied) return;
   bb.impactApplied = true;
+  bb.shockwaveTimer = 0.01;
   state.bigBenPendingStoppage = true;
   state._bigBenStoppageReplayLaunched = false;
 
+  const variant = bb.variant || 'glass_crash';
   const lx = bb.landingX;
   const ly = bb.landingY;
+  const shatterR = variant === 'cannonball_splash' ? 21.0 : BIG_BEN_SHATTER_RADIUS;
+  const dazeR = variant === 'bench_crowd_surf' ? 55.0 : BIG_BEN_DAZE_RADIUS;
   const shatteredVictims = [];
   const dazedVictims = [];
 
@@ -694,104 +1222,13 @@ function applyBigBenIceImpact(state, onLog) {
     .sort((a, b) => a.dist - b.dist);
 
   for (const { p, dist } of candidates) {
-    const dx = p.x - lx;
-    const dy = p.y - ly;
-    const dSafe = Math.max(0.5, dist);
-    const nx = dx / dSafe;
-    const ny = Math.abs(dy) < 0.2 ? bb.inwardY : (dy / dSafe);
-
-    if (!p.isGoalie && dist <= BIG_BEN_SHATTER_RADIUS) {
-      // Keep at least 1 active non-goalie skater on each team so play can always continue to the next stoppage!
-      const activeMatesLeft = state.players.filter(
-        m => m.team === p.team && !m.isGoalie && m.id !== p.id && !isPlayerUnavailable(m)
-      ).length;
-
-      if (activeMatesLeft >= 1) {
-        p.shatteredState = 'on_ice';
-        p.shatteredByBigBen = true;
-        p.bigBenAffected = true;
-        p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
-        p.dazedBy = 'Big Ben';
-        p.shatteredOnIceTimer = 0;
-        p._stoppageSequenceLaunched = false;
-        p.knockdownTimer = 0;
-        p.stumbleTimer = 0;
-        p.slapWindupTimer = 0;
-        p.pickupCooldown = 2.0;
-        p.vx = 0;
-        p.vy = 0;
-        p.shatterPieces = createShatterPieces(p, nx, ny, 50);
-        p.shatteredMeta = {
-          isBigBen: true,
-          seq: bb.seq,
-          hitterId: 'BIG_BEN',
-          hitterName: 'Big Ben',
-          victimId: p.id,
-          victimName: p.name,
-          victimNum: p.num,
-          victimTeam: p.team,
-          victimTeamName: (state.teamNames && state.teamNames[p.team]) || p.team,
-          impactX: lx,
-          impactY: ly,
-          boardY: bb.boardY,
-          closingSpeed: 52
-        };
-        p.aiTag = '💥 SHATTERED!';
-        p.aiDetail = 'Shattered when Big Ben crashed through the glass — play continues until stoppage!';
-
-        if (state.puck && state.puck.owner === p) {
-          state.puck.owner = null;
-          const popAng = Math.atan2(ny, nx) + (Math.random() - 0.5) * 0.9;
-          state.puck.vx = Math.cos(popAng) * 40;
-          state.puck.vy = Math.sin(popAng) * 40;
-          state.puck.isShot = false;
-          state.puck.isSlapshot = false;
-          state.puck.passTargetId = null;
-        }
-        shatteredVictims.push(p);
-        continue;
-      }
-    }
-
-    if (dist <= BIG_BEN_DAZE_RADIUS) {
-      p.bigBenAffected = true;
-      p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
-      p.dazedBy = 'Big Ben';
-      p.aiTag = '😵 DAZED!';
-      p.aiDetail = 'Dazed by Big Ben crashing through the arena glass!';
-
-      if (!p.isGoalie) {
-        if (dist <= 27.5) {
-          p.knockdownStyle = 'back_slide';
-          p.knockdownDir = nx >= 0 ? 1 : -1;
-          p.knockdownTotal = 1.05;
-          p.knockdownTimer = Math.max(p.knockdownTimer || 0, 1.05);
-          p.vx += nx * 18;
-          p.vy += ny * 18;
-          if (state.puck && state.puck.owner === p) {
-            state.puck.owner = null;
-            p.pickupCooldown = 0.95;
-            state.puck.vx = nx * 32;
-            state.puck.vy = ny * 32;
-            state.puck.isShot = false;
-            state.puck.isSlapshot = false;
-            state.puck.passTargetId = null;
-          }
-        } else if (dist <= 38.0) {
-          p.stumbleStyle = 'side_stagger';
-          p.stumbleDir = nx >= 0 ? 1 : -1;
-          p.stumbleTotal = 0.75;
-          p.stumbleTimer = Math.max(p.stumbleTimer || 0, 0.75);
-          p.vx += nx * 9;
-          p.vy += ny * 9;
-        }
-      }
-      dazedVictims.push(p);
-    }
+    const res = applyBigBenVictimHit(state, bb, p, dist, lx, ly, shatterR, dazeR);
+    if (res === 'shattered') shatteredVictims.push(p);
+    else if (res === 'dazed') dazedVictims.push(p);
   }
 
   state.crowdExcitement = 1.0;
-  state.crowdSplash = { x: bb.x, y: 6.0, z: bb.boardY === 0 ? -16 : 116, intensity: 1.35 };
+  state.crowdSplash = { x: lx, y: 6.0, z: bb.boardY === 0 ? -16 : 116, intensity: 1.35 };
 
   const shNames = shatteredVictims.map(v => v.name);
   const dzNames = dazedVictims.map(v => v.name);
@@ -799,6 +1236,7 @@ function applyBigBenIceImpact(state, onLog) {
 
   state.bigBenCrashMeta = {
     isBigBen: true,
+    variant,
     seq: bb.seq,
     hitterId: 'BIG_BEN',
     hitterName: 'Big Ben',
@@ -816,16 +1254,8 @@ function applyBigBenIceImpact(state, onLog) {
   }
 
   if (onLog) {
-    let impactTail = 'everyone scrambles around him as play continues!';
-    if (shNames.length > 0 && dzNames.length > 0) {
-      impactTail = `${shNames.join(' & ')} ${shNames.length > 1 ? 'are' : 'is'} SHATTERED into pieces and ${dzNames.join(', ')} ${dzNames.length > 1 ? 'are' : 'is'} DAZED — play continues until the whistle!`;
-    } else if (shNames.length > 0) {
-      impactTail = `${shNames.join(' & ')} ${shNames.length > 1 ? 'are' : 'is'} SHATTERED into pieces across the ice — play continues until the whistle!`;
-    } else if (dzNames.length > 0) {
-      impactTail = `the shockwave & flying plexiglass leave ${dzNames.join(', ')} DAZED as play continues until the whistle!`;
-    }
     onLog(
-      `💥🪟 CRASH!! Giant fan BIG BEN leans too hard in his huge white hoodie and FALLS CLEAN THROUGH THE GLASS onto the ice — ${impactTail}`,
+      formatBigBenCrashLog(variant, shNames, dzNames),
       primaryVictim ? primaryVictim.team : null,
       true
     );
@@ -842,9 +1272,99 @@ function applyBigBenIceImpact(state, onLog) {
   }
 }
 
+function sweepBigBenRollingImpact(state) {
+  const bb = state.bigBen;
+  if (!bb) return;
+  const lx = bb.landingX;
+  const ly = bb.landingY;
+  const shSet = new Set(bb.shatteredIds || []);
+  const dzSet = new Set(bb.dazedIds || []);
+
+  const candidates = (state.players || [])
+    .filter(p => !p.shatteredByBigBen && (p.shatteredState !== 'on_ice'))
+    .map(p => ({ p, dist: Math.hypot(p.x - lx, p.y - ly) }))
+    .sort((a, b) => a.dist - b.dist);
+
+  for (const { p, dist } of candidates) {
+    // Allow an already-dazed skater directly in Big Ben's roll lane to get bowled over if a teammate remains active!
+    const wasDazed = dzSet.has(p.id);
+    if (wasDazed && dist > 16.5) continue;
+    if (wasDazed) p.bigBenAffected = false;
+    const res = applyBigBenVictimHit(state, bb, p, dist, lx, ly, 16.5, 34.0);
+    if (res === 'shattered') {
+      dzSet.delete(p.id);
+      shSet.add(p.id);
+    } else if (res === 'dazed') {
+      dzSet.add(p.id);
+    } else if (wasDazed) {
+      p.bigBenAffected = true;
+    }
+  }
+
+  bb.shatteredIds = Array.from(shSet);
+  bb.dazedIds = Array.from(dzSet);
+
+  const shatteredVictims = (state.players || []).filter(p => shSet.has(p.id));
+  const dazedVictims = (state.players || []).filter(p => dzSet.has(p.id));
+  const shNames = shatteredVictims.map(v => v.name);
+  const dzNames = dazedVictims.map(v => v.name);
+  const primaryVictim = shatteredVictims[0] || dazedVictims[0] || null;
+
+  state.bigBenCrashMeta = {
+    isBigBen: true,
+    variant: 'runaway_cart',
+    seq: bb.seq,
+    hitterId: 'BIG_BEN',
+    hitterName: 'Big Ben',
+    victimId: primaryVictim ? primaryVictim.id : null,
+    victimName: shNames.length > 0 ? shNames.join(' & ') : (dzNames.length > 0 ? dzNames.join(', ') : 'THE RINK'),
+    shatteredNames: shNames,
+    dazedNames: dzNames,
+    impactX: lx,
+    impactY: ly,
+    boardY: bb.boardY,
+    closingSpeed: 52
+  };
+  for (const sv of shatteredVictims) {
+    sv.shatteredMeta = state.bigBenCrashMeta;
+  }
+}
+
+function finalizeBigBenRollingCrashAnnouncement(state, onLog) {
+  const bb = state.bigBen;
+  if (!bb || bb.crashAnnounced) return;
+  bb.crashAnnounced = true;
+  const shSet = new Set(bb.shatteredIds || []);
+  const dzSet = new Set(bb.dazedIds || []);
+  const shatteredVictims = (state.players || []).filter(p => shSet.has(p.id));
+  const dazedVictims = (state.players || []).filter(p => dzSet.has(p.id));
+  const shNames = shatteredVictims.map(v => v.name);
+  const dzNames = dazedVictims.map(v => v.name);
+  const primaryVictim = shatteredVictims[0] || dazedVictims[0] || null;
+
+  if (onLog) {
+    onLog(
+      formatBigBenCrashLog('runaway_cart', shNames, dzNames),
+      primaryVictim ? primaryVictim.team : null,
+      true
+    );
+  }
+  if (typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({
+      stage: 'big_ben_crash',
+      bigBen: bb,
+      shatteredVictims,
+      dazedVictims,
+      meta: state.bigBenCrashMeta
+    });
+  }
+}
+
 export function resolveBigBenStoppageCleanup(state, onLog = null) {
   if (!state) return false;
   const hadBigBen = Boolean(state.bigBen || state.bigBenPendingStoppage);
+  const prevVariant = (state.bigBen && state.bigBen.variant) || (state.bigBenCrashMeta && state.bigBenCrashMeta.variant) || 'glass_crash';
+  const glassWasBroken = Boolean(state.bigBen && state.bigBen.glassBroken) || prevVariant === 'glass_crash';
   const meta = state.bigBenCrashMeta || null;
   state.bigBen = null;
   state.bigBenPendingStoppage = false;
@@ -860,6 +1380,7 @@ export function resolveBigBenStoppageCleanup(state, onLog = null) {
       const wasAffected = Boolean(wasShatteredByBen || p.bigBenAffected);
       if (wasShatteredByBen) {
         p.shatteredState = null;
+        p.destructionKind = null;
         p.shatterPieces = null;
         p.shatteredMeta = null;
         p.shatteredOnIceTimer = 0;
@@ -875,24 +1396,29 @@ export function resolveBigBenStoppageCleanup(state, onLog = null) {
         p.dazedTimer = BIG_BEN_DAZED_GAME_CLOCK_SECONDS;
         p.dazedBy = 'Big Ben';
         p.aiTag = '😵 DAZED!';
-        p.aiDetail = 'Dazed for a couple minutes after Big Ben crashed through the glass!';
+        p.aiDetail = 'Dazed for a couple minutes after Big Ben\'s arena mishap!';
         allAffected.push(p);
       }
     }
   }
 
   if (hadBigBen && onLog) {
+    const header = glassWasBroken
+      ? '🧹 GLASS REPAIR! Arena crew hauls Big Ben off the ice, installs a fresh plexiglass pane, '
+      : '🧹 BIG BEN CLEANUP! Arena crew hauls Big Ben off the ice, sweeps up the carnage, ';
     if (allAffected.length > 0) {
       const reStr = reassembled.length > 0
         ? `patches ${reassembled.map(p => p.name).join(' & ')} back together, and `
-        : '';
+        : 'and ';
       onLog(
-        `🧹 GLASS REPAIR! Arena crew hauls Big Ben off the ice, installs a fresh plexiglass pane, ${reStr}${allAffected.map(p => p.name).join(', ')} will remain DAZED for the next 2:30!`,
+        `${header}${reStr}${allAffected.map(p => p.name).join(', ')} will remain DAZED for the next 2:30!`,
         null,
         true
       );
-    } else {
+    } else if (glassWasBroken) {
       onLog(`🧹 GLASS REPAIR! Arena crew helps Big Ben off the ice and replaces the shattered plexiglass pane before the faceoff!`, null);
+    } else {
+      onLog(`🧹 BIG BEN CLEANUP! Arena crew helps Big Ben back to his seat in the stands before the faceoff!`, null);
     }
   }
 
@@ -900,6 +1426,7 @@ export function resolveBigBenStoppageCleanup(state, onLog = null) {
     state._onShatterEventHook({
       stage: 'big_ben_cleanup',
       meta,
+      variant: prevVariant,
       reassembledNames: reassembled.map(p => p.name),
       affectedNames: allAffected.map(p => p.name)
     });
@@ -917,15 +1444,16 @@ function stepBigBenEvent(state, dt, onLog) {
     }
     if (!state.bigBen && !state.bigBenPendingStoppage) {
       if (state.forceBigBenSpawn) {
+        const forcedOpts = typeof state.forceBigBenSpawn === 'object' ? state.forceBigBenSpawn : {};
         state.forceBigBenSpawn = false;
-        triggerBigBenGlassEvent(state, {}, onLog);
+        triggerBigBenGlassEvent(state, forcedOpts, onLog);
       } else if (
         craziness >= 2 &&
         (state.bigBenCooldown || 0) <= 0 &&
         state.bigBenPlayElapsed >= 6.0 &&
         (state.bigBenCount || 0) < 3
       ) {
-        // Calibrated Poisson arrival rate averaging ~1.0 Big Ben glass crashes per game across all period-length settings!
+        // Calibrated Poisson arrival rate averaging ~1.0 Big Ben events per game across all period-length settings!
         const totalSimSec = getTotalGameSimSeconds(state);
         const hazardPerSec = 1.28 / totalSimSec;
         if (Math.random() < hazardPerSec * dt) {
@@ -937,29 +1465,74 @@ function stepBigBenEvent(state, dt, onLog) {
 
   const bb = state.bigBen;
   if (!bb) return;
+  const variant = bb.variant || 'glass_crash';
+
+  if (bb.shockwaveTimer > 0) {
+    bb.shockwaveTimer += dt;
+  }
 
   if (bb.phase === 'banging') {
     if (state.phase !== 'play') return;
     bb.timer += dt;
-    while (bb.bangCount < BIG_BEN_BANG_TIMES.length && bb.timer >= BIG_BEN_BANG_TIMES[bb.bangCount]) {
-      bb.bangCount++;
-      bb.crackLevel = clamp(bb.bangCount / BIG_BEN_BANG_TIMES.length, 0.18, 0.98);
-      const intensity = 0.80 + bb.bangCount * 0.14;
-      if (state.sfx && state.sfx.glassBang) state.sfx.glassBang(intensity);
-      state.crowdSplash = { x: bb.x, y: 6.0, z: bb.boardY === 0 ? -16 : 116, intensity: 0.75 + bb.bangCount * 0.1 };
+    if (variant === 'glass_crash') {
+      while (bb.bangCount < BIG_BEN_BANG_TIMES.length && bb.timer >= BIG_BEN_BANG_TIMES[bb.bangCount]) {
+        bb.bangCount++;
+        bb.crackLevel = clamp(bb.bangCount / BIG_BEN_BANG_TIMES.length, 0.18, 0.98);
+        const intensity = 0.80 + bb.bangCount * 0.14;
+        if (state.sfx && state.sfx.glassBang) state.sfx.glassBang(intensity);
+        state.crowdSplash = { x: bb.x, y: 6.0, z: bb.boardY === 0 ? -16 : 116, intensity: 0.75 + bb.bangCount * 0.1 };
+      }
+    } else {
+      while (bb.bangCount < 3 && bb.timer >= (0.35 + bb.bangCount * 0.65)) {
+        bb.bangCount++;
+        state.crowdSplash = { x: bb.landingX, y: 6.0, z: bb.boardY === 0 ? -16 : 116, intensity: 0.82 + bb.bangCount * 0.1 };
+      }
     }
+
     if (bb.timer >= bb.bangDuration) {
-      bb.phase = 'falling';
       bb.timer = 0;
-      bb.glassBroken = true;
       bb.breakElapsed = 0;
-      bb.crackLevel = 1.0;
-      if (state.sfx && state.sfx.glassShatterCrash) state.sfx.glassShatterCrash();
+      if (variant === 'runaway_cart') {
+        bb.phase = 'rolling';
+        bb.impactApplied = true;
+        bb.shockwaveTimer = 0.01;
+        state.bigBenPendingStoppage = true;
+        state._bigBenStoppageReplayLaunched = false;
+        state.crowdExcitement = 1.0;
+        if (state.sfx && state.sfx.bodyCheck) state.sfx.bodyCheck(48, true);
+        sweepBigBenRollingImpact(state);
+      } else {
+        bb.phase = 'falling';
+        bb.glassBroken = variant === 'glass_crash';
+        bb.crackLevel = variant === 'glass_crash' ? 1.0 : 0;
+        if (variant === 'glass_crash' && state.sfx && state.sfx.glassShatterCrash) {
+          state.sfx.glassShatterCrash();
+        }
+      }
+    }
+  } else if (bb.phase === 'rolling') {
+    bb.timer += dt;
+    bb.breakElapsed = (bb.breakElapsed || 0) + dt;
+    const rollDur = Math.max(0.35, bb.rollDuration || 1.65);
+    const u = clamp(bb.timer / rollDur, 0, 1);
+    const easeU = 1 - Math.pow(1 - u, 1.65);
+    bb.x = lerp(bb.startX, bb.endX, easeU);
+    bb.landingX = bb.x;
+    bb.landingY = lerp(bb.startY, bb.endY, easeU);
+    sweepBigBenRollingImpact(state);
+    if (bb.timer >= rollDur) {
+      finalizeBigBenRollingCrashAnnouncement(state, onLog);
+      bb.phase = 'on_ice';
+      bb.timer = 0;
     }
   } else if (bb.phase === 'falling') {
     bb.timer += dt;
     bb.breakElapsed = (bb.breakElapsed || 0) + dt;
-    if (!bb.impactApplied && bb.timer >= 0.36) {
+    const impactMoment = variant === 'cannonball_splash' ? 0.46 : (variant === 'bench_crowd_surf' ? 0.50 : 0.36);
+    if (!bb.impactApplied && bb.timer >= impactMoment) {
+      if (variant !== 'glass_crash' && state.sfx && state.sfx.bodyCheck) {
+        state.sfx.bodyCheck(52, false);
+      }
       applyBigBenIceImpact(state, onLog);
     }
     if (bb.timer >= (bb.fallDuration || 0.72)) {
@@ -1122,7 +1695,7 @@ export function hitRingDude(dude, hitter, nx, ny, impactSpeed = 40, state = null
   const ux = nx / dLen;
   const uy = ny / dLen;
 
-  const maxHits = Math.max(1, dude.maxHits || 2);
+  const maxHits = Math.max(1, dude.maxHits || 4);
   const dmg = opts.forceBurst ? maxHits : Math.max(1, Number(opts.damage) || 1);
   dude.hitsTaken = (dude.hitsTaken || 0) + dmg;
 
@@ -1130,7 +1703,7 @@ export function hitRingDude(dude, hitter, nx, ny, impactSpeed = 40, state = null
     return shatterRingDude(dude, hitter, ux, uy, impactSpeed, state, onLog) ? 'shattered' : false;
   }
 
-  // Non-lethal hit (RingDudes take 2–3 hits before bursting!): knock them tumbling across the ice!
+  // Non-lethal hit (RingDudes take 4–6 hits before bursting!): knock them tumbling across the ice!
   if (hitter && state && Array.isArray(state.players) && state.players.includes(hitter) && !hitter.isGoalie) {
     hitter.hitAnimTotal = 0.45;
     hitter.hitAnimTimer = Math.max(hitter.hitAnimTimer || 0, 0.38);
@@ -1148,7 +1721,7 @@ export function hitRingDude(dude, hitter, nx, ny, impactSpeed = 40, state = null
   const kbSpd = clamp(impactSpeed * 0.56, 16.5, 26.0);
   dude.vx = ux * kbSpd;
   dude.vy = uy * kbSpd;
-  dude.hitInvulnTimer = 0.90;
+  dude.hitInvulnTimer = 1.05;
   dude.attackCooldown = Math.max(dude.attackCooldown || 0, 1.35);
 
   const styles = ['back_slide', 'spin_fall', 'yard_sale'];
@@ -1521,11 +2094,11 @@ function stepRingDudesEvent(state, dt, onLog) {
           !sk.humanCtrl &&
           puck.owner !== sk &&
           (sk.hitCooldown || 0) <= 0 &&
-          Math.random() < (dude.ringDudeKey === 'crazytal' ? 0.82 : 0.58);
+          Math.random() < (dude.ringDudeKey === 'crazytal' ? 0.60 : 0.42);
 
-        // A) RingDudes handle 2–3 hits: early hits send them tumbling across the ice, and the 2nd/3rd hit bursts them into 7 pieces!
+        // A) RingDudes handle 4–6 hits: early hits send them tumbling across the ice, and the final hit bursts them into 7 pieces!
         if (humanChecking || skaterTrucking || aiSelfDefense) {
-          if (aiSelfDefense) sk.hitCooldown = 0.85;
+          if (aiSelfDefense) sk.hitCooldown = 1.05;
           if (humanChecking) {
             sk.checkLanded = true;
             sk.checkLungeTimer = 0;
@@ -2573,7 +3146,121 @@ export function stepShatteredPieces(state, dt) {
   for (const p of allEntities) {
     if (!Array.isArray(p.shatterPieces) || p.shatterPieces.length === 0) continue;
     const pieces = p.shatterPieces;
+
+    // Special Mode A: SKY LAUNCH — 6 body parts soar high into the rafters as a tumbling ragdoll pinwheel, then burst apart on landing!
+    const clusterRoot = pieces.find(sp => sp.part === 'torso' && sp.clusterAirborne) || pieces.find(sp => sp.clusterAirborne);
+    if (clusterRoot) {
+      clusterRoot.vz = (clusterRoot.vz || 0) - 28.0 * dt;
+      const airDrag = Math.pow(0.84, dt);
+      clusterRoot.vx = (clusterRoot.vx || 0) * airDrag;
+      clusterRoot.vy = (clusterRoot.vy || 0) * airDrag;
+      clusterRoot.x += clusterRoot.vx * dt;
+      clusterRoot.y += clusterRoot.vy * dt;
+      clusterRoot.z = (clusterRoot.z || 2.5) + clusterRoot.vz * dt;
+      constrainCircleToRink(clusterRoot, 0.52, 1.1);
+      clusterRoot.rx = (clusterRoot.rx || 0) + (clusterRoot.vrx || 11.0) * dt;
+      clusterRoot.ry = (clusterRoot.ry || 0) + (clusterRoot.vry || 7.0) * dt;
+      clusterRoot.rz = (clusterRoot.rz || 0) + (clusterRoot.vrz || 5.0) * dt;
+
+      const landed = clusterRoot.z <= 1.35 && clusterRoot.vz < 0;
+      const cosY = Math.cos(clusterRoot.ry);
+      const sinY = Math.sin(clusterRoot.ry);
+      const cosP = Math.cos(clusterRoot.rx);
+      const sinP = Math.sin(clusterRoot.rx);
+
+      for (const sp of pieces) {
+        if (!sp.clusterAirborne) continue;
+        if (sp !== clusterRoot) {
+          const lf = sp.localOffF || 0;
+          const ll = sp.localOffL || 0;
+          const lz = sp.localOffZ || 0;
+          // Pitch local forward/vertical around tumbling center, then yaw in rink plane
+          const pf = lf * cosP - lz * sinP;
+          const pz = lf * sinP + lz * cosP;
+          sp.x = clamp(clusterRoot.x + cosY * pf - sinY * ll, 9, 191);
+          sp.y = clamp(clusterRoot.y + sinY * pf + cosY * ll, 6, 94);
+          sp.z = Math.max(0.35, clusterRoot.z + pz);
+          sp.vx = clusterRoot.vx;
+          sp.vy = clusterRoot.vy;
+          sp.vz = clusterRoot.vz;
+          sp.rx = clusterRoot.rx;
+          sp.ry = clusterRoot.ry;
+          sp.rz = clusterRoot.rz;
+        }
+        if (landed) {
+          sp.clusterAirborne = false;
+          const ang = Math.atan2(sp.localOffL || (Math.random() - 0.5), sp.localOffF || 0.25) + clusterRoot.ry;
+          const burstSpd = sp.part === 'torso' ? 7.5 : (13.0 + Math.random() * 6.5);
+          sp.z = Math.max(sp.radius || 0.5, 0.85);
+          sp.vx = clusterRoot.vx * 0.35 + Math.cos(ang) * burstSpd;
+          sp.vy = clusterRoot.vy * 0.35 + Math.sin(ang) * burstSpd;
+          sp.vz = 4.8 + Math.random() * 4.5;
+          sp.vrx = (Math.random() - 0.5) * 14;
+          sp.vry = (Math.random() - 0.5) * 14;
+          sp.vrz = (Math.random() - 0.5) * 14;
+        }
+      }
+      if (landed && state.sfx && state.sfx.bodyCheck) {
+        state.sfx.bodyCheck(44, false);
+      }
+    }
+
+    // Special Mode B: TORNADO YARD SALE — spins like a cyclone top across the ice, then flings all 7 pieces 360° radially outward!
+    const cycloneRoot = pieces.find(sp => sp.part === 'torso' && (sp.tornadoFuse || 0) > 0) || pieces.find(sp => (sp.tornadoFuse || 0) > 0);
+    if (cycloneRoot) {
+      const cvx = (cycloneRoot.vx || 0) * Math.pow(0.55, dt);
+      const cvy = (cycloneRoot.vy || 0) * Math.pow(0.55, dt);
+      const cx = clamp(cycloneRoot.x + cvx * dt, 12, 188);
+      const cy = clamp(cycloneRoot.y + cvy * dt, 8, 92);
+      for (const sp of pieces) {
+        if (!((sp.tornadoFuse || 0) > 0)) continue;
+        sp.tornadoFuse -= dt;
+        sp.tornadoPhase = (sp.tornadoPhase || 0) + 38.0 * dt;
+        const orbR = sp.tornadoOrbitR ?? 0.9;
+        sp.x = clamp(cx + Math.cos(sp.tornadoPhase) * orbR, 9, 191);
+        sp.y = clamp(cy + Math.sin(sp.tornadoPhase) * orbR, 6, 94);
+        sp.z = (sp.tornadoBaseZ || 2.4) + 0.35;
+        sp.vx = cvx;
+        sp.vy = cvy;
+        sp.vz = 0;
+        sp.ry = (sp.ry || 0) + 38.0 * dt;
+        if (sp.tornadoFuse <= 0) {
+          sp.tornadoFuse = 0;
+          const burstSpd = sp.part === 'torso' ? 11.5 : (20.5 + Math.random() * 7.5);
+          sp.vx = cvx * 0.30 + Math.cos(sp.tornadoPhase) * burstSpd;
+          sp.vy = cvy * 0.30 + Math.sin(sp.tornadoPhase) * burstSpd;
+          sp.vz = 7.8 + Math.random() * 5.2;
+          sp.vrx = (Math.random() - 0.5) * 16;
+          sp.vry = (Math.random() - 0.5) * 18;
+          sp.vrz = (Math.random() - 0.5) * 16;
+        }
+      }
+    }
+
     for (const sp of pieces) {
+      // Handled above while airborne in cluster or spinning in cyclone
+      if (sp.clusterAirborne || (sp.tornadoFuse || 0) > 0) continue;
+
+      // Special Mode C: PANCAKE FLATTEN — squashed paper-thin decal flush on the ice surface!
+      if (sp.pinnedFlat) {
+        const flatSlide = Math.pow(0.04, dt);
+        sp.vx = (sp.vx || 0) * flatSlide;
+        sp.vy = (sp.vy || 0) * flatSlide;
+        sp.vz = 0;
+        sp.x = clamp(sp.x + sp.vx * dt, 10, 190);
+        sp.y = clamp(sp.y + sp.vy * dt, 7, 93);
+        sp.z = 0.07;
+        continue;
+      }
+
+      // Special Mode D: ICE DRILL BURY — planted upside-down head-first in an ice crater with legs kicking up!
+      if (sp.buriedAnchor) {
+        sp.vx = 0;
+        sp.vy = 0;
+        sp.vz = 0;
+        continue;
+      }
+
       sp.vz = (sp.vz || 0) - 34.0 * dt;
       sp.x += (sp.vx || 0) * dt;
       sp.y += (sp.vy || 0) * dt;
@@ -2647,11 +3334,13 @@ export function stepShatteredPieces(state, dt) {
       }
     }
 
-    // Gentle piece-to-piece separation on the ice so all 7 detached parts spread into a readable debris field!
+    // Gentle piece-to-piece separation on the ice for free loose debris (skip structured pancake/buried/cluster/cyclone poses!)
     for (let i = 0; i < pieces.length; i++) {
+      const a = pieces[i];
+      if (a.pinnedFlat || a.buriedAnchor || a.clusterAirborne || (a.tornadoFuse || 0) > 0) continue;
       for (let j = i + 1; j < pieces.length; j++) {
-        const a = pieces[i];
         const b = pieces[j];
+        if (b.pinnedFlat || b.buriedAnchor || b.clusterAirborne || (b.tornadoFuse || 0) > 0) continue;
         if (Math.abs(a.z - b.z) > 1.4) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;

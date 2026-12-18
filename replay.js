@@ -201,6 +201,7 @@ export class InstantReplayController {
       dp.penaltyClock = p.penaltyClock || 0;
       dp.dazedTimer = p.dazedTimer || 0;
       dp.shatteredState = p.shatteredState || null;
+      dp.destructionKind = p.destructionKind || null;
       dp.shatterPieces = Array.isArray(p.shatterPieces)
         ? p.shatterPieces.map(pc => ({
             part: pc.part,
@@ -209,7 +210,12 @@ export class InstantReplayController {
             z: pc.z,
             rx: pc.rx || 0,
             ry: pc.ry || 0,
-            rz: pc.rz || 0
+            rz: pc.rz || 0,
+            sx: pc.sx || 1,
+            sy: pc.sy || 1,
+            sz: pc.sz || 1,
+            pinnedFlat: Boolean(pc.pinnedFlat),
+            buriedLegsUp: Boolean(pc.buriedLegsUp)
           }))
         : null;
     }
@@ -231,7 +237,12 @@ export class InstantReplayController {
                   z: pc.z,
                   rx: pc.rx || 0,
                   ry: pc.ry || 0,
-                  rz: pc.rz || 0
+                  rz: pc.rz || 0,
+                  sx: pc.sx || 1,
+                  sy: pc.sy || 1,
+                  sz: pc.sz || 1,
+                  pinnedFlat: Boolean(pc.pinnedFlat),
+                  buriedLegsUp: Boolean(pc.buriedLegsUp)
                 }))
               : null
           }))
@@ -389,13 +400,59 @@ export class InstantReplayController {
 
     const hitterStr = (meta.hitterName || 'CLEAN CHECK').toUpperCase();
     const victimStr = (meta.victimName || (victim && victim.name) || 'SKATER').toUpperCase();
+    const bbVariant = meta.variant || 'glass_crash';
+    const dKind = meta.destructionKind || (victim && victim.destructionKind) || 'classic_shatter';
+
+    let replayTitle;
+    let replayAngles;
+    if (isBigBen) {
+      if (bbVariant === 'cannonball_splash') {
+        replayTitle = `FAN DISASTER: BIG BEN CANNONBALLS FROM THE RAFTERS!`;
+        replayAngles = [
+          { index: 0, label: 'ANGLE 1/2 • RAFTER-DROP CAM (BIG BEN)', startSim: angle1Start, endSim: clipEnd },
+          { index: 1, label: 'ANGLE 2/2 • ICE-CRATER SHOCKWAVE CAM',  startSim: angle2Start, endSim: clipEnd }
+        ];
+      } else if (bbVariant === 'runaway_cart') {
+        replayTitle = `FAN DISASTER: BIG BEN BARREL-ROLL BOWLING STRIKE!`;
+        replayAngles = [
+          { index: 0, label: 'ANGLE 1/2 • BOWLING-LANE CAM (BIG BEN)', startSim: angle1Start, endSim: clipEnd },
+          { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL BARREL-ROLL CAM',  startSim: angle2Start, endSim: clipEnd }
+        ];
+      } else if (bbVariant === 'bench_crowd_surf') {
+        replayTitle = `FAN DISASTER: BIG BEN VAULTS OVER THE GLASS!`;
+        replayAngles = [
+          { index: 0, label: 'ANGLE 1/2 • OVER-THE-GLASS CAM (BIG BEN)', startSim: angle1Start, endSim: clipEnd },
+          { index: 1, label: 'ANGLE 2/2 • SEISMIC BUTT-DROP CAM',        startSim: angle2Start, endSim: clipEnd }
+        ];
+      } else {
+        replayTitle = `FAN DISASTER: BIG BEN CRASHES THROUGH THE GLASS!`;
+        replayAngles = [
+          { index: 0, label: 'ANGLE 1/2 • GLASS-SHATTER CAM (BIG BEN)', startSim: angle1Start, endSim: clipEnd },
+          { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL BELLY-FLOP CAM',    startSim: angle2Start, endSim: clipEnd }
+        ];
+      }
+    } else {
+      const verb = dKind === 'pancake_flatten'
+        ? 'PANCAKES'
+        : (dKind === 'sky_launch'
+            ? 'LAUNCHES'
+            : (dKind === 'ice_drill_bury'
+                ? 'PLANTS'
+                : (dKind === 'tornado_yard_sale'
+                    ? 'CYCLONES'
+                    : 'SHATTERS')));
+      replayTitle = `LEGAL MONSTER HIT: ${hitterStr} ${verb} ${victimStr}`;
+      replayAngles = [
+        { index: 0, label: 'ANGLE 1/2 • CRUNCH CAM (CLEAN CHECK)', startSim: angle1Start, endSim: clipEnd },
+        { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL IMPACT CAM',     startSim: angle2Start, endSim: clipEnd }
+      ];
+    }
+
     const id = this._seq++;
     this.activeReplay = {
       id,
       kind: 'clean_shatter_hit',
-      title: isBigBen
-        ? `FAN DISASTER: BIG BEN CRASHES THROUGH THE GLASS!`
-        : `LEGAL MONSTER HIT: ${hitterStr} SHATTERS ${victimStr}`,
+      title: replayTitle,
       goalSide: (meta.impactX || 100) < 100 ? 'left' : 'right',
       scoringSide: null,
       eventSimTime,
@@ -405,15 +462,7 @@ export class InstantReplayController {
       shatterVictimId: (victim && victim.id) || meta.victimId || null,
       shatterMeta: meta,
       clipFrames,
-      angles: isBigBen
-        ? [
-            { index: 0, label: 'ANGLE 1/2 • GLASS-SHATTER CAM (BIG BEN)', startSim: angle1Start, endSim: clipEnd },
-            { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL BELLY-FLOP CAM',    startSim: angle2Start, endSim: clipEnd }
-          ]
-        : [
-            { index: 0, label: 'ANGLE 1/2 • CRUNCH CAM (CLEAN CHECK)', startSim: angle1Start, endSim: clipEnd },
-            { index: 1, label: 'ANGLE 2/2 • ICE-LEVEL IMPACT CAM',     startSim: angle2Start, endSim: clipEnd }
-          ],
+      angles: replayAngles,
       angleIdx: 0,
       cursor: angle1Start,
       holdTimer: 0
@@ -587,6 +636,7 @@ export class InstantReplayController {
       if (Array.isArray(sa.shatterPieces) && Array.isArray(sb.shatterPieces) && sa.shatterPieces.length === sb.shatterPieces.length) {
         interpPieces = sa.shatterPieces.map((pa, idx) => {
           const pb = sb.shatterPieces[idx] || pa;
+          const pickP = alpha < 0.5 ? pa : pb;
           return {
             part: pa.part,
             x: lerp(pa.x, pb.x, alpha),
@@ -594,7 +644,12 @@ export class InstantReplayController {
             z: lerp(pa.z, pb.z, alpha),
             rx: lerp(pa.rx || 0, pb.rx || 0, alpha),
             ry: lerpAngle(pa.ry || 0, pb.ry || 0, alpha),
-            rz: lerp(pa.rz || 0, pb.rz || 0, alpha)
+            rz: lerp(pa.rz || 0, pb.rz || 0, alpha),
+            sx: lerp(pa.sx || 1, pb.sx || 1, alpha),
+            sy: lerp(pa.sy || 1, pb.sy || 1, alpha),
+            sz: lerp(pa.sz || 1, pb.sz || 1, alpha),
+            pinnedFlat: Boolean(pickP.pinnedFlat),
+            buriedLegsUp: Boolean(pickP.buriedLegsUp)
           };
         });
       } else if (Array.isArray(pickSnap.shatterPieces)) {
@@ -635,6 +690,7 @@ export class InstantReplayController {
         penaltyClock: pickSnap.penaltyClock || 0,
         dazedTimer: lerp(sa.dazedTimer || 0, sb.dazedTimer || 0, alpha),
         shatteredState: pickSnap.shatteredState || null,
+        destructionKind: pickSnap.destructionKind || null,
         shatterPieces: interpPieces
       };
     });
@@ -665,6 +721,16 @@ export class InstantReplayController {
         interpBigBen.timer = lerp(fA.bigBen.timer || 0, fB.bigBen.timer || 0, alpha);
         interpBigBen.breakElapsed = lerp(fA.bigBen.breakElapsed || 0, fB.bigBen.breakElapsed || 0, alpha);
         interpBigBen.crackLevel = lerp(fA.bigBen.crackLevel || 0, fB.bigBen.crackLevel || 0, alpha);
+        interpBigBen.shockwaveTimer = lerp(fA.bigBen.shockwaveTimer || 0, fB.bigBen.shockwaveTimer || 0, alpha);
+        if (typeof fA.bigBen.x === 'number' && typeof fB.bigBen.x === 'number') {
+          interpBigBen.x = lerp(fA.bigBen.x, fB.bigBen.x, alpha);
+        }
+        if (typeof fA.bigBen.landingX === 'number' && typeof fB.bigBen.landingX === 'number') {
+          interpBigBen.landingX = lerp(fA.bigBen.landingX, fB.bigBen.landingX, alpha);
+        }
+        if (typeof fA.bigBen.landingY === 'number' && typeof fB.bigBen.landingY === 'number') {
+          interpBigBen.landingY = lerp(fA.bigBen.landingY, fB.bigBen.landingY, alpha);
+        }
       }
     }
 
@@ -683,6 +749,7 @@ export class InstantReplayController {
           if (Array.isArray(dA.shatterPieces) && Array.isArray(dB.shatterPieces) && dA.shatterPieces.length === dB.shatterPieces.length) {
             pieces = dA.shatterPieces.map((pa, idx) => {
               const pb = dB.shatterPieces[idx];
+              const pickP = alpha < 0.5 ? pa : pb;
               return {
                 part: pa.part,
                 x: lerp(pa.x, pb.x, alpha),
@@ -690,7 +757,12 @@ export class InstantReplayController {
                 z: lerp(pa.z, pb.z, alpha),
                 rx: lerp(pa.rx || 0, pb.rx || 0, alpha),
                 ry: lerpAngle(pa.ry || 0, pb.ry || 0, alpha),
-                rz: lerp(pa.rz || 0, pb.rz || 0, alpha)
+                rz: lerp(pa.rz || 0, pb.rz || 0, alpha),
+                sx: lerp(pa.sx || 1, pb.sx || 1, alpha),
+                sy: lerp(pa.sy || 1, pb.sy || 1, alpha),
+                sz: lerp(pa.sz || 1, pb.sz || 1, alpha),
+                pinnedFlat: Boolean(pickP.pinnedFlat),
+                buriedLegsUp: Boolean(pickP.buriedLegsUp)
               };
             });
           }

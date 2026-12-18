@@ -4163,7 +4163,7 @@ export const RING_DUDES_ROSTER = [
     hand: 'R',
     num: 1,
     overall: 30,
-    maxHits: 2,
+    maxHits: 4,
     maxSpeed: 17.8,
     disruptBonus: 0.04,
     build: { heightFt: 4.06, widthScale: 1.22, reachScale: 0.78, mass: 0.90, radius: 2.86 },
@@ -4176,7 +4176,8 @@ export const RING_DUDES_ROSTER = [
     ],
     hitReacts: [
       '"OW!! MY LUTE IS OUT OF TUNE—STILL STANDING!"',
-      '"HEY!! YOU CAN\'T HIT THE KINSHIP LEADER!"'
+      '"HEY!! YOU CAN\'T HIT THE KINSHIP LEADER!"',
+      '"MINSTREL SELF-HEAL!! STILL IN THIS RAID!"'
     ],
     attackLog: (vic) => `🎵 Kinship leader Jory takes himself DEADLY seriously and blasts a pompous Minstrel lute chord right in ${vic.name}'s ear!`,
     shatterLog: (hit) => `💥🪕 POP! ${hit.name} trucks pompous Hobbit Minstrel Jory — Jory and his lute explode into pieces mid-ballad!`
@@ -4191,7 +4192,7 @@ export const RING_DUDES_ROSTER = [
     hand: 'L',
     num: 7,
     overall: 30,
-    maxHits: 2,
+    maxHits: 4,
     maxSpeed: 20.6,
     disruptBonus: 0.14,
     build: { heightFt: 5.56, widthScale: 0.80, reachScale: 0.94, mass: 0.78, radius: 2.94 },
@@ -4203,7 +4204,8 @@ export const RING_DUDES_ROSTER = [
     ],
     hitReacts: [
       '"UGH—SPOTTED! ROLLING BACK INTO STEALTH!"',
-      '"OOF! One more hit and I\'m toast..."'
+      '"EVADE COOLDOWN POPPED—STILL ALIVE!"',
+      '"OOF! Almost out of burglar tricks..."'
     ],
     attackLog: (vic) => `🗡️ Burglar Sly Mathee circles around behind ${vic.name}'s back and lands a sneaky blind-side trip-poke!`,
     shatterLog: (hit) => `💥💨 CAUGHT IN STEALTH! ${hit.name} spins and levels burglar Sly Mathee into flying pieces!`
@@ -4217,7 +4219,7 @@ export const RING_DUDES_ROSTER = [
     hand: 'R',
     num: 13,
     overall: 30,
-    maxHits: 2,
+    maxHits: 4,
     maxSpeed: 19.8,
     disruptBonus: 0.08,
     build: { heightFt: 5.48, widthScale: 0.86, reachScale: 0.92, mass: 0.82, radius: 2.96 },
@@ -4229,6 +4231,7 @@ export const RING_DUDES_ROSTER = [
     ],
     hitReacts: [
       '"WHOA FELLA! I\'m a trustworthy guy, take it easy!"',
+      '"GOOD THING I WORE EXTRA SPY PADDING!"',
       '"OUCH! My spy cover is hanging by a thread!"'
     ],
     attackLog: (vic) => `🕵️ Trustworthy spy Odo smiles politely at ${vic.name} before pulling a sneaky burglar pickpocket swipe at their stick!`,
@@ -4243,7 +4246,7 @@ export const RING_DUDES_ROSTER = [
     hand: 'R',
     num: 66,
     overall: 30,
-    maxHits: 3,
+    maxHits: 6,
     maxSpeed: 17.6,
     disruptBonus: 0.05,
     build: { heightFt: 5.95, widthScale: 1.14, reachScale: 0.98, mass: 0.96, radius: 3.16 },
@@ -4256,7 +4259,8 @@ export const RING_DUDES_ROSTER = [
     ],
     hitReacts: [
       '"WEAK HIT, LOSER!! GUARDIAN ARMOR TANKED THAT!"',
-      '"CHEAP SHOT!! YOU STILL HIT LIKE GARBAGE—UGH!"'
+      '"SHIELD WALL!! YOU HIT LIKE ABSOLUTE TRASH!"',
+      '"CHEAP SHOT!! YOU STILL CAN\'T DROP ME, SCRUBS!"'
     ],
     bigBenScolds: [
       '😤 BIG BEN yells down at Sal from the glass: "DAMMIT SAL, SHUT YOUR MOUTH!! Even as raid leader I\'m sick of your trash talk — you\'re way out of line!"',
@@ -4275,7 +4279,7 @@ export const RING_DUDES_ROSTER = [
     hand: 'L',
     num: 99,
     overall: 30,
-    maxHits: 2,
+    maxHits: 4,
     maxSpeed: 20.2,
     disruptBonus: 0.05,
     build: { heightFt: 6.22, widthScale: 0.84, reachScale: 1.01, mass: 0.82, radius: 3.04 },
@@ -4288,7 +4292,8 @@ export const RING_DUDES_ROSTER = [
     ],
     hitReacts: [
       '"OWW!! ALSO FUN FACT I BRUISE SUPER EASILY!!"',
-      '"HEY I WAS STILL TALKING!! ONE MORE HIT AND I POP!"'
+      '"STILL TALKING!! NOBODY CAN MUTE BIG MOUTH SHADOW!!"',
+      '"HEY I WAS MID-SENTENCE!! ONE MORE HIT AND I POP!"'
     ],
     attackLog: (vic) => `📢 Elf loudmouth Big Mouth Shadow screams awkward things nobody needed to hear right into ${vic.name}'s ear!`,
     shatterLog: (hit) => `💥📢 FINALLY QUIET! ${hit.name} blasts Big Mouth Shadow mid-sentence into flying Elf pieces!`
@@ -4302,7 +4307,7 @@ export const RING_DUDES_ROSTER = [
     hand: 'R',
     num: 44,
     overall: 30,
-    maxHits: 3,
+    maxHits: 6,
     maxSpeed: 20.8,
     disruptBonus: 0.03,
     build: { heightFt: 4.95, widthScale: 1.28, reachScale: 0.89, mass: 0.98, radius: 3.16 },
@@ -4314,6 +4319,7 @@ export const RING_DUDES_ROSTER = [
     ],
     hitReacts: [
       '"OOF—MY RED BEARD CUSHIONED THAT!! ROUND TWO!"',
+      '"DWARF SKULL IS THICKER THAN ICE!! COME AT ME!"',
       '"WHOA OKAY MAYBE I BIT OFF TOO MUCH—STILL FIGHTING!"'
     ],
     attackLog: (vic) => `🪓 Red-bearded Dwarf Crazy Tal leaps recklessly into a fight with ${vic.name} that he is NOT prepared to finish!`,
@@ -4328,7 +4334,7 @@ export const RING_DUDES_ROSTER = [
     hand: 'R',
     num: 88,
     overall: 30,
-    maxHits: 3,
+    maxHits: 6,
     maxSpeed: 22.4,
     disruptBonus: 0.11,
     bootsNeverStop: true,
@@ -4341,7 +4347,8 @@ export const RING_DUDES_ROSTER = [
     ],
     hitReacts: [
       '"STURDY ELF!! KNOCKED DOWN BUT MY BOOTS KEEP MOVING!"',
-      '"TWO HITS?! STILL STOMPING—THESE BOOTS DON\'T STOP!"'
+      '"STILL STOMPING—THESE BOOTS LITERALLY DON\'T STOP!"',
+      '"BUILT LIKE AN OAK TREE—STOMP STOMP!"'
     ],
     attackLog: (vic) => `🥾 Sturdy Elf Pwnage barrels straight into ${vic.name} with his legendary unstoppable stomping boots!`,
     shatterLog: (hit) => `💥🥾 SHATTERED—BUT LOOK AT HIS FEET! ${hit.name} blasts sturdy Elf Pwnage apart, yet his detached boots STILL won't stop churning on the ice!`

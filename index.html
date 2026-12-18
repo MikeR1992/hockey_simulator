@@ -577,10 +577,14 @@
       activateEmergencyVillagerSub,
       resolveBigBenStoppageCleanup,
       resolveRingDudesStoppageCleanup,
+      triggerBigBenGlassEvent,
       triggerRingDudesInvasion,
       hitRingDude,
       shatterRingDude,
       triggerCleanShatterHit,
+      DESTRUCTION_VARIETIES,
+      BIG_BEN_VARIETIES,
+      getDestructionTag,
       LIVE_BROADCAST_PACE
     } from './physics.js';
     import { drawRinkAndPlayers, getRinkTransform } from './renderer.js';
@@ -1780,7 +1784,7 @@
           const dpPl = state.players.find(pl => pl.id === state.delayedPenalty.playerId);
           penText = `✋ DELAYED PENALTY: ${dpPl ? dpPl.name : ''} (${state.delayedPenalty.callName})`;
         } else if (shatteredPl) {
-          penText = `💥 CLEAN MONSTER HIT: ${shatteredPl.name.toUpperCase()} SHATTERED ON ICE (OUT UNTIL WHISTLE!)`;
+          penText = `${getDestructionTag(shatteredPl.destructionKind)} CLEAN MONSTER HIT: ${shatteredPl.name.toUpperCase()} ON ICE (OUT UNTIL WHISTLE!)`;
         } else if (activePen.length > 0) {
           const ap = activePen[0];
           const isZap = ap.penaltyState === 'lightning';
@@ -1837,7 +1841,7 @@
         setTextIfChanged(
           'selPossessionTag',
           isPlayerShatteredOnIce(p)
-            ? '💥 SHATTERED ON ICE'
+            ? `${getDestructionTag(p.destructionKind)} ON ICE`
             : (isPlayerPenalized(p)
                 ? (p.penaltyState === 'lightning' ? '⚡ IMMOBILIZED' : '🟨 IN PENALTY BOX')
                 : (hasPuck ? (p.isGoalie ? 'COVERING PUCK' : 'HAS PUCK (Evaluating)') : (p.isGoalie ? 'In Crease' : 'Off-Puck Role')))
@@ -2668,8 +2672,12 @@
       launchTestMode,
       launchGameMode: launchGameModeFromConfig,
       simToFinal: simRemainingGameInstant,
-      triggerCleanShatterHit: (hitter, victim, nx = 1, ny = 0, closing = 42) =>
-        triggerCleanShatterHit(hitter, victim, nx, ny, closing, state, onLog),
+      DESTRUCTION_VARIETIES,
+      BIG_BEN_VARIETIES,
+      triggerCleanShatterHit: (hitter, victim, nx = 1, ny = 0, closing = 42, opts = {}) =>
+        triggerCleanShatterHit(hitter, victim, nx, ny, closing, state, onLog, opts),
+      triggerBigBenGlassEvent: (opts = {}) =>
+        triggerBigBenGlassEvent(state, opts, onLog),
       triggerRingDudesInvasion: (opts = {}) =>
         triggerRingDudesInvasion(state, opts, onLog),
       hitRingDude: (dude, hitter = null, nx = 1, ny = 0, spd = 42, opts = {}) =>

@@ -1999,17 +1999,45 @@ export class CommentaryDirector {
       const hitterName = (info.hitter && info.hitter.name) || meta.hitterName || 'The defender';
       const victimName = (info.victim && info.victim.name) || meta.victimName || 'the skater';
       const vicTeam = meta.victimTeamName || ((state.teamNames && info.victim && state.teamNames[info.victim.team]) || 'their team');
+      const dKind = meta.destructionKind || (info.victim && info.victim.destructionKind) || 'classic_shatter';
 
-      const pbpLine = pick([
-        `OH MY GOODNESS!! ${hitterName} just detonated ${victimName} with a monster shoulder check — ${victimName} literally broke apart into head, torso, arms, and legs across the ice!`,
-        `KABOOM!! What an earth-shattering hit by ${hitterName}! ${victimName} just exploded into separate pieces sliding all over the ice!`,
-        `MERCIFUL VALAR!! ${hitterName} steps up and levels ${victimName} so hard that ${victimName}'s head, torso, and limbs have come completely apart on the ice!`,
-        `THUNDEROUS COLLISION! ${hitterName} obliterates ${victimName} in open ice — ${victimName} has shattered like armor plates across the rink!`
-      ]);
+      let pbpLine;
+      if (dKind === 'pancake_flatten') {
+        pbpLine = pick([
+          `FLATTENED LIKE A PANCAKE!! ${hitterName} just steamrolled right over ${victimName} and squashed ${victimName} paper-thin against the ice!`,
+          `OH MY WORD — STEAMROLLER!! ${hitterName} flattens ${victimName} into a human pancake decal right on the rink surface!`,
+          `PANCAKED!! ${hitterName} runs clean over ${victimName} like an Oliphaunt — ${victimName} is pressed flat as parchment on the ice!`
+        ]);
+      } else if (dKind === 'sky_launch') {
+        pbpLine = pick([
+          `WE HAVE LIFTOFF!! ${hitterName} catches ${victimName} low and launches ${victimName} twenty-five feet straight up toward the arena rafters!`,
+          `INTO ORBIT!! What a hip check by ${hitterName} — ${victimName} goes pinwheeling end-over-end toward the scoreboard and bursts apart on landing!`,
+          `SKY-HIGH COLLISION!! ${hitterName} sends ${victimName} soaring into the rafters before crashing back down in pieces across the ice!`
+        ]);
+      } else if (dKind === 'ice_drill_bury') {
+        pbpLine = pick([
+          `PLANTED IN THE ICE!! ${hitterName} drives ${victimName} upside-down head-first straight into an ice crater — only ${victimName}'s skates are sticking up kicking!`,
+          `LAWN-DARTED!! ${hitterName} drills ${victimName} helmet-first right into the frozen sheet like a fencepost with both legs twitching in the air!`,
+          `BURIED!! What a hit by ${hitterName} — ${victimName} is wedged upside-down in the ice like an ostrich until we get a whistle!`
+        ]);
+      } else if (dKind === 'tornado_yard_sale') {
+        pbpLine = pick([
+          `CYCLONE YARD SALE!! ${hitterName} clips ${victimName} at full speed, spins ${victimName} like a whirling top, and flings gear and limbs in every direction!`,
+          `TORNADO HIT!! ${hitterName} sends ${victimName} spinning across the zone until ${victimName} detonates into a full three-sixty yard sale!`,
+          `WHIRLWIND COLLISION!! ${hitterName} spins ${victimName} like a top and scatters ${victimName} across every square foot of ice!`
+        ]);
+      } else {
+        pbpLine = pick([
+          `OH MY GOODNESS!! ${hitterName} just detonated ${victimName} with a monster shoulder check — ${victimName} literally broke apart into head, torso, arms, and legs across the ice!`,
+          `KABOOM!! What an earth-shattering hit by ${hitterName}! ${victimName} just exploded into separate pieces sliding all over the ice!`,
+          `MERCIFUL VALAR!! ${hitterName} steps up and levels ${victimName} so hard that ${victimName}'s head, torso, and limbs have come completely apart on the ice!`,
+          `THUNDEROUS COLLISION! ${hitterName} obliterates ${victimName} in open ice — ${victimName} has shattered like armor plates across the rink!`
+        ]);
+      }
       const colorLine = pick([
         `And look at the referees — neither arm is up! That looked completely clean, so play keeps rolling while ${vicTeam} is down a skater until the next whistle!`,
-        `No whistle and no penalty! ${victimName} is in pieces on the ice and completely out of the play until we get a stoppage!`,
-        `Play continues right around ${victimName}'s scattered gear and limbs — the officials saw a clean shoulder check, so we play on until the whistle!`
+        `No whistle and no penalty! ${victimName} is completely destroyed on the ice and out of the play until we get a stoppage!`,
+        `Play continues right around the wreckage — the officials saw a clean legal check, so we play on until the whistle!`
       ]);
 
       this.pbpExciteCooldown = 4.5;
@@ -2028,15 +2056,47 @@ export class CommentaryDirector {
     }
 
     if (stage === 'big_ben_banging') {
-      const pbpLine = pick([
-        `Hold on — look down by the plexiglass! That is BIG BEN in the giant white hoodie hammering both massive fists against the glass!`,
-        `Uh-oh, look behind the boards — arena legend BIG BEN, about four times the size of a normal fan in that huge white hoodie, is pounding away on the glass!`,
-        `Listen to that plexiglass rattle! Big Ben is leaning his whole massive chubby frame into the glass and banging away right behind the play!`
-      ]);
-      const colorLine = pick([
-        `That tempered glass was built for slapshots, NOT for Big Ben leaning his full weight into it! Look at the pane flexing!`,
-        `You can barely see his face under that oversized white hood except the five-o'clock shadow — easy on the glass, Big Ben!!`
-      ]);
+      const variant = (info.bigBen && info.bigBen.variant) || 'glass_crash';
+      let pbpLine;
+      let colorLine;
+      if (variant === 'cannonball_splash') {
+        pbpLine = pick([
+          `HOLD EVERYTHING — LOOK UP IN THE RAFTERS!! Giant superfan BIG BEN in the huge white hoodie just lost his balance on the upper catwalk yelling CANNONBALL!`,
+          `HEADS UP ON THE ICE!! Big Ben is teetering up on the scoreboard catwalk in that giant white hoodie and there is a massive shadow growing on the rink!`
+        ]);
+        colorLine = pick([
+          `Look at the target shadow expanding on the ice — everybody get out of the landing zone before Big Ben drops out of the sky!!`,
+          `That catwalk railing was NOT rated for a warrior the size of Big Ben — watch out below!!`
+        ]);
+      } else if (variant === 'runaway_cart') {
+        pbpLine = pick([
+          `WAIT A SECOND — THE RINK GATE JUST FLEW OPEN!! It's BIG BEN in the giant white hoodie sprinting onto the ice after a spilled bucket of nachos and he's losing his footing!`,
+          `RUNAWAY BIG BEN!! Big Ben just burst through the zamboni gate chasing his arena nachos at full speed and his sneakers have zero traction on the ice!`
+        ]);
+        colorLine = pick([
+          `Once a man four times normal size starts tumbling on fresh ice, folks, he becomes a four-ton human bowling ball!!`,
+          `Somebody clear the lane — Big Ben has hit the ice at full stride and he cannot stop!!`
+        ]);
+      } else if (variant === 'bench_crowd_surf') {
+        pbpLine = pick([
+          `UH-OH — LOOK AT THE BOARDS!! Big Ben climbed up onto the dasher rail in his giant white hoodie trying to lead the wave and take a selfie!`,
+          `WHOA BIG BEN!! Arena legend Big Ben is perched way up on the rail waving both giant arms over the top of the glass!`
+        ]);
+        colorLine = pick([
+          `He's way above the top edge of the glass — one wobble forward and Big Ben is going clean over the plexiglass onto the ice!`,
+          `Put the phone away, Big Ben, you're leaning past the top of the glass!!`
+        ]);
+      } else {
+        pbpLine = pick([
+          `Hold on — look down by the plexiglass! That is BIG BEN in the giant white hoodie hammering both massive fists against the glass!`,
+          `Uh-oh, look behind the boards — arena legend BIG BEN, about four times the size of a normal fan in that huge white hoodie, is pounding away on the glass!`,
+          `Listen to that plexiglass rattle! Big Ben is leaning his whole massive chubby frame into the glass and banging away right behind the play!`
+        ]);
+        colorLine = pick([
+          `That tempered glass was built for slapshots, NOT for Big Ben leaning his full weight into it! Look at the pane flexing!`,
+          `You can barely see his face under that oversized white hood except the five-o'clock shadow — easy on the glass, Big Ben!!`
+        ]);
+      }
       this.enqueueExchange(
         [
           { speaker: 'pbp', text: pbpLine, delayAfter: 140 },
@@ -2050,21 +2110,41 @@ export class CommentaryDirector {
 
     if (stage === 'big_ben_crash') {
       const meta = info.meta || {};
+      const variant = (info.bigBen && info.bigBen.variant) || meta.variant || 'glass_crash';
       const sh = Array.isArray(meta.shatteredNames) ? meta.shatteredNames : [];
       const dz = Array.isArray(meta.dazedNames) ? meta.dazedNames : [];
       const aftermath = sh.length > 0
-        ? `${sh.join(' and ')} literally shattered into pieces beneath him${dz.length > 0 ? `, and ${dz.join(', ')} are completely dazed` : ''}!`
+        ? `${sh.join(' and ')} got completely destroyed on impact${dz.length > 0 ? `, and ${dz.join(', ')} are wobbling around dazed` : ''}!`
         : (dz.length > 0
-            ? `The shockwave and flying plexiglass just left ${dz.join(', ')} wobbling around completely dazed!`
-            : `Glass shards are everywhere and Big Ben is sprawled right across the ice!`);
-      const pbpLine = pick([
-        `OH NO!! BIG BEN JUST FELL RIGHT THROUGH THE GLASS!! The entire plexiglass panel exploded and Big Ben belly-flopped onto the ice — ${aftermath}`,
-        `CRASH!! DOWN GOES THE GLASS AND DOWN GOES BIG BEN!! That giant white hoodie just came crashing straight onto the ice surface — ${aftermath}`,
-        `SWEET MERCY!! Big Ben pounded one time too many and toppled clean through the tempered glass onto the rink — ${aftermath}`
-      ]);
+            ? `The shockwave just left ${dz.join(', ')} wobbling around completely dazed!`
+            : `Big Ben is sprawled right across the ice in the middle of live play!`);
+
+      let pbpLine;
+      if (variant === 'cannonball_splash') {
+        pbpLine = pick([
+          `CANNONBALL FROM THE RAFTERS!! BIG BEN DROPS STRAIGHT OUT OF THE SKY ONTO THE ICE!! What a crater impact in that giant white hoodie — ${aftermath}`,
+          `KABOOM FROM ABOVE!! Big Ben tucked his knees and cannonballed thirty feet onto the rink — ${aftermath}`
+        ]);
+      } else if (variant === 'runaway_cart') {
+        pbpLine = pick([
+          `STRIKE!! BIG BEN TRIPS AND BARREL-ROLLS ACROSS THE RINK LIKE A GIANT WHITE BOWLING BALL!! Skaters are flying everywhere — ${aftermath}`,
+          `HUMAN AVALANCHE!! Big Ben somersaulted fifty feet across the ice chasing his nachos — ${aftermath}`
+        ]);
+      } else if (variant === 'bench_crowd_surf') {
+        pbpLine = pick([
+          `OVER THE TOP OF THE GLASS!! Big Ben vaults clean over the intact plexiglass and lands in a SEISMIC BUTT-DROP on the ice — ${aftermath}`,
+          `EARTHQUAKE ON THE RINK!! Big Ben flipped right over the top of the glass into a monster seat-drop — ${aftermath}`
+        ]);
+      } else {
+        pbpLine = pick([
+          `OH NO!! BIG BEN JUST FELL RIGHT THROUGH THE GLASS!! The entire plexiglass panel exploded and Big Ben belly-flopped onto the ice — ${aftermath}`,
+          `CRASH!! DOWN GOES THE GLASS AND DOWN GOES BIG BEN!! That giant white hoodie just came crashing straight onto the ice surface — ${aftermath}`,
+          `SWEET MERCY!! Big Ben pounded one time too many and toppled clean through the tempered glass onto the rink — ${aftermath}`
+        ]);
+      }
       const colorLine = pick([
-        `And the referees are keeping their whistles in their pockets! Play continues right around Big Ben sprawled on the ice until the next stoppage!`,
-        `No whistle! Skaters are literally having to stickhandle around Big Ben's giant white hoodie and broken glass until we get a stoppage of play!`
+        `And the referees are keeping their whistles in their pockets! Play continues right around Big Ben on the ice until the next stoppage!`,
+        `No whistle! Skaters are literally having to stickhandle around Big Ben's giant white hoodie until we get a stoppage of play!`
       ]);
       this.pbpExciteCooldown = 4.5;
       this.banterCooldown = Math.max(this.banterCooldown, 12.0);
@@ -2084,11 +2164,19 @@ export class CommentaryDirector {
     if (stage === 'big_ben_cleanup') {
       const aff = Array.isArray(info.affectedNames) ? info.affectedNames : [];
       const reas = Array.isArray(info.reassembledNames) ? info.reassembledNames : [];
+      const variant = info.variant || (info.meta && info.meta.variant) || 'glass_crash';
       if (aff.length === 0) return;
-      const pbpLine = reas.length > 0
-        ? `The ice crew has hauled Big Ben back into the stands, popped in a fresh sheet of glass, and put ${reas.join(' and ')} back together!`
-        : `Arena maintenance finally got Big Ben off the ice and locked a brand-new plexiglass panel into the stanchions!`;
-      const colorLine = `Everyone caught in Big Ben's crash zone — ${aff.join(', ')} — still has stars spinning around their helmets and is going to be dazed for the next couple minutes!`;
+      let pbpLine;
+      if (variant === 'glass_crash') {
+        pbpLine = reas.length > 0
+          ? `The ice crew has hauled Big Ben back into the stands, popped in a fresh sheet of glass, and put ${reas.join(' and ')} back together!`
+          : `Arena maintenance finally got Big Ben off the ice and locked a brand-new plexiglass panel into the stanchions!`;
+      } else {
+        pbpLine = reas.length > 0
+          ? `The arena crew has finally escorted Big Ben off the ice, patched up the dents, and put ${reas.join(' and ')} back together!`
+          : `Arena security finally helped Big Ben up off the ice and back to his seat before the faceoff!`;
+      }
+      const colorLine = `Everyone caught in Big Ben's impact zone — ${aff.join(', ')} — still has stars spinning around their helmets and is going to be dazed for the next couple minutes!`;
       this.enqueueExchange(
         [
           { speaker: 'pbp', text: pbpLine, delayAfter: 165 },
@@ -2110,7 +2198,7 @@ export class CommentaryDirector {
         `HOLD EVERYTHING — THE RINGDUDES HAVE BROKEN ONTO THE ICE!! Seven die-hard ${cheer} kinship fans led by Jory and red-bearded Crazy Tal are swarming ${opp} right in the middle of live play!`
       ]);
       const colorLine = pick([
-        `They're only about thirty overall, though it takes two or three solid hits before one of these RingDudes bursts into pieces — and watch Sly Mathee trying to sneak behind ${opp}'s backs!`,
+        `They're only about thirty overall, though these RingDudes are stubborn — it takes four to six solid hits before one of them finally bursts into pieces, and watch Sly Mathee sneaking behind ${opp}'s backs!`,
         `Look at Pwnage's boots churning non-stop, Big Mouth Shadow yelling through a megaphone, and Crazy Tal picking a fight he definitely cannot finish!`
       ]);
       this.pbpExciteCooldown = 4.0;
@@ -2204,14 +2292,28 @@ export class CommentaryDirector {
     if (stage === 'stoppage_replay') {
       const meta = info.meta || {};
       if (meta.isBigBen) {
-        const pbpLine = pick([
-          `Now that we finally have a stoppage, let's roll the instant replay of Big Ben crashing straight through the arena glass!`,
-          `Whistle on the play — take another look at the moment Big Ben leaned too hard and brought the entire plexiglass panel down onto the ice!`
-        ]);
-        const colorLine = pick([
-          `Watch the glass flex — one pound, two pounds, and then three-plus-times-human-sized Big Ben in that big white hoodie comes belly-flopping right onto the rink!`,
-          `That is pure chaos — tempered glass flying everywhere, skaters shattered and dazed, and play just kept right on rolling around Big Ben!`
-        ]);
+        const variant = meta.variant || 'glass_crash';
+        let pbpLine;
+        let colorLine;
+        if (variant === 'cannonball_splash') {
+          pbpLine = `Now that we have a whistle, roll the replay of Big Ben dropping straight out of the arena rafters in a cannonball!`;
+          colorLine = `Look at the shadow grow on the ice — thirty feet down in that giant white hoodie and play just kept rolling right around the crater!`;
+        } else if (variant === 'runaway_cart') {
+          pbpLine = `Whistle on the play — let's see the instant replay of Big Ben barrel-rolling across the ice like a giant bowling ball!`;
+          colorLine = `He came flying out of the gate chasing his spilled nachos, lost an edge, and somersaulted right through live traffic!`;
+        } else if (variant === 'bench_crowd_surf') {
+          pbpLine = `Stoppage in play — watch the replay of Big Ben vaulting clean over the top of the glass into that seismic butt-drop!`;
+          colorLine = `Didn't even break a pane of glass — cleared all eight feet of plexiglass and rattled every skate blade in the building!`;
+        } else {
+          pbpLine = pick([
+            `Now that we finally have a stoppage, let's roll the instant replay of Big Ben crashing straight through the arena glass!`,
+            `Whistle on the play — take another look at the moment Big Ben leaned too hard and brought the entire plexiglass panel down onto the ice!`
+          ]);
+          colorLine = pick([
+            `Watch the glass flex — one pound, two pounds, and then three-plus-times-human-sized Big Ben in that big white hoodie comes belly-flopping right onto the rink!`,
+            `That is pure chaos — tempered glass flying everywhere, skaters shattered and dazed, and play just kept right on rolling around Big Ben!`
+          ]);
+        }
         this._stopCurrentAudioOnly();
         this.enqueueExchange(
           [
@@ -2226,16 +2328,27 @@ export class CommentaryDirector {
       }
       const hitterName = meta.hitterName || 'the hitter';
       const victimName = meta.victimName || 'the puck carrier';
+      const dKind = meta.destructionKind || 'classic_shatter';
+
+      const replayDesc = dKind === 'pancake_flatten'
+        ? `steamrolled ${victimName} flat as a pancake`
+        : (dKind === 'sky_launch'
+            ? `launched ${victimName} sky-high toward the rafters`
+            : (dKind === 'ice_drill_bury'
+                ? `planted ${victimName} upside-down in the ice`
+                : (dKind === 'tornado_yard_sale'
+                    ? `spun ${victimName} into a cyclone yard sale`
+                    : `shattered ${victimName}`)));
 
       const pbpLine = pick([
-        `Now that we have a whistle, take another look on the replay at the freight-train collision where ${hitterName} shattered ${victimName}!`,
-        `Stoppage in play — let's roll the replay of that seismic hit by ${hitterName} that left ${victimName} scattered across the ice!`,
+        `Now that we have a whistle, take another look on the replay at the freight-train collision where ${hitterName} ${replayDesc}!`,
+        `Stoppage in play — let's roll the replay of that seismic hit by ${hitterName} that ${replayDesc}!`,
         `Here is the slow-motion replay of ${hitterName} stepping into ${victimName} — watch the moment of impact!`
       ]);
       const colorLine = pick([
         `Watch the skates and the shoulder — elbow tucked, blades flat on the ice, shoulder straight through the chest! That is a one hundred percent textbook, totally legal hit.`,
-        `As violent as the aftermath looks with ${victimName} in pieces, that is completely clean hockey! Glided into contact, no charge, no head contact — totally legal check by ${hitterName}.`,
-        `You cannot draw up a cleaner heavy body check than that — ${hitterName} timed it to perfection, stayed completely within the rules, and simply rattled ${victimName} apart!`
+        `As wild as the aftermath looks on the ice, that is completely clean hockey! Glided into contact, no charge, no head contact — totally legal check by ${hitterName}.`,
+        `You cannot draw up a cleaner heavy body check than that — ${hitterName} timed it to perfection, stayed completely within the rules, and took ${victimName} right out of the play!`
       ]);
 
       this._stopCurrentAudioOnly();

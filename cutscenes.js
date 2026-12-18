@@ -1639,7 +1639,10 @@ export class CutsceneController {
           z: lerp(ip.z || 0.5, targetZ, smoothLoad) + liftArc,
           rx: lerp(ip.rx || 0, slot.rx, smoothLoad),
           ry: lerp(ip.ry || 0, stFacing, smoothLoad),
-          rz: lerp(ip.rz || 0, slot.rz, smoothLoad)
+          rz: lerp(ip.rz || 0, slot.rz, smoothLoad),
+          sx: ip.sx || 1,
+          sy: ip.sy || 1,
+          sz: ip.sz || 1
         };
       });
 
