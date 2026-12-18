@@ -578,6 +578,7 @@
       resolveBigBenStoppageCleanup,
       resolveRingDudesStoppageCleanup,
       triggerRingDudesInvasion,
+      hitRingDude,
       shatterRingDude,
       triggerCleanShatterHit,
       LIVE_BROADCAST_PACE
@@ -2671,6 +2672,8 @@
         triggerCleanShatterHit(hitter, victim, nx, ny, closing, state, onLog),
       triggerRingDudesInvasion: (opts = {}) =>
         triggerRingDudesInvasion(state, opts, onLog),
+      hitRingDude: (dude, hitter = null, nx = 1, ny = 0, spd = 42, opts = {}) =>
+        hitRingDude(dude, hitter, nx, ny, spd, state, onLog, opts),
       shatterRingDude: (dude, hitter = null, nx = 1, ny = 0, spd = 42) =>
         shatterRingDude(dude, hitter, nx, ny, spd, state, onLog),
       openMainMenu

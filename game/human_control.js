@@ -550,14 +550,25 @@ export class HumanControlDirector {
       const p = state.players.find(pl => pl.id === s.controlledId);
       if (!p || !p.humanCtrl) continue;
       p.pokeLungeTimer = Math.max(0, (p.pokeLungeTimer || 0) - dt);
-      if (p.knockdownTimer > 0 || isPlayerUnavailable(p)) continue;
+      if (p.knockdownTimer > 0 || isPlayerUnavailable(p)) {
+        p.humanSlapCharging = false;
+        p.slapWindupTimer = 0;
+        s.slapCharging = false;
+        s.slapCharge = 0;
+        s.rsWindup = false;
+        s.rsSlapCharge = 0;
+        s.bHeld = 0;
+        s.rbHeld = 0;
+        s.actions = [];
+        continue;
+      }
 
       const i = s.cur;
       const [wx, wy] = this._stickToWorld(s, i.mx, i.my);
       const hasPuck = puck.owner === p;
       const mag = Math.min(1, Math.hypot(wx, wy));
       const hustle = down(i, BTN.L3) || i.lt > 0.45 || down(i, BTN.LT);
-      const protecting = hasPuck && down(i, BTN.A);
+      const protecting = hasPuck && !s.slapCharging && down(i, BTN.A);
       p.humanCtrl.protecting = protecting;
       p.humanCtrl.dekeSide = hasPuck && Math.abs(i.rx) > 0.35 && Math.abs(i.rx) > Math.abs(i.ry) * 0.78 ? clamp(i.rx, -1, 1) : 0;
       p.humanCtrl.aimSide = wy < -0.38 ? -1 : (wy > 0.38 ? 1 : 0);
@@ -603,7 +614,7 @@ export class HumanControlDirector {
       } else {
         if (p.humanSlapCharging) {
           p.humanSlapCharging = false;
-          if (!s.actions.some(a => a.type === 'slap')) p.slapWindupTimer = 0;
+          if (!s.actions.some(a => a.type === 'slap') || !hasPuck) p.slapWindupTimer = 0;
         }
         if (mag > 0.12) {
           const ux = wx / mag;
@@ -729,20 +740,21 @@ export class HumanControlDirector {
         let target = null;
         let bestScore = -Infinity;
         const ringInvaders = (state.ringDudes && Array.isArray(state.ringDudes.invaders))
-          ? state.ringDudes.invaders.filter(d => d && !d.shatteredState)
+          ? state.ringDudes.invaders.filter(d => d && !d.shatteredState && (d.knockdownTimer || 0) <= 0.15 && (d.hitInvulnTimer || 0) <= 0.15)
           : [];
         const candidates = ringInvaders.length > 0 ? state.players.concat(ringInvaders) : state.players;
         for (const o of candidates) {
           if (!o.isRingDude && (o.team === p.team || o.isGoalie || isPlayerUnavailable(o) || o.knockdownTimer > 0)) continue;
-          if (o.isRingDude && o.shatteredState) continue;
+          if (o.isRingDude && (o.shatteredState || (o.knockdownTimer || 0) > 0.15 || (o.hitInvulnTimer || 0) > 0.15)) continue;
           const ox = (o.x + (o.vx || 0) * 0.05) - p.x;
           const oy = (o.y + (o.vy || 0) * 0.05) - p.y;
           const d = Math.hypot(ox, oy);
-          if (d > (hasDir ? 9.8 : 8.4) || d < 0.01) continue;
-          const carrierBonus = (puck.owner === o || (o.recentPuckTimer || 0) > 0) ? 5.5 : (o.isRingDude ? 3.5 : 0);
+          const isWindingUp = Boolean((o.slapWindupTimer || 0) > 0 || o.humanSlapCharging);
+          if (d > ((hasDir ? 9.8 : 8.4) + (isWindingUp ? 1.0 : 0)) || d < 0.01) continue;
+          const carrierBonus = ((puck.owner === o || (o.recentPuckTimer || 0) > 0) ? 5.5 : (o.isRingDude ? 3.5 : 0)) + (isWindingUp ? 2.5 : 0);
           if (hasDir) {
             const dot = (ox * ux + oy * uy) / d;
-            if (dot < (o.isRingDude ? 0.70 : 0.80)) continue;
+            if (dot < (o.isRingDude || isWindingUp ? 0.70 : 0.80)) continue;
             const sc = dot * 13 - d + carrierBonus;
             if (sc > bestScore) { bestScore = sc; target = o; }
           } else {

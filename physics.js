@@ -1042,6 +1042,9 @@ export function triggerRingDudesInvasion(state, opts = {}, onLog = null) {
       hand: spec.hand || 'R',
       num: spec.num,
       overall: 30,
+      maxHits: spec.maxHits || 2,
+      hitsTaken: 0,
+      hitInvulnTimer: 0,
       maxSpeed: spec.maxSpeed || 19.5,
       disruptBonus: spec.disruptBonus || 0.05,
       bootsNeverStop: Boolean(spec.bootsNeverStop),
@@ -1070,6 +1073,9 @@ export function triggerRingDudesInvasion(state, opts = {}, onLog = null) {
       hitAnimTimer: 0,
       hitAnimTotal: 0.45,
       knockdownTimer: 0,
+      knockdownTotal: 0.84,
+      knockdownStyle: null,
+      knockdownDir: 1,
       stumbleTimer: 0,
       slapWindupTimer: 0,
       slapFollowTimer: 0,
@@ -1108,12 +1114,88 @@ export function triggerRingDudesInvasion(state, opts = {}, onLog = null) {
   return rd;
 }
 
+export function hitRingDude(dude, hitter, nx, ny, impactSpeed = 40, state = null, onLog = null, opts = {}) {
+  if (!dude || dude.shatteredState === 'on_ice') return false;
+  if (!opts.forceBurst && (dude.hitInvulnTimer || 0) > 0) return false;
+
+  const dLen = Math.hypot(nx, ny) || 1;
+  const ux = nx / dLen;
+  const uy = ny / dLen;
+
+  const maxHits = Math.max(1, dude.maxHits || 2);
+  const dmg = opts.forceBurst ? maxHits : Math.max(1, Number(opts.damage) || 1);
+  dude.hitsTaken = (dude.hitsTaken || 0) + dmg;
+
+  if (dude.hitsTaken >= maxHits) {
+    return shatterRingDude(dude, hitter, ux, uy, impactSpeed, state, onLog) ? 'shattered' : false;
+  }
+
+  // Non-lethal hit (RingDudes take 2–3 hits before bursting!): knock them tumbling across the ice!
+  if (hitter && state && Array.isArray(state.players) && state.players.includes(hitter) && !hitter.isGoalie) {
+    hitter.hitAnimTotal = 0.45;
+    hitter.hitAnimTimer = Math.max(hitter.hitAnimTimer || 0, 0.38);
+    if (state.stats && state.stats.hits && hitter.team) {
+      state.stats.hits[hitter.team] = (state.stats.hits[hitter.team] || 0) + 1;
+    }
+    ensurePlayerGameStats(hitter).hits++;
+  }
+
+  const nearBoards = dude.y < 15 || dude.y > 85 || dude.x < 19 || dude.x > 181;
+  if (state && state.sfx && state.sfx.bodyCheck) {
+    state.sfx.bodyCheck(Math.max(impactSpeed, 36), nearBoards);
+  }
+
+  const kbSpd = clamp(impactSpeed * 0.56, 16.5, 26.0);
+  dude.vx = ux * kbSpd;
+  dude.vy = uy * kbSpd;
+  dude.hitInvulnTimer = 0.90;
+  dude.attackCooldown = Math.max(dude.attackCooldown || 0, 1.35);
+
+  const styles = ['back_slide', 'spin_fall', 'yard_sale'];
+  dude.knockdownStyle = styles[(dude.hitsTaken - 1) % styles.length];
+  dude.knockdownDir = Math.random() < 0.5 ? 1 : -1;
+  dude.knockdownTotal = 0.84;
+  dude.knockdownTimer = 0.84;
+
+  const hitsLeft = Math.max(1, maxHits - dude.hitsTaken);
+  dude.aiTag = `💥 ${hitsLeft} HIT${hitsLeft === 1 ? '' : 'S'} LEFT!`;
+
+  const spec = findRingDudeSpec(dude.ringDudeKey);
+  if (spec && Array.isArray(spec.hitReacts) && spec.hitReacts.length > 0) {
+    dude.shout = spec.hitReacts[(dude.hitsTaken - 1) % spec.hitReacts.length];
+  } else {
+    dude.shout = '"OOF!! STILL STANDING!"';
+  }
+  dude.shoutTimer = 2.4;
+
+  const hitterName = (hitter && hitter.name) ? hitter.name : 'A heavy check';
+  if (onLog) {
+    onLog(
+      `💥 ${hitterName} sends RingDude ${dude.name} flying across the ice (${hitsLeft} hit${hitsLeft === 1 ? '' : 's'} left before bursting)!`,
+      hitter && hitter.team ? hitter.team : null
+    );
+  }
+  if (state && typeof state._onShatterEventHook === 'function') {
+    state._onShatterEventHook({
+      stage: 'ring_dude_hit',
+      dude,
+      hitter: hitter || null,
+      hitsLeft,
+      maxHits,
+      ringDudes: state.ringDudes || null
+    });
+  }
+  return 'hit';
+}
+
 export function shatterRingDude(dude, hitter, nx, ny, impactSpeed = 40, state = null, onLog = null) {
   if (!dude || dude.shatteredState === 'on_ice') return false;
   const dLen = Math.hypot(nx, ny) || 1;
   const ux = nx / dLen;
   const uy = ny / dLen;
 
+  dude.hitsTaken = Math.max(dude.hitsTaken || 0, dude.maxHits || 2);
+  dude.hitInvulnTimer = 0;
   dude.shatteredState = 'on_ice';
   dude.vx = 0;
   dude.vy = 0;
@@ -1242,7 +1324,7 @@ function stepRingDudesEvent(state, dt, onLog) {
     p => !p.isGoalie && !isPlayerUnavailable(p)
   );
 
-  // If Big Ben just landed on the ice near any intact RingDude, Big Ben shatters them too!
+  // If Big Ben just landed on the ice near any intact RingDude, Big Ben crushes them immediately!
   if (state.bigBen && state.bigBen.impactApplied) {
     const bbx = state.bigBen.landingX;
     const bby = state.bigBen.landingY;
@@ -1251,7 +1333,7 @@ function stepRingDudesEvent(state, dt, onLog) {
       const db = Math.hypot(dude.x - bbx, dude.y - bby);
       if (db <= BIG_BEN_SHATTER_RADIUS) {
         const dSafe = Math.max(0.5, db);
-        shatterRingDude(dude, { name: 'Big Ben' }, (dude.x - bbx) / dSafe, (dude.y - bby) / dSafe, 50, state, onLog);
+        hitRingDude(dude, { name: 'Big Ben' }, (dude.x - bbx) / dSafe, (dude.y - bby) / dSafe, 50, state, onLog, { forceBurst: true });
       }
     }
   }
@@ -1263,6 +1345,7 @@ function stepRingDudesEvent(state, dt, onLog) {
     const dude = rd.invaders[i];
     if (dude.shatteredState === 'on_ice') continue;
 
+    if (dude.hitInvulnTimer > 0) dude.hitInvulnTimer = Math.max(0, dude.hitInvulnTimer - dt);
     if (dude.attackCooldown > 0) dude.attackCooldown = Math.max(0, dude.attackCooldown - dt);
     if (dude.hitAnimTimer > 0) dude.hitAnimTimer = Math.max(0, dude.hitAnimTimer - dt);
     if (dude.stumbleTimer > 0) dude.stumbleTimer = Math.max(0, dude.stumbleTimer - dt);
@@ -1276,9 +1359,24 @@ function stepRingDudesEvent(state, dt, onLog) {
       dude.shoutTimer = 2.8 + Math.random() * 1.6;
     }
 
-    // Blistering slapshot / hard shot hitting a 30-OVR RingDude shatters them on impact!
-    if (loosePuckSpd >= 68 && Math.hypot(puck.x - dude.x, puck.y - dude.y) <= dude.r + 0.9) {
-      shatterRingDude(dude, { name: 'A blistering slapshot' }, puck.vx / loosePuckSpd, puck.vy / loosePuckSpd, loosePuckSpd, state, onLog);
+    // While sliding on the ice from a non-lethal hit, glide with ice friction until getting back up!
+    if (dude.knockdownTimer > 0) {
+      dude.knockdownTimer = Math.max(0, dude.knockdownTimer - dt);
+      const drag = Math.exp(-2.6 * dt);
+      dude.vx = (dude.vx || 0) * drag;
+      dude.vy = (dude.vy || 0) * drag;
+      dude.x += dude.vx * dt;
+      dude.y += dude.vy * dt;
+      constrainCircleToRink(dude, 0.35);
+      if (dude.knockdownTimer <= 0) {
+        dude.aiTag = `GO ${dude.cheerShort}!`;
+      }
+      continue;
+    }
+
+    // Blistering slapshot / hard shot hitting a 30-OVR RingDude counts as a heavy hit toward bursting!
+    if ((dude.hitInvulnTimer || 0) <= 0 && loosePuckSpd >= 68 && Math.hypot(puck.x - dude.x, puck.y - dude.y) <= dude.r + 0.9) {
+      hitRingDude(dude, { name: 'A blistering slapshot' }, puck.vx / loosePuckSpd, puck.vy / loosePuckSpd, loosePuckSpd, state, onLog);
       continue;
     }
 
@@ -1370,7 +1468,7 @@ function stepRingDudesEvent(state, dt, onLog) {
       dude.facing = Math.atan2(dude.vy, dude.vx);
     }
 
-    // 3. Collision, Getting-Hit Instant Shatter, & 30-OVR Opponent Harassment!
+    // 3. Collision, 2–3 Hit Durability Knockdown/Burst, & 30-OVR Opponent Harassment!
     for (const sk of allActiveSkaters) {
       if (sk.knockdownTimer > 0) continue;
       const dx = dude.x - sk.x;
@@ -1384,25 +1482,27 @@ function stepRingDudesEvent(state, dt, onLog) {
       const skAlign = skSpd > 1.0 ? ((sk.vx * nx + sk.vy * ny) / skSpd) : 0;
       const closing = ((sk.vx || 0) - dude.vx) * nx + ((sk.vy || 0) - dude.vy) * ny;
 
-      const humanChecking = Boolean(sk.humanCtrl) && ((sk.checkIntentTimer || 0) > 0 || (sk.checkLungeTimer || 0) > 0);
-      const skaterTrucking = skSpd >= 14.5 && skAlign >= 0.45 && closing >= 13.5;
-      const aiSelfDefense =
-        sk.team === rd.oppSide &&
-        !sk.humanCtrl &&
-        puck.owner !== sk &&
-        (sk.hitCooldown || 0) <= 0 &&
-        Math.random() < (dude.ringDudeKey === 'crazytal' ? 0.82 : 0.58);
+      if ((dude.hitInvulnTimer || 0) <= 0) {
+        const humanChecking = Boolean(sk.humanCtrl) && ((sk.checkIntentTimer || 0) > 0 || (sk.checkLungeTimer || 0) > 0);
+        const skaterTrucking = skSpd >= 14.5 && skAlign >= 0.45 && closing >= 13.5;
+        const aiSelfDefense =
+          sk.team === rd.oppSide &&
+          !sk.humanCtrl &&
+          puck.owner !== sk &&
+          (sk.hitCooldown || 0) <= 0 &&
+          Math.random() < (dude.ringDudeKey === 'crazytal' ? 0.82 : 0.58);
 
-      // A) Whenever a RingDude gets hit/checked/trucked, they IMMEDIATELY SHATTER into 7 pieces!
-      if (humanChecking || skaterTrucking || aiSelfDefense) {
-        if (aiSelfDefense) sk.hitCooldown = 0.85;
-        if (humanChecking) {
-          sk.checkLanded = true;
-          sk.checkLungeTimer = 0;
-          sk.checkIntentTimer = 0;
+        // A) RingDudes handle 2–3 hits: early hits send them tumbling across the ice, and the 2nd/3rd hit bursts them into 7 pieces!
+        if (humanChecking || skaterTrucking || aiSelfDefense) {
+          if (aiSelfDefense) sk.hitCooldown = 0.85;
+          if (humanChecking) {
+            sk.checkLanded = true;
+            sk.checkLungeTimer = 0;
+            sk.checkIntentTimer = 0;
+          }
+          hitRingDude(dude, sk, nx, ny, Math.max(closing, skSpd, 38), state, onLog);
+          break;
         }
-        shatterRingDude(dude, sk, nx, ny, Math.max(closing, skSpd, 38), state, onLog);
-        break;
       }
 
       // B) Intact RingDude attacks an opposing player with their ~30-OVR abilities!
@@ -3680,8 +3780,8 @@ export function stepSimulation(state, dt, callbacks) {
           const dtPlane = Math.max(0, (p.x - state.puck.x) / state.puck.vx);
           if (state.puck.goalieReadOffset === null || state.puck.goalieReadOffset === undefined) {
             const readErrMax =
-              lerp(1.48, 0.30, posNorm * 0.56 + refNorm * 0.44) *
-              (0.82 + (state.puck.shotScreen || 0) * 1.05 + (state.puck.dekeQuality || 0) * 1.85);
+              lerp(0.96, 0.14, posNorm * 0.56 + refNorm * 0.44) *
+              (0.72 + (state.puck.shotScreen || 0) * 1.15 + (state.puck.dekeQuality || 0) * 1.95);
             state.puck.goalieReadOffset = (Math.random() - 0.5) * 2 * readErrMax;
           }
           const predY = clamp(
@@ -3957,7 +4057,8 @@ export function stepSimulation(state, dt, callbacks) {
       const defChk = getEffectiveSkill(def, 'checking', def.ratings.defense || 82);
       const defStr = getEffectiveSkill(def, 'strength', 82);
       const hIntent = Boolean(def.humanCtrl) && (def.checkIntentTimer || 0) > 0;
-      const checkReachPad = hIntent ? 0.95 : 0.85;
+      const carrierWindingUp = Boolean((carrier.slapWindupTimer || 0) > 0 || carrier.humanSlapCharging);
+      const checkReachPad = (hIntent ? 0.95 : 0.85) + (carrierWindingUp ? 0.32 : 0);
 
       // 1. BODY CONTACT & SKATING-INTO-DEFENDER TURNOVER CHECK
       if (d <= carrier.r + def.r + checkReachPad && d > 0.01) {
@@ -3966,20 +4067,26 @@ export function stepSimulation(state, dt, callbacks) {
         const defSpeed = Math.hypot(def.vx, def.vy);
         const alignCos = defSpeed > 1 ? (def.vx * nx + def.vy * ny) / defSpeed : 0;
         const closingSpeed = (def.vx - carrier.vx) * nx + (def.vy - carrier.vy) * ny;
-        const minHitSpd = (isGrinder ? 19.5 : (isAggro ? 21.0 : 22.5)) - (heatedRivalry ? 2.5 : 0);
-        const minClosing = (isGrinder ? 22.0 : (isAggro ? 24.0 : 26.0)) - (heatedRivalry ? 3.5 : 0);
-        const minAlign = (isGrinder || isAggro || heatedRivalry) ? 0.78 : 0.84;
+        const minHitSpd = carrierWindingUp
+          ? 14.0
+          : (isGrinder ? 19.5 : (isAggro ? 21.0 : 22.5)) - (heatedRivalry ? 2.5 : 0);
+        const minClosing = carrierWindingUp
+          ? 12.5
+          : (isGrinder ? 22.0 : (isAggro ? 24.0 : 26.0)) - (heatedRivalry ? 3.5 : 0);
+        const minAlign = carrierWindingUp
+          ? 0.62
+          : ((isGrinder || isAggro || heatedRivalry) ? 0.78 : 0.84);
 
         const canDeliverCheck = hIntent
           ? (((def.hitCooldown || 0) <= 0 || (def.checkLungeTimer || 0) > 0) &&
-             defSpeed >= 10.5 &&
-             alignCos >= 0.52 &&
-             (closingSpeed >= 8.5 || defSpeed >= 16.5))
+             defSpeed >= (carrierWindingUp ? 8.0 : 10.5) &&
+             alignCos >= (carrierWindingUp ? 0.44 : 0.52) &&
+             (closingSpeed >= (carrierWindingUp ? 6.5 : 8.5) || defSpeed >= (carrierWindingUp ? 13.0 : 16.5)))
           : (!def.humanCtrl &&
              (def.hitCooldown || 0) <= 0 &&
              defSpeed >= minHitSpd &&
              alignCos >= minAlign &&
-             (closingSpeed >= minClosing || (defSpeed >= minHitSpd + 3.5 && closingSpeed >= minClosing * 0.65)));
+             (closingSpeed >= minClosing || (defSpeed >= minHitSpd + 3.0 && closingSpeed >= minClosing * 0.62)));
 
         if (canDeliverCheck) {
           def.hitCooldown = hIntent ? 1.38 : (isGrinder ? 11.5 : (isAggro ? 13.5 : 16.5)) * (heatedRivalry ? 0.78 : 1.0);
@@ -3994,26 +4101,31 @@ export function stepSimulation(state, dt, callbacks) {
           const contactQuality = clamp((impactSpd - 14) / 24, 0, 1) * clamp((alignCos - 0.48) / 0.48, 0.25, 1);
           const checkerPower = defChk * 0.58 + defStr * 0.42;
           const resistEdge = (checkerPower - carrierResist) * 0.015;
-          const windupVuln = carrier.slapWindupTimer > 0 ? 0.14 : 0;
-          const protectMult = (carrier.humanCtrl && carrier.humanCtrl.protecting) ? 0.66 : 1.0;
+          // Winding up for a slapshot raises both hands high on the stick with zero balance/bracing — highly vulnerable to checks!
+          const windupVuln = carrierWindingUp ? 0.42 : 0;
+          const protectMult = (!carrierWindingUp && carrier.humanCtrl && carrier.humanCtrl.protecting) ? 0.66 : 1.0;
 
           // Separating a carrier requires lining up solid contact and overcoming their Puck Poise/Balance + Strength:
           const disruptProb = clamp(
             0.31 + contactQuality * 0.22 + resistEdge + massDelta + brawlerBonus * 0.7 + windupVuln,
             0.12,
-            0.70
+            carrierWindingUp ? 0.92 : 0.70
           ) * protectMult;
 
           if (Math.random() < disruptProb) {
             const victim = carrier;
+            const wasWindingUpCheck = carrierWindingUp;
+            victim.slapWindupTimer = 0;
+            victim.humanSlapCharging = false;
             const nearBoards = victim.y < 14 || victim.y > 86 || victim.x < 18 || victim.x > 182;
-            // Full flat-on-ice knockdowns require genuinely heavy momentum AND overpowering the victim's Check Resistance + Strength!
+            // Full flat-on-ice knockdowns require genuinely heavy momentum AND overpowering the victim's Check Resistance + Strength
+            // (or catching them completely off-balance mid-slapshot windup!):
             const kdAttack = defStr * 0.50 + defChk * 0.50;
             const kdResist = carrierResist * 0.62 + carStr * 0.38;
             const knockdownShare = clamp(
-              0.11 + contactQuality * 0.20 + (kdAttack - kdResist) * 0.017 + massDelta * 0.80 + brawlerBonus * 0.5,
+              0.11 + contactQuality * 0.20 + (kdAttack - kdResist) * 0.017 + massDelta * 0.80 + brawlerBonus * 0.5 + (wasWindingUpCheck ? 0.34 : 0),
               0.04,
-              0.46
+              wasWindingUpCheck ? 0.72 : 0.46
             );
             const isHeavyKnockdown = Math.random() < knockdownShare;
 
@@ -4042,6 +4154,7 @@ export function stepSimulation(state, dt, callbacks) {
               assignKnockdownVisual(victim, nx, ny, 1.26);
               victim.pickupCooldown = 1.42;
               victim.slapWindupTimer = 0;
+              victim.humanSlapCharging = false;
               victim.vx = nx * 27 + def.vx * 0.32;
               victim.vy = ny * 27 + def.vy * 0.32;
               victim.aiTag = 'FLATTENED!';
@@ -4053,9 +4166,11 @@ export function stepSimulation(state, dt, callbacks) {
 
               const hitCall = nearBoards
                 ? `CRUNCH! ${def.name} rattles the boards with a huge check on ${victim.name}!`
-                : (def.checkAnimStyle === 'hip_check'
-                    ? `BOOM! ${def.name} upends ${victim.name} with a textbook low hip check!`
-                    : `BOOM! ${def.name} levels ${victim.name} with a heavy open-ice body check!`);
+                : (wasWindingUpCheck
+                    ? `BOOM! ${def.name} levels ${victim.name} with a heavy body check right in the middle of their slapshot windup!`
+                    : (def.checkAnimStyle === 'hip_check'
+                        ? `BOOM! ${def.name} upends ${victim.name} with a textbook low hip check!`
+                        : `BOOM! ${def.name} levels ${victim.name} with a heavy open-ice body check!`));
               onLog(hitCall, def.team, true);
               state.lastHeavyHit = { hitter: def, victim, ttl: 5.5 };
 
@@ -4076,6 +4191,7 @@ export function stepSimulation(state, dt, callbacks) {
               assignStumbleVisual(victim, nx, ny, 0.68);
               victim.pickupCooldown = 0.92;
               victim.slapWindupTimer = 0;
+              victim.humanSlapCharging = false;
               victim.vx = nx * 19.5 + def.vx * 0.28;
               victim.vy = ny * 19.5 + def.vy * 0.28;
               victim.aiTag = 'JOLTED!';
@@ -4087,7 +4203,9 @@ export function stepSimulation(state, dt, callbacks) {
 
               const joltCall = nearBoards
                 ? `${def.name} pins and jolts ${victim.name} along the boards — the puck pops loose!`
-                : `${def.name} separates ${victim.name} from the puck with a solid body check!`;
+                : (wasWindingUpCheck
+                    ? `${def.name} checks ${victim.name} mid-slapshot windup and jars the puck loose!`
+                    : `${def.name} separates ${victim.name} from the puck with a solid body check!`);
               onLog(joltCall, def.team);
             }
 

@@ -616,6 +616,26 @@ function pick(arr) {
   return chosen;
 }
 
+const FEMALE_CHARACTER_KEYS = new Set([
+  'eowyn', 'arwen', 'galadriel', 'rosie', 'rosiecotton', 'tauriel',
+  'lobelia', 'shelob', 'ungoliant', 'goldberry', 'ioreth', 'dis',
+  'slymathee', 'freda', 'morwen', 'luthien', 'idril', 'melian',
+  'yavanna', 'varda', 'elwing', 'finduilas'
+]);
+
+function playerPronoun(player, cap = true) {
+  if (!player) return cap ? 'He' : 'he';
+  if (player.gender === 'female') return cap ? 'She' : 'she';
+  const raw = String(player.player_id || player.name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+  const isFem = FEMALE_CHARACTER_KEYS.has(raw);
+  if (isFem) return cap ? 'She' : 'she';
+  return cap ? 'He' : 'he';
+}
+
 export class CommentaryDirector {
   /**
    * @param {object} opts
@@ -649,11 +669,22 @@ export class CommentaryDirector {
 
     // Pacing & anti-spam cooldowns (real-time seconds)
     this.timeSinceAnySpeech = 99;
+    this.timeSinceBanter = 14;
     this.pbpFlowCooldown = 0;
     this.pbpExciteCooldown = 0;
+    this.microCallCooldown = 0;
+    this.zoneEntryCooldown = 0;
     this.banterCooldown = 8.0;
     this.breakawayCallCooldown = 0;
     this.behindNetCallCooldown = 0;
+
+    // Live puck sequence trackers for instant AI & human pass/shot micro-calls
+    this._lastPassSeqSeen = null;
+    this._lastShotSeqSeen = null;
+    this._shotCalledSeq = 0;
+    this._passCalledSeq = 0;
+    this._prevOwnerId = null;
+    this._prevOwnerX = null;
 
     // Per-game memory so announcers never repeat the same storyline twice in a match
     this.usedTopics = new Set();
@@ -1092,6 +1123,9 @@ export class CommentaryDirector {
     this.lastSpokenTurnText = cleanText;
     const meta = SPEAKER_META[turn.speaker] || SPEAKER_META.pbp;
     this.timeSinceAnySpeech = 0;
+    if (turn.isBanter) {
+      this.timeSinceBanter = 0;
+    }
     if (this.onSubtitle) {
       this.onSubtitle({
         speaker: turn.speaker,
@@ -1105,7 +1139,10 @@ export class CommentaryDirector {
 
     // Captions-only mode: display subtitle for natural reading duration, then advance
     if (this.mode === 'captions') {
-      const readMs = Math.min(5200, Math.max(1800, turn.text.length * 48));
+      const isQuickMicro = !turn.isBanter && turn.text.length <= 32;
+      const readMs = isQuickMicro
+        ? Math.max(880, turn.text.length * 44)
+        : Math.min(5200, Math.max(1800, turn.text.length * 48));
       let cancelled = false;
       this.currentSpeech = {
         priority: turn.priority,
@@ -1115,7 +1152,7 @@ export class CommentaryDirector {
       this._scheduleTimeout(() => {
         if (cancelled) return;
         this.currentSpeech = null;
-        this._advanceQueue(turn.delayAfter || 220);
+        this._advanceQueue(turn.delayAfter ?? (isQuickMicro ? 90 : 220));
       }, readMs);
       return;
     }
@@ -1387,8 +1424,17 @@ export class CommentaryDirector {
     this.lastMatchId = state.gameId || `${state.matchup.left}_vs_${state.matchup.right}`;
     this.pbpFlowCooldown = 2.0;
     this.pbpExciteCooldown = 1.0;
+    this.microCallCooldown = 1.5;
+    this.zoneEntryCooldown = 2.5;
     this.banterCooldown = 7.5;
     this.timeSinceAnySpeech = 99;
+    this.timeSinceBanter = 14;
+    this._lastPassSeqSeen = (state.puck && state.puck.passSeq) || 0;
+    this._lastShotSeqSeen = (state.puck && state.puck.shotSeq) || 0;
+    this._shotCalledSeq = 0;
+    this._passCalledSeq = 0;
+    this._prevOwnerId = null;
+    this._prevOwnerX = null;
 
     if (opts && opts.deferIntroForPreGame) return;
 
@@ -2064,7 +2110,7 @@ export class CommentaryDirector {
         `HOLD EVERYTHING — THE RINGDUDES HAVE BROKEN ONTO THE ICE!! Seven die-hard ${cheer} kinship fans led by Jory and red-bearded Crazy Tal are swarming ${opp} right in the middle of live play!`
       ]);
       const colorLine = pick([
-        `They're only about thirty overall, so watch out — one solid body check and any RingDude is going to shatter into pieces, while Sly Mathee tries to sneak behind ${opp}'s backs!`,
+        `They're only about thirty overall, though it takes two or three solid hits before one of these RingDudes bursts into pieces — and watch Sly Mathee trying to sneak behind ${opp}'s backs!`,
         `Look at Pwnage's boots churning non-stop, Big Mouth Shadow yelling through a megaphone, and Crazy Tal picking a fight he definitely cannot finish!`
       ]);
       this.pbpExciteCooldown = 4.0;
@@ -2099,6 +2145,30 @@ export class CommentaryDirector {
         3,
         false
       );
+      return;
+    }
+
+    if (stage === 'ring_dude_hit') {
+      const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      if (this.currentSpeech || this.microCallCooldown > 0) return;
+      if (this._lastRingDudeHitCallAt && (nowMs - this._lastRingDudeHitCallAt) < 4200) return;
+      this._lastRingDudeHitCallAt = nowMs;
+      const dude = info.dude || {};
+      const hitterName = (info.hitter && info.hitter.name) ? info.hitter.name : 'Big hit';
+      const hitsLeft = Number(info.hitsLeft) || 1;
+      const dName = dude.name || 'that RingDude';
+      const pbpLine = hitsLeft === 1
+        ? pick([
+            `${hitterName} sends ${dName} flying — one more hit and they burst!`,
+            `Big check on ${dName} — hanging on by one hit!`,
+            `${dName} gets knocked down — one hit left!`
+          ])
+        : pick([
+            `${hitterName} knocks ${dName} across the ice — still scrambling back up!`,
+            `Heavy hit on ${dName}, and ${dName} shakes it off!`
+          ]);
+      this.microCallCooldown = 1.8;
+      this.enqueueExchange([{ speaker: 'pbp', text: pbpLine, delayAfter: 90 }], 1.6, false);
       return;
     }
 
@@ -2343,6 +2413,184 @@ export class CommentaryDirector {
     this.enqueueExchange([{ speaker: 'color', text: line }], 1, true);
   }
 
+  _shouldHoldMicroForLoreBanter(state) {
+    if (!state || state.phase !== 'play' || !state.puck || state.puck.isShot) return false;
+    const puckInNeutral = Math.abs(state.puck.x - 100) < 38;
+    return puckInNeutral && this.banterCooldown <= 0 && (this.timeSinceBanter || 0) >= 22.0;
+  }
+
+  _tryCallLiveShot(state) {
+    const puck = state && state.puck;
+    if (!puck || !puck.shotSeq || puck.shotSeq === this._lastShotSeqSeen) return false;
+    this._lastShotSeqSeen = puck.shotSeq;
+    if (state.phase !== 'play' || !puck.lastShooterId || this.pbpFlowCooldown > 0) return false;
+
+    const shooter = state.players && state.players.find(p => p.id === puck.lastShooterId);
+    if (!shooter) return false;
+
+    const oppGoalX = isLeftSide(shooter.team) ? 189 : 11;
+    const sx = Number.isFinite(puck.shotOriginX) ? puck.shotOriginX : shooter.x;
+    const sy = Number.isFinite(puck.shotOriginY) ? puck.shotOriginY : shooter.y;
+    const rawXDist = Math.abs(oppGoalX - sx);
+    const lat = Math.abs(sy - 50);
+    const isFromPoint = rawXDist >= 42 || (shooter.role === 'D' && rawXDist >= 35);
+    const isFromSlot = !isFromPoint && rawXDist <= 33 && lat <= 16.5;
+    const Pro = playerPronoun(shooter, true);
+
+    let shotLine;
+    if (puck.shotIsWrap) {
+      shotLine = pick([
+        `${shooter.name} tries the wraparound!`,
+        `Wraps it out front!`,
+        `${Pro} tucks the wraparound!`
+      ]);
+    } else if (puck.shotVariant === 'deke') {
+      shotLine = pick([
+        `${Pro} dekes to the open side!`,
+        `${shooter.name} makes a move in tight!`,
+        `Quick deke by ${shooter.name}!`
+      ]);
+    } else if (puck.shotVariant === 'across') {
+      shotLine = pick([
+        `${Pro} cuts across the crease!`,
+        `${shooter.name} drags it across the goal mouth!`
+      ]);
+    } else if (puck.isSlapshot && isFromPoint) {
+      shotLine = pick([
+        `${Pro} blasts it from the point!`,
+        `${shooter.name} blasts it from the point!`,
+        `${Pro} hammers one from the blue line!`,
+        `Big blast from the point!`,
+        `${Pro} unloads from the point!`
+      ]);
+    } else if (puck.isSlapshot) {
+      shotLine = pick([
+        `${Pro} blasts a slapshot!`,
+        `${shooter.name} unloads a heavy clapper!`,
+        `${Pro} hammers it on goal!`,
+        `Big slapshot from ${shooter.name}!`
+      ]);
+    } else if (puck.shotIsOneTimer && isFromPoint) {
+      shotLine = pick([
+        `One-timer from the point!`,
+        `${Pro} blasts a one-timer from the point!`,
+        `${shooter.name} one-times it from the blue line!`
+      ]);
+    } else if (puck.shotIsOneTimer) {
+      shotLine = pick([
+        `One-timer!`,
+        `${Pro} blasts the one-timer!`,
+        `${shooter.name} fires one-time!`,
+        `Quick one-timer by ${shooter.name}!`
+      ]);
+    } else if (isFromPoint) {
+      shotLine = pick([
+        `${Pro} fires it from the point!`,
+        `Wrist shot from the point!`,
+        `${shooter.name} throws it on net from the blue line!`,
+        `Quick shot from the point!`
+      ]);
+    } else if (isFromSlot) {
+      shotLine = pick([
+        `${Pro} rips it from the slot!`,
+        `Quick shot from the slot!`,
+        `${shooter.name} fires from the slot!`,
+        `${Pro} snaps it on goal!`
+      ]);
+    } else {
+      shotLine = pick([
+        `${Pro} fires from the circle!`,
+        `Snaps one off the wing!`,
+        `${shooter.name} lets it fly!`,
+        `Quick wrister by ${shooter.name}!`
+      ]);
+    }
+
+    this._shotCalledSeq = puck.shotSeq;
+    this._lastMicroPassTargetId = null;
+    this.pbpFlowCooldown = 1.95;
+    this.microCallCooldown = Math.max(this.microCallCooldown, 1.30);
+    this.enqueueExchange([{ speaker: 'pbp', text: shotLine, delayAfter: 85 }], 1.5, false);
+    return true;
+  }
+
+  _tryCallLivePass(state) {
+    const puck = state && state.puck;
+    if (!puck || !puck.passSeq || puck.passSeq === this._lastPassSeqSeen) return false;
+    this._lastPassSeqSeen = puck.passSeq;
+    if (state.phase !== 'play' || !puck.passTargetId) return false;
+    if (this._shouldHoldMicroForLoreBanter(state)) return false;
+    if (this.microCallCooldown > 0 || this.currentSpeech || this.queue.length > 0) return false;
+
+    const tm = state.players && state.players.find(p => p.id === puck.passTargetId);
+    if (!tm) return false;
+    if (!puck.passBehindNet && this._lastMicroPassTargetId === tm.id && this.timeSinceAnySpeech < 4.0) {
+      return false;
+    }
+    const passer = puck.lastPasserId && state.players
+      ? state.players.find(p => p.id === puck.lastPasserId)
+      : null;
+
+    const oppGoalX = isLeftSide(tm.team) ? 189 : 11;
+    const attackDir = isLeftSide(tm.team) ? 1 : -1;
+    const toX = Number.isFinite(puck.passToX) ? puck.passToX : tm.x;
+    const toY = Number.isFinite(puck.passToY) ? puck.passToY : tm.y;
+    const fromX = Number.isFinite(puck.passFromX) ? puck.passFromX : (passer ? passer.x : 100);
+    const fromY = Number.isFinite(puck.passFromY) ? puck.passFromY : (passer ? passer.y : 50);
+    const tmDistGoal = Math.abs(oppGoalX - toX);
+    const upIce = (toX - fromX) * attackDir;
+    const crossLat = Math.abs(toY - fromY);
+    const isPointPass = (tm.role === 'D' || upIce < -4.5) && tmDistGoal >= 40 && tmDistGoal <= 78;
+
+    let passLine;
+    if (puck.passBehindNet) {
+      passLine = pick([
+        `Centers to ${tm.name}!`,
+        `Out front to ${tm.name}!`,
+        `${passer ? `${passer.name} feeds` : 'Feed to'} ${tm.name} in front!`
+      ]);
+    } else if (isPointPass) {
+      passLine = pick([
+        `Back to ${tm.name}!`,
+        `To ${tm.name} at the point!`,
+        `Drop pass to ${tm.name}.`,
+        `Out high to ${tm.name}.`
+      ]);
+    } else if ((puck.passCharge || 0) >= 0.60) {
+      passLine = pick([
+        `Hard pass to ${tm.name}!`,
+        `Crisp pass to ${tm.name}!`,
+        `Rifles it to ${tm.name}!`
+      ]);
+    } else if (crossLat >= 26 && tmDistGoal < 78) {
+      passLine = pick([
+        `Cross-ice to ${tm.name}!`,
+        `Across to ${tm.name}!`,
+        `Over to ${tm.name}!`
+      ]);
+    } else if (upIce >= 27) {
+      passLine = pick([
+        `Up to ${tm.name}!`,
+        `Ahead to ${tm.name}.`,
+        `Stretch pass to ${tm.name}!`
+      ]);
+    } else {
+      passLine = pick([
+        `To ${tm.name}!`,
+        `To ${tm.name}.`,
+        `Over to ${tm.name}.`,
+        `Now ${tm.name}.`,
+        `Finds ${tm.name}!`
+      ]);
+    }
+
+    this._passCalledSeq = puck.passSeq;
+    this._lastMicroPassTargetId = tm.id;
+    this.microCallCooldown = 1.65;
+    this.enqueueExchange([{ speaker: 'pbp', text: passLine, delayAfter: 75 }], 1, false);
+    return true;
+  }
+
   /**
    * Filters raw emergent Play-by-Play text lines from `physics.js` / `ai.js` into short,
    * real-time 2–6 word calls so the announcer finishes while the play is still happening!
@@ -2352,6 +2600,14 @@ export class CommentaryDirector {
 
     // Goals, Period Ends & Direct Penalty Hooks are handled by dedicated structured methods
     if (/^GOAL!|^OVERTIME WINNER!|^Horn sounds|^Tied \d|^End of |^⚡ ZAP!!|^✋ DELAYED PENALTY!|^🟨 Whistle!/i.test(text)) return;
+
+    // Instant spatial Shot & Pass micro-calls if puck sequence just advanced on this step
+    if (state.puck && state.puck.shotSeq && state.puck.shotSeq !== this._lastShotSeqSeen) {
+      if (this._tryCallLiveShot(state)) return;
+    }
+    if (state.puck && state.puck.passSeq && state.puck.passSeq !== this._lastPassSeqSeen) {
+      if (this._tryCallLivePass(state)) return;
+    }
 
     // 0. Penalty Expiration -> Back to Full Strength!
     const penBoxOut = text.match(/^(.+?)\s+bursts out of the penalty box/i);
@@ -2378,7 +2634,7 @@ export class CommentaryDirector {
     }
 
     // 0b. Penalty Kill Shorthanded Icing / Clear!
-    const pkClearMatch = text.match(/^🧊 PK CLEAR!\s+(.+?)\s+ices the puck/i);
+    const pkClearMatch = text.match(/^(?:🧊 )?PK CLEAR!\s+(.+?)\s+(?:ices|fires) the puck/i);
     if (pkClearMatch && this.pbpFlowCooldown <= 0) {
       this.pbpFlowCooldown = 3.6;
       const clearer = pkClearMatch[1].trim();
@@ -2460,10 +2716,11 @@ export class CommentaryDirector {
 
     // 3. Body Checks — concise "Who hits Who"
     const hitBoards = text.match(/^CRUNCH!\s+(.+?)\s+rattles the boards with a huge check on\s+(.+?)!/i);
-    const hitOpen = text.match(/^BOOM!\s+(.+?)\s+levels\s+(.+?)\s+with a heavy/i) || text.match(/^BOOM!\s+(.+?)\s+levels\s+(.+?)\s+with a clean/i);
-    const hitPair = hitBoards || hitOpen;
+    const hitOpen = text.match(/^BOOM!\s+(.+?)\s+levels\s+(.+?)\s+with a (?:heavy|clean)/i);
+    const hitHeavy = text.match(/^(.+?)\s+finishes a heavy body check on\s+(.+?)!/i);
+    const hitPair = hitBoards || hitOpen || hitHeavy;
     if (hitPair && this.pbpExciteCooldown <= 0) {
-      this.pbpExciteCooldown = 3.4;
+      this.pbpExciteCooldown = 3.0;
       const hitter = hitPair[1].trim();
       const target = hitPair[2].trim();
       this.enqueueExchange(
@@ -2486,11 +2743,105 @@ export class CommentaryDirector {
       return;
     }
 
-    // 4. Short, natural subject-first active-play flow calls
+    // 3b. Quick Routine Saves & Goalie Freezes (can follow right behind a 1.5 shot call!)
+    const canCallRoutineSave =
+      this.pbpExciteCooldown <= 0 &&
+      (!this.currentSpeech ||
+        (this.currentSpeech.priority <= 1.5 && !this.currentSpeech.isBanter && this.queue.length === 0 && Math.random() < 0.60));
+    if (canCallRoutineSave) {
+      const gloveM = text.match(/^FLASHING GLOVE!\s+(.+?)\s+snags/i);
+      const blockerM = text.match(/^Blocker SAVE by\s+(.+?)\s+—/i);
+      const kickM = text.match(/^Kick SAVE by\s+(.+?)\s+—/i);
+      const bflyM = text.match(/^Butterfly SAVE by\s+(.+?)\s+—/i) || text.match(/^(.+?)\s+drops into a wide butterfly/i);
+      const freezeM = text.match(/^Whistle!\s+(.+?)\s+holds onto the puck/i);
+      let saveLine = null;
+      if (gloveM) {
+        const g = gloveM[1].trim();
+        saveLine = pick([`Glove save by ${g}!`, `${g} flashes the leather!`, `Snagged by ${g}!`]);
+      } else if (blockerM) {
+        const g = blockerM[1].trim();
+        saveLine = pick([`Blockered aside by ${g}!`, `Blocker save, ${g}!`, `Steered aside by ${g}!`]);
+      } else if (kickM) {
+        const g = kickM[1].trim();
+        saveLine = pick([`Kick save by ${g}!`, `${g} kicks it aside!`, `Pad stop by ${g}!`]);
+      } else if (bflyM) {
+        const g = bflyM[1].trim();
+        saveLine = pick([`Turned aside by ${g}!`, `Pad save by ${g}!`, `Stopped by ${g}!`]);
+      } else if (freezeM) {
+        const g = freezeM[1].trim();
+        saveLine = pick([`${g} hangs on for the whistle.`, `Covered up by ${g}.`, `${g} freezes it.`]);
+      }
+      if (saveLine) {
+        this.pbpExciteCooldown = 2.4;
+        this.microCallCooldown = Math.max(this.microCallCooldown, 1.4);
+        this.enqueueExchange([{ speaker: 'pbp', text: saveLine, delayAfter: 80 }], 1.8, false);
+        return;
+      }
+    }
+
+    // 3c. Quick Micro-Calls: Faceoffs, Poke Checks, Pass Interceptions, Backchecks, Shot Blocks
+    if (!this.currentSpeech && this.queue.length === 0 && this.microCallCooldown <= 0 && !this._shouldHoldMicroForLoreBanter(state)) {
+      const foBackM = text.match(/^(.+?)\s+(?:times the drop and )?wins the draw (?:cleanly )?back to\s+(.+?)\s*\(/i);
+      const foWingM = text.match(/^(.+?)\s+snaps the faceoff over to\s+(.+?)\s+on the wing/i);
+      const foFwdM = text.match(/^(.+?)\s+(?:pushes|chips) the faceoff forward/i);
+      const pokeM =
+        text.match(/^(.+?)\s+pokes the puck off\s+(.+?)'s blade/i) ||
+        text.match(/^(.+?)\s+battles\s+.+?\s+and pokes the puck free/i);
+      const intM = text.match(/^(.+?)\s+intercepts the pass!/i);
+      const backM = text.match(/^(.+?)\s+overtakes\s+.+?\s+on the backcheck/i);
+      const muscleM = text.match(/^(.+?)\s+muscles\s+.+?\s+off the puck/i);
+      const blockM = text.match(/^(.+?)\s+sacrifices the body to block/i);
+      const digM = text.match(/^(.+?)\s+digs the pinned puck free/i);
+
+      let microLine = null;
+      let prio = 1;
+      if (foBackM) {
+        const c = foBackM[1].trim();
+        const d = foBackM[2].trim();
+        microLine = pick([`${c} wins the draw!`, `Draw won by ${c}.`, `${c} wins it back to ${d}!`]);
+      } else if (foWingM) {
+        const c = foWingM[1].trim();
+        const w = foWingM[2].trim();
+        microLine = pick([`${c} wins it over to ${w}!`, `${c} wins the draw!`]);
+      } else if (foFwdM) {
+        const c = foFwdM[1].trim();
+        microLine = pick([`${c} wins the draw forward!`, `${c} pushes the draw ahead!`]);
+      } else if (intM) {
+        const d = intM[1].trim();
+        microLine = pick([`Intercepted by ${d}!`, `${d} picks it off!`, `Picked off by ${d}!`]);
+        prio = 1.2;
+      } else if (pokeM) {
+        const d = pokeM[1].trim();
+        microLine = pick([`Poked away by ${d}!`, `Good stick by ${d}!`, `${d} pokes it free!`]);
+      } else if (backM) {
+        const d = backM[1].trim();
+        microLine = pick([`Great backcheck by ${d}!`, `${d} breaks it up!`]);
+      } else if (muscleM) {
+        const d = muscleM[1].trim();
+        microLine = pick([`Stolen by ${d}!`, `${d} strips it away!`, `${d} wins the battle!`]);
+      } else if (blockM) {
+        const d = blockM[1].trim();
+        microLine = pick([`Blocked by ${d}!`, `Big shot block by ${d}!`, `${d} steps in front of it!`]);
+        prio = 1.3;
+      } else if (digM && Math.random() < 0.55) {
+        const d = digM[1].trim();
+        microLine = pick([`${d} digs it free!`, `Loose puck won by ${d}.`]);
+      }
+
+      if (microLine) {
+        this.microCallCooldown = 1.7;
+        this.enqueueExchange([{ speaker: 'pbp', text: microLine, delayAfter: 75 }], prio, false);
+        return;
+      }
+    }
+
+    // 4. Short, natural subject-first active-play fallback flow calls
+    const shotAlreadyCalled = Boolean(state.puck && state.puck.shotSeq && this._shotCalledSeq === state.puck.shotSeq);
+    const passAlreadyCalled = Boolean(state.puck && state.puck.passSeq && this._passCalledSeq === state.puck.passSeq);
     if (this.pbpFlowCooldown <= 0 && !this.currentSpeech) {
-      if (/curls out from behind the net and tucks a wraparound/i.test(text)) {
+      if (!shotAlreadyCalled && /curls out from behind the net and tucks a wraparound/i.test(text)) {
         const who = text.split(' curls')[0].trim();
-        this.pbpFlowCooldown = 4.5;
+        this.pbpFlowCooldown = 3.6;
         this.enqueueExchange(
           [
             {
@@ -2498,17 +2849,16 @@ export class CommentaryDirector {
               text: pick([
                 `${who} tries the wraparound!`,
                 `${who} wraps it out front!`,
-                `${who} curls around the post and jams at it!`,
-                `Wraparound bid at the side of the cage by ${who}!`
+                `${who} curls around the post and jams at it!`
               ])
             }
           ],
-          2,
+          1.5,
           false
         );
-      } else if (/fakes out the goalie and tucks a breakaway deke/i.test(text)) {
+      } else if (!shotAlreadyCalled && /fakes out the goalie and (?:roofs|tucks) a breakaway deke/i.test(text)) {
         const who = text.split(' fakes')[0].trim();
-        this.pbpFlowCooldown = 4.2;
+        this.pbpFlowCooldown = 3.4;
         this.enqueueExchange(
           [
             {
@@ -2520,12 +2870,12 @@ export class CommentaryDirector {
               ])
             }
           ],
-          2,
+          1.5,
           false
         );
-      } else if (/cuts across the crease and snaps/i.test(text)) {
+      } else if (!shotAlreadyCalled && /cuts across the crease and snaps/i.test(text)) {
         const who = text.split(' cuts')[0].trim();
-        this.pbpFlowCooldown = 4.2;
+        this.pbpFlowCooldown = 3.4;
         this.enqueueExchange(
           [
             {
@@ -2537,12 +2887,12 @@ export class CommentaryDirector {
               ])
             }
           ],
-          2,
+          1.5,
           false
         );
-      } else if (/^BOOM! (.+?) winds up/i.test(text)) {
+      } else if (!shotAlreadyCalled && /^BOOM! (.+?) winds up/i.test(text)) {
         const m = text.match(/^BOOM! (.+?) winds up/i);
-        this.pbpFlowCooldown = 4.8;
+        this.pbpFlowCooldown = 3.4;
         this.enqueueExchange(
           [
             {
@@ -2550,36 +2900,33 @@ export class CommentaryDirector {
               text: pick([
                 `${m[1]} blasts a slapshot!`,
                 `${m[1]} unloads a heavy clapper!`,
-                `${m[1]} leans into a booming slapshot!`,
-                `Big windup and a cannon from ${m[1]}!`,
                 `${m[1]} hammers one toward the cage!`
               ])
             }
           ],
-          1,
+          1.5,
           false
         );
-      } else if (/fires a one-timer/i.test(text) && Math.random() < 0.65) {
+      } else if (!shotAlreadyCalled && /fires a (?:rising )?one-timer/i.test(text)) {
         const who = text.split(' fires')[0].trim();
-        this.pbpFlowCooldown = 4.8;
+        this.pbpFlowCooldown = 3.2;
         this.enqueueExchange(
           [
             {
               speaker: 'pbp',
               text: pick([
+                `One-timer!`,
                 `${who} fires a one-timer!`,
-                `${who} hammers the one-timer off the pass!`,
-                `Quick one-time blast from ${who}!`,
-                `${who} lets the one-timer fly!`
+                `Quick one-time blast from ${who}!`
               ])
             }
           ],
-          1,
+          1.5,
           false
         );
-      } else if (/corner-picking wrist shot/i.test(text) && Math.random() < 0.55) {
+      } else if (!shotAlreadyCalled && /(?:top-corner |corner-picking )?wrist shot/i.test(text)) {
         const who = text.split(' fires')[0].trim();
-        this.pbpFlowCooldown = 5.0;
+        this.pbpFlowCooldown = 3.2;
         this.enqueueExchange(
           [
             {
@@ -2587,28 +2934,25 @@ export class CommentaryDirector {
               text: pick([
                 `${who} snaps a quick wrister!`,
                 `${who} wires a wrist shot on goal!`,
-                `${who} lets a sharp snap shot go!`,
-                `Quick release from the slot by ${who}!`,
-                `${who} darts in and fires!`
+                `Quick release by ${who}!`
               ])
             }
           ],
-          1,
+          1.5,
           false
         );
-      } else if (/sails wide of the net/i.test(text) && Math.random() < 0.45) {
+      } else if (/sails wide of the net/i.test(text) && Math.random() < 0.55) {
         const m = text.match(/^WIDE!\s+(.+?)'s shot sails wide/i);
-        this.pbpFlowCooldown = 4.8;
+        this.pbpFlowCooldown = 2.6;
         if (m) {
           this.enqueueExchange(
             [
               {
                 speaker: 'pbp',
                 text: pick([
+                  `Just wide!`,
                   `${m[1]} misses just wide!`,
-                  `${m[1]} pulls that shot wide of the post!`,
-                  `Just wide of the target from ${m[1]}!`,
-                  `${m[1]} whistles one past the outside post!`
+                  `Wide of the post from ${m[1]}!`
                 ])
               }
             ],
@@ -2616,18 +2960,18 @@ export class CommentaryDirector {
             false
           );
         }
-      } else if (/sails high over the crossbar/i.test(text) && Math.random() < 0.5) {
+      } else if (/sails high over the crossbar/i.test(text) && Math.random() < 0.55) {
         const m = text.match(/^HIGH!\s+(.+?)'s shot sails high/i);
-        this.pbpFlowCooldown = 4.8;
+        this.pbpFlowCooldown = 2.6;
         if (m) {
           this.enqueueExchange(
             [
               {
                 speaker: 'pbp',
                 text: pick([
-                  `${m[1]} fires it high over the glass!`,
-                  `${m[1]} sails that one over the crossbar!`,
-                  `Too high from ${m[1]} — over the cage!`
+                  `High over the net!`,
+                  `${m[1]} sails it over the crossbar!`,
+                  `Too high from ${m[1]}!`
                 ])
               }
             ],
@@ -2635,19 +2979,19 @@ export class CommentaryDirector {
             false
           );
         }
-      } else if (/threads a centering pass from behind the net to (.+?)!/i.test(text) && this.behindNetCallCooldown <= 0) {
+      } else if (!passAlreadyCalled && /threads a centering pass from behind the net to (.+?)!/i.test(text) && this.behindNetCallCooldown <= 0) {
         const m = text.match(/^(.+?) threads a centering pass from behind the net to (.+?)!/i);
-        this.pbpFlowCooldown = 5.0;
-        this.behindNetCallCooldown = 12.0;
+        this.pbpFlowCooldown = 3.2;
+        this.behindNetCallCooldown = 8.0;
         if (m) {
           this.enqueueExchange(
             [
               {
                 speaker: 'pbp',
                 text: pick([
+                  `Centers to ${m[2]}!`,
                   `${m[1]} centers out front to ${m[2]}!`,
-                  `Feed from behind the net — ${m[1]} finds ${m[2]}!`,
-                  `${m[1]} slips it into the slot for ${m[2]}!`
+                  `Out front to ${m[2]}!`
                 ])
               }
             ],
@@ -2655,100 +2999,36 @@ export class CommentaryDirector {
             false
           );
         }
-      } else if (/^FLASHING GLOVE! (.+?) snags/i.test(text) && Math.random() < 0.5) {
-        const m = text.match(/^FLASHING GLOVE! (.+?) snags/i);
-        this.pbpFlowCooldown = 4.8;
-        if (m) {
-          this.enqueueExchange(
-            [
-              {
-                speaker: 'pbp',
-                text: pick([
-                  `${m[1]} flashes the leather!`,
-                  `${m[1]} plucks it out of mid-air with the glove!`,
-                  `Crisp glove snag by ${m[1]}!`,
-                  `${m[1]} windmills the catching glove!`
-                ])
-              }
-            ],
-            1,
-            false
-          );
-        }
-      } else if (/^Kick SAVE by (.+?) —/i.test(text) && Math.random() < 0.45) {
-        const m = text.match(/^Kick SAVE by (.+?) —/i);
-        this.pbpFlowCooldown = 4.8;
-        if (m) {
-          this.enqueueExchange(
-            [
-              {
-                speaker: 'pbp',
-                text: pick([
-                  `${m[1]} kicks it aside with the pad!`,
-                  `Sharp right-pad kick save from ${m[1]}!`,
-                  `${m[1]} steers it to the corner with the leg pad!`
-                ])
-              }
-            ],
-            1,
-            false
-          );
-        }
-      } else if (/drops into a wide butterfly and steers/i.test(text) && Math.random() < 0.35) {
-        const who = text.split(' drops')[0].trim();
-        this.pbpFlowCooldown = 4.8;
-        this.enqueueExchange(
-          [
-            {
-              speaker: 'pbp',
-              text: pick([
-                `${who} seals the ice in the butterfly!`,
-                `Solid pad stop by ${who}!`,
-                `${who} turns that aside into the corner!`
-              ])
-            }
-          ],
-          1,
-          false
-        );
-      } else if (/sacrifices the body to block/i.test(text) && Math.random() < 0.5) {
-        const who = text.split(' sacrifices')[0].trim();
-        this.pbpFlowCooldown = 4.8;
-        this.enqueueExchange(
-          [
-            {
-              speaker: 'pbp',
-              text: pick([
-                `Big shot block in the lane by ${who}!`,
-                `${who} steps right in front of that blast!`,
-                `Fearless block out high from ${who}!`
-              ])
-            }
-          ],
-          1,
-          false
-        );
       }
     }
   }
 
   // ==========================================================================
-  // Continuous Live Tick: Breakaways + Level-2 Storyline & Lore Conversations
+  // Continuous Live Tick: Quick Micro-Calls + Breakaways + Level-2 Lore Banter
   // ==========================================================================
 
   tick(state, dt) {
     if (this.mode === 'off' || state.paused || state.phase === 'final') return;
 
     this.timeSinceAnySpeech += dt;
+    this.timeSinceBanter = (this.timeSinceBanter || 0) + dt;
     if (this.pbpFlowCooldown > 0) this.pbpFlowCooldown = Math.max(0, this.pbpFlowCooldown - dt);
     if (this.pbpExciteCooldown > 0) this.pbpExciteCooldown = Math.max(0, this.pbpExciteCooldown - dt);
+    if (this.microCallCooldown > 0) this.microCallCooldown = Math.max(0, this.microCallCooldown - dt);
+    if (this.zoneEntryCooldown > 0) this.zoneEntryCooldown = Math.max(0, this.zoneEntryCooldown - dt);
     if (this.banterCooldown > 0) this.banterCooldown = Math.max(0, this.banterCooldown - dt);
     if (this.breakawayCallCooldown > 0) this.breakawayCallCooldown = Math.max(0, this.breakawayCallCooldown - dt);
     if (this.behindNetCallCooldown > 0) this.behindNetCallCooldown = Math.max(0, this.behindNetCallCooldown - dt);
 
-    const owner = state.puck && state.puck.owner;
+    const puck = state.puck;
+    if (puck) {
+      if (this._lastShotSeqSeen === null) this._lastShotSeqSeen = puck.shotSeq || 0;
+      if (this._lastPassSeqSeen === null) this._lastPassSeqSeen = puck.passSeq || 0;
+    }
 
-    // Live Breakaway Alert! Natural subject-first phrasing ("Player has a breakaway!") — once per possession & only at speed!
+    const owner = puck && puck.owner;
+
+    // 1. Live Breakaway Alert! Natural subject-first phrasing ("Player has a breakaway!") — once per possession & only at speed!
     if (
       state.phase === 'play' &&
       owner &&
@@ -2761,6 +3041,8 @@ export class CommentaryDirector {
       owner._breakawayVoiceCalled = true;
       this.breakawayCallCooldown = 9.0;
       this.pbpExciteCooldown = 2.8;
+      this._prevOwnerId = owner.id;
+      this._prevOwnerX = owner.x;
       this.enqueueExchange(
         [
           {
@@ -2781,16 +3063,71 @@ export class CommentaryDirector {
       return;
     }
 
-    // Trigger Level-2 Two-Announcer Conversation during natural lulls:
-    //  - Whistle / Faceoff / Calm neutral-zone possession (> 5.5s of quiet, puck not in immediate scoring danger)
-    if (!this.currentSpeech && this.queue.length === 0 && this.banterCooldown <= 0 && this.timeSinceAnySpeech >= 5.2) {
-      const isStoppage = state.phase === 'whistle' || state.phase === 'faceoff';
-      const puckSafeInNeutral = state.phase === 'play' && state.puck && Math.abs(state.puck.x - 100) < 42 && !state.puck.isShot;
+    // 2. Live Shot & Pass Micro-Calls ("To Kili!", "He blasts it from the point!", etc.)
+    if (puck && puck.shotSeq && puck.shotSeq !== this._lastShotSeqSeen) {
+      if (this._tryCallLiveShot(state)) {
+        this._prevOwnerId = owner && !owner.isGoalie ? owner.id : null;
+        this._prevOwnerX = owner && !owner.isGoalie ? owner.x : null;
+        return;
+      }
+    }
+    if (puck && puck.passSeq && puck.passSeq !== this._lastPassSeqSeen) {
+      if (this._tryCallLivePass(state)) {
+        this._prevOwnerId = owner && !owner.isGoalie ? owner.id : null;
+        this._prevOwnerX = owner && !owner.isGoalie ? owner.x : null;
+        return;
+      }
+    }
+
+    // 3. Quick Offensive-Zone Entry Micro-Calls ("Kili carries it in!")
+    if (state.phase === 'play' && owner && !owner.isGoalie) {
+      if (this._prevOwnerId === owner.id && this._prevOwnerX !== null) {
+        const goingRight = isLeftSide(owner.team);
+        const crossedBlue = goingRight
+          ? (this._prevOwnerX < 125 && owner.x >= 125)
+          : (this._prevOwnerX > 75 && owner.x <= 75);
+        if (
+          crossedBlue &&
+          Math.hypot(owner.vx || 0, owner.vy || 0) > 15.0 &&
+          this.zoneEntryCooldown <= 0 &&
+          this.microCallCooldown <= 0 &&
+          !this.currentSpeech &&
+          this.queue.length === 0 &&
+          !this._shouldHoldMicroForLoreBanter(state)
+        ) {
+          this.zoneEntryCooldown = 6.5;
+          this.microCallCooldown = 1.65;
+          this._prevOwnerId = owner.id;
+          this._prevOwnerX = owner.x;
+          const entryLine = pick([
+            `${owner.name} carries it in!`,
+            `${owner.name} gains the zone!`,
+            `Into the zone with speed!`,
+            `${owner.name} across the blue line!`
+          ]);
+          this.enqueueExchange([{ speaker: 'pbp', text: entryLine, delayAfter: 75 }], 1, false);
+          return;
+        }
+      }
+      this._prevOwnerId = owner.id;
+      this._prevOwnerX = owner.x;
+    } else {
+      this._prevOwnerId = null;
+      this._prevOwnerX = null;
+    }
+
+    // 4. Trigger Level-2 Two-Announcer Lore & Storyline Conversation during natural lulls:
+    //  - Whistle / Faceoff / Calm neutral-zone possession (preserved alongside the new quick play-by-play updates!)
+    const isStoppage = state.phase === 'whistle' || state.phase === 'faceoff';
+    const puckSafeInNeutral = state.phase === 'play' && puck && Math.abs(puck.x - 100) < 42 && !puck.isShot;
+    const quietReq = isStoppage ? 2.5 : (this.timeSinceBanter >= 22.0 ? 3.1 : 4.6);
+    if (!this.currentSpeech && this.queue.length === 0 && this.banterCooldown <= 0 && this.timeSinceAnySpeech >= quietReq) {
       if (isStoppage || puckSafeInNeutral) {
         const topic = this._pickNextConversationTopic(state);
         if (topic) {
           this.usedTopics.add(topic.id);
           this.banterCooldown = 18.0 + Math.random() * 6.0;
+          this.timeSinceBanter = 0;
           this.enqueueExchange(topic.turns, 1, true);
         } else {
           this.banterCooldown = 12.0;

@@ -5302,8 +5302,11 @@ export class HockeyRenderer3D {
     let tagStr = '';
     let tagMode = 0;
     if (p.isRingDude) {
+      const maxH = Math.max(1, p.maxHits || 2);
+      const remH = Math.max(0, maxH - (p.hitsTaken || 0));
+      const hpBadge = (p.hitsTaken || 0) > 0 ? ` [${'♥'.repeat(remH)}${'♡'.repeat(maxH - remH)}]` : '';
       const shoutTxt = p.shout ? ` • ${p.shout}` : '';
-      tagStr = `📣 GO ${p.cheerShort || 'TEAM'}!${shoutTxt}`;
+      tagStr = `📣 GO ${p.cheerShort || 'TEAM'}!${hpBadge}${shoutTxt}`;
       tagMode = 6;
     } else if (isZapped) {
       const rem = Math.max(0, Math.ceil(p.penaltyClock || 0));
