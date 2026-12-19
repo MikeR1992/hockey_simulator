@@ -2951,6 +2951,7 @@ export class CommentaryDirector {
         (this.currentSpeech.priority <= 1.5 && !this.currentSpeech.isBanter && this.queue.length === 0 && Math.random() < 0.60));
     if (canCallRoutineSave) {
       const gloveM = text.match(/^FLASHING GLOVE!\s+(.+?)\s+snags/i);
+      const chestM = text.match(/^BODY SAVE!\s+(.+?)\s+absorbs/i);
       const blockerM = text.match(/^Blocker SAVE by\s+(.+?)\s+—/i);
       const kickM = text.match(/^Kick SAVE by\s+(.+?)\s+—/i);
       const bflyM = text.match(/^Butterfly SAVE by\s+(.+?)\s+—/i) || text.match(/^(.+?)\s+drops into a wide butterfly/i);
@@ -2958,10 +2959,13 @@ export class CommentaryDirector {
       let saveLine = null;
       if (gloveM) {
         const g = gloveM[1].trim();
-        saveLine = pick([`Glove save by ${g}!`, `${g} flashes the leather!`, `Snagged by ${g}!`]);
+        saveLine = pick([`Glove save by ${g}!`, `${g} flashes the leather!`, `Snagged out of mid-air by ${g}!`, `Caught cleanly in the glove by ${g}!`]);
+      } else if (chestM) {
+        const g = chestM[1].trim();
+        saveLine = pick([`Absorbed in the chest by ${g} — no rebound!`, `Right into the breadbasket of ${g}!`, `${g} swallows that shot up in the chest!`]);
       } else if (blockerM) {
         const g = blockerM[1].trim();
-        saveLine = pick([`Blockered aside by ${g}!`, `Blocker save, ${g}!`, `Steered aside by ${g}!`]);
+        saveLine = pick([`Blockered aside by ${g}!`, `Blocker save, ${g}!`, `Punched into the corner by ${g}!`]);
       } else if (kickM) {
         const g = kickM[1].trim();
         saveLine = pick([`Kick save by ${g}!`, `${g} kicks it aside!`, `Pad stop by ${g}!`]);

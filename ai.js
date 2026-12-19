@@ -2554,21 +2554,23 @@ export function updateGoalieAI(g, state, onWhistle) {
     const posAbility = clamp(posRating / 100, 0.25, 1.0);
     // Athletic, speed-based goalies with weaker positioning (e.g. Fili: 99 ATH / 78 POS)
     // challenge aggressively & occasionally drift slightly off square angles, relying on blinding recovery speed!
-    const posInconsistency = clamp((85 - posRating) / 22, 0, 0.75);
+    const posInconsistency = clamp((85 - posRating) / 26, 0, 0.50);
     g.posDriftPhase = (g.posDriftPhase ?? ((g.num || 1) * 1.73)) + 0.032;
     const wanderY = posInconsistency > 0.02
-      ? (Math.sin(g.posDriftPhase) * 0.62 + clamp((puck.vy || 0) * 0.024, -0.45, 0.45)) * posInconsistency
+      ? (Math.sin(g.posDriftPhase) * 0.28 + clamp((puck.vy || 0) * 0.014, -0.24, 0.24)) * posInconsistency
       : 0;
     const wanderDepth = posInconsistency > 0.02
-      ? Math.cos(g.posDriftPhase * 0.72) * 0.55 * posInconsistency + (athRating >= 94 ? 0.45 : 0)
+      ? Math.cos(g.posDriftPhase * 0.72) * 0.32 * posInconsistency + (athRating >= 94 ? 0.35 : 0)
       : 0;
 
-    const creaseDepth = clamp(lerp(3.4, 5.7, posAbility) + wanderDepth, 2.9, 6.2);
+    const puckGoalDist = Math.hypot(puck.x - homeX, puck.y - 50);
+    const challengeBonus = puckGoalDist > 18 && puckGoalDist < 58 ? 0.25 : 0;
+    const creaseDepth = clamp(lerp(3.7, 5.9, posAbility) + challengeBonus + wanderDepth, 3.1, 6.4);
     g.targetX = homeX + Math.cos(clampedAngle) * creaseDepth;
     g.targetY = clamp(
-      50 + Math.sin(clampedAngle) * (creaseDepth * 1.24) + wanderY,
-      RINK.GOAL_Y_MIN + 1.45,
-      RINK.GOAL_Y_MAX - 1.45
+      50 + Math.sin(clampedAngle) * (creaseDepth * 1.11) + wanderY,
+      RINK.GOAL_Y_MIN + 1.40,
+      RINK.GOAL_Y_MAX - 1.40
     );
 
     // Goalies NEVER turn around backward to track a puck once it gets past them!

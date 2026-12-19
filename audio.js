@@ -321,6 +321,10 @@ export class HockeyAudioEngine {
     if (saveType === 'glove' || saveType === 'windmill') {
       // Crisp leather catching-pocket pop + thud
       this._playNoiseBurst({ duration: 0.042, filterType: 'bandpass', freq: 1020, freqEnd: 540, q: 2.3, gain: 0.20 * pwr });
+    } else if (saveType === 'chest') {
+      // Deep muffled foam chest-protector body absorb whump
+      this._playToneDrop({ type: 'sine', fStart: 104, fEnd: 32, duration: 0.14, gain: 0.26 * pwr });
+      this._playNoiseBurst({ duration: 0.052, filterType: 'lowpass', freq: 440, freqEnd: 170, q: 0.85, gain: 0.18 * pwr, pink: true });
     } else if (saveType === 'blocker') {
       // Dense blocker board knock
       this._playNoiseBurst({ duration: 0.045, filterType: 'bandpass', freq: 680, freqEnd: 380, q: 1.6, gain: 0.19 * pwr, pink: true });

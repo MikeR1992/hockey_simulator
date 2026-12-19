@@ -197,6 +197,9 @@ export class InstantReplayController {
       dp.saveType = p.saveType || null;
       dp.saveTimer = p.saveTimer || 0;
       dp.saveSide = p.saveSide || 1;
+      dp.heldSaveType = p.heldSaveType || null;
+      dp.saveCatchZ = p.saveCatchZ || 0;
+      dp.saveCatchSide = p.saveCatchSide || 0;
       dp.penaltyState = p.penaltyState || null;
       dp.penaltyClock = p.penaltyClock || 0;
       dp.dazedTimer = p.dazedTimer || 0;
@@ -696,6 +699,9 @@ export class InstantReplayController {
         saveType: pickSnap.saveType,
         saveTimer: lerp(sa.saveTimer, sb.saveTimer, alpha),
         saveSide: pickSnap.saveSide,
+        heldSaveType: pickSnap.heldSaveType || null,
+        saveCatchZ: lerp(sa.saveCatchZ || 0, sb.saveCatchZ || 0, alpha),
+        saveCatchSide: lerp(sa.saveCatchSide || 0, sb.saveCatchSide || 0, alpha),
         penaltyState: pickSnap.penaltyState || null,
         penaltyClock: pickSnap.penaltyClock || 0,
         dazedTimer: lerp(sa.dazedTimer || 0, sb.dazedTimer || 0, alpha),

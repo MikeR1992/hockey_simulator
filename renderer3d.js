@@ -663,6 +663,31 @@ function buildFallbackPlayerMesh(isGoalie) {
       lp.add(kp);
       hip.add(lp);
     }
+
+    const padFallbackMat = new THREE.MeshStandardMaterial({ name: 'GoaliePadPrimary', color: 0xf8fafc, roughness: 0.34 });
+    const glovePiv = new THREE.Group();
+    glovePiv.name = 'GloveArmPivot';
+    glovePiv.position.set(0.32, 1.92, -1.82);
+    const catchArm = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 1.15, 12), jerseyMat);
+    catchArm.name = 'CatcherArm';
+    catchArm.position.set(0.22, -0.35, -0.25);
+    catchArm.rotation.set(-0.38, 0, 0.34);
+    glovePiv.add(catchArm);
+    hip.add(glovePiv);
+
+    const blockerPiv = new THREE.Group();
+    blockerPiv.name = 'BlockerArmPivot';
+    blockerPiv.position.set(0.32, 1.92, 1.82);
+    const blockArm = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 1.15, 12), jerseyMat);
+    blockArm.name = 'BlockerArm';
+    blockArm.position.set(0.25, -0.45, 0.20);
+    blockArm.rotation.set(0.32, 0, 0.36);
+    const blockBoard = new THREE.Mesh(new THREE.BoxGeometry(0.98, 1.48, 0.42), padFallbackMat);
+    blockBoard.name = 'BlockerBoard';
+    blockBoard.position.set(0.68, -0.88, 0.48);
+    blockBoard.rotation.set(0.20, -0.40, 0);
+    blockerPiv.add(blockArm, blockBoard);
+    hip.add(blockerPiv);
   } else {
     const thighGeo = new THREE.CylinderGeometry(0.45, 0.50, 1.24, 14);
     const shinGeo = new THREE.CylinderGeometry(0.38, 0.45, 1.30, 14);
@@ -1818,7 +1843,10 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       (obj.name === 'GoaliePaddle' ||
         obj.name === 'GoalieStickBlade' ||
         obj.name === 'ThighPadFaceLeft' ||
-        obj.name === 'ThighPadFaceRight')
+        obj.name === 'ThighPadFaceRight' ||
+        obj.name === 'TrapperGlove' ||
+        obj.name === 'TrapperPocket' ||
+        obj.name === 'ProGoalieTrapperGroup')
     ) {
       staleGoalieStickParts.push(obj);
       return;
@@ -2067,6 +2095,175 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
           gam.name === 'LegPadStripeRight';
         gam.material = isSmallAccent ? padAccentMat : padSolidBodyMat;
       }
+    }
+
+    // Build sculpted 3D Pro Hockey Goalie Catching Glove (Trapper Mitt) on `GloveArmPivot`:
+    //   - Flared wrist cuff + articulated wrist-break roll
+    //   - Molded angled thumb lobe & wide 5-segment curved finger-perimeter crescent bowl
+    //   - Recessed dark catching pocket with team-accent Double-T leather web & white skate-lace cross-webbing
+    //   - `GoalieTrapperPocketAnchor` 3D socket so caught pucks sit visibly inside the webbed pocket!
+    const gloveArmPiv = modelRoot.getObjectByName('GloveArmPivot');
+    if (gloveArmPiv) {
+      const trapperGroup = new THREE.Group();
+      trapperGroup.name = 'ProGoalieTrapperGroup';
+      trapperGroup.position.set(0.60, -0.48, -0.48);
+      trapperGroup.rotation.set(-0.16, -0.20, 0.16);
+
+      const mittLeatherMat = padSolidMainMat;
+      const mittAccentMat = new THREE.MeshStandardMaterial({
+        color: goalieGearCols.padAccent,
+        roughness: 0.36,
+        metalness: 0.10
+      });
+      const mittPalmDarkMat = new THREE.MeshStandardMaterial({
+        color: 0x161d2a,
+        roughness: 0.80,
+        metalness: 0.03
+      });
+      const mittLaceMat = new THREE.MeshStandardMaterial({
+        color: 0xf1f5f9,
+        roughness: 0.58,
+        metalness: 0.04
+      });
+
+      const addSpanTube = (parent, pA, pB, rA, rB, mat, cast = true) => {
+        const vec = new THREE.Vector3().subVectors(pB, pA);
+        const len = vec.length();
+        if (len < 1e-4) return null;
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rB, rA, len, 10), mat);
+        mesh.position.copy(pA).addScaledVector(vec, 0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vec.clone().normalize());
+        mesh.castShadow = cast;
+        parent.add(mesh);
+        return mesh;
+      };
+
+      // 1. Flared Padded Wrist Cuff & Wrist-Break Hinge Roll
+      const cuffMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 0.72), mittLeatherMat);
+      cuffMesh.position.set(-0.04, -0.50, 0.10);
+      cuffMesh.rotation.x = 0.10;
+      cuffMesh.castShadow = true;
+      trapperGroup.add(cuffMesh);
+
+      const cuffTrim = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.11, 0.76), mittAccentMat);
+      cuffTrim.position.set(-0.04, -0.69, 0.12);
+      cuffTrim.rotation.x = 0.10;
+      trapperGroup.add(cuffTrim);
+
+      const wristBreak = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.70, 10), mittPalmDarkMat);
+      wristBreak.rotation.x = Math.PI * 0.5;
+      wristBreak.position.set(0.06, -0.26, 0.08);
+      trapperGroup.add(wristBreak);
+
+      // 2. Cushioned Palm Heel Base & Seasoned Dark Inner Catching Palm
+      const palmShell = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), mittLeatherMat);
+      palmShell.scale.set(0.40, 0.88, 1.06);
+      palmShell.position.set(-0.03, -0.02, 0.02);
+      palmShell.castShadow = true;
+      trapperGroup.add(palmShell);
+
+      const innerPalm = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), mittPalmDarkMat);
+      innerPalm.scale.set(0.18, 0.78, 0.92);
+      innerPalm.position.set(0.11, 0.00, 0.02);
+      trapperGroup.add(innerPalm);
+
+      // 3. Angled Molded Thumb Lobe (+Z / +Y inner rim) + Team-Accent Lip Welt
+      const thumbBase = new THREE.Vector3(0.04, -0.06, 0.28);
+      const thumbTip = new THREE.Vector3(0.16, 0.56, 0.54);
+      addSpanTube(trapperGroup, thumbBase, thumbTip, 0.22, 0.16, mittLeatherMat);
+      const thumbCap = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), mittLeatherMat);
+      thumbCap.position.copy(thumbTip);
+      trapperGroup.add(thumbCap);
+      addSpanTube(
+        trapperGroup,
+        new THREE.Vector3(0.18, -0.04, 0.30),
+        new THREE.Vector3(0.27, 0.55, 0.53),
+        0.055,
+        0.050,
+        mittAccentMat,
+        false
+      );
+
+      // 4. Curved 4-Finger Open Crescent Perimeter Bowl (-Z outer rim sweeping up over +Y fingertips)
+      const rimPts = [
+        new THREE.Vector3(0.04, -0.18, -0.34),
+        new THREE.Vector3(0.11, 0.06, -0.58),
+        new THREE.Vector3(0.16, 0.36, -0.64),
+        new THREE.Vector3(0.18, 0.64, -0.48),
+        new THREE.Vector3(0.17, 0.78, -0.18)
+      ];
+      for (let ri = 0; ri < rimPts.length - 1; ri++) {
+        const pA = rimPts[ri];
+        const pB = rimPts[ri + 1];
+        addSpanTube(trapperGroup, pA, pB, 0.185 - ri * 0.008, 0.175 - ri * 0.008, mittLeatherMat);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.175 - ri * 0.008, 10, 8), mittLeatherMat);
+        cap.position.copy(pB);
+        trapperGroup.add(cap);
+
+        // Raised team-accent perimeter welt along the open +X catching lip
+        const wA = new THREE.Vector3(pA.x + 0.13, pA.y, pA.z);
+        const wB = new THREE.Vector3(pB.x + 0.13, pB.y, pB.z);
+        addSpanTube(trapperGroup, wA, wB, 0.054, 0.052, mittAccentMat, false);
+      }
+
+      // Backhand segmented finger-stall gussets (-X side) so the glove looks authentic from behind the net too
+      const knuckleOrigin = new THREE.Vector3(-0.11, -0.16, -0.06);
+      for (let fi = 1; fi <= 3; fi++) {
+        const rp = rimPts[fi];
+        addSpanTube(
+          trapperGroup,
+          knuckleOrigin,
+          new THREE.Vector3(rp.x - 0.12, rp.y * 0.90, rp.z * 0.88),
+          0.115,
+          0.095,
+          mittLeatherMat,
+          false
+        );
+      }
+
+      // 5. Deep Recessed Double-T Laced Webbing Basket (spanning Thumb Tip <-> Index Finger Tip)
+      const pocketCup = new THREE.Mesh(new THREE.SphereGeometry(0.43, 12, 10), mittPalmDarkMat);
+      pocketCup.scale.set(0.18, 1.00, 0.88);
+      pocketCup.position.set(0.01, 0.42, 0.15);
+      trapperGroup.add(pocketCup);
+
+      const indexTip = rimPts[rimPts.length - 1];
+      // Top T-Web leather crossbar
+      const webTopA = new THREE.Vector3(thumbTip.x + 0.04, thumbTip.y, thumbTip.z - 0.02);
+      const webTopB = new THREE.Vector3(indexTip.x + 0.04, indexTip.y, indexTip.z + 0.02);
+      addSpanTube(trapperGroup, webTopA, webTopB, 0.066, 0.066, mittAccentMat);
+
+      // Twin Double-T vertical leather center spines
+      const webTopMid = new THREE.Vector3().addVectors(webTopA, webTopB).multiplyScalar(0.5);
+      const webBaseCenter = new THREE.Vector3(0.09, 0.10, 0.14);
+      for (const zOff of [-0.065, 0.065]) {
+        addSpanTube(
+          trapperGroup,
+          new THREE.Vector3(webBaseCenter.x, webBaseCenter.y, webBaseCenter.z + zOff * 0.8),
+          new THREE.Vector3(webTopMid.x, webTopMid.y, webTopMid.z + zOff),
+          0.042,
+          0.042,
+          mittAccentMat,
+          false
+        );
+      }
+
+      // Crisp white skate-lace cross-webbing cords woven across the dark catching pocket!
+      for (const u of [0.26, 0.48, 0.68, 0.86]) {
+        const lThumb = new THREE.Vector3().lerpVectors(new THREE.Vector3(0.08, 0.04, 0.30), webTopA, u);
+        const lIndex = new THREE.Vector3().lerpVectors(new THREE.Vector3(0.12, 0.12, -0.44), webTopB, u);
+        lThumb.x += 0.02;
+        lIndex.x += 0.02;
+        addSpanTube(trapperGroup, lThumb, lIndex, 0.024, 0.024, mittLaceMat, false);
+      }
+
+      // 6. 3D Catching Pocket Socket where caught pucks sit nestled inside the webbing!
+      const pocketAnchor = new THREE.Group();
+      pocketAnchor.name = 'GoalieTrapperPocketAnchor';
+      pocketAnchor.position.set(0.24, 0.36, 0.12);
+      trapperGroup.add(pocketAnchor);
+
+      gloveArmPiv.add(trapperGroup);
     }
 
     // Build dedicated GoalieStickPivot anchored at the heel on the ice (x = +1.76 forward, z = +0.40 right of five-hole)
@@ -3107,6 +3304,8 @@ export class HockeyRenderer3D {
       kneeL: instance.getObjectByName('KneeLeftPivot'),
       kneeR: instance.getObjectByName('KneeRightPivot'),
       glove: instance.getObjectByName('GloveArmPivot'),
+      gloveTrapper: instance.getObjectByName('ProGoalieTrapperGroup'),
+      glovePocket: instance.getObjectByName('GoalieTrapperPocketAnchor'),
       blocker: instance.getObjectByName('BlockerArmPivot'),
       captainBadge: instance.getObjectByName('CaptainBadge')
     };
@@ -3149,7 +3348,8 @@ export class HockeyRenderer3D {
     if (n.kneeL) mergeStaticLeafMeshes(n.kneeL);
     if (n.padR) mergeStaticLeafMeshes(n.padR, new Set(['KneeRightPivot']));
     if (n.kneeR) mergeStaticLeafMeshes(n.kneeR);
-    if (n.glove) mergeStaticLeafMeshes(n.glove);
+    if (n.glove) mergeStaticLeafMeshes(n.glove, new Set(['ProGoalieTrapperGroup']));
+    if (n.gloveTrapper) mergeStaticLeafMeshes(n.gloveTrapper, new Set(['GoalieTrapperPocketAnchor']));
     if (n.blocker) mergeStaticLeafMeshes(n.blocker);
 
     actor.VisualMount.add(instance);
@@ -3668,9 +3868,10 @@ export class HockeyRenderer3D {
       const prof = resolveGoalieStanceProfile(p);
       const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
       const shotIncoming = !state.isLockerRoomShot && state.puck.isShot && state.puck.shotTeam !== p.team && puckDist < 26;
+      const heldKind = (state.puck.owner === p && p.heldSaveType) ? p.heldSaveType : null;
       const activeSave = state.isLockerRoomShot
         ? null
-        : ((p.saveTimer > 0 && p.saveType) ? p.saveType : (shotIncoming ? 'butterfly' : null));
+        : ((p.saveTimer > 0 && p.saveType) ? p.saveType : (heldKind || (shotIncoming ? 'butterfly' : null)));
       const side = p.saveSide || 1;
 
       // Local lateral velocity (+ = sliding toward Goalie's Right / Blocker +Z; - = sliding toward Goalie's Left / Glove -Z)
@@ -3900,7 +4101,7 @@ export class HockeyRenderer3D {
           }
         } else {
           wantDrop = 1.34;
-          wantHipPitch = -0.14;
+          wantHipPitch = state.puck.owner === p ? -0.28 : -0.14;
           wantThighPitchL = 0.08;
           wantThighPitchR = 0.08;
           wantThighRollL = 0.06;
@@ -3909,6 +4110,12 @@ export class HockeyRenderer3D {
           wantKneeBendR = 0.0;
           wantKneeFlareL = 1.48;
           wantKneeFlareR = -1.48;
+          if (state.puck.owner === p) {
+            // Covering a low puck on the ice: reach the catching glove down in front of the pads to freeze it!
+            wantGlove = -0.16;
+            wantGloveX = -0.18;
+            wantGloveY = -0.46;
+          }
         }
       } else if (activeSave === 'sprawl') {
         wantDrop = 1.44;
@@ -3981,18 +4188,44 @@ export class HockeyRenderer3D {
         wantGlove = 0.78;
         wantBlocker = 0.62;
       } else if (activeSave === 'glove') {
-        wantDrop = Math.max(0.82, prof.drop + 0.16);
-        wantHipPitch = -0.18;
-        wantThighPitchL = 0.64;
-        wantThighPitchR = 0.64;
+        // Dynamic height & lateral reach matching actual shot catch point (`saveCatchZ` & `saveCatchSide`)!
+        const catchZ = clamp(p.saveCatchZ || 2.35, 1.35, 3.60);
+        const catchHFrac = clamp((catchZ - 1.35) / 2.15, 0, 1);
+        const latOff = clamp(p.saveCatchSide ?? -1.2, -3.2, 1.15);
+        wantDrop = lerp(1.06, Math.max(0.48, prof.drop), catchHFrac);
+        wantHipPitch = lerp(-0.18, -0.04, catchHFrac);
+        wantYaw = clamp(-latOff * 0.07, -0.14, 0.20);
+        wantThighPitchL = lerp(0.32, 0.64, catchHFrac);
+        wantThighPitchR = lerp(0.32, 0.64, catchHFrac);
         wantThighRollL = 0.14;
         wantThighRollR = -0.14;
-        wantKneeBendL = -0.78;
-        wantKneeBendR = -0.78;
-        wantKneeFlareL = 0.68;
-        wantKneeFlareR = -0.68;
-        wantGlove = 1.34;
-        wantGloveX = 0.38;
+        wantKneeBendL = lerp(-0.34, -0.78, catchHFrac);
+        wantKneeBendR = lerp(-0.34, -0.78, catchHFrac);
+        wantKneeFlareL = lerp(1.18, 0.66, catchHFrac);
+        wantKneeFlareR = lerp(-1.18, -0.66, catchHFrac);
+        wantGlove = lerp(0.96, 1.62, catchHFrac);
+        wantGloveX = clamp(0.18 - latOff * 0.11, -0.12, 0.50);
+        wantGloveY = latOff > 0.25 ? -0.34 : 0.16;
+        wantBlocker = 0.48;
+      } else if (activeSave === 'chest') {
+        // Dynamic Body / Chest Absorb: torso cushions impact & BOTH glove and blocker clamp inward over the breadbasket!
+        const impactRecoil = (p.saveTimer || 0) > 0.72 ? clamp(((p.saveTimer || 0) - 0.72) / 0.24, 0, 1) : 0;
+        wantDrop = 1.14;
+        wantHipPitch = lerp(-0.30, -0.08, impactRecoil);
+        wantThighPitchL = 0.14;
+        wantThighPitchR = 0.14;
+        wantThighRollL = 0.08;
+        wantThighRollR = -0.08;
+        wantKneeBendL = -0.12;
+        wantKneeBendR = -0.12;
+        wantKneeFlareL = 1.38;
+        wantKneeFlareR = -1.38;
+        wantGlove = 0.16;
+        wantGloveX = -0.82;
+        wantGloveY = -0.78;
+        wantBlocker = 0.22;
+        wantBlockerX = 0.76;
+        wantBlockerY = 0.72;
       } else if (activeSave === 'blocker') {
         wantDrop = Math.max(0.78, prof.drop + 0.14);
         wantHipPitch = -0.18;
@@ -4065,6 +4298,16 @@ export class HockeyRenderer3D {
       }
       if (n.glove) {
         n.glove.rotation.set(actor.saveGloveX, actor.saveGloveY, actor.saveGlove);
+      }
+      if (n.gloveTrapper) {
+        // Articulated wrist flex: keeps the open laced catching pocket facing forward toward the shooter on high glove snags,
+        // and cups the palm inward over the jersey crest during body/chest absorbs!
+        if (activeSave === 'chest') {
+          n.gloveTrapper.rotation.set(-0.10, 0.88, 0.12);
+        } else {
+          const highFlex = Math.max(0, actor.saveGlove - 0.54);
+          n.gloveTrapper.rotation.set(-0.16 - highFlex * 0.30, -0.20 + highFlex * 0.18, 0.16 - highFlex * 1.12);
+        }
       }
       if (n.blocker) {
         n.blocker.rotation.set(actor.saveBlockerX, actor.saveBlockerY, actor.saveBlocker);
@@ -5441,8 +5684,39 @@ export class HockeyRenderer3D {
     }
     this.prevPuckShot = Boolean(puck.isShot);
 
+    let puckRenderX = puck.x;
+    let puckRenderZ = puck.y;
+    let puckHeldInGear = false;
+
     if (puck.owner) {
-      this.puckElevation = 0;
+      const owner = puck.owner;
+      const heldKind = owner.isGoalie
+        ? ((owner.saveTimer > 0 && owner.saveType) ? owner.saveType : (owner.heldSaveType || null))
+        : null;
+      const gActor = owner.isGoalie ? this.playerActors.get(owner.id) : null;
+      if (gActor && gActor.root.visible && !state.isLockerRoomShot && (heldKind === 'glove' || heldKind === 'windmill') && gActor.nodes && gActor.nodes.glovePocket) {
+        gActor.root.updateMatrixWorld(true);
+        _TMP_V1.set(0, 0, 0);
+        gActor.nodes.glovePocket.localToWorld(_TMP_V1);
+        puckRenderX = _TMP_V1.x;
+        this.puckElevation = clamp(_TMP_V1.y, 0.25, 7.6);
+        puckRenderZ = _TMP_V1.z;
+        this.puckAnchor.rotation.set(0, -(owner.facing || 0), 0.72);
+        puckHeldInGear = true;
+      } else if (gActor && gActor.root.visible && !state.isLockerRoomShot && heldKind === 'chest' && gActor.nodes && gActor.nodes.hip) {
+        gActor.root.updateMatrixWorld(true);
+        _TMP_V1.set(1.26, 1.28, 0);
+        gActor.nodes.hip.localToWorld(_TMP_V1);
+        puckRenderX = _TMP_V1.x;
+        this.puckElevation = clamp(_TMP_V1.y, 0.35, 7.2);
+        puckRenderZ = _TMP_V1.z;
+        this.puckAnchor.rotation.set(0, -(owner.facing || 0), Math.PI * 0.46);
+        puckHeldInGear = true;
+      } else if (owner.isGoalie && typeof puck.z === 'number' && puck.z > 0.25) {
+        this.puckElevation = clamp(puck.z * PUCK_Z_TO_3D, 0, 7.6);
+      } else {
+        this.puckElevation = 0;
+      }
     } else if (typeof puck.z === 'number' && (state.shotModel !== 'classic' || state.isPreGame || state.phase === 'goal' || puck.z > 0.01)) {
       this.puckElevation = clamp(puck.z * PUCK_Z_TO_3D, 0, 7.6);
     } else {
@@ -5457,13 +5731,18 @@ export class HockeyRenderer3D {
       this.puckElevation = lerp(this.puckElevation, targetY, clamp(dt * 16, 0, 1));
     }
 
-    this.puckAnchor.position.set(puck.x, this.puckElevation, puck.y);
+    if (!puckHeldInGear) {
+      this.puckAnchor.rotation.x = 0;
+      this.puckAnchor.rotation.z = 0;
+    }
+    this.puckAnchor.scale.setScalar(puckHeldInGear ? 0.54 : 1.0);
+    this.puckAnchor.position.set(puckRenderX, this.puckElevation, puckRenderZ);
     const puckSpeed = Math.hypot(puck.vx, puck.vy);
     if (!puck.owner && puckSpeed > 5) {
       this.puckAnchor.rotation.y += dt * puckSpeed * 0.25;
     }
 
-    this.puckShadowDisc.position.set(puck.x, 0.03, puck.y);
+    this.puckShadowDisc.position.set(puckRenderX, 0.03, puckRenderZ);
     const shadowScale = clamp(1 - this.puckElevation * 0.09, 0.50, 1.0);
     this.puckShadowDisc.scale.setScalar(shadowScale);
 
@@ -5478,7 +5757,7 @@ export class HockeyRenderer3D {
         z3d: typeof rt.z === 'number' ? clamp(rt.z * PUCK_Z_TO_3D, 0, 7.6) : undefined
       });
     }
-    pts.push({ x: puck.x, y: puck.y, z3d: this.puckElevation });
+    pts.push({ x: puckRenderX, y: puckRenderZ, z3d: this.puckElevation });
 
     if (pts.length >= 2 && puckSpeed > 7) {
       const posAttr = this.trailRibbonGeo.attributes.position;

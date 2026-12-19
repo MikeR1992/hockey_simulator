@@ -881,10 +881,10 @@ export const BIG_BEN_VARIETIES = [
 
 function pickWeightedBigBenVariant() {
   const r = Math.random();
-  if (r < 0.24) return 'glass_crash';
-  if (r < 0.49) return 'ring_dude_chase';
-  if (r < 0.66) return 'cannonball_splash';
-  if (r < 0.83) return 'runaway_cart';
+  if (r < 0.44) return 'ring_dude_chase';
+  if (r < 0.64) return 'glass_crash';
+  if (r < 0.76) return 'cannonball_splash';
+  if (r < 0.88) return 'runaway_cart';
   return 'bench_crowd_surf';
 }
 
@@ -2245,12 +2245,12 @@ function stepBigBenEvent(state, dt, onLog) {
       } else if (
         craziness >= 2 &&
         (state.bigBenCooldown || 0) <= 0 &&
-        state.bigBenPlayElapsed >= 6.0 &&
-        (state.bigBenCount || 0) < 3
+        state.bigBenPlayElapsed >= 12.0 &&
+        (state.bigBenCount || 0) < 1
       ) {
-        // Calibrated Poisson arrival rate averaging ~1.0 Big Ben events per game across all period-length settings!
+        // Reduced Poisson arrival rate (~46% chance of 1 Big Ben event in a game, strictly capped at 1 per game!)
         const totalSimSec = getTotalGameSimSeconds(state);
-        const hazardPerSec = 1.28 / totalSimSec;
+        const hazardPerSec = 0.62 / totalSimSec;
         if (Math.random() < hazardPerSec * dt) {
           triggerBigBenGlassEvent(state, {}, onLog);
         }
@@ -3735,8 +3735,11 @@ export function assignPuckTo(player, state, onLog = null) {
   const wasPassToMe = puck.passTargetId === player.id;
   const incomingSpeed = Math.hypot(puck.vx, puck.vy);
 
+  if (puck.owner && puck.owner !== player && puck.owner.isGoalie) {
+    puck.owner.heldSaveType = null;
+  }
   puck.owner = player;
-  puck.z = 0;
+  puck.z = player.isGoalie ? (puck.z || 0) : 0;
   puck.vx = player.vx;
   puck.vy = player.vy;
   puck.vz = 0;
@@ -3752,6 +3755,7 @@ export function assignPuckTo(player, state, onLog = null) {
   recordTeamTouch(puck, player);
 
   player.holdTimer = 0;
+  player.heldSaveType = null;
   player.slapWindupTimer = 0;
   const iqAbility = clamp((player.ratings.iq || 80) / 100, 0.25, 1.0);
   player.thinkTimer = lerp(0.36, 0.11, iqAbility);
@@ -5315,24 +5319,24 @@ export function stepSimulation(state, dt, callbacks) {
         const sizeMetric = bodyW * 0.55 + bodyH * 0.45;
         const sizeInertia = Math.pow(sizeMetric, 0.20);
         const reactionDelay =
-          (lerp(0.172, 0.068, refNorm * 0.76 + posNorm * 0.24) + (state.puck.shotScreen || 0) * 0.076 + (state.puck.dekeQuality || 0) * 0.136) *
+          (lerp(0.154, 0.058, refNorm * 0.76 + posNorm * 0.24) + (state.puck.shotScreen || 0) * 0.070 + (state.puck.dekeQuality || 0) * 0.125) *
           sizeInertia;
 
         const flightAge = state.puck.shotFlightAge || 0;
         if (flightAge < reactionDelay) {
           // Pre-reaction: goalie squares up smoothly on their pre-shot angle
-          const preMax = (20.2 + 8.0 * posNorm) / sizeInertia;
-          const wantSpd = Math.min(preMax, dist * 7.5);
-          p.vx = lerp(p.vx, dist > 0.05 ? (dx / dist) * wantSpd : 0, clamp(dt * 9.2, 0, 1));
-          p.vy = lerp(p.vy, dist > 0.05 ? (dy / dist) * wantSpd : 0, clamp(dt * 9.2, 0, 1));
+          const preMax = (21.4 + 8.2 * posNorm) / sizeInertia;
+          const wantSpd = Math.min(preMax, dist * 8.0);
+          p.vx = lerp(p.vx, dist > 0.05 ? (dx / dist) * wantSpd : 0, clamp(dt * 9.8, 0, 1));
+          p.vy = lerp(p.vy, dist > 0.05 ? (dy / dist) * wantSpd : 0, clamp(dt * 9.8, 0, 1));
         } else {
           // Post-reaction: goalie reads release & explodes laterally toward predicted intercept Y!
           // Speed/athleticism-based goalies (e.g. Fili: 99 ATH / 99 REF) get explosive lateral recovery push!
           const dtPlane = Math.max(0, (p.x - state.puck.x) / state.puck.vx);
           if (state.puck.goalieReadOffset === null || state.puck.goalieReadOffset === undefined) {
             const readErrMax =
-              lerp(0.96, 0.14, posNorm * 0.56 + refNorm * 0.44) *
-              (0.72 + (state.puck.shotScreen || 0) * 1.15 + (state.puck.dekeQuality || 0) * 1.95);
+              lerp(0.82, 0.12, posNorm * 0.56 + refNorm * 0.44) *
+              (0.70 + (state.puck.shotScreen || 0) * 1.10 + (state.puck.dekeQuality || 0) * 1.85);
             state.puck.goalieReadOffset = (Math.random() - 0.5) * 2 * readErrMax;
           }
           const predY = clamp(
@@ -5341,25 +5345,25 @@ export function stepSimulation(state, dt, callbacks) {
             RINK.GOAL_Y_MAX - 1.08
           );
           const trackDy = predY - p.y;
-          const pushSpeed = (lerp(21.2, 39.4, athNorm * 0.60 + refNorm * 0.40) / sizeInertia) * (inDesperation ? 0.40 : 1.0);
-          const wantVy = clamp(trackDy * 15.2, -pushSpeed, pushSpeed);
-          const wantVx = clamp(dx * 7.8, -15.5, 15.5);
-          p.vx = lerp(p.vx, wantVx, clamp(dt * 14.5, 0, 1));
-          p.vy = lerp(p.vy, wantVy, clamp(dt * (16 + athNorm * 3.8) / sizeInertia, 0, 1));
+          const pushSpeed = (lerp(22.6, 41.0, athNorm * 0.60 + refNorm * 0.40) / sizeInertia) * (inDesperation ? 0.40 : 1.0);
+          const wantVy = clamp(trackDy * 15.8, -pushSpeed, pushSpeed);
+          const wantVx = clamp(dx * 8.0, -16.0, 16.0);
+          p.vx = lerp(p.vx, wantVx, clamp(dt * 15.0, 0, 1));
+          p.vy = lerp(p.vy, wantVy, clamp(dt * (16.8 + athNorm * 3.9) / sizeInertia, 0, 1));
         }
       } else {
-        const inButterfly = (p.saveTimer > 0.35 && p.saveType === 'butterfly') || shotIncoming;
-        const stanceSpeedMult = inDesperation ? 0.34 : (inButterfly ? 0.64 : 1.0);
-        const stanceAccelMult = inDesperation ? 0.45 : (inButterfly ? 0.72 : 1.0);
+        const inButterfly = (p.saveTimer > 0.35 && (p.saveType === 'butterfly' || p.saveType === 'chest')) || shotIncoming;
+        const stanceSpeedMult = inDesperation ? 0.34 : (inButterfly ? 0.68 : 1.0);
+        const stanceAccelMult = inDesperation ? 0.45 : (inButterfly ? 0.76 : 1.0);
 
         const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 80;
         const athAbility = clamp(athSkill / 100, 0.25, 1.0);
-        const maxGSpeed = 37.5 * athAbility * stanceSpeedMult;
-        const wantSpeed = Math.min(maxGSpeed, dist * 10.2);
+        const maxGSpeed = 39.0 * athAbility * stanceSpeedMult;
+        const wantSpeed = Math.min(maxGSpeed, dist * 10.8);
         const dvx = dist > 0.05 ? (dx / dist) * wantSpeed : 0;
         const dvy = dist > 0.05 ? (dy / dist) * wantSpeed : 0;
-        p.vx = lerp(p.vx, dvx, clamp(dt * 13.5 * stanceAccelMult, 0, 1));
-        p.vy = lerp(p.vy, dvy, clamp(dt * 13.5 * stanceAccelMult, 0, 1));
+        p.vx = lerp(p.vx, dvx, clamp(dt * 14.5 * stanceAccelMult, 0, 1));
+        p.vy = lerp(p.vy, dvy, clamp(dt * 14.5 * stanceAccelMult, 0, 1));
       }
     } else {
       const windupGlide = p.slapWindupTimer > 0 ? 0.78 : (state.puck.owner === p ? 0.96 : 1.0);
@@ -6486,9 +6490,31 @@ export function stepSimulation(state, dt, callbacks) {
     const o = puck.owner;
     const reachScale = (o.build && o.build.reachScale) || 1.0;
     if (o.isGoalie) {
-      const stickDist = o.r * 0.48;
-      puck.x = clamp(o.x + Math.cos(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
-      puck.y = clamp(o.y + Math.sin(o.facing) * stickDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+      const fx = Math.cos(o.facing || 0);
+      const fy = Math.sin(o.facing || 0);
+      // Goalie catching glove is on local -Z -> 2D unit vector (fy, -fx)
+      const gx = fy;
+      const gy = -fx;
+      const heldKind = (o.saveTimer > 0 && o.saveType) ? o.saveType : (o.heldSaveType || null);
+      if (heldKind === 'glove' || heldKind === 'windmill') {
+        const fwd = o.r * 0.44;
+        const lat = 1.92;
+        puck.x = clamp(o.x + fx * fwd + gx * lat, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
+        puck.y = clamp(o.y + fy * fwd + gy * lat, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+        const targetZ = clamp(o.saveCatchZ || 2.35, 1.45, 3.55);
+        puck.z = lerp(puck.z ?? targetZ, targetZ, 0.32);
+      } else if (heldKind === 'chest') {
+        const fwd = o.r * 0.36;
+        puck.x = clamp(o.x + fx * fwd, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
+        puck.y = clamp(o.y + fy * fwd, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+        const targetZ = clamp(o.saveCatchZ || 1.95, 1.45, 2.55);
+        puck.z = lerp(puck.z ?? targetZ, targetZ, 0.32);
+      } else {
+        const stickDist = o.r * 0.48;
+        puck.x = clamp(o.x + fx * stickDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
+        puck.y = clamp(o.y + fy * stickDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+        puck.z = lerp(puck.z || 0, 0, 0.38);
+      }
     } else {
       const handSign = o.hand === 'L' ? -1 : 1;
       const handleSide = o.puckHandleSide ?? 1.0; // +1 = Forehand, -1 = Backhand across body
@@ -6498,11 +6524,12 @@ export function stepSimulation(state, dt, callbacks) {
       const latDist = 2.35 * reachScale * handSign * handleSide;
       puck.x = clamp(o.x + fx * fwdDist + (-fy) * latDist, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
       puck.y = clamp(o.y + fy * fwdDist + fx * latDist, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
+      puck.z = 0;
     }
     puck.vx = o.vx;
     puck.vy = o.vy;
     const cSpeed = Math.hypot(o.vx, o.vy);
-    puck.trail.push({ x: puck.x, y: puck.y, speed: cSpeed, isShot: false, isSlapshot: false });
+    puck.trail.push({ x: puck.x, y: puck.y, z: puck.z || 0, speed: cSpeed, isShot: false, isSlapshot: false });
     if (puck.trail.length > 10) puck.trail.shift();
     return;
   }
@@ -6683,6 +6710,8 @@ export function stepSimulation(state, dt, callbacks) {
         let saveTriggered = false;
         let isDesperateStretch = false;
         let physicalZone = null;
+        let savedY = puck.y;
+        let savedZ = clamp(puck.z || 0, 0, 4.2);
 
         if (usePhysicsShots && puck.isShot && puck.shotTeam !== p.team && puckSpeed > 32) {
           // ==================================================================
@@ -6706,6 +6735,8 @@ export function stepSimulation(state, dt, callbacks) {
           const hitY = lerp(prevY, puck.y, frac);
           const dy = Math.abs(hitY - p.y);
           const pz = clamp(puck.z || 0.18, 0, 5.5);
+          savedY = hitY;
+          savedZ = pz;
 
           // If puck is already higher than 4.26 ft, let it fly high over the net (not a save)
           if (pz > 4.26) {
@@ -6726,27 +6757,27 @@ export function stepSimulation(state, dt, callbacks) {
           const frameScale = Math.pow(sizeMetric, 0.20);
 
           const reactionDelay =
-            (lerp(0.172, 0.068, refNorm * 0.76 + posNorm * 0.24) + (puck.shotScreen || 0) * 0.076 + (puck.dekeQuality || 0) * 0.136) *
+            (lerp(0.146, 0.054, refNorm * 0.76 + posNorm * 0.24) + (puck.shotScreen || 0) * 0.068 + (puck.dekeQuality || 0) * 0.120) *
             sizeInertia;
-          const lungeSpan = 0.136 * sizeInertia;
-          const baseReadyExt = 0.07 + 0.14 * posNorm;
+          const lungeSpan = 0.121 * sizeInertia;
+          const baseReadyExt = 0.12 + 0.17 * posNorm;
           const rawLunge = clamp(((puck.shotFlightAge || 0) - reactionDelay) / Math.max(0.05, lungeSpan), 0, 1);
           const lungeFrac = clamp(baseReadyExt + (1 - baseReadyExt) * rawLunge, 0, 1);
 
-          // 1. Core Torso & Chest Protector (with realistic Five-Hole opening during hard lateral slide!)
-          const coreW = (1.77 + 0.40 * posNorm) * frameScale;
-          const shoulderH = clamp(2.96 + 0.22 * bodyH + 0.28 * posNorm, 3.00, 3.58);
-          const slidingFast = Math.abs(p.vy) > 10.4;
-          const fiveHoleOpen = slidingFast && pz < 0.57 && dy < 0.72 * (1.22 - posNorm * 0.50);
+          // 1. Core Torso & Chest Protector (with realistic Five-Hole opening only during hard lateral slide!)
+          const coreW = (1.88 + 0.43 * posNorm) * frameScale;
+          const shoulderH = clamp(3.06 + 0.22 * bodyH + 0.30 * posNorm, 3.08, 3.66);
+          const slidingFast = Math.abs(p.vy) > 11.8;
+          const fiveHoleOpen = slidingFast && pz < 0.50 && dy < 0.60 * (1.17 - posNorm * 0.51);
 
           // 2. Butterfly Leg Pads Along the Ice
-          const padH = 1.21 + 0.19 * athNorm;
-          const padW = (2.54 + (1.48 + 1.06 * athNorm) * lungeFrac) * frameScale;
+          const padH = 1.27 + 0.21 * athNorm;
+          const padW = (2.68 + (1.56 + 1.11 * athNorm) * lungeFrac) * frameScale;
 
-          // 3. Active Glove / Blocker / Stick Extension (capped at 3.86 ft so bar-down & crossbar pings ring iron!)
-          const reachH = Math.min(3.86, 3.02 + (0.58 + 0.26 * refNorm) * lungeFrac);
-          const highCornerTaper = clamp(1.0 - Math.max(0, pz - 2.38) * 0.175, 0.71, 1.0);
-          const reachW = (1.92 + (1.86 + 1.18 * refNorm) * lungeFrac) * highCornerTaper * frameScale;
+          // 3. Active Glove / Blocker / Stick Extension (capped at 3.90 ft so pure bar-down snipes & crossbar pings still ring iron!)
+          const reachH = Math.min(3.90, 3.12 + (0.58 + 0.26 * refNorm) * lungeFrac);
+          const highCornerTaper = clamp(1.0 - Math.max(0, pz - 2.45) * 0.160, 0.74, 1.0);
+          const reachW = (2.07 + (1.94 + 1.22 * refNorm) * lungeFrac) * highCornerTaper * frameScale;
 
           if (!fiveHoleOpen && dy <= coreW && pz <= shoulderH) {
             saveTriggered = true;
@@ -6754,11 +6785,11 @@ export function stepSimulation(state, dt, callbacks) {
           } else if (!fiveHoleOpen && pz <= padH && dy <= padW) {
             saveTriggered = true;
             physicalZone = 'pad';
-            isDesperateStretch = dy > padW - 0.78 || (Math.abs(p.vy) > 9.0 && dy > coreW + 0.85);
+            isDesperateStretch = dy > padW - 0.78 || (Math.abs(p.vy) > 9.2 && dy > coreW + 0.88);
           } else if (pz > padH && pz <= reachH && dy <= reachW) {
             saveTriggered = true;
             physicalZone = 'glove';
-            isDesperateStretch = dy > reachW - 0.75 || pz > 3.30;
+            isDesperateStretch = dy > reachW - 0.75 || pz > 3.32;
           } else {
             // Puck physically beat the goalie's body, pads, and outstretched glove!
             puck.beatGoalieId = p.id;
@@ -6766,23 +6797,24 @@ export function stepSimulation(state, dt, callbacks) {
           }
         } else {
           // Classic Save Mode (or loose non-shot puck near crease)
-          const reflexBonus = 2.05 * reflexAbility;
-          const butterflyPadBonus = puck.isShot ? 0.38 : 0.18;
-          const saveRadius = p.r + RINK.PUCK_R + 0.92 + reflexBonus + butterflyPadBonus;
+          const reflexBonus = 2.18 * reflexAbility;
+          const butterflyPadBonus = puck.isShot ? 0.41 : 0.18;
+          const saveRadius = p.r + RINK.PUCK_R + 0.95 + reflexBonus + butterflyPadBonus;
           const d = Math.hypot(puck.x - p.x, puck.y - p.y);
           if (d < saveRadius) {
-            const coreHit = d < p.r * 0.96;
-            const slapPenalty = puck.isSlapshot ? 0.05 : 0.0;
-            const dekePenalty = (puck.dekeQuality || 0) * 0.85;
+            const coreHit = d < p.r * 1.00;
+            const slapPenalty = puck.isSlapshot ? 0.045 : 0.0;
+            const dekePenalty = (puck.dekeQuality || 0) * 0.80;
             const saveProb = (coreHit
-              ? clamp(0.88 + 0.11 * reflexAbility - dekePenalty * 0.40, 0.68, 0.99)
-              : clamp(0.68 + 0.28 * reflexAbility - Math.max(0, puckSpeed - 88) * 0.0038 - dekePenalty, 0.35, 0.96)) - slapPenalty;
+              ? clamp(0.90 + 0.09 * reflexAbility - dekePenalty * 0.38, 0.72, 0.99)
+              : clamp(0.72 + 0.26 * reflexAbility - Math.max(0, puckSpeed - 89) * 0.0036 - dekePenalty, 0.40, 0.965)) - slapPenalty;
 
             if (puck.isShot && puck.shotTeam !== p.team && Math.random() >= saveProb) {
               puck.beatGoalieId = p.id;
               continue;
             }
             saveTriggered = true;
+            physicalZone = coreHit ? 'core' : (puck.isShot && (puck.z || 0) > 1.1 ? 'glove' : 'pad');
             const pDirX = puck.vx / Math.max(puckSpeed, 1);
             const pDirY = puck.vy / Math.max(puckSpeed, 1);
             const crossOff = Math.abs((p.x - puck.x) * pDirY - (p.y - puck.y) * pDirX);
@@ -6811,17 +6843,31 @@ export function stepSimulation(state, dt, callbacks) {
             state.lastFrustration = { player: shooterObj, reason: `Robbed by ${p.name}!`, ttl: 6.0 };
           }
 
+          // Local lateral offset relative to goalie's facing: <= 0 = Catching Glove side (-Z), > 0 = Blocker side (+Z)
+          const localSide = isLeftSide(p.team) ? (savedY - p.y) : (p.y - savedY);
+          const isRealShot = Boolean(puck.isShot || puckSpeed > 38);
+          const isGloveReach = isRealShot && (
+            (physicalZone === 'glove' && localSide <= 0.85) ||
+            (savedZ >= 1.05 && localSide <= -0.68)
+          );
+          const isBodyChestHit = isRealShot && !isGloveReach && (
+            (physicalZone === 'core' && savedZ >= 0.65) ||
+            (physicalZone === 'glove' && localSide > 0.85 && Math.abs(localSide) <= 2.35)
+          );
+
           const rebSkill = (p.skills && p.skills.reboundCtrl) || p.ratings.reboundCtrl || 80;
           const rebAbility = clamp(rebSkill / 100, 0.25, 1.0);
           const rawHold = puckSpeed < 68
-            ? clamp(0.94 * rebAbility + 0.04, 0.40, 0.90)
-            : clamp(0.82 * rebAbility, 0.20, 0.80);
-          const holdProb = (puck.isSlapshot ? rawHold * 0.72 : rawHold) * (physicalZone === 'pad' ? 0.65 : 1.0);
+            ? clamp(0.94 * rebAbility + 0.04, 0.44, 0.92)
+            : clamp(0.84 * rebAbility + 0.04, 0.28, 0.85);
+          // Catching-glove shots & chest-protector blasts are grabbed/absorbed cleanly far more often than low leg-pad kicks!
+          const zoneHoldMult = isGloveReach ? 1.18 : (isBodyChestHit ? 1.22 : (physicalZone === 'pad' ? 0.58 : 0.92));
+          const holdProb = clamp((puck.isSlapshot ? rawHold * 0.78 : rawHold) * zoneHoldMult, 0.16, 0.94);
           const wasSlap = Boolean(puck.isSlapshot);
-          p.saveSide = puck.y >= p.y ? 1 : -1;
+          p.saveSide = savedY >= p.y ? 1 : -1;
 
           const gAth = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 80;
-          const isAthleticRecovery = gAth >= 94 && (Math.abs(p.vy) > 6.5 || Math.abs(puck.y - p.y) > 1.85);
+          const isAthleticRecovery = gAth >= 94 && (Math.abs(p.vy) > 6.5 || Math.abs(savedY - p.y) > 1.85);
           const showAcrobatic = isDesperateStretch || isAthleticRecovery;
           const heldAcroChance = gAth >= 94 ? 0.36 : 0.18;
           const rebAcroChance = gAth >= 94 ? 0.40 : 0.22;
@@ -6830,34 +6876,57 @@ export function stepSimulation(state, dt, callbacks) {
             assignPuckTo(p, state, onLog);
             const roll = Math.random();
             if (showAcrobatic && roll < heldAcroChance) {
-              const despRoll = Math.random();
-              if (despRoll < 0.48) {
+              if (savedZ >= 0.80 || isGloveReach || Math.random() < 0.56) {
                 p.saveType = 'windmill';
-                p.saveTimer = 1.02;
+                p.saveTimer = 1.05;
+                p.saveCatchZ = clamp(savedZ > 0.75 ? savedZ : 2.55, 1.85, 3.60);
+                p.saveCatchSide = clamp(localSide, -3.2, 1.0);
                 p.aiTag = 'WINDMILL SAVE!';
                 onLog(`HIGHLIGHT REEL! ${p.name} drops into the full splits and flashes a dramatic windmill glove save!`, p.team, true);
               } else {
                 p.saveType = 'sprawl';
                 p.saveTimer = 1.00;
+                p.saveCatchZ = 0.08;
+                p.saveCatchSide = clamp(localSide, -2.5, 2.5);
                 p.aiTag = 'DIVING SAVE!';
                 onLog(`DESPERATION SAVE! ${p.name} dives full-stretch across the crease to smother it!`, p.team, true);
               }
               if (onSignificantSave) {
                 onSignificantSave({ goalie: p, saveType: p.saveType, held: true });
               }
-            } else if (roll < 0.78) {
+            } else if (isGloveReach || (!usePhysicsShots && isRealShot && localSide <= 0.45 && roll < 0.48)) {
+              p.saveType = 'glove';
+              p.saveTimer = 0.96;
+              p.saveCatchZ = clamp(savedZ > 0.75 ? savedZ : 2.30, 1.40, 3.55);
+              p.saveCatchSide = clamp(localSide, -3.2, 1.15);
+              p.aiTag = 'GLOVE SAVE!';
+              if (puckSpeed > 38) {
+                onLog(`FLASHING GLOVE! ${p.name} snags the ${wasSlap ? 'slapshot' : 'shot'} cleanly in the webbing!`, p.team);
+              }
+              if (onSignificantSave && (wasSlap || puckSpeed >= 104) && savedZ >= 2.55) {
+                onSignificantSave({ goalie: p, saveType: 'glove', held: true });
+              }
+            } else if (isBodyChestHit || (isRealShot && savedZ >= 0.72 && roll < 0.80) || (!usePhysicsShots && isRealShot && roll < 0.78)) {
+              p.saveType = 'chest';
+              p.saveTimer = 0.96;
+              p.saveCatchZ = clamp(savedZ > 0.70 ? savedZ : 1.95, 1.45, 2.65);
+              p.saveCatchSide = clamp(localSide, -1.2, 1.2);
+              p.aiTag = 'BODY SAVE!';
+              if (puckSpeed > 38) {
+                onLog(`BODY SAVE! ${p.name} absorbs the ${wasSlap ? 'blistering slapshot' : 'shot'} square in the chest — no rebound!`, p.team);
+              }
+            } else {
               p.saveType = 'butterfly';
               p.saveTimer = 0.95;
+              p.saveCatchZ = 0.05;
+              p.saveCatchSide = 0;
               p.aiTag = 'BUTTERFLY!';
-              if (puckSpeed > 44) onLog(`Butterfly SAVE by ${p.name} — flares both pads horizontal to seal the ice!`, p.team);
-            } else {
-              p.saveType = 'glove';
-              p.saveTimer = 0.85;
-              p.aiTag = 'GLOVE SAVE!';
-              if (puckSpeed > 44) onLog(`FLASHING GLOVE! ${p.name} snags the ${wasSlap ? 'slapshot' : 'shot'} out of mid-air!`, p.team);
+              if (puckSpeed > 44) onLog(`Butterfly SAVE by ${p.name} — drops low and covers it against the pads!`, p.team);
             }
+            p.heldSaveType = p.saveType;
+            puck.z = p.saveCatchZ;
           } else {
-            const cornerY = puck.y < 50 ? 15 : 85;
+            const cornerY = savedY < 50 ? 15 : 85;
             const clearX = isLeftSide(p.team) ? 32 : 168;
             const rebAng = Math.atan2(cornerY - p.y, clearX - p.x);
             const rebSpeed = wasSlap ? 52 : 44;
@@ -6886,24 +6955,33 @@ export function stepSimulation(state, dt, callbacks) {
                 p.aiTag = 'FULL SPLITS!';
                 onLog(`UNBELIEVABLE! ${p.name} kicks out into the full splits for a desperation pad stop!`, p.team, true);
               }
+              puck.z = clamp(savedZ, 0.08, 1.35);
+              puck.vz = clamp(1.2 + Math.random() * 1.6, 1.0, 3.2);
               if (onSignificantSave && (wasSlap || puckSpeed >= 96)) {
                 onSignificantSave({ goalie: p, saveType: p.saveType, held: false });
               }
-            } else if (roll < 0.66) {
+            } else if ((savedZ >= 1.05 && localSide > 0.25) || (savedZ >= 1.35 && roll >= 0.48) || roll >= 0.82) {
+              p.saveType = 'blocker';
+              p.saveTimer = 0.76;
+              p.aiTag = 'BLOCKER SAVE';
+              // Punch elevated blocker rebounds smoothly into the corner arc instead of snapping straight down to z=0!
+              puck.z = clamp(savedZ > 0.6 ? savedZ : 1.85, 0.85, 3.45);
+              puck.vz = clamp((puck.vz || 0) * 0.22 + 2.8, 1.4, 6.2);
+              onLog(`Blocker SAVE by ${p.name} — punched high and safely into the corner!`, p.team);
+            } else if (roll < 0.58) {
               p.saveType = 'butterfly';
               p.saveTimer = 0.92;
               p.aiTag = 'BUTTERFLY!';
+              puck.z = clamp(savedZ, 0.04, 0.85);
+              puck.vz = 0.65;
               onLog(`${p.name} drops into a wide butterfly and steers the rebound to the corner!`, p.team);
-            } else if (roll < 0.84) {
-              p.saveType = 'kick';
-              p.saveTimer = 0.76;
-              p.aiTag = 'KICK SAVE!';
-              onLog(`Kick SAVE by ${p.name} — lower pad shoots out to rob the shooter!`, p.team);
             } else {
-              p.saveType = 'blocker';
-              p.saveTimer = 0.72;
-              p.aiTag = 'BLOCKER SAVE';
-              onLog(`Blocker SAVE by ${p.name} — deflected safely to the corner!`, p.team);
+              p.saveType = 'kick';
+              p.saveTimer = 0.78;
+              p.aiTag = 'KICK SAVE!';
+              puck.z = clamp(savedZ, 0.04, 0.65);
+              puck.vz = 0.55;
+              onLog(`Kick SAVE by ${p.name} — lower pad shoots out to rob the shooter!`, p.team);
             }
           }
           if (puckSpeed > 26 && state.sfx) {
@@ -6912,6 +6990,8 @@ export function stepSimulation(state, dt, callbacks) {
           return;
         }
       } else {
+        // Let high lofted blocker clears/lob pucks descend below shoulder height before a skater's stick blade snaps them to the ice
+        if (!puck.isShot && (puck.z || 0) > 2.10) continue;
         const isOpponentPassOrShot = Boolean(puck.lastTouchTeam && puck.lastTouchTeam !== p.team && puckSpeed > 22);
         const chkSkill = getEffectiveSkill(p, 'checking', p.ratings.defense || 80);
         const defAbility = clamp(chkSkill / 100, 0.25, 1.35);
@@ -6925,6 +7005,7 @@ export function stepSimulation(state, dt, callbacks) {
             const defAng = Math.atan2(puck.y - p.y, puck.x - p.x) + (Math.random() - 0.5) * 0.8;
             puck.vx = Math.cos(defAng) * 32;
             puck.vy = Math.sin(defAng) * 32;
+            puck.vz = clamp(1.2 + Math.random() * 2.2, 1.0, 3.6);
             puck.isShot = false;
             puck.isSlapshot = false;
             p.pickupCooldown = 0.35;
