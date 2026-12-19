@@ -17,6 +17,9 @@ import {
   DEFAULT_TEAMS,
   TEAM_PALETTES,
   PLAYER_STYLE_LABELS,
+  PLAYER_TRAITS,
+  PLAYER_SKILL_DELTAS,
+  GOALIE_SKILL_DELTAS,
   resolvePlayerTraits,
   resolvePlayerSkills,
   resolvePlayerNumber,
@@ -33,6 +36,27 @@ import {
   applyPenaltyFaceoffOverrides,
   releasePowerPlayPenaltyOnGoal
 } from './physics.js';
+import {
+  EXPANSION_FRANCHISE_TEAMS,
+  LEAGUE_DIVISIONS,
+  DEFAULT_ENABLED_DIVISIONS,
+  ALL_FRANCHISE_ORDER,
+  normalizeDivisionId,
+  normalizeEnabledDivisions,
+  getTeamIdsForDivisions,
+  getDivisionForTeam
+} from './divisions_rosters.js';
+
+export {
+  EXPANSION_FRANCHISE_TEAMS,
+  LEAGUE_DIVISIONS,
+  DEFAULT_ENABLED_DIVISIONS,
+  ALL_FRANCHISE_ORDER,
+  normalizeDivisionId,
+  normalizeEnabledDivisions,
+  getTeamIdsForDivisions,
+  getDivisionForTeam
+};
 
 // Built-in custom Blender .glb character models mapped by canonical player_id / name
 const CHARACTER_MODEL_MAP = {
@@ -536,6 +560,55 @@ for (const key of Object.keys(DEFAULT_TEAMS)) {
   }
 }
 
+// Register all 48 Expansion Franchises (Futurama, Star Trek, Medical, Land of Ooo)
+// while keeping `MEHL_FRANCHISE_ORDER` strictly as the 17 Middle-earth (LOTR) franchises!
+for (const [tid, ft] of Object.entries(EXPANSION_FRANCHISE_TEAMS)) {
+  MEHL_FRANCHISE_TEAMS[tid] = ft;
+  const j = ft.jersey || {};
+  MEHL_FRANCHISE_JERSEY_ACCENTS[tid] = {
+    primary: j.primary || ft.color_1,
+    secondary: j.secondary || '#fbbf24',
+    trim: j.trim || '#f8fafc',
+    pattern: j.pattern || 'royal_yoke'
+  };
+  registerTeamPalette(tid, {
+    label: ft.name,
+    short: ft.short,
+    primary: j.primary || ft.color_1,
+    secondary: j.secondary || '#fbbf24',
+    trim: j.trim || '#f8fafc',
+    jerseyPattern: j.pattern || 'royal_yoke',
+    logoUrl: ft.logoUrl || null
+  });
+  for (const p of ft.players) {
+    const pidRaw = String(p.player_id || p.name || '').toLowerCase();
+    const pidClean = pidRaw.replace(/[^a-z0-9]+/g, '');
+    const pidUnder = pidRaw.replace(/[^a-z0-9_]+/g, '');
+    if (p.race) {
+      KNOWN_PLAYER_RACES[pidUnder] = p.race;
+      KNOWN_PLAYER_RACES[pidClean] = p.race;
+    }
+    if (p.build) {
+      KNOWN_PLAYER_BUILDS[pidUnder] = p.build;
+      KNOWN_PLAYER_BUILDS[pidClean] = p.build;
+    }
+    if (p.hand || p.style) {
+      const tr = { hand: p.hand || 'R', style: p.style || 'balanced' };
+      PLAYER_TRAITS[pidClean] = tr;
+      PLAYER_TRAITS[pidUnder] = tr;
+    }
+    if (Array.isArray(p.skillDeltas)) {
+      if (String(p.position || '').toLowerCase() === 'goalie' && p.skillDeltas.length === 4) {
+        GOALIE_SKILL_DELTAS[pidClean] = p.skillDeltas;
+        GOALIE_SKILL_DELTAS[pidUnder] = p.skillDeltas;
+      } else if (p.skillDeltas.length === 6) {
+        PLAYER_SKILL_DELTAS[pidClean] = p.skillDeltas;
+        PLAYER_SKILL_DELTAS[pidUnder] = p.skillDeltas;
+      }
+    }
+  }
+}
+
 export function buildForRaceAndRole(raceRaw = 'man', isGoalie = false, explicitBuild = null) {
   if (explicitBuild && typeof explicitBuild === 'object') {
     return {
@@ -705,6 +778,10 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     rawPlayers = DEFAULT_TEAMS[fallbackKey].players;
   }
 
+  const divObj = getDivisionForTeam(teamId);
+  const divisionId = teamSpec.division || (bundledFranchise && bundledFranchise.division) || (divObj ? divObj.id : null);
+  const showName = teamSpec.show || (bundledFranchise && bundledFranchise.show) || null;
+
   // Map players and ensure exact 4-player MEHL lineup slots: C, F, D, G
   const mapped = rawPlayers.slice(0, 4).map((rp, i) => {
     const norm = normalizeRole(rp.role || rp.position);
@@ -723,6 +800,9 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     const build = buildForRaceAndRole(race, isGoalie, knownBuild);
     const traits = resolvePlayerTraits({ player_id: pid, name: pName, race, hand: rp.hand || rp.shoots, style: rp.style });
     const permNum = resolvePlayerNumber({ player_id: pid, name: pName, isGoalie, num: rp.num });
+    const specialAbility = rp.special_ability ? String(rp.special_ability).trim() : null;
+    const abilityEffect = rp.ability_effect ? String(rp.ability_effect).trim() : null;
+    const abilitySuffix = specialAbility ? ` • ★ ${specialAbility}` : '';
     const plObj = {
       player_id: pid,
       name: pName,
@@ -736,7 +816,11 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
       style: traits.style,
       overall: ovr,
       model: autoModel,
-      title: rp.title || `#${permNum} ${norm.posLabel} (${race[0].toUpperCase() + race.slice(1)} • ${ovr} OVR • ${traits.hand} • ${PLAYER_STYLE_LABELS[traits.style] || traits.style})`,
+      special_ability: specialAbility,
+      ability_effect: abilityEffect,
+      skillDeltas: Array.isArray(rp.skillDeltas) ? [...rp.skillDeltas] : null,
+      look: rp.look || null,
+      title: rp.title || `#${permNum} ${norm.posLabel} (${ovr} OVR • ${traits.hand} • ${PLAYER_STYLE_LABELS[traits.style] || traits.style}${abilitySuffix})`,
       build,
       ratings: buildRatingsFromSpec(ovr, isGoalie, rp.ratings)
     };
@@ -778,6 +862,8 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     name,
     short,
     coach,
+    division: divisionId,
+    show: showName,
     logoUrl,
     palette,
     players: mapped

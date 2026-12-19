@@ -138,21 +138,98 @@ function escapeXml(str) {
     .replace(/"/g, '&quot;');
 }
 
-export function buildProceduralTeamCrestDataUri({ short = 'MEHL', primaryHex = '#2563eb', secondaryHex = '#fbbf24', textHex = '#ffffff' }) {
+import { EXPANSION_FRANCHISE_TEAMS } from './divisions_rosters.js';
+
+function emblemGraphicSvg(emblem, sec, txt) {
+  switch (emblem) {
+    case 'rocket':
+      return `<path d="M128 42 C142 54 146 74 144 92 L156 104 L142 104 L128 96 L114 104 L100 104 L112 92 C110 74 114 54 128 42 Z" fill="${sec}"/>
+              <circle cx="128" cy="72" r="7" fill="${txt}"/>`;
+    case 'planet':
+      return `<circle cx="128" cy="74" r="19" fill="${sec}"/>
+              <ellipse cx="128" cy="74" rx="36" ry="9" transform="rotate(-16 128 74)" fill="none" stroke="${txt}" stroke-width="5"/>`;
+    case 'moon':
+      return `<path d="M138 48 A24 24 0 1 0 152 90 A19 19 0 1 1 138 48 Z" fill="${sec}"/>
+              <circle cx="108" cy="62" r="4" fill="${txt}"/>`;
+    case 'alien':
+      return `<path d="M128 46 C148 46 156 64 148 84 C142 96 134 102 128 102 C122 102 114 96 108 84 C100 64 108 46 128 46 Z" fill="${sec}"/>
+              <ellipse cx="118" cy="74" rx="7" ry="10" transform="rotate(18 118 74)" fill="#090b0f"/>
+              <ellipse cx="138" cy="74" rx="7" ry="10" transform="rotate(-18 138 74)" fill="#090b0f"/>`;
+    case 'robot':
+      return `<line x1="128" y1="42" x2="128" y2="56" stroke="${sec}" stroke-width="5" stroke-linecap="round"/>
+              <circle cx="128" cy="40" r="5" fill="${txt}"/>
+              <rect x="102" y="56" width="52" height="38" rx="10" fill="${sec}"/>
+              <rect x="110" y="66" width="36" height="12" rx="4" fill="#0f172a"/>
+              <circle cx="120" cy="72" r="4" fill="${txt}"/><circle cx="136" cy="72" r="4" fill="${txt}"/>`;
+    case 'atom':
+      return `<ellipse cx="128" cy="74" rx="30" ry="11" transform="rotate(30 128 74)" fill="none" stroke="${sec}" stroke-width="4.5"/>
+              <ellipse cx="128" cy="74" rx="30" ry="11" transform="rotate(-30 128 74)" fill="none" stroke="${sec}" stroke-width="4.5"/>
+              <circle cx="128" cy="74" r="7" fill="${txt}"/>`;
+    case 'starfleet':
+      return `<path d="M128 42 L152 102 L128 84 L104 102 Z" fill="${sec}" stroke="${txt}" stroke-width="3" stroke-linejoin="round"/>`;
+    case 'klingon':
+      return `<path d="M128 40 L138 76 L160 94 L134 90 L128 104 L122 90 L96 94 L118 76 Z" fill="${sec}"/>`;
+    case 'borg':
+      return `<polygon points="128,44 156,60 156,90 128,104 100,90 100,60" fill="none" stroke="${sec}" stroke-width="6"/>
+              <circle cx="128" cy="74" r="10" fill="${sec}"/>`;
+    case 'romulan':
+      return `<path d="M92 66 Q128 84 164 66 L150 94 Q128 82 106 94 Z" fill="${sec}"/>
+              <polygon points="128,46 135,66 128,76 121,66" fill="${txt}"/>`;
+    case 'cosmic':
+      return `<polygon points="128,42 135,66 160,73 135,80 128,104 121,80 96,73 121,66" fill="${sec}"/>
+              <circle cx="128" cy="73" r="6" fill="${txt}"/>`;
+    case 'caduceus':
+    case 'medical_cross':
+      return `<rect x="120" y="48" width="16" height="50" rx="4" fill="${sec}"/>
+              <rect x="103" y="65" width="50" height="16" rx="4" fill="${sec}"/>`;
+    case 'crown':
+      return `<polygon points="98,94 94,58 114,74 128,50 142,74 162,58 158,94" fill="${sec}" stroke="${txt}" stroke-width="3" stroke-linejoin="round"/>`;
+    case 'sword':
+      return `<line x1="108" y1="94" x2="148" y2="50" stroke="${txt}" stroke-width="8" stroke-linecap="round"/>
+              <line x1="106" y1="74" x2="128" y2="96" stroke="${sec}" stroke-width="6" stroke-linecap="round"/>`;
+    case 'flame':
+      return `<path d="M128 42 C146 60 154 74 146 92 C140 102 116 102 110 92 C102 76 114 60 128 42 Z" fill="${sec}"/>
+              <path d="M128 64 C136 74 138 84 134 92 C130 98 122 98 120 90 C118 82 122 74 128 64 Z" fill="${txt}"/>`;
+    case 'snowflake':
+      return `<g stroke="${sec}" stroke-width="6" stroke-linecap="round">
+                <line x1="128" y1="46" x2="128" y2="100"/>
+                <line x1="104" y1="59" x2="152" y2="87"/>
+                <line x1="152" y1="59" x2="104" y2="87"/>
+              </g>`;
+    case 'vampire':
+      return `<path d="M90 66 C106 54 118 62 128 50 C138 62 150 54 166 66 C152 78 144 90 128 96 C112 90 104 78 90 66 Z" fill="${sec}"/>`;
+    case 'lemon':
+      return `<ellipse cx="128" cy="74" rx="28" ry="20" fill="${sec}"/>
+              <circle cx="98" cy="74" r="5" fill="${sec}"/><circle cx="158" cy="74" r="5" fill="${sec}"/>`;
+    case 'wizard':
+      return `<polygon points="128,42 150,90 106,90" fill="${sec}"/>
+              <ellipse cx="128" cy="90" rx="32" ry="7" fill="${sec}"/>`;
+    case 'skull':
+      return `<circle cx="128" cy="68" r="20" fill="${sec}"/>
+              <rect x="116" y="82" width="24" height="14" rx="3" fill="${sec}"/>
+              <circle cx="120" cy="68" r="5" fill="#090b0f"/><circle cx="136" cy="68" r="5" fill="#090b0f"/>`;
+    default:
+      return `<polygon points="128,50 135,68 154,68 139,79 144,97 128,86 112,97 117,79 102,68 121,68" fill="${sec}"/>`;
+  }
+}
+
+export function buildProceduralTeamCrestDataUri({ short = 'MEHL', primaryHex = '#2563eb', secondaryHex = '#fbbf24', textHex = '#ffffff', emblem = null }) {
   const abbr = escapeXml(String(short || 'TM').slice(0, 4).toUpperCase());
-  const fontSize = abbr.length >= 4 ? 54 : (abbr.length === 3 ? 64 : 76);
+  const fontSize = abbr.length >= 4 ? 52 : (abbr.length === 3 ? 62 : 74);
+  const pri = escapeXml(primaryHex);
+  const sec = escapeXml(secondaryHex);
+  const txt = escapeXml(textHex);
   const svg = `
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
       <path d="M128 14 L226 50 V132 C226 190 183 226 128 244 C73 226 30 190 30 132 V50 Z"
-            fill="${escapeXml(secondaryHex)}" stroke="#ffffff" stroke-width="10" stroke-linejoin="round"/>
+            fill="${sec}" stroke="#ffffff" stroke-width="10" stroke-linejoin="round"/>
       <path d="M128 30 L210 60 V130 C210 178 174 210 128 226 C82 210 46 178 46 130 V60 Z"
-            fill="${escapeXml(primaryHex)}" stroke="${escapeXml(secondaryHex)}" stroke-width="6"/>
-      <polygon points="128,50 135,68 154,68 139,79 144,97 128,86 112,97 117,79 102,68 121,68"
-               fill="${escapeXml(secondaryHex)}"/>
-      <text x="128" y="158" text-anchor="middle" dominant-baseline="central"
+            fill="${pri}" stroke="${sec}" stroke-width="6"/>
+      ${emblemGraphicSvg(emblem, sec, txt)}
+      <text x="128" y="160" text-anchor="middle" dominant-baseline="central"
             font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif"
             font-weight="900" font-size="${fontSize}" letter-spacing="2"
-            fill="${escapeXml(textHex)}" stroke="rgba(0,0,0,0.45)" stroke-width="4" paint-order="stroke">${abbr}</text>
+            fill="${txt}" stroke="rgba(0,0,0,0.52)" stroke-width="4" paint-order="stroke">${abbr}</text>
     </svg>`;
   return svgToDataUri(svg);
 }
@@ -297,11 +374,13 @@ export function getTeamLogoSrc(teamId, palette = null, explicitLogoUrl = null) {
   if (BUILTIN_CREST_SVGS[teamId]) {
     return svgToDataUri(BUILTIN_CREST_SVGS[teamId]);
   }
+  const expTeam = EXPANSION_FRANCHISE_TEAMS[teamId] || null;
   return buildProceduralTeamCrestDataUri({
-    short: (palette && palette.short) || String(teamId || 'TM').slice(0, 3).toUpperCase(),
-    primaryHex: (palette && palette.hex) || '#2563eb',
-    secondaryHex: (palette && palette.secondaryHex) || '#fbbf24',
-    textHex: (palette && palette.textHex) || '#ffffff'
+    short: (palette && palette.short) || (expTeam && expTeam.short) || String(teamId || 'TM').slice(0, 3).toUpperCase(),
+    primaryHex: (palette && palette.hex) || (expTeam && expTeam.color_1) || '#2563eb',
+    secondaryHex: (palette && palette.secondaryHex) || (expTeam && expTeam.jersey && expTeam.jersey.secondary) || '#fbbf24',
+    textHex: (palette && palette.textHex) || '#ffffff',
+    emblem: expTeam ? expTeam.emblem : null
   });
 }
 
@@ -318,13 +397,15 @@ export function getTeamLogoImage(teamId, palette = null, explicitLogoUrl = null)
   const entry = { img: new Image(), processed: null, ready: false, fallbackImg: null };
   if (!src.startsWith('data:')) {
     entry.img.crossOrigin = 'anonymous';
+    const expTeam = EXPANSION_FRANCHISE_TEAMS[teamId] || null;
     const fbSrc = BUILTIN_CREST_SVGS[teamId]
       ? svgToDataUri(BUILTIN_CREST_SVGS[teamId])
       : buildProceduralTeamCrestDataUri({
-          short: (palette && palette.short) || String(teamId || 'TM').slice(0, 3).toUpperCase(),
-          primaryHex: (palette && palette.hex) || '#2563eb',
-          secondaryHex: (palette && palette.secondaryHex) || '#fbbf24',
-          textHex: (palette && palette.textHex) || '#ffffff'
+          short: (palette && palette.short) || (expTeam && expTeam.short) || String(teamId || 'TM').slice(0, 3).toUpperCase(),
+          primaryHex: (palette && palette.hex) || (expTeam && expTeam.color_1) || '#2563eb',
+          secondaryHex: (palette && palette.secondaryHex) || (expTeam && expTeam.jersey && expTeam.jersey.secondary) || '#fbbf24',
+          textHex: (palette && palette.textHex) || '#ffffff',
+          emblem: expTeam ? expTeam.emblem : null
         });
     const fb = new Image();
     fb.onload = () => notifyLogoListeners(teamId);

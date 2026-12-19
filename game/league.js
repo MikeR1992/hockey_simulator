@@ -76,7 +76,9 @@
 
 import {
   MEHL_FRANCHISE_ORDER,
-  MEHL_FRANCHISE_TEAMS
+  MEHL_FRANCHISE_TEAMS,
+  getDivisionForTeam,
+  normalizeEnabledDivisions
 } from '../mehl_bridge.js';
 import { DEFAULT_TEAMS } from '../ai.js';
 
@@ -320,9 +322,21 @@ export function generateSchedule(teamIds, gamesPerTeam = 16, seed = Date.now()) 
 // ---------------------------------------------------------------------------
 // Save creation
 // ---------------------------------------------------------------------------
-function baseSave({ kind, name, rules, userTeamIds, teams, teamOrder, seed }) {
+function inferDivisionsFromTeams(teamOrder = []) {
+  const seen = new Set();
+  for (const tid of teamOrder) {
+    const d = getDivisionForTeam(tid);
+    if (d) seen.add(d.id);
+  }
+  return seen.size > 0 ? normalizeEnabledDivisions(Array.from(seen)) : ['middle_earth'];
+}
+
+function baseSave({ kind, name, rules, userTeamIds, teams, teamOrder, divisions, seed }) {
   const ts = nowIso();
   const label = name || (kind === 'season' ? 'New Season' : 'New Playoffs');
+  const resolvedDivs = Array.isArray(divisions) && divisions.length
+    ? normalizeEnabledDivisions(divisions)
+    : inferDivisionsFromTeams(teamOrder);
   return {
     version: SAVE_VERSION,
     kind,
@@ -332,6 +346,7 @@ function baseSave({ kind, name, rules, userTeamIds, teams, teamOrder, seed }) {
     updatedAt: ts,
     seed,
     rules,
+    divisions: resolvedDivs,
     userTeamIds: (userTeamIds || []).map(teamIdOf).filter(id => teams[id]),
     teamOrder,
     teams,
@@ -344,6 +359,7 @@ function baseSave({ kind, name, rules, userTeamIds, teams, teamOrder, seed }) {
 export function createSeasonSave({
   name = 'New Season',
   teamIds = MEHL_FRANCHISE_ORDER,
+  divisions = null,
   gamesPerTeam = 16,
   userTeamIds = [],
   rules = {},
@@ -351,10 +367,55 @@ export function createSeasonSave({
   teams: providedTeams = null
 } = {}) {
   const { teams, ids } = buildTeamsMap(teamIds, providedTeams);
-  const save = baseSave({ kind: 'season', name, rules: normalizeRules(rules), userTeamIds, teams, teamOrder: ids, seed });
+  const save = baseSave({ kind: 'season', name, rules: normalizeRules(rules), userTeamIds, teams, teamOrder: ids, divisions, seed });
   save.gamesPerTeam = Math.max(1, Math.floor(gamesPerTeam));
   save.schedule = generateSchedule(ids, save.gamesPerTeam, seed);
   seedPlayerStats(save);
+  save.summary = summarizeSave(save);
+  return save;
+}
+
+/**
+ * Upgrades/backfills any existing save from earlier updates so saved seasons & playoffs
+ * continue seamlessly across code/roster/UI updates without losing schedule or stats.
+ */
+export function migrateSave(save) {
+  if (!save || typeof save !== 'object') throw new Error('Save is not an object');
+  save.version = SAVE_VERSION;
+  if (!save.teams || typeof save.teams !== 'object') save.teams = {};
+  if (!Array.isArray(save.teamOrder) || save.teamOrder.length === 0) {
+    save.teamOrder = Object.keys(save.teams);
+  }
+  if (!Array.isArray(save.userTeamIds)) save.userTeamIds = [];
+  save.userTeamIds = save.userTeamIds.map(teamIdOf).filter(id => Boolean(save.teams[id]));
+  save.rules = normalizeRules(save.rules || {}, { forceOvertime: save.kind === 'playoffs' });
+  if (!Array.isArray(save.divisions) || save.divisions.length === 0) {
+    save.divisions = inferDivisionsFromTeams(save.teamOrder);
+  } else {
+    save.divisions = normalizeEnabledDivisions(save.divisions);
+  }
+  // Backfill newly added visual/division metadata on known franchise teams without touching saved rosters
+  for (const tid of Object.keys(save.teams)) {
+    const t = save.teams[tid];
+    const bundled = MEHL_FRANCHISE_TEAMS[tid];
+    if (t && typeof t === 'object' && bundled) {
+      if (!t.team_id) t.team_id = tid;
+      if (!t.name && bundled.name) t.name = bundled.name;
+      if (!t.short && bundled.short) t.short = bundled.short;
+      if (!t.coach && bundled.coach) t.coach = bundled.coach;
+      if (!t.color_1 && bundled.color_1) t.color_1 = bundled.color_1;
+      if (!t.logoUrl && bundled.logoUrl) t.logoUrl = bundled.logoUrl;
+      if (!t.jersey && bundled.jersey) t.jersey = clone(bundled.jersey);
+      if (!t.emblem && bundled.emblem) t.emblem = bundled.emblem;
+      if (!t.division) {
+        const d = getDivisionForTeam(tid);
+        if (d) t.division = d.id;
+      }
+    }
+  }
+  if (!save.playerStats || typeof save.playerStats !== 'object') save.playerStats = {};
+  seedPlayerStats(save);
+  if (!Array.isArray(save.schedule)) save.schedule = [];
   save.summary = summarizeSave(save);
   return save;
 }
@@ -404,6 +465,7 @@ const HOME_PATTERNS = {
 export function createPlayoffSave({
   name = 'New Playoffs',
   teamIds,
+  divisions = null,
   seriesLength = 7,
   userTeamIds = [],
   rules = {},
@@ -414,7 +476,7 @@ export function createPlayoffSave({
   if (!Array.isArray(teamIds) || teamIds.length < 2) throw new Error('Playoffs need at least 2 teams');
   const len = [1, 3, 5, 7].includes(Number(seriesLength)) ? Number(seriesLength) : 7;
   const { teams, ids } = buildTeamsMap(teamIds, providedTeams);
-  const save = baseSave({ kind: 'playoffs', name, rules: normalizeRules(rules, { forceOvertime: true }), userTeamIds, teams, teamOrder: ids, seed });
+  const save = baseSave({ kind: 'playoffs', name, rules: normalizeRules(rules, { forceOvertime: true }), userTeamIds, teams, teamOrder: ids, divisions, seed });
   save.sourceSeasonSlug = sourceSeasonSlug || null;
 
   let size = 2;
@@ -493,6 +555,7 @@ export function seasonToPlayoffs(seasonSave, {
   return createPlayoffSave({
     name: name || `${seasonSave.name} Playoffs`,
     teamIds: seeded,
+    divisions: seasonSave.divisions || null,
     seriesLength,
     userTeamIds: userTeamIds || seasonSave.userTeamIds || [],
     rules: rules || seasonSave.rules,

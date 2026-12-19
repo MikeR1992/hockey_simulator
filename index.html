@@ -56,6 +56,8 @@
             Select your <strong>Away</strong> and <strong>Home</strong> teams ahead of time (Home Team paints its logo at Center Ice), then play a regulation 3-period game with full stats &amp; MEHL box score export.
           </div>
 
+          <div id="classicDivisionsBar" class="ph-divbar" style="margin:2px 0 4px"></div>
+
           <div class="matchup-picker-grid">
             <div class="team-pick-box">
               <span class="venue-tag">AWAY TEAM</span>
@@ -598,6 +600,11 @@
     import { createPlayHub } from './game/play_hub.js';
     import {
       MEHL_FRANCHISE_ORDER,
+      ALL_FRANCHISE_ORDER,
+      LEAGUE_DIVISIONS,
+      DEFAULT_ENABLED_DIVISIONS,
+      normalizeEnabledDivisions,
+      getTeamIdsForDivisions,
       normalizeMatchupInput,
       normalizeTeamSpec,
       formatClockMMSS,
@@ -799,13 +806,91 @@
     const urlParams = new URLSearchParams(window.location.search);
     const isMehlEmbed = urlParams.get('embed') === 'mehl';
 
-    // Registry of selectable teams: all 17 MEHL franchises + 8 Fellowship color teams (+ any custom MEHL payloads)
+    // Registry of selectable teams: all 65 franchises across 5 divisions + 8 Fellowship color teams (+ any custom MEHL payloads)
     const teamRegistry = new Map();
-    for (const key of MEHL_FRANCHISE_ORDER) {
+    for (const key of ALL_FRANCHISE_ORDER) {
       teamRegistry.set(key, normalizeTeamSpec(key, 'blue'));
     }
     for (const key of TEAM_ORDER) {
       teamRegistry.set(key, normalizeTeamSpec(key, key));
+    }
+
+    function readStoredEnabledDivisions() {
+      try {
+        const raw = JSON.parse(localStorage.getItem('hsim_play_settings') || '{}');
+        return normalizeEnabledDivisions(raw && raw.enabledDivisions);
+      } catch (_) {
+        return [...DEFAULT_ENABLED_DIVISIONS];
+      }
+    }
+
+    let activeEnabledDivisions = readStoredEnabledDivisions();
+    let classicDivMenuOpen = false;
+
+    function persistEnabledDivisionsFromClassic(nextDivs) {
+      activeEnabledDivisions = normalizeEnabledDivisions(nextDivs);
+      try {
+        const cur = JSON.parse(localStorage.getItem('hsim_play_settings') || '{}');
+        cur.enabledDivisions = activeEnabledDivisions;
+        localStorage.setItem('hsim_play_settings', JSON.stringify(cur));
+      } catch (_) { /* ignore */ }
+      if (playHubRef && typeof playHubRef.setEnabledDivisionsExternal === 'function') {
+        playHubRef.setEnabledDivisionsExternal(activeEnabledDivisions);
+      }
+      renderClassicDivisionsBar();
+      refreshAllTeamDropdowns();
+    }
+
+    function renderClassicDivisionsBar() {
+      const bar = document.getElementById('classicDivisionsBar');
+      if (!bar) return;
+      const enabledSet = new Set(activeEnabledDivisions);
+      const activeObjs = LEAGUE_DIVISIONS.filter(d => enabledSet.has(d.id));
+      const totalTeams = activeObjs.reduce((n, d) => n + d.teamIds.length, 0);
+      bar.innerHTML = `
+        <div class="ph-divbar-head">
+          <button type="button" class="ph-divtoggle" data-cdiv-act="toggleMenu">
+            <span>☑ Divisions Included (${activeObjs.length}/${LEAGUE_DIVISIONS.length} • ${totalTeams} Teams)</span>
+            <span>${classicDivMenuOpen ? '▴' : '▾'}</span>
+          </button>
+          <div class="ph-divsummary">
+            ${activeObjs.map(d => `<span class="ph-divpill">✓ ${d.icon} ${d.label} (${d.teamIds.length})</span>`).join('')}
+          </div>
+        </div>
+        ${classicDivMenuOpen ? `
+          <div class="ph-divchecks">
+            ${LEAGUE_DIVISIONS.map(d => {
+              const on = enabledSet.has(d.id);
+              return `<button type="button" class="ph-divcheck ${on ? 'ph-on' : ''}" data-cdiv-act="toggleDiv" data-cdiv-id="${d.id}">
+                <span class="ph-box">${on ? '✓' : ''}</span>
+                <span>${d.icon} ${d.label}</span>
+                <em>(${d.teamIds.length})</em>
+              </button>`;
+            }).join('')}
+            <button type="button" class="ph-btn ph-sm" data-cdiv-act="preset" data-cdiv-id="lotr">LOTR Only</button>
+            <button type="button" class="ph-btn ph-sm" data-cdiv-act="preset" data-cdiv-id="all">All 5 (65)</button>
+          </div>` : ''}`;
+    }
+
+    const classicDivBarEl = document.getElementById('classicDivisionsBar');
+    if (classicDivBarEl) {
+      classicDivBarEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-cdiv-act]');
+        if (!btn) return;
+        const act = btn.dataset.cdivAct;
+        const id = btn.dataset.cdivId;
+        if (act === 'toggleMenu') {
+          classicDivMenuOpen = !classicDivMenuOpen;
+          renderClassicDivisionsBar();
+        } else if (act === 'toggleDiv' && id) {
+          const has = activeEnabledDivisions.includes(id);
+          if (has && activeEnabledDivisions.length <= 1) return;
+          const next = has ? activeEnabledDivisions.filter(x => x !== id) : [...activeEnabledDivisions, id];
+          persistEnabledDivisionsFromClassic(next);
+        } else if (act === 'preset') {
+          persistEnabledDivisionsFromClassic(id === 'all' ? LEAGUE_DIVISIONS.map(d => d.id) : [...DEFAULT_ENABLED_DIVISIONS]);
+        }
+      });
     }
 
     let appMode = 'menu'; // 'menu' | 'test' | 'game'
@@ -882,6 +967,10 @@
         style: traits.style,
         overall: tpl.overall || 85,
         title: tpl.title || `${tpl.role} (${tpl.overall || 85} OVR)`,
+        special_ability: tpl.special_ability || null,
+        ability_effect: tpl.ability_effect || null,
+        skillDeltas: Array.isArray(tpl.skillDeltas) ? [...tpl.skillDeltas] : null,
+        look: tpl.look || null,
         isCaptain: Boolean(tpl.isCaptain),
         num: resolvePlayerNumber({ player_id: pid, name: tpl.name, num: tpl.num }),
         isGoalie: tpl.role === 'G',
@@ -913,21 +1002,29 @@
     }
 
     function refreshAllTeamDropdowns() {
+      renderClassicDivisionsBar();
       const renderOpt = t => {
         const names = t.players.map(p => p.name).join(', ');
         return `<option value="${t.teamId}">${t.name} (${names})</option>`;
       };
-      const mehlSet = new Set(MEHL_FRANCHISE_ORDER);
+      const allFranchiseSet = new Set(ALL_FRANCHISE_ORDER);
       const fellowshipSet = new Set(TEAM_ORDER);
       const customTeams = Array.from(teamRegistry.values()).filter(
-        t => !mehlSet.has(t.teamId) && !fellowshipSet.has(t.teamId)
+        t => !allFranchiseSet.has(t.teamId) && !fellowshipSet.has(t.teamId)
       );
+
+      const enabledDivSet = new Set(normalizeEnabledDivisions(activeEnabledDivisions));
+      const enabledFranchisePool = getTeamIdsForDivisions(activeEnabledDivisions);
+      const selectableSet = new Set([...enabledFranchisePool, ...TEAM_ORDER, ...customTeams.map(t => t.teamId)]);
 
       let optionsHtml = '';
       if (customTeams.length > 0) {
         optionsHtml += `<optgroup label="Loaded Matchup Teams">${customTeams.map(renderOpt).join('')}</optgroup>`;
       }
-      optionsHtml += `<optgroup label="MEHL Franchises (17)">${MEHL_FRANCHISE_ORDER.map(k => renderOpt(teamRegistry.get(k))).join('')}</optgroup>`;
+      for (const div of LEAGUE_DIVISIONS) {
+        if (!enabledDivSet.has(div.id)) continue;
+        optionsHtml += `<optgroup label="${div.icon} ${div.label} (${div.teamIds.length})">${div.teamIds.map(k => renderOpt(getTeamObj(k))).join('')}</optgroup>`;
+      }
       optionsHtml += `<optgroup label="Fellowship Color Teams (8)">${TEAM_ORDER.map(k => renderOpt(teamRegistry.get(k))).join('')}</optgroup>`;
 
       const selL = document.getElementById('selectTeamLeft');
@@ -935,17 +1032,19 @@
       const menuA = document.getElementById('menuSelectAway');
       const menuH = document.getElementById('menuSelectHome');
 
-      const prevA = menuA.value || 'buckland';
-      const prevH = menuH.value || 'rivendell';
+      const prevA = menuA.value || enabledFranchisePool[0] || 'buckland';
+      const prevH = menuH.value || enabledFranchisePool[1] || 'rivendell';
       selL.innerHTML = optionsHtml;
       selR.innerHTML = optionsHtml;
       menuA.innerHTML = optionsHtml;
       menuH.innerHTML = optionsHtml;
 
-      selL.value = teamRegistry.has(state.matchup.left) ? state.matchup.left : 'blue';
-      selR.value = teamRegistry.has(state.matchup.right) ? state.matchup.right : 'red';
-      menuA.value = teamRegistry.has(prevA) ? prevA : 'buckland';
-      menuH.value = teamRegistry.has(prevH) ? prevH : 'rivendell';
+      selL.value = selectableSet.has(state.matchup.left) ? state.matchup.left : 'blue';
+      selR.value = selectableSet.has(state.matchup.right) ? state.matchup.right : 'red';
+      const nextA = selectableSet.has(prevA) ? prevA : (enabledFranchisePool[0] || 'buckland');
+      const nextH = (selectableSet.has(prevH) && prevH !== nextA) ? prevH : (enabledFranchisePool.find(k => k !== nextA) || 'rivendell');
+      menuA.value = nextA;
+      menuH.value = nextH;
       updateMenuMatchupPreview();
     }
 
@@ -2226,7 +2325,7 @@
       const chosen = e.target.value;
       const homeSel = document.getElementById('menuSelectHome');
       if (chosen === homeSel.value) {
-        homeSel.value = [...MEHL_FRANCHISE_ORDER, ...TEAM_ORDER].find(k => k !== chosen) || 'rivendell';
+        homeSel.value = [...getTeamIdsForDivisions(activeEnabledDivisions), ...TEAM_ORDER].find(k => k !== chosen) || 'rivendell';
       }
       updateMenuMatchupPreview();
     });
@@ -2234,7 +2333,7 @@
       const chosen = e.target.value;
       const awaySel = document.getElementById('menuSelectAway');
       if (chosen === awaySel.value) {
-        awaySel.value = [...MEHL_FRANCHISE_ORDER, ...TEAM_ORDER].find(k => k !== chosen) || 'buckland';
+        awaySel.value = [...getTeamIdsForDivisions(activeEnabledDivisions), ...TEAM_ORDER].find(k => k !== chosen) || 'buckland';
       }
       updateMenuMatchupPreview();
     });
@@ -2765,6 +2864,11 @@
           MEHL_FRANCHISE_ORDER,
           TEAM_ORDER,
           getTeamObj,
+          onDivisionsChanged: nextDivs => {
+            activeEnabledDivisions = normalizeEnabledDivisions(nextDivs);
+            renderClassicDivisionsBar();
+            refreshAllTeamDropdowns();
+          },
           getTeamCrest: key => {
             const obj = getTeamObj(key);
             const tid = (obj && obj.teamId) || key;

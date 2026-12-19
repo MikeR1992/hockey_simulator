@@ -21,7 +21,7 @@
 // Server endpoints: GET /api/saves, GET|PUT|DELETE /api/saves/<slug>
 // Local keys: `hsim_save_<slug>` (full JSON) + `hsim_saves_index` (array of list entries)
 
-import { slugify, uniqueSlug, SAVE_VERSION } from './league.js';
+import { slugify, uniqueSlug, SAVE_VERSION, migrateSave } from './league.js';
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const LOCAL_PREFIX = 'hsim_save_';
@@ -76,6 +76,7 @@ export class SaveStore {
         if (info && info.ok === true) {
           this.serverInfo = info;
           this.backend = 'server';
+          try { await this._syncLocalToServer(); } catch (_) { /* best effort */ }
         }
       }
     } catch (_) {
@@ -86,9 +87,14 @@ export class SaveStore {
 
   static validate(obj) {
     if (!obj || typeof obj !== 'object') throw new Error('Save is not an object');
-    if (obj.version !== SAVE_VERSION) throw new Error(`Unsupported save version: ${obj.version}`);
+    if (obj.version !== undefined && obj.version !== null) {
+      if (!Number.isInteger(obj.version) || obj.version < 1 || obj.version > SAVE_VERSION + 2) {
+        throw new Error(`Unsupported save version: ${obj.version}`);
+      }
+    }
     if (obj.kind !== 'season' && obj.kind !== 'playoffs') throw new Error(`Unknown save kind: ${obj.kind}`);
     if (!Array.isArray(obj.schedule) || !obj.teams || typeof obj.teams !== 'object') throw new Error('Save is missing schedule/teams');
+    migrateSave(obj);
     return true;
   }
 
@@ -100,7 +106,7 @@ export class SaveStore {
     return { status: res.status, ok: res.ok, body };
   }
 
-  // ---------------- local helpers ----------------
+  // ---------------- local helpers & mirror sync ----------------
   _readIndex() {
     try {
       const arr = JSON.parse(this.storage.getItem(LOCAL_INDEX) || '[]');
@@ -112,13 +118,71 @@ export class SaveStore {
     this.storage.setItem(LOCAL_INDEX, JSON.stringify(arr));
   }
 
+  _mirrorToLocal(saveObj, jsonStr = null) {
+    try {
+      const json = jsonStr || JSON.stringify(saveObj);
+      this.storage.setItem(LOCAL_PREFIX + saveObj.slug, json);
+      const idx = this._readIndex().filter(e => e.slug !== saveObj.slug);
+      idx.push(listEntry(saveObj));
+      this._writeIndex(idx);
+    } catch (_) {
+      // Best-effort browser mirror when server is primary backend
+    }
+  }
+
+  _removeFromLocal(slug) {
+    try {
+      this.storage.removeItem(LOCAL_PREFIX + slug);
+      this._writeIndex(this._readIndex().filter(e => e.slug !== slug));
+    } catch (_) { /* ignore */ }
+  }
+
+  async _syncLocalToServer(serverList = null) {
+    if (this.backend !== 'server') return serverList;
+    const localIdx = this._readIndex();
+    if (!localIdx.length) return serverList;
+    let srv = serverList;
+    if (!srv) {
+      const { ok, body } = await this._api('/api/saves');
+      if (!ok || !body || !body.ok) return null;
+      srv = body.saves || [];
+    }
+    const srvBySlug = new Map(srv.map(s => [s.slug, s]));
+    let pushed = false;
+    for (const entry of localIdx) {
+      const slug = entry && entry.slug;
+      if (!SLUG_RE.test(String(slug || ''))) continue;
+      const raw = this.storage.getItem(LOCAL_PREFIX + slug);
+      if (!raw) continue;
+      let localObj;
+      try {
+        localObj = JSON.parse(raw);
+        SaveStore.validate(localObj);
+      } catch (_) { continue; }
+      const srvEntry = srvBySlug.get(slug);
+      if (!srvEntry || ts(localObj.updatedAt) > ts(srvEntry.updatedAt)) {
+        const { ok } = await this._api(`/api/saves/${encodeURIComponent(slug)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(localObj)
+        });
+        if (ok) pushed = true;
+      }
+    }
+    if (pushed) {
+      const { ok, body } = await this._api('/api/saves');
+      if (ok && body && body.ok) return body.saves || [];
+    }
+    return srv;
+  }
+
   // ---------------- public API ----------------
   async list() {
     let saves;
     if (this.backend === 'server') {
       const { ok, body } = await this._api('/api/saves');
       if (!ok || !body || !body.ok) throw new Error((body && body.error) || 'Failed to list saves');
-      saves = body.saves || [];
+      saves = (await this._syncLocalToServer(body.saves || [])) || (body.saves || []);
     } else {
       saves = this._readIndex();
     }
@@ -129,13 +193,27 @@ export class SaveStore {
     if (!SLUG_RE.test(String(slug || ''))) return null;
     if (this.backend === 'server') {
       const { status, ok, body } = await this._api(`/api/saves/${encodeURIComponent(slug)}`);
-      if (status === 404) return null;
+      if (status === 404) {
+        const localRaw = this.storage.getItem(LOCAL_PREFIX + slug);
+        if (!localRaw) return null;
+        try {
+          const obj = migrateSave(JSON.parse(localRaw));
+          await this._api(`/api/saves/${encodeURIComponent(slug)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(obj)
+          });
+          return obj;
+        } catch (_) { return null; }
+      }
       if (!ok) throw new Error((body && body.error) || `Failed to load save ${slug}`);
-      return body;
+      const migrated = migrateSave(body);
+      this._mirrorToLocal(migrated);
+      return migrated;
     }
     const raw = this.storage.getItem(LOCAL_PREFIX + slug);
     if (!raw) return null;
-    try { return JSON.parse(raw); } catch (_) { return null; }
+    try { return migrateSave(JSON.parse(raw)); } catch (_) { return null; }
   }
 
   async exists(slug) {
@@ -160,6 +238,7 @@ export class SaveStore {
         body: json
       });
       if (!ok || !body || !body.ok) throw new Error((body && body.error) || 'Failed to save');
+      this._mirrorToLocal(saveObj, json);
       return saveObj;
     }
     try {
@@ -178,10 +257,10 @@ export class SaveStore {
     if (this.backend === 'server') {
       const { ok, body } = await this._api(`/api/saves/${encodeURIComponent(slug)}`, { method: 'DELETE' });
       if (!ok) throw new Error((body && body.error) || 'Failed to delete save');
+      this._removeFromLocal(slug);
       return true;
     }
-    this.storage.removeItem(LOCAL_PREFIX + slug);
-    this._writeIndex(this._readIndex().filter(e => e.slug !== slug));
+    this._removeFromLocal(slug);
     return true;
   }
 

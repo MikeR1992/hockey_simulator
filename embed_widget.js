@@ -48,6 +48,7 @@ import { getTeamLogoSrc, getTeamLogoImage, onLogoLoaded, registerTeamLogoOverrid
 import { HockeyRenderer3D } from './renderer3d.js';
 import {
   MEHL_FRANCHISE_ORDER,
+  ALL_FRANCHISE_ORDER,
   normalizeMatchupInput,
   normalizeTeamSpec,
   formatClockMMSS,
@@ -563,7 +564,7 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
     }
   });
   const teamRegistry = new Map();
-  for (const key of MEHL_FRANCHISE_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, 'blue'));
+  for (const key of ALL_FRANCHISE_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, 'blue'));
   for (const key of TEAM_ORDER) teamRegistry.set(key, normalizeTeamSpec(key, key));
 
   let lastGameResult = null;

@@ -175,11 +175,13 @@ export function mergeStaticLeafMeshes(container, stopNames = _EMPTY_SET, exclude
   }
 }
 
+import { EXPANSION_FRANCHISE_TEAMS, EXPANSION_PLAYER_LOOKS } from './divisions_rosters.js';
+
 export function normalizeCharKey(raw) {
   return String(raw || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 }
 
-// Default coaches for all 17 official MEHL franchises + 8 Fellowship/Color teams
+// Default coaches for all 17 official MEHL franchises + 8 Fellowship/Color teams + 48 Expansion franchises
 export const DEFAULT_TEAM_COACHES = {
   minastirith: 'Will Whitfoot',
   breeland: 'Gaffer Gamgee',
@@ -208,6 +210,9 @@ export const DEFAULT_TEAM_COACHES = {
   black: 'Treebeard',
   white: 'Saruman'
 };
+for (const [tid, ft] of Object.entries(EXPANSION_FRANCHISE_TEAMS)) {
+  if (ft && ft.coach) DEFAULT_TEAM_COACHES[tid] = ft.coach;
+}
 
 // Tailored physical builds for all remaining MEHL players (merged into KNOWN_PLAYER_BUILDS)
 export const CUSTOM_PLAYER_BUILDS = {
@@ -883,8 +888,11 @@ export function applyProceduralPlayerCustomization(modelRoot, player) {
         addCone(cg, 0.28, 0.06, 0.88, 0.78, -0.56, 0, hairMedBr, 0, 0, -2.9, 10);
         return;
       }
-      default:
+      default: {
+        const expLook = player.look || EXPANSION_PLAYER_LOOKS[key] || null;
+        if (expLook) applyExpansionGoalieLook(cg, headPiv, expLook);
         return;
+      }
     }
   }
 
@@ -1410,8 +1418,209 @@ export function applyProceduralPlayerCustomization(modelRoot, player) {
       addRangerHood(cg, getMat(0x3b2a1e, 0.78, 0.05));
       break;
     }
-    default:
+    default: {
+      const expLook = player.look || EXPANSION_PLAYER_LOOKS[key] || null;
+      if (expLook) {
+        applyExpansionSkaterLook(cg, tg, expLook, setSkaterBareHead);
+      }
       break;
+    }
+  }
+}
+
+function applyExpansionGoalieLook(cg, headPiv, look) {
+  const kind = look.kind || 'human';
+  const skinMat = getMat(look.skin ?? look.metal ?? 0xf2c6a6, look.metal != null ? 0.28 : 0.52, look.metal != null ? 0.65 : 0.0);
+  const headMesh = headPiv.getObjectByName('Head');
+  if (headMesh) headMesh.material = skinMat;
+
+  if (kind === 'zoidberg') {
+    for (const tz of [-0.36, -0.18, 0, 0.18, 0.36]) {
+      addCone(cg, 0.10, 0.04, 0.55, 0.84, -0.18, tz, skinMat, 0, 0, -0.25, 8);
+    }
+  } else if (kind === 'nibbler') {
+    addCone(cg, 0.07, 0.05, 0.58, 0.22, 1.48, 0, getMat(0x18181b, 0.5, 0));
+    addSphere(cg, 0.17, 0.26, 1.82, 0, getMat(0xf8fafc, 0.2, 0));
+    addSphere(cg, 0.08, 0.40, 1.82, 0, getMat(0x090b0f, 0.2, 0));
+  } else if (kind === 'robot_santa') {
+    addCone(cg, 0.88, 0.08, 1.45, -0.10, 1.65, 0, getMat(0xdc2626, 0.65, 0), 0, 0, 0.22, 14);
+    addSphere(cg, 0.20, -0.32, 2.35, 0, getMat(0xf8fafc, 0.8, 0));
+  } else if (kind === 'bmo') {
+    addBox(cg, 1.50, 1.56, 1.46, 0.05, 0.72, 0, getMat(0x14b8a6, 0.42, 0.18));
+    addBox(cg, 0.12, 0.82, 1.12, 0.80, 0.88, 0, getMat(0xa7f3d0, 0.25, 0.05));
+  } else if (kind === 'borg' || kind === 'borg_human') {
+    addSphere(cg, 0.18, 0.78, 0.72, 0.30, getMat(0x22c55e, 0.15, 0.2, { emissive: 0x16a34a, emissiveIntensity: 0.6 }));
+  } else if (kind === 'vulcan') {
+    addPointedEars(cg, skinMat, 1.05);
+  } else if (look.crown != null) {
+    addCirclet(cg, getMat(look.crown, 0.28, 0.68), 1.24);
+  } else if (look.hat != null) {
+    addCone(cg, 1.24, 0.76, 0.56, -0.02, 1.42, 0, getMat(look.hat, 0.65, 0), 0, 0, 0, 14);
+  } else if (look.hair != null) {
+    addBox(cg, 0.50, 1.05, 1.48, -0.62, 0.02, 0, getMat(look.hair, 0.48, 0.04));
+  }
+}
+
+function applyExpansionSkaterLook(cg, tg, look, setSkaterBareHead) {
+  const kind = look.kind || 'human';
+  const skinHex = look.skin ?? look.metal ?? 0xf2c6a6;
+  const isMetal = look.metal != null || kind.startsWith('robot') || kind === 'bmo';
+  const skinMat = getMat(skinHex, isMetal ? 0.26 : 0.50, isMetal ? 0.70 : 0.02);
+  const hairMat = look.hair != null ? getMat(look.hair, 0.46, 0.04) : null;
+
+  setSkaterBareHead(skinMat);
+
+  if (kind === 'robot' || kind === 'robot_horns') {
+    addCone(cg, 0.74, 0.72, 1.38, 0.02, 0.72, 0, skinMat, 0, 0, 0, 16);
+    addBox(cg, 0.26, 0.34, 1.04, 0.72, 0.76, 0, getMat(0x0f172a, 0.35, 0.4));
+    const eyeMat = getMat(look.visor ?? 0xfef08a, 0.15, 0.1, { emissive: look.visor ?? 0xeab308, emissiveIntensity: 0.35 });
+    for (const s of [-1, 1]) addSphere(cg, 0.13, 0.82, 0.76, s * 0.24, eyeMat, 0.6, 1, 1, false);
+    addBox(cg, 0.12, 0.22, 0.66, 0.76, 0.34, 0, getMat(0xf8fafc, 0.3, 0.2));
+    if (look.antenna) {
+      addCone(cg, 0.07, 0.04, 0.62, 0.0, 1.65, 0, skinMat);
+      addSphere(cg, 0.11, 0.0, 1.98, 0, skinMat);
+    }
+    if (kind === 'robot_horns') {
+      const hornMat = getMat(0x991b1b, 0.3, 0.5);
+      for (const s of [-1, 1]) addCone(cg, 0.13, 0.02, 0.65, 0.12, 1.62, s * 0.42, hornMat, s * -0.25, 0, 0, 8);
+    }
+    if (look.siren) {
+      addSphere(cg, 0.20, 0.0, 1.54, 0, getMat(0xef4444, 0.2, 0.1, { emissive: 0xdc2626, emissiveIntensity: 0.5 }));
+    }
+    if (look.goatee) addCone(cg, 0.14, 0.02, 0.34, 0.80, 0.08, 0, getMat(0x1e293b, 0.3, 0.6), 0, 0, Math.PI, 6);
+    if (look.crown != null) addCirclet(cg, getMat(look.crown, 0.28, 0.68), 1.38);
+    return;
+  }
+
+  if (kind === 'cyclops') {
+    addSphere(cg, 0.30, 0.72, 0.66, 0, getMat(0xf8fafc, 0.2, 0), 0.55, 1.0, 1.05, false);
+    addSphere(cg, 0.13, 0.88, 0.66, 0, getMat(0x090b0f, 0.2, 0), 0.5, 1, 1, false);
+    if (hairMat) {
+      addSphere(cg, 0.86, -0.08, 0.80, 0, hairMat, 1.05, 0.94, 1.04);
+      if (look.ponytail) {
+        addCone(cg, 0.36, 0.12, 1.55, -0.88, 0.72, 0, hairMat, 0, 0, 0.85, 10);
+      } else {
+        addCollarHair(cg, hairMat);
+      }
+    }
+    return;
+  }
+
+  if (kind === 'jar_head') {
+    addFace(cg, skinMat, 0x1e293b, hairMat);
+    if (hairMat) addSphere(cg, 0.83, -0.05, 0.82, 0, hairMat, 1.02, 0.88, 1.02);
+    const glassJar = getMat(0x7dd3fc, 0.10, 0.15, { transparent: true, opacity: 0.34 });
+    addCone(cg, 0.98, 0.98, 1.66, 0.0, 0.70, 0, glassJar, 0, 0, 0, 18);
+    addCone(cg, 1.04, 1.04, 0.24, 0.0, -0.08, 0, getMat(0x64748b, 0.3, 0.7), 0, 0, 0, 18);
+    return;
+  }
+
+  if (kind === 'finn_hat') {
+    const hatMat = getMat(look.hatHex ?? 0xf8fafc, 0.75, 0.02);
+    addSphere(cg, 0.92, -0.02, 0.70, 0, hatMat, 1.08, 1.06, 1.08);
+    addSphere(cg, 0.56, 0.44, 0.56, 0, skinMat, 0.65, 0.82, 0.95, false);
+    addFace(cg, skinMat, 0x0f172a, null, { noBrows: true });
+    for (const s of [-1, 1]) addSphere(cg, 0.24, 0.04, 1.44, s * 0.58, hatMat);
+    if (tg && !look.hatHex) addBox(tg, 0.62, 1.45, 1.56, -0.78, 0.28, 0, getMat(0x22c55e, 0.65, 0.02));
+    return;
+  }
+
+  if (kind === 'jake_dog') {
+    addFace(cg, skinMat, 0x090b0f, null, { bigEyes: true, noBrows: true });
+    for (const s of [-1, 1]) {
+      addSphere(cg, 0.26, 0.76, 0.44, s * 0.20, skinMat, 0.8, 0.7, 0.9, false);
+      addBox(cg, 0.36, 0.72, 0.18, 0.02, 0.48, s * 0.84, skinMat, s * 0.16, 0, 0);
+    }
+    if (look.hat != null) addCone(cg, 0.94, 0.86, 0.38, 0.06, 1.24, 0, getMat(look.hat, 0.6, 0), 0, 0, -0.08, 14);
+    return;
+  }
+
+  if (kind === 'ice_king') {
+    const whiteMat = getMat(0xf8fafc, 0.55, 0);
+    addFace(cg, skinMat, 0x0f172a, whiteMat);
+    addCone(cg, 0.14, 0.03, 0.62, 0.96, 0.52, 0, skinMat, 0, 0, -Math.PI / 2, 8);
+    addLongFlowingHair(cg, whiteMat, 1.85, true);
+    addDwarfLongBeard(cg, whiteMat, null, false, true);
+    const crownMat = getMat(look.crown ?? 0xfacc15, 0.25, 0.72);
+    addCone(cg, 0.86, 0.78, 0.62, 0, 1.26, 0, crownMat, 0, 0, 0, 14);
+    for (const s of [-1, 0, 1]) {
+      addCone(cg, 0.20, 0.02, 0.58, 0.34 - Math.abs(s) * 0.18, 1.76, s * 0.46, crownMat, 0, 0, 0, 8);
+      addSphere(cg, 0.09, 0.78 - Math.abs(s) * 0.16, 1.32, s * 0.42, getMat(0xdc2626, 0.2, 0.2), 0.6, 1.2, 1, false);
+    }
+    return;
+  }
+
+  if (kind === 'penguin') {
+    const blk = getMat(0x0f172a, 0.55, 0.05);
+    const wht = getMat(0xf8fafc, 0.55, 0.02);
+    setSkaterBareHead(blk);
+    addSphere(cg, 0.68, 0.32, 0.54, 0, wht, 0.75, 0.92, 0.88, false);
+    addCone(cg, 0.20, 0.03, 0.48, 0.96, 0.50, 0, getMat(0xf59e0b, 0.4, 0.1), 0, 0, -Math.PI / 2, 8);
+    for (const s of [-1, 1]) addSphere(cg, 0.11, 0.78, 0.68, s * 0.26, blk, 0.6, 1, 1, false);
+    return;
+  }
+
+  if (kind === 'lich_skull') {
+    addFace(cg, skinMat, 0x84cc16, null, { noBrows: true });
+    const hornMat = getMat(0x44403c, 0.65, 0.1);
+    for (const s of [-1, 1]) {
+      addCone(cg, 0.20, 0.05, 1.05, 0.08, 1.42, s * 0.68, hornMat, s * -0.58, 0, -0.22, 10);
+    }
+    if (look.crown != null) addCirclet(cg, getMat(look.crown, 0.35, 0.55), 1.04);
+    if (look.hat != null) addCone(cg, 1.45, 0.82, 0.35, 0, 1.18, 0, getMat(look.hat, 0.75, 0), 0, 0, 0, 16);
+    return;
+  }
+
+  // Humanoid / Alien / Star Trek / Medical / Ooo base face
+  const eyeHex = kind === 'android' ? 0xfacc15 : (kind === 'vampire' ? 0xdc2626 : 0x1e293b);
+  addFace(cg, skinMat, eyeHex, hairMat, { bigEyes: Boolean(look.bigEyes), noBrows: kind === 'changeling' || kind === 'lemon' });
+
+  if (kind === 'glasses_bald') {
+    const gMat = getMat(look.glasses ?? 0xbae6fd, 0.15, 0.2, { transparent: true, opacity: 0.72 });
+    for (const s of [-1, 1]) addSphere(cg, 0.23, 0.82, 0.66, s * 0.26, gMat, 0.45, 1, 1, false);
+  } else if (kind === 'vulcan' || kind === 'vampire' || kind === 'princess') {
+    addPointedEars(cg, skinMat, kind === 'vulcan' ? 1.08 : 0.92);
+  } else if (kind === 'ferengi') {
+    for (const s of [-1, 1]) addSphere(cg, 0.46, 0.04, 0.62, s * 0.84, skinMat, 0.95, 1.15, 0.48);
+  } else if (kind === 'klingon') {
+    addBox(cg, 0.22, 0.38, 0.34, 0.76, 0.98, 0, getMat(0x5c361e, 0.6, 0));
+  } else if (kind === 'cardassian') {
+    addSphere(cg, 0.14, 0.82, 0.88, 0, skinMat, 0.5, 1.2, 0.8, false);
+    for (const s of [-1, 1]) addBox(cg, 0.22, 0.52, 0.12, 0.52, 0.78, s * 0.64, skinMat);
+  } else if (kind === 'borg' || kind === 'borg_human') {
+    addBox(cg, 0.34, 0.36, 0.46, 0.66, 0.68, 0.28, getMat(0x334155, 0.3, 0.7));
+    addSphere(cg, 0.12, 0.86, 0.68, 0.28, getMat(0x22c55e, 0.15, 0.1, { emissive: 0x16a34a, emissiveIntensity: 0.65 }), 0.6, 1, 1, false);
+  } else if (kind === 'alien_horned') {
+    for (const s of [-1, 1]) addCone(cg, 0.13, 0.02, 0.52, 0.28, 1.26, s * 0.46, getMat(0xe7e5e4, 0.4, 0.1), s * -0.25, 0, -0.2, 8);
+  } else if (kind === 'unicorn') {
+    addCone(cg, 0.12, 0.01, 0.82, 0.62, 1.42, 0, getMat(0xfef08a, 0.25, 0.4), 0, 0, -0.45, 8);
+  } else if (kind === 'flame_elemental') {
+    const flameMat = getMat(look.hair ?? 0xf97316, 0.2, 0, { emissive: look.hair ?? 0xea580c, emissiveIntensity: 0.45 });
+    addCone(cg, 0.78, 0.08, 1.35, -0.04, 1.38, 0, flameMat, 0, 0, 0.12, 10);
+  }
+
+  // Hair styles
+  if (hairMat && kind !== 'bald' && kind !== 'glasses_bald' && kind !== 'flame_elemental') {
+    if (look.heartHair) {
+      for (const s of [-1, 1]) addSphere(cg, 0.62, -0.06, 1.18, s * 0.42, hairMat, 1.0, 1.15, 0.95);
+    } else if (kind === 'vampire' || kind === 'princess' || kind === 'klingon') {
+      addLongFlowingHair(cg, hairMat, 1.75, true);
+    } else if (look.spikyFront) {
+      addSphere(cg, 0.85, -0.06, 0.80, 0, hairMat, 1.04, 0.92, 1.03);
+      addCone(cg, 0.34, 0.06, 0.62, 0.64, 1.16, 0, hairMat, 0, 0, -0.58, 8);
+    } else {
+      addCollarHair(cg, hairMat);
+    }
+  }
+
+  if (look.beard && hairMat) addTrimmedBeard(cg, hairMat);
+  if (look.mustache && hairMat) addBox(cg, 0.22, 0.12, 0.54, 0.80, 0.40, 0, hairMat);
+  if (look.bandana != null) addCone(cg, 0.89, 0.89, 0.24, -0.01, 0.92, 0, getMat(look.bandana, 0.55, 0.05), 0, 0, 0, 16);
+  if (look.crown != null) addCirclet(cg, getMat(look.crown, 0.26, 0.72), 1.02);
+  if (look.hat != null) {
+    const hMat = getMat(look.hat, 0.68, 0.04);
+    addCone(cg, 1.42, 0.84, 0.16, -0.02, 1.12, 0, hMat, 0, 0, 0, 16);
+    addCone(cg, 0.78, 0.14, 1.15, -0.08, 1.68, 0, hMat, 0, 0, 0.12, 14);
   }
 }
 

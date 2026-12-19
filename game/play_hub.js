@@ -19,6 +19,12 @@ import { NetClient, fetchServerInfo, isLoopbackHost, getStoredPlayerName, setSto
 import * as League from './league.js';
 import { SaveStore } from './saves.js';
 import { simulateMatchups } from './sim_pool.js';
+import {
+  LEAGUE_DIVISIONS,
+  DEFAULT_ENABLED_DIVISIONS,
+  normalizeEnabledDivisions,
+  getTeamIdsForDivisions
+} from '../mehl_bridge.js';
 
 const GAME_LENGTHS = {
   broadcast20: { label: '20:00 broadcast clock (~4 min)', periodDurationSec: 1200, clockRate: 20 },
@@ -50,12 +56,27 @@ const pingClass = ms => (ms == null ? 'ph-dot-gray' : ms < 80 ? 'ph-dot-green' :
 const SFX_LOCAL_ONLY = new Set(['updateSkating', 'ensureContext', 'setEnabled', 'setVolume', 'setCommentaryDucking']);
 
 function loadSettings() {
-  const def = { gameLength: 'broadcast20', craziness: 2, booth: 'voice', overtime: true, pregame: false, replays: true, cutscenes: true, camera: 'game', immersive: true, seriesLength: 7, playoffTeams: 8, gamesPerTeam: 16 };
+  const def = {
+    gameLength: 'broadcast20',
+    craziness: 2,
+    booth: 'voice',
+    overtime: true,
+    pregame: false,
+    replays: true,
+    cutscenes: true,
+    camera: 'game',
+    immersive: true,
+    seriesLength: 7,
+    playoffTeams: 8,
+    gamesPerTeam: 16,
+    enabledDivisions: [...DEFAULT_ENABLED_DIVISIONS]
+  };
   try {
     const merged = { ...def, ...(JSON.parse(localStorage.getItem('hsim_play_settings') || '{}')) };
     const cz = Number(merged.craziness);
     merged.craziness = (cz === 0 || cz === 1 || cz === 2) ? cz : 2;
     if (!['voice', 'captions', 'off'].includes(merged.booth)) merged.booth = 'voice';
+    merged.enabledDivisions = normalizeEnabledDivisions(merged.enabledDivisions);
     return merged;
   } catch (_) { return def; }
 }
@@ -92,10 +113,13 @@ class PlayHub {
     this.toasts = [];
     this.settings = loadSettings();
     this.playerName = getStoredPlayerName(isLoopbackHost() ? 'Host' : '');
+    const initDivs = normalizeEnabledDivisions(this.settings.enabledDivisions);
+    const initPool = getTeamIdsForDivisions(initDivs);
     this.model = {
       screen: 'home',
       focus: 0,
-      ts: { mode: 'exhibition', away: 'buckland', home: 'rivendell', locked: false, title: 'Exhibition' },
+      divMenuOpen: false,
+      ts: { mode: 'exhibition', away: initPool.includes('buckland') ? 'buckland' : (initPool[0] || 'buckland'), home: initPool.includes('rivendell') ? 'rivendell' : (initPool[1] || initPool[0] || 'rivendell'), locked: false, title: 'Exhibition' },
       busy: null,
       league: null,
       saves: [],
@@ -103,10 +127,10 @@ class PlayHub {
       paused: false,
       matchActive: false,
       showHelp: false,
-      seasonSetup: { name: '', gamesPerTeam: this.settings.gamesPerTeam, userTeams: [] },
-      playoffSetup: { name: '', teams: this.settings.playoffTeams, seriesLength: this.settings.seriesLength, userTeams: [] }
+      seasonSetup: { name: '', gamesPerTeam: this.settings.gamesPerTeam, divisions: [...initDivs], userTeams: [] },
+      playoffSetup: { name: '', teams: this.settings.playoffTeams, seriesLength: this.settings.seriesLength, divisions: [...initDivs], userTeams: [] }
     };
-    this.teamList = [...api.MEHL_FRANCHISE_ORDER, ...api.TEAM_ORDER];
+    this.teamList = [...initPool, ...api.TEAM_ORDER];
     this._savedPresentation = null;
     this._cutSkipSeq = -1;
     this._cutSkipVotes = new Set();
@@ -1124,10 +1148,34 @@ class PlayHub {
       case 'skipPres': if (this.api.isPresentationActive()) this._voteOrSkipPresentation(null, from); break;
       case 'nextAngle': if (this.api.nextReplayAngle) this.api.nextReplayAngle(); break;
       case 'classic': this.hide(); this.api.openClassicMenu(); break;
-      case 'exhibition':
-        m.ts = { mode: 'exhibition', away: m.ts.away || 'buckland', home: m.ts.home || 'rivendell', locked: false, allowedSides: ['left', 'right'], title: 'Exhibition' };
+      case 'exhibition': {
+        const pool = getTeamIdsForDivisions(this.settings.enabledDivisions);
+        const validSet = new Set(this.teamList);
+        const away = validSet.has(m.ts.away) ? m.ts.away : (pool[0] || 'buckland');
+        const home = (validSet.has(m.ts.home) && m.ts.home !== away) ? m.ts.home : (pool.find(k => k !== away) || 'rivendell');
+        m.ts = { mode: 'exhibition', away, home, locked: false, allowedSides: ['left', 'right'], title: 'Exhibition' };
         this._go('teamselect');
         break;
+      }
+      case 'toggleDivMenu':
+        m.divMenuOpen = !m.divMenuOpen;
+        break;
+      case 'toggleGlobalDiv': {
+        const cur = normalizeEnabledDivisions(this.settings.enabledDivisions);
+        const has = cur.includes(arg);
+        if (has && cur.length <= 1) {
+          this._toast('At least one division must stay checked', 'warn');
+          break;
+        }
+        const next = has ? cur.filter(d => d !== arg) : [...cur, arg];
+        this._setEnabledDivisions(next);
+        break;
+      }
+      case 'setGlobalDivPreset': {
+        const next = arg === 'all' ? LEAGUE_DIVISIONS.map(d => d.id) : [...DEFAULT_ENABLED_DIVISIONS];
+        this._setEnabledDivisions(next);
+        break;
+      }
       case 'chipMove': {
         const [key, dirS] = String(arg).split('|');
         if (!this._ownsDevice(from, key)) break;
@@ -1194,8 +1242,46 @@ class PlayHub {
       case 'toggleHelp': m.showHelp = !m.showHelp; break;
       case 'setting': this._changeSetting(arg); break;
       // ---- league ----
-      case 'newSeason': m.seasonSetup.name = m.seasonSetup.name || `Season ${new Date().getFullYear()}`; this._go('seasonSetup'); break;
-      case 'newPlayoffs': m.playoffSetup.name = m.playoffSetup.name || `Playoffs ${new Date().getFullYear()}`; this._go('playoffSetup'); break;
+      case 'newSeason': {
+        const activeDivs = normalizeEnabledDivisions(this.settings.enabledDivisions);
+        const allowedTeams = new Set(getTeamIdsForDivisions(activeDivs));
+        m.seasonSetup.divisions = [...activeDivs];
+        m.seasonSetup.userTeams = (m.seasonSetup.userTeams || []).filter(t => allowedTeams.has(t));
+        m.seasonSetup.name = m.seasonSetup.name || `Season ${new Date().getFullYear()}`;
+        this._go('seasonSetup');
+        break;
+      }
+      case 'newPlayoffs': {
+        const activeDivs = normalizeEnabledDivisions(this.settings.enabledDivisions);
+        const allowedTeams = new Set(getTeamIdsForDivisions(activeDivs));
+        m.playoffSetup.divisions = [...activeDivs];
+        m.playoffSetup.userTeams = (m.playoffSetup.userTeams || []).filter(t => allowedTeams.has(t));
+        m.playoffSetup.name = m.playoffSetup.name || `Playoffs ${new Date().getFullYear()}`;
+        this._go('playoffSetup');
+        break;
+      }
+      case 'toggleSetupDiv': {
+        const [which, divId] = String(arg).split('|');
+        const setup = which === 'season' ? m.seasonSetup : m.playoffSetup;
+        const cur = normalizeEnabledDivisions(setup.divisions);
+        const has = cur.includes(divId);
+        if (has && cur.length <= 1) {
+          this._toast('At least one division must be included', 'warn');
+          break;
+        }
+        setup.divisions = normalizeEnabledDivisions(has ? cur.filter(d => d !== divId) : [...cur, divId]);
+        const validTeams = new Set(getTeamIdsForDivisions(setup.divisions));
+        setup.userTeams = (setup.userTeams || []).filter(k => validTeams.has(k));
+        break;
+      }
+      case 'setSetupDivPreset': {
+        const [which, preset] = String(arg).split('|');
+        const setup = which === 'season' ? m.seasonSetup : m.playoffSetup;
+        setup.divisions = preset === 'all' ? LEAGUE_DIVISIONS.map(d => d.id) : [...DEFAULT_ENABLED_DIVISIONS];
+        const validTeams = new Set(getTeamIdsForDivisions(setup.divisions));
+        setup.userTeams = (setup.userTeams || []).filter(k => validTeams.has(k));
+        break;
+      }
       case 'toggleUserTeam': {
         const [which, key] = String(arg).split('|');
         const setup = which === 'season' ? m.seasonSetup : m.playoffSetup;
@@ -1234,6 +1320,29 @@ class PlayHub {
       default:
     }
     this.dirty = true;
+  }
+
+  _setEnabledDivisions(divIds, notifyClassic = true) {
+    const norm = normalizeEnabledDivisions(divIds);
+    this.settings.enabledDivisions = norm;
+    try { localStorage.setItem('hsim_play_settings', JSON.stringify(this.settings)); } catch (_) { /* ignore */ }
+    const pool = getTeamIdsForDivisions(norm);
+    this.teamList = [...pool, ...(this.api.TEAM_ORDER || [])];
+    const ts = this.model.ts;
+    if (ts && !ts.locked) {
+      if (!this.teamList.includes(ts.away)) ts.away = pool[0] || 'buckland';
+      if (!this.teamList.includes(ts.home) || ts.home === ts.away) {
+        ts.home = pool.find(k => k !== ts.away) || 'rivendell';
+      }
+    }
+    if (notifyClassic && typeof this.api.onDivisionsChanged === 'function') {
+      this.api.onDivisionsChanged(norm);
+    }
+    this.dirty = true;
+  }
+
+  setEnabledDivisionsExternal(divIds) {
+    this._setEnabledDivisions(divIds, false);
   }
 
   _changeSetting(arg) {
@@ -1467,11 +1576,20 @@ class PlayHub {
   async _createSeason() {
     const s = this.model.seasonSetup;
     const name = (this._readInput('phSeasonName') || s.name || 'Season').trim();
-    const save = League.createSeasonSave({ name, gamesPerTeam: s.gamesPerTeam, userTeamIds: s.userTeams.slice() });
+    const divs = normalizeEnabledDivisions(s.divisions || this.settings.enabledDivisions);
+    const teamIds = getTeamIdsForDivisions(divs);
+    const userTeamIds = (s.userTeams || []).filter(k => teamIds.includes(k));
+    const save = League.createSeasonSave({
+      name,
+      teamIds,
+      divisions: divs,
+      gamesPerTeam: s.gamesPerTeam,
+      userTeamIds
+    });
     save.slug = await this.store.uniqueSlug(name);
     await this.store.save(save);
     this.save = save;
-    this._toast(`Created ${name}`, 'ok');
+    this._toast(`Created ${name} (${teamIds.length} teams)`, 'ok');
     this._openLeagueHub();
   }
 
@@ -1483,17 +1601,25 @@ class PlayHub {
       const ps = t.players || [];
       return ps.reduce((a, p) => a + (p.overall || 80), 0) / Math.max(1, ps.length);
     };
-    const pool = this.api.MEHL_FRANCHISE_ORDER.slice();
+    const divs = normalizeEnabledDivisions(s.divisions || this.settings.enabledDivisions);
+    const pool = getTeamIdsForDivisions(divs);
+    const targetCount = Math.max(2, Math.min(pool.length, Number(s.teams) || 8));
     // user teams always qualify, the rest by roster strength
-    const ranked = pool.sort((a, b) => ovr(b) - ovr(a));
-    const chosen = [...s.userTeams.filter(k => ranked.includes(k))];
-    for (const k of ranked) { if (chosen.length >= s.teams) break; if (!chosen.includes(k)) chosen.push(k); }
+    const ranked = pool.slice().sort((a, b) => ovr(b) - ovr(a));
+    const chosen = [...(s.userTeams || []).filter(k => ranked.includes(k))].slice(0, targetCount);
+    for (const k of ranked) { if (chosen.length >= targetCount) break; if (!chosen.includes(k)) chosen.push(k); }
     chosen.sort((a, b) => ovr(b) - ovr(a));
-    const save = League.createPlayoffSave({ name, teamIds: chosen, seriesLength: s.seriesLength, userTeamIds: s.userTeams.slice() });
+    const save = League.createPlayoffSave({
+      name,
+      teamIds: chosen,
+      divisions: divs,
+      seriesLength: s.seriesLength,
+      userTeamIds: (s.userTeams || []).filter(k => chosen.includes(k))
+    });
     save.slug = await this.store.uniqueSlug(name);
     await this.store.save(save);
     this.save = save;
-    this._toast(`Created ${name}`, 'ok');
+    this._toast(`Created ${name} (${chosen.length} teams)`, 'ok');
     this._openLeagueHub();
   }
 
@@ -1734,7 +1860,9 @@ class PlayHub {
       const idx = navs.indexOf(el);
       if (idx >= 0 && this.mode !== 'guest') this.model.focus = idx;
       if (el.dataset.act === 'setName') return;
-      this._dispatch(el.dataset.act, el.dataset.arg, null);
+      this._dispatch(el.dataset.act, el.dataset.arg, null).then(() => {
+        if (this.visible) this._renderIfDirty();
+      });
     });
     root.addEventListener('input', e => {
       if (e.target.id === 'phSeasonName') this.model.seasonSetup.name = e.target.value;
@@ -2048,7 +2176,29 @@ class PlayHub {
     return esc(this.api.getTeamCrest(teamKey));
   }
 
+  _renderDivisionChecks(activeDivs, toggleAct, argPrefix = '', presetAct = '') {
+    const enabled = new Set(normalizeEnabledDivisions(activeDivs));
+    const checks = LEAGUE_DIVISIONS.map(d => {
+      const on = enabled.has(d.id);
+      const arg = argPrefix ? `${argPrefix}|${d.id}` : d.id;
+      return `<button type="button" class="ph-divcheck ${on ? 'ph-on' : ''}" data-nav data-act="${esc(toggleAct)}" data-arg="${esc(arg)}">
+        <span class="ph-box">${on ? '✓' : ''}</span>
+        <span>${esc(d.icon)} ${esc(d.label)}</span>
+        <em>(${d.teamIds.length})</em>
+      </button>`;
+    }).join('');
+    const presets = presetAct
+      ? `<button type="button" class="ph-btn ph-sm" data-nav data-act="${esc(presetAct)}" data-arg="${esc(argPrefix ? `${argPrefix}|lotr` : 'lotr')}">LOTR Only</button>
+         <button type="button" class="ph-btn ph-sm" data-nav data-act="${esc(presetAct)}" data-arg="${esc(argPrefix ? `${argPrefix}|all` : 'all')}">All 5 (65)</button>`
+      : '';
+    return `<div class="ph-divchecks">${checks}${presets}</div>`;
+  }
+
   _renderHome(m) {
+    const s = m.settings || this.settings;
+    const activeDivs = normalizeEnabledDivisions(s.enabledDivisions);
+    const activeObjs = LEAGUE_DIVISIONS.filter(d => activeDivs.includes(d.id));
+    const totalTeams = activeObjs.reduce((n, d) => n + d.teamIds.length, 0);
     return `
       <div class="ph-home">
         <div class="ph-home-grid">
@@ -2056,6 +2206,18 @@ class PlayHub {
           ${this._btn('<span class="ph-big">New Season</span><span class="ph-desc">Full schedule, standings & stats</span>', 'newSeason', '', 'ph-tile ph-tile-season')}
           ${this._btn('<span class="ph-big">New Playoffs</span><span class="ph-desc">Bracket of best-of series</span>', 'newPlayoffs', '', 'ph-tile ph-tile-po')}
           ${this._btn('<span class="ph-big">Load Save</span><span class="ph-desc">Continue, copy or manage versions</span>', 'savesList', '', 'ph-tile ph-tile-load')}
+        </div>
+        <div class="ph-divbar">
+          <div class="ph-divbar-head">
+            <button type="button" class="ph-divtoggle" data-nav data-act="toggleDivMenu">
+              <span>☑ Divisions Included (${activeObjs.length}/${LEAGUE_DIVISIONS.length} • ${totalTeams} Teams)</span>
+              <span>${m.divMenuOpen ? '▴' : '▾'}</span>
+            </button>
+            <div class="ph-divsummary">
+              ${activeObjs.map(d => `<span class="ph-divpill">✓ ${esc(d.icon)} ${esc(d.label)} (${d.teamIds.length})</span>`).join('')}
+            </div>
+          </div>
+          ${m.divMenuOpen ? this._renderDivisionChecks(activeDivs, 'toggleGlobalDiv', '', 'setGlobalDivPreset') : ''}
         </div>
         <div class="ph-row">
           ${this._btn('⚙️ Settings & Controls', 'nav', 'settings')}
@@ -2175,12 +2337,23 @@ class PlayHub {
       </div>`;
   }
 
-  _renderTeamGrid(m, which, selected) {
-    return `<div class="ph-teamgrid">${this.api.MEHL_FRANCHISE_ORDER.map(k => {
+  _renderTeamGrid(m, which, selected, divIds) {
+    const activeDivs = normalizeEnabledDivisions(divIds || (m.settings || this.settings).enabledDivisions);
+    const activeObjs = LEAGUE_DIVISIONS.filter(d => activeDivs.includes(d.id));
+    const renderCell = k => {
       const t = this.api.getTeamObj(k);
       const on = selected.includes(k);
       return `<button class="ph-teamcell ${on ? 'ph-on' : ''}" data-nav data-act="toggleUserTeam" data-arg="${which}|${k}"><img src="${this._crest(k)}" alt=""/><span>${esc(t.name)}</span>${on ? '<i>🎮 Human</i>' : ''}</button>`;
-    }).join('')}</div>`;
+    };
+    if (activeObjs.length <= 1) {
+      const ids = activeObjs[0] ? activeObjs[0].teamIds : this.api.MEHL_FRANCHISE_ORDER;
+      return `<div class="ph-teamgrid">${ids.map(renderCell).join('')}</div>`;
+    }
+    return activeObjs.map(d => `
+      <div class="ph-divgroup">
+        <div class="ph-divgroup-head">${esc(d.icon)} ${esc(d.label)} (${d.teamIds.length} Teams)</div>
+        <div class="ph-teamgrid">${d.teamIds.map(renderCell).join('')}</div>
+      </div>`).join('');
   }
 
   _optRow(which, field, values, cur, fmt = v => v) {
@@ -2189,27 +2362,37 @@ class PlayHub {
 
   _renderSeasonSetup(m) {
     const s = m.seasonSetup;
+    const divs = normalizeEnabledDivisions(s.divisions || (m.settings || this.settings).enabledDivisions);
+    const pool = getTeamIdsForDivisions(divs);
     return `
       <div class="ph-setup">
         <h2>New Season</h2>
         <label class="ph-field">Save name <input id="phSeasonName" value="${esc(s.name)}" ${this.mode === 'guest' ? 'disabled' : ''}/></label>
-        <div class="ph-field">Games per team <div class="ph-opts">${this._optRow('season', 'gamesPerTeam', [8, 16, 24, 32], s.gamesPerTeam)}</div></div>
-        <div class="ph-field">Teams controlled by players (all 17 MEHL franchises play; others are simulated)</div>
-        ${this._renderTeamGrid(m, 'season', s.userTeams)}
+        <div class="ph-field">Divisions to include in this Season (${pool.length} total teams)
+          ${this._renderDivisionChecks(divs, 'toggleSetupDiv', 'season', 'setSetupDivPreset')}
+        </div>
+        <div class="ph-field">Games per team <div class="ph-opts">${this._optRow('season', 'gamesPerTeam', [8, 16, 24, 32, 48], s.gamesPerTeam)}</div></div>
+        <div class="ph-field">Teams controlled by players (all ${pool.length} teams in the checked division${divs.length === 1 ? '' : 's'} play; others are simulated)</div>
+        ${this._renderTeamGrid(m, 'season', s.userTeams || [], divs)}
         <div class="ph-row">${this._btn('Create Season ▸', 'createSeason', '', 'ph-primary')}${this._btn('Back', 'back')}</div>
       </div>`;
   }
 
   _renderPlayoffSetup(m) {
     const s = m.playoffSetup;
+    const divs = normalizeEnabledDivisions(s.divisions || (m.settings || this.settings).enabledDivisions);
+    const pool = getTeamIdsForDivisions(divs);
     return `
       <div class="ph-setup">
         <h2>New Playoffs</h2>
         <label class="ph-field">Save name <input id="phPlayoffName" value="${esc(s.name)}" ${this.mode === 'guest' ? 'disabled' : ''}/></label>
-        <div class="ph-field">Teams in bracket <div class="ph-opts">${this._optRow('playoff', 'teams', [4, 8, 16], s.teams)}</div></div>
+        <div class="ph-field">Divisions eligible for Playoffs (${pool.length} teams in pool)
+          ${this._renderDivisionChecks(divs, 'toggleSetupDiv', 'playoff', 'setSetupDivPreset')}
+        </div>
+        <div class="ph-field">Teams in bracket <div class="ph-opts">${this._optRow('playoff', 'teams', [4, 8, 16, 32], s.teams)}</div></div>
         <div class="ph-field">Series length <div class="ph-opts">${this._optRow('playoff', 'seriesLength', [1, 3, 5, 7], s.seriesLength, v => (v === 1 ? 'Single game' : `Best of ${v}`))}</div></div>
         <div class="ph-field">Teams controlled by players (they always qualify; the rest are seeded by roster strength)</div>
-        ${this._renderTeamGrid(m, 'playoff', s.userTeams)}
+        ${this._renderTeamGrid(m, 'playoff', s.userTeams || [], divs)}
         <div class="ph-row">${this._btn('Create Playoffs ▸', 'createPlayoffs', '', 'ph-primary')}${this._btn('Back', 'back')}</div>
       </div>`;
   }
@@ -2218,7 +2401,7 @@ class PlayHub {
     const saves = m.saves || [];
     return `
       <div class="ph-saves">
-        <h2>Saves <span class="ph-sub">(${m.backend === 'server' ? 'stored on the host PC in saves/' : 'stored in this browser'})</span></h2>
+        <h2>Saves <span class="ph-sub">(${m.backend === 'server' ? 'saved persistently on this PC — survives game updates' : 'saved in this browser — survives updates'})</span></h2>
         ${saves.length ? `<table class="ph-table"><thead><tr><th>Name</th><th>Type</th><th>Progress</th><th>Updated</th><th></th></tr></thead><tbody>
           ${saves.map(s => `<tr>
             <td><b>${esc(s.name)}</b></td><td>${esc(s.kind === 'playoffs' ? 'Playoffs' : 'Season')}</td>

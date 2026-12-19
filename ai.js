@@ -1271,7 +1271,8 @@ export function resolvePlayerSkills(spec = {}) {
   const isGoalie = spec.isGoalie || spec.role === 'G' || String(spec.position || '').toLowerCase() === 'goalie';
 
   if (isGoalie) {
-    const gDelta = GOALIE_SKILL_DELTAS[rawId] || GOALIE_SKILL_DELTAS[rawName] || (
+    const customGDelta = Array.isArray(spec.skillDeltas) && spec.skillDeltas.length === 4 ? spec.skillDeltas : null;
+    const gDelta = customGDelta || GOALIE_SKILL_DELTAS[rawId] || GOALIE_SKILL_DELTAS[rawName] || (
       race === 'hobbit' ? [+5, -2, -4, +1] :
       race === 'dwarf' ? [-3, +3, +3, -3] :
       race === 'elf' ? [+2, +3, +1, -6] :
@@ -1299,7 +1300,8 @@ export function resolvePlayerSkills(spec = {}) {
     race === 'orc' ? [+0, +6, +4, -4, -12, +6] :
     [0, 0, 0, 0, 0, 0];
 
-  const deltas = PLAYER_SKILL_DELTAS[rawId] || PLAYER_SKILL_DELTAS[rawName] || fallbackByRace;
+  const customSDelta = Array.isArray(spec.skillDeltas) && spec.skillDeltas.length === 6 ? spec.skillDeltas : null;
+  const deltas = customSDelta || PLAYER_SKILL_DELTAS[rawId] || PLAYER_SKILL_DELTAS[rawName] || fallbackByRace;
   const [speed, strength, shotPower, shotAccuracy, puckControl, checking] = normalizeMeanExact(ovr, deltas);
   return { speed, strength, shotPower, shotAccuracy, puckControl, checking };
 }

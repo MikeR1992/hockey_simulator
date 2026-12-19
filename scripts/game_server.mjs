@@ -22,7 +22,20 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const SAVES_DIR = path.join(ROOT, 'saves');
+const LEGACY_REPO_SAVES_DIR = path.join(ROOT, 'saves');
+
+function resolvePersistentSavesDir() {
+  if (process.env.HSIM_SAVES_DIR && String(process.env.HSIM_SAVES_DIR).trim()) {
+    return path.resolve(String(process.env.HSIM_SAVES_DIR).trim());
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, 'HockeySimulator', 'saves');
+  }
+  return path.join(os.homedir(), '.hockey_simulator', 'saves');
+}
+
+const SAVES_DIR = resolvePersistentSavesDir();
 const PORT = parseInt(process.env.PORT || '8080', 10) || 8080;
 const TTS_URL = (process.env.MEHL_TTS_URL || 'http://127.0.0.1:8001/api/tts').replace(/\/+$/, '');
 const TTS_TIMEOUT_MS = parseInt(process.env.TTS_TIMEOUT_MS || '4000', 10);
@@ -929,8 +942,68 @@ async function proxyTts(req, res, url) {
 }
 
 // ---------------------------------------------------------------------------
-// Saves API
+// Saves API (Persistent across game updates + automatic legacy save migration)
 // ---------------------------------------------------------------------------
+
+function migrateLegacySavesSync() {
+  const candidateDirs = [LEGACY_REPO_SAVES_DIR];
+  try {
+    const parentDir = path.dirname(ROOT);
+    const siblings = fs.readdirSync(parentDir, { withFileTypes: true });
+    for (const ent of siblings) {
+      if (!ent.isDirectory()) continue;
+      if (!/^hockey[-_ ]?simulator/i.test(ent.name)) continue;
+      const sibSaves = path.join(parentDir, ent.name, 'saves');
+      if (!candidateDirs.includes(sibSaves)) candidateDirs.push(sibSaves);
+    }
+  } catch { /* ignore parent scan errors */ }
+
+  const parseTs = (v) => (typeof v === 'number' ? v : (Date.parse(v) || 0));
+  let migrated = 0;
+
+  for (const srcDir of candidateDirs) {
+    if (path.resolve(srcDir) === path.resolve(SAVES_DIR)) continue;
+    let files = [];
+    try { files = fs.readdirSync(srcDir); } catch { continue; }
+    for (const f of files) {
+      if (!f.endsWith('.json')) continue;
+      const slug = f.slice(0, -5);
+      if (!SLUG_RE.test(slug)) continue;
+      const srcPath = path.join(srcDir, f);
+      const dstPath = path.join(SAVES_DIR, f);
+      try {
+        const raw = fs.readFileSync(srcPath, 'utf8');
+        const srcObj = JSON.parse(raw);
+        if (!srcObj || typeof srcObj !== 'object') continue;
+        let shouldCopy = false;
+        if (!fs.existsSync(dstPath)) {
+          shouldCopy = true;
+        } else {
+          try {
+            const dstObj = JSON.parse(fs.readFileSync(dstPath, 'utf8'));
+            if (parseTs(srcObj.updatedAt) > parseTs(dstObj && dstObj.updatedAt)) {
+              shouldCopy = true;
+            }
+          } catch {
+            shouldCopy = true;
+          }
+        }
+        if (shouldCopy) {
+          fs.mkdirSync(SAVES_DIR, { recursive: true });
+          const tmp = path.join(SAVES_DIR, `.${slug}.${process.pid}.${Date.now()}.migrate.tmp`);
+          fs.writeFileSync(tmp, raw, 'utf8');
+          fs.renameSync(tmp, dstPath);
+          migrated++;
+        }
+      } catch { /* skip unreadable file */ }
+    }
+  }
+  if (migrated > 0) {
+    console.log(`[saves] Migrated ${migrated} save(s) into persistent directory: ${SAVES_DIR}`);
+  }
+}
+
+migrateLegacySavesSync();
 
 async function handleSaves(req, res, pathname) {
   const rest = pathname.slice('/api/saves'.length);
@@ -1013,6 +1086,7 @@ async function onRequest(req, res) {
         game: 'hockey_simulator',
         port: PORT,
         hostname: os.hostname(),
+        savesDir: SAVES_DIR,
         addresses: listAddresses(),
         urls: shareUrls(),
         hostConnected: !!hostId,
