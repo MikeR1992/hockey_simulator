@@ -807,16 +807,28 @@ export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, sta
       meta: victim.shatteredMeta
     });
   }
-  triggerQuoteEvent(state, {
-    tag: 'shatter',
-    actor: hitter,
+  const playedAllyMedic = triggerQuoteEvent(state, {
+    tag: 'shatter_witness_ally',
+    actor: victim,
+    excludeActor: true,
     target: victim,
+    partner: victim,
     team: victim.team,
     allowReferee: true,
     allowCoach: true,
-    allowAnyPresent: true,
+    allowTeammates: true,
     chance: 0.90
   });
+  if (!playedAllyMedic) {
+    triggerQuoteEvent(state, {
+      tag: 'shatter_hitter',
+      actor: hitter,
+      target: victim,
+      team: hitter.team,
+      allowCoach: true,
+      chance: 0.70
+    });
+  }
   return true;
 }
 
@@ -3310,35 +3322,43 @@ export function initGoalCelebrationState(state, scoringSide, explicitScorerId = 
     elapsed: 0
   };
 
-  // Play either a triumphant scorer/coach celebration quote or an anguished conceded reaction
+  // Play either a triumphant scorer/teammate/coach celebration quote or a scoreboard-matched conceded reaction
   const beatenGoalie = state.players.find(p => p && p.team === oppSide && p.isGoalie) || null;
-  const preferConceded = Math.random() < 0.30;
-  const playedPrimary = preferConceded
-    ? triggerQuoteEvent(state, {
-        tag: 'goal_conceded',
-        actor: beatenGoalie,
-        team: oppSide,
-        allowCoach: true,
-        allowAnyPresent: true,
-        chance: 0.85
-      })
-    : triggerQuoteEvent(state, {
-        tag: 'goal_scored',
-        actor: scorer || null,
-        team: side,
-        allowCoach: true,
-        allowAnyPresent: true,
-        chance: 0.88
-      });
-  if (!playedPrimary) {
+  const playScoringSide = () =>
+    (scorer && triggerQuoteEvent(state, {
+      tag: 'goal_scorer',
+      actor: scorer,
+      team: side,
+      allowCoach: false,
+      allowTeammates: false,
+      chance: 0.88
+    })) ||
     triggerQuoteEvent(state, {
-      tag: preferConceded ? 'goal_scored' : 'goal_conceded',
-      actor: preferConceded ? (scorer || null) : beatenGoalie,
-      team: preferConceded ? side : oppSide,
+      tag: 'goal_teammate',
+      actor: scorer || null,
+      excludeActor: true,
+      partner: scorer || null,
+      team: side,
       allowCoach: true,
-      allowAnyPresent: true,
-      chance: 0.80
+      allowTeammates: true,
+      chance: 0.85
     });
+
+  const playConcedingSide = () =>
+    triggerQuoteEvent(state, {
+      tag: 'goal_conceded',
+      actor: beatenGoalie,
+      team: oppSide,
+      allowCoach: true,
+      allowTeammates: true,
+      chance: 0.85
+    });
+
+  const preferConceded = Math.random() < 0.28;
+  const playedPrimary = preferConceded ? playConcedingSide() : playScoringSide();
+  if (!playedPrimary) {
+    if (preferConceded) playScoringSide();
+    else playConcedingSide();
   }
 
   return state.goalCelebration;
@@ -3447,15 +3467,42 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
       });
     }
   }
-  triggerQuoteEvent(state, {
-    tag: 'penalty_committed',
-    actor: offender,
-    team: offender.team,
-    allowReferee: true,
-    allowCoach: true,
-    allowAnyPresent: true,
-    chance: 0.88
-  });
+  // Choose a role-accurate penalty quote: the offender going to the box, the referee making the call, or an exasperated teammate
+  const penRoll = Math.random();
+  const playOffender = () =>
+    triggerQuoteEvent(state, {
+      tag: 'penalty_offender',
+      actor: offender,
+      team: offender.team,
+      allowCoach: false,
+      allowReferee: false,
+      chance: 0.90
+    });
+  const playTeammateReaction = () =>
+    triggerQuoteEvent(state, {
+      tag: 'penalty_reaction',
+      actor: offender,
+      excludeActor: true,
+      team: offender.team,
+      allowCoach: true,
+      allowTeammates: true,
+      chance: 0.85
+    });
+  const playRefCall = () =>
+    triggerQuoteEvent(state, {
+      tag: 'penalty_referee',
+      allowReferee: true,
+      allowCoach: false,
+      chance: 0.85
+    });
+
+  if (penRoll < 0.55) {
+    playOffender() || playTeammateReaction() || playRefCall();
+  } else if (penRoll < 0.80) {
+    playTeammateReaction() || playOffender() || playRefCall();
+  } else {
+    playRefCall() || playOffender() || playTeammateReaction();
+  }
   return true;
 }
 
@@ -7116,13 +7163,36 @@ export function stepSimulation(state, dt, callbacks) {
           const shooter = findAttackerForShot(scoringSide);
           if (shooter) state.lastFrustration = { player: shooter, reason: 'Rang the crossbar!', ttl: 6.5 };
           onLog(`CLANG! ${shooter ? shooter.name + ' rings' : 'Shot rings'} the crossbar! (No SOG)`, scoringSide, true);
-          triggerQuoteEvent(state, {
-            tag: 'close_call',
-            actor: shooter || null,
-            allowCoach: true,
-            allowAnyPresent: true,
-            chance: 0.78
-          });
+          const defendingSide = crossedLeft ? leftTeamKey : rightTeamKey;
+          if (Math.random() < 0.55) {
+            (shooter && triggerQuoteEvent(state, {
+              tag: 'shot_missed_close',
+              actor: shooter,
+              team: scoringSide,
+              allowCoach: false,
+              chance: 0.80
+            })) || triggerQuoteEvent(state, {
+              tag: 'defensive_relief',
+              team: defendingSide,
+              allowCoach: false,
+              allowTeammates: true,
+              chance: 0.78
+            });
+          } else {
+            triggerQuoteEvent(state, {
+              tag: 'defensive_relief',
+              team: defendingSide,
+              allowCoach: false,
+              allowTeammates: true,
+              chance: 0.80
+            }) || (shooter && triggerQuoteEvent(state, {
+              tag: 'shot_missed_close',
+              actor: shooter,
+              team: scoringSide,
+              allowCoach: false,
+              chance: 0.78
+            }));
+          }
           puck.isShot = false;
           puck.missedWideLogged = true;
           puck.x = crossedLeft ? goalX + 0.6 : goalX - 0.6;
@@ -7504,7 +7574,7 @@ export function stepSimulation(state, dt, callbacks) {
               actor: p,
               team: p.team,
               allowCoach: true,
-              allowAnyPresent: true,
+              allowTeammates: true,
               chance: 0.62
             });
           }
