@@ -15,7 +15,7 @@ export class HockeyAudioEngine {
     this.quoteInput = null;
     this.enabled = true;
     this.volume = 0.75;
-    this.quoteVolume = 0.64; // Sits clearly on the ice slightly below broadcast announcers (0.96)
+    this.quoteVolume = 0.96; // Matched ~1:1 with broadcast announcers (0.96) so character lines are clearly audible over commentary
     this.commentarySpeaking = false;
 
     this.whiteBuffer = null;
@@ -69,33 +69,35 @@ export class HockeyAudioEngine {
 
       this.masterGain.connect(comp);
 
-      // Dedicated On-Ice Character Quote Bus:
-      // - High-pass at 140 Hz removes low rumble so quotes sound crisp out on the rink
-      // - Gentle -2.4 dB pocket at 2.6 kHz carves space right where Halbarad & Bilbo's +2.2 dB presence sits
-      // - Smoothly ducks slightly when announcers speak so both are clearly intelligible!
+      // Dedicated Character Quote Voice Bus:
+      // - High-pass at 130 Hz clears low background rumble from movie clips
+      // - +1.8 dB vocal presence boost at 2.1 kHz (offset from booth's 2.6 kHz peak) keeps dialogue crisp & clear alongside announcers
+      // - Dedicated transparent peak limiter directly to destination so SFX hits/horns never compress character speech
       this.quoteBusGain = this.ctx.createGain();
-      const qTarget = this.enabled ? this.quoteVolume * (this.commentarySpeaking ? 0.68 : 1.0) : 0;
+      const qTarget = this.enabled ? this.quoteVolume * (this.commentarySpeaking ? 0.96 : 1.0) : 0;
       this.quoteBusGain.gain.value = qTarget;
 
       const qHp = this.ctx.createBiquadFilter();
       qHp.type = 'highpass';
-      qHp.frequency.value = 140;
+      qHp.frequency.value = 130;
 
-      const qPocket = this.ctx.createBiquadFilter();
-      qPocket.type = 'peaking';
-      qPocket.frequency.value = 2600;
-      qPocket.Q.value = 1.0;
-      qPocket.gain.value = -2.4;
+      const qPresence = this.ctx.createBiquadFilter();
+      qPresence.type = 'peaking';
+      qPresence.frequency.value = 2100;
+      qPresence.Q.value = 0.95;
+      qPresence.gain.value = 1.8;
 
-      const qAir = this.ctx.createBiquadFilter();
-      qAir.type = 'highshelf';
-      qAir.frequency.value = 5200;
-      qAir.gain.value = -1.2;
+      const qLimiter = this.ctx.createDynamicsCompressor();
+      qLimiter.threshold.value = -3;
+      qLimiter.knee.value = 6;
+      qLimiter.ratio.value = 12;
+      qLimiter.attack.value = 0.002;
+      qLimiter.release.value = 0.08;
 
-      qHp.connect(qPocket);
-      qPocket.connect(qAir);
-      qAir.connect(this.quoteBusGain);
-      this.quoteBusGain.connect(comp);
+      qHp.connect(qPresence);
+      qPresence.connect(this.quoteBusGain);
+      this.quoteBusGain.connect(qLimiter);
+      qLimiter.connect(this.ctx.destination);
       this.quoteInput = qHp;
 
       comp.connect(this.ctx.destination);
@@ -136,11 +138,11 @@ export class HockeyAudioEngine {
       this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
     }
     if (this.quoteBusGain && this.ctx) {
-      // Keep character quotes clearly audible on the ice, sitting just underneath announcers when booth speaks
-      const qDuck = this.commentarySpeaking ? 0.68 : 1.0;
+      // Keep character quotes at ~equal volume with the announcers even when the booth is talking!
+      const qDuck = this.commentarySpeaking ? 0.96 : 1.0;
       const qScale = clamp(this.volume / 0.75, 0, 1.25);
       const qTarget = this.enabled ? this.quoteVolume * qScale * qDuck : 0;
-      this.quoteBusGain.gain.setTargetAtTime(qTarget, this.ctx.currentTime, 0.08);
+      this.quoteBusGain.gain.setTargetAtTime(qTarget, this.ctx.currentTime, 0.06);
     }
   }
 
@@ -706,12 +708,13 @@ export class HockeyAudioEngine {
         count++;
       }
     }
-    const rms = count > 16 ? Math.sqrt(sumSq / count) : Math.max(peak * 0.35, 0.05);
-    // Normalize whispered vs shouted clips toward a consistent ~0.19 RMS target while preventing peak clipping
-    const rmsTargetGain = clamp(0.19 / Math.max(rms, 0.018), 0.38, 1.85);
-    const peakCapGain = 0.90 / Math.max(peak, 0.05);
+    const rms = count > 16 ? Math.sqrt(sumSq / count) : Math.max(peak * 0.35, 0.03);
+    // Normalize quiet movie rips (e.g. 0.02–0.05 RMS) all the way up to ~0.21 RMS to match Piper announcer loudness (~0.19–0.21 RMS),
+    // while qLimiter (-3 dB threshold, 12:1 ratio) transparently catches any isolated transient peaks!
+    const rmsTargetGain = clamp(0.215 / Math.max(rms, 0.008), 0.55, 8.5);
+    const peakCapGain = 1.22 / Math.max(peak, 0.03);
     return {
-      normGain: clamp(Math.min(rmsTargetGain, peakCapGain), 0.32, 1.85),
+      normGain: clamp(Math.min(rmsTargetGain, peakCapGain), 0.45, 8.5),
       duration: audioBuf.duration || 1.8
     };
   }
@@ -772,8 +775,8 @@ export class HockeyAudioEngine {
     }
 
     const seq = ++this._quoteSeq;
-    const safePan = clamp(Number(panNorm) || 0, -0.5, 0.5);
-    const safeScale = clamp(Number(gainScale) || 1.0, 0.45, 1.25);
+    const safePan = clamp(Number(panNorm) || 0, -0.4, 0.4);
+    const safeScale = clamp(Number(gainScale) || 1.0, 0.50, 1.40);
 
     this._loadQuoteEntry(relPath).then(entry => {
       if (!entry || !entry.buffer || !this.enabled || !this.ctx || !this.quoteInput) return;

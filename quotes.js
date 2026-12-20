@@ -8,10 +8,10 @@
 //
 // Audio routing goes through `state.sfx.playQuoteClip(relPath, panNorm, gainScale, interrupt)`
 // which:
-//   1. Mixes through `HockeyAudioEngine.quoteBusGain` slightly below the
-//      broadcast announcers (with a 2.6 kHz vocal-presence pocket + smooth
-//      ducking whenever Halbarad or Bilbo speaks), so quotes sound like live
-//      on-ice dialogue while commentary remains crystal clear over top.
+//   1. Mixes through `HockeyAudioEngine.quoteBusGain` at ~equal perceived
+//      loudness with the broadcast announcers (using RMS speech normalization,
+//      a +1.8 dB @ 2.1 kHz vocal clarity boost offset from the booth's 2.6 kHz
+//      peak, and a dedicated peak limiter directly to destination).
 //   2. Automatically forwards over WebSocket via `PlayHub._wrapSfx()` to all
 //      multiplayer guests (`?play=1`) with zero snapshot bloat.
 
@@ -598,8 +598,8 @@ export function triggerQuoteEvent(state, ev) {
     }
   }
 
-  const panNorm = clamp((((Number.isFinite(pick.x) ? pick.x : 100) - 100) / 115), -0.45, 0.45);
-  const gainScale = isMajor ? 1.04 : 0.95;
+  const panNorm = clamp((((Number.isFinite(pick.x) ? pick.x : 100) - 100) / 160), -0.28, 0.28);
+  const gainScale = isMajor ? 1.12 : 1.05;
   const shouldInterrupt = Boolean(
     INTERRUPT_EVENT_TAGS.has(tag) && (now - qd.lastMajorQuoteAt >= 1.6 || ev.force)
   );
