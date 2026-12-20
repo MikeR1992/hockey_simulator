@@ -171,7 +171,7 @@ export function ensureMatchReferee(state) {
   }
 
   const forced = state.refereeForceType;
-  const isWizard = forced ? forced === 'wizard' : (craziness >= 1 && Math.random() < 0.5);
+  const isWizard = forced ? forced === 'wizard' : (craziness >= 1 && Math.random() < 0.15);
 
   const busyNames = new Set();
   if (state.coaches) {
@@ -223,26 +223,97 @@ export function ensureMatchReferee(state) {
   return state.referee;
 }
 
-export function applyPenaltyFaceoffOverrides(state) {
-  if (!state || !Array.isArray(state.players)) return;
-  const teams = Array.from(new Set(state.players.map(p => p.team)));
-  const isOutForDraw = p => isPlayerUnavailable(p) || Boolean(p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0.5);
-
-  for (const team of teams) {
-    const center = state.players.find(p => p.team === team && p.role === 'C');
-    if (center && isOutForDraw(center)) {
-      const standIn = state.players.find(p => p.team === team && !p.isGoalie && !isOutForDraw(p));
-      if (standIn) {
-        standIn.x = center.x;
-        standIn.y = center.y;
-        standIn.targetX = center.x;
-        standIn.targetY = center.y;
-        standIn.facing = center.facing;
+export function flushReadyHealedBenchSwaps(state, onLog = null) {
+  if (!state || !Array.isArray(state.players)) return false;
+  let swapped = false;
+  for (const p of state.players) {
+    if (
+      p &&
+      p.isEmergencyVillager &&
+      (p.readyForBenchSwap || (p.healingClock || 0) <= 0) &&
+      !isPlayerPenalized(p) &&
+      !isPlayerShatteredOnIce(p)
+    ) {
+      if (restoreHealedPlayerFromSub(state, p, onLog)) {
+        swapped = true;
       }
     }
   }
+  return swapped;
+}
 
-  const dot = state.nextFaceoffDot || { x: 100, y: 50 };
+export function applyPenaltyFaceoffOverrides(state) {
+  if (!state || !Array.isArray(state.players)) return;
+  if (state.phase !== 'play') {
+    flushReadyHealedBenchSwaps(state, null);
+  }
+  const teams = Array.from(new Set(state.players.map(p => p.team)));
+  const isOutForDraw = p => isPlayerUnavailable(p) || Boolean(p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0.5);
+  const dot = state.nextFaceoffDot || FACEOFF_DOTS.center || { x: 100, y: 50 };
+  const fx = dot.x ?? 100;
+  const fy = dot.y ?? 50;
+  const inSign = fy < 50 ? 1 : -1;
+
+  for (const team of teams) {
+    const isLeft = isLeftSide(team);
+    const activeSkaters = state.players.filter(p => p.team === team && !p.isGoalie && !isOutForDraw(p));
+    // Compute exact deterministic draw & defensive-slot PK spots directly from `dot`
+    // (never copy from `center.x`, which moves to the penalty box `(94/-3.8)` after tick 1!)
+    const isCenterDot = fx >= 60 && fx <= 140;
+    const drawX = isCenterDot ? (isLeft ? 94.5 : 105.5) : (isLeft ? fx - 5.2 : fx + 5.2);
+    const drawY = fy;
+    const drawFacing = isLeft ? 0 : Math.PI;
+
+    if (activeSkaters.length === 2) {
+      // 2v3 Penalty Kill: 1 draw-taker at the dot + 1 defender positioned goal-side between dot and own net!
+      const drawTaker =
+        activeSkaters.find(p => p.role === 'C') ||
+        activeSkaters.find(p => p.role === 'F') ||
+        activeSkaters[0];
+      const slotDefender = activeSkaters.find(p => p.id !== drawTaker.id) || activeSkaters[1];
+
+      let defX;
+      let defY;
+      if (fx < 60) {
+        defX = isLeft ? (fx - 12.5) : (fx + 26.0);
+        defY = isLeft ? (fy + inSign * 11.5) : (fy + inSign * 9.0);
+      } else if (fx > 140) {
+        defX = isLeft ? (fx - 26.0) : (fx + 12.5);
+        defY = isLeft ? (fy + inSign * 9.0) : (fy + inSign * 11.5);
+      } else {
+        defX = isLeft ? 68.0 : 132.0;
+        defY = 50.0;
+      }
+
+      drawTaker.x = drawX;
+      drawTaker.y = drawY;
+      drawTaker.targetX = drawX;
+      drawTaker.targetY = drawY;
+      drawTaker.vx = 0;
+      drawTaker.vy = 0;
+      drawTaker.facing = drawFacing;
+
+      if (slotDefender) {
+        slotDefender.x = defX;
+        slotDefender.y = defY;
+        slotDefender.targetX = defX;
+        slotDefender.targetY = defY;
+        slotDefender.vx = 0;
+        slotDefender.vy = 0;
+        slotDefender.facing = drawFacing;
+      }
+    } else if (activeSkaters.length === 1) {
+      const lone = activeSkaters[0];
+      lone.x = drawX;
+      lone.y = drawY;
+      lone.targetX = drawX;
+      lone.targetY = drawY;
+      lone.vx = 0;
+      lone.vy = 0;
+      lone.facing = drawFacing;
+    }
+  }
+
   for (const p of state.players) {
     if (p.penaltyState === 'box' && p.penaltyClock > 0) {
       const boxX = isLeftSide(p.team) ? 94.0 : 106.0;
@@ -267,13 +338,13 @@ export function applyPenaltyFaceoffOverrides(state) {
     } else if (p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0.5) {
       let kx = Number.isFinite(p.knockedOutX) ? p.knockedOutX : p.x;
       let ky = Number.isFinite(p.knockedOutY) ? p.knockedOutY : p.y;
-      const dx = kx - (dot.x ?? 100);
-      const dy = ky - (dot.y ?? 50);
+      const dx = kx - fx;
+      const dy = ky - fy;
       const dist = Math.hypot(dx, dy);
       if (dist < 14.5) {
         const ang = dist > 0.2 ? Math.atan2(dy, dx) : 0.7;
-        kx = clamp((dot.x ?? 100) + Math.cos(ang) * 15.5, 18, 182);
-        ky = clamp((dot.y ?? 50) + Math.sin(ang) * 15.5, 10, 90);
+        kx = clamp(fx + Math.cos(ang) * 15.5, 18, 182);
+        ky = clamp(fy + Math.sin(ang) * 15.5, 10, 90);
         p.knockedOutX = kx;
         p.knockedOutY = ky;
       }
@@ -594,12 +665,25 @@ export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, sta
     ? opts.destructionKind
     : pickDestructionVariety();
 
-  state.shatterCooldown = 64.0;
+  state.shatterCooldown = 145.0 / getSimPaceScale(state);
+  state.crazyEventCooldown = Math.max(state.crazyEventCooldown || 0, 52.0 / getSimPaceScale(state));
   state.cleanShatterCount = (state.cleanShatterCount || 0) + 1;
   const destination = selectHealingDestination(victim);
   const villagerSpec = pickEmergencyVillagerSpec(victim.teamId || victim.team, victim, state.cleanShatterCount);
 
-  addPlayerFeudHeat(state, hitter, victim, 22, { kind: 'clean_shatter_hit' });
+  addPlayerFeudHeat(state, hitter, victim, 28, { kind: 'clean_shatter_hit' });
+  if (!state.lastShatteredTeammate) state.lastShatteredTeammate = {};
+  state.lastShatteredTeammate[victim.team] = {
+    culpritId: hitter.id,
+    culpritName: hitter.name,
+    victimId: victim.id,
+    victimName: victim.name
+  };
+  for (const mate of state.players) {
+    if (mate && mate.team === victim.team && mate.id !== victim.id && !mate.isGoalie && !mate.isEmergencyVillager) {
+      addPlayerFeudHeat(state, hitter, mate, 24, { kind: 'big_hit' });
+    }
+  }
 
   victim.shatteredState = 'on_ice';
   victim.destructionKind = destructionKind;
@@ -727,6 +811,8 @@ export function activateEmergencyVillagerSub(state, victim, onLog) {
 
   const villagerSlug = String(vSpec.name || 'villager').toLowerCase().replace(/[^a-z0-9]+/g, '');
   victim.isEmergencyVillager = true;
+  victim.readyForBenchSwap = false;
+  victim._benchCallLogged = false;
   victim.player_id = `villager_${villagerSlug}`;
   victim.replacedPlayerName = orig.name;
   victim.replacedPlayerId = orig.player_id;
@@ -795,6 +881,8 @@ export function restoreHealedPlayerFromSub(state, player, onLog) {
   };
 
   player.isEmergencyVillager = false;
+  player.readyForBenchSwap = false;
+  player._benchCallLogged = false;
   player.villagerOccupation = null;
   player.villagerHatStyle = null;
   player.replacedPlayerName = null;
@@ -831,12 +919,13 @@ export function restoreHealedPlayerFromSub(state, player, onLog) {
   player.rattledBy = null;
   player.rattledOffenderId = null;
 
-  // If swap happens during live play and they don't currently hold the puck, burst over the bench boards!
+  // Live-play bench change only triggers once the villager is right at the bench door without the puck!
   if (state.phase === 'play' && state.puck && state.puck.owner !== player) {
-    player.x = isLeftSide(player.team) ? 80.0 : 120.0;
-    player.y = 5.2;
+    const benchX = isLeftSide(player.team) ? 78.0 : 122.0;
+    player.x = clamp(player.x, benchX - 12.0, benchX + 12.0);
+    player.y = clamp(player.y, 4.4, 8.8);
     player.vx = getAttackDir(player.team) * 14;
-    player.vy = 20;
+    player.vy = 18;
     player.pickupCooldown = 0.20;
   }
 
@@ -1043,9 +1132,13 @@ function getBigBenVariantAiDetail(variant, isShattered) {
 function getTotalGameSimSeconds(state) {
   const rules = (state && state.gameRules) || {};
   const periodSec = Number(rules.periodDurationSec) || 1200;
-  const periods = Number(rules.periods) || 3;
+  const periods = Number(rules.regulationPeriods || rules.periods) || 3;
   const rate = Number(state.clockRate || rules.clockRate) || 20;
   return Math.max(45, (periodSec * periods) / Math.max(rate, 0.25));
+}
+
+function getSimPaceScale(state) {
+  return clamp(180.0 / Math.max(90.0, getTotalGameSimSeconds(state)), 0.18, 1.35);
 }
 
 function pickBigBenGlassSpot(state) {
@@ -1109,6 +1202,7 @@ export function triggerBigBenGlassEvent(state, opts = {}, onLog = null) {
 
   const seq = (state.bigBenCount || 0) + 1;
   state.bigBenCount = seq;
+  state.crazyEventCooldown = Math.max(state.crazyEventCooldown || 0, 52.0 / getSimPaceScale(state));
 
   let bb;
   if (variant === 'ring_dude_chase') {
@@ -2245,12 +2339,13 @@ function stepBigBenEvent(state, dt, onLog) {
       } else if (
         craziness >= 2 &&
         (state.bigBenCooldown || 0) <= 0 &&
-        state.bigBenPlayElapsed >= 12.0 &&
+        (state.crazyEventCooldown || 0) <= 0 &&
+        state.bigBenPlayElapsed >= 16.0 &&
         (state.bigBenCount || 0) < 1
       ) {
-        // Reduced Poisson arrival rate (~46% chance of 1 Big Ben event in a game, strictly capped at 1 per game!)
+        // Rare highlight spectacle (~19% chance of 1 Big Ben event in a game, strictly capped at 1 per game!)
         const totalSimSec = getTotalGameSimSeconds(state);
-        const hazardPerSec = 0.62 / totalSimSec;
+        const hazardPerSec = 0.22 / totalSimSec;
         if (Math.random() < hazardPerSec * dt) {
           triggerBigBenGlassEvent(state, {}, onLog);
         }
@@ -2387,6 +2482,7 @@ export function triggerRingDudesInvasion(state, opts = {}, onLog = null) {
 
   const seq = (state.ringDudesCount || 0) + 1;
   state.ringDudesCount = seq;
+  state.crazyEventCooldown = Math.max(state.crazyEventCooldown || 0, 52.0 / getSimPaceScale(state));
 
   const invaders = roster.map((spec, idx) => {
     const spreadX = (idx - (roster.length - 1) * 0.5) * 4.8;
@@ -2682,11 +2778,12 @@ function stepRingDudesEvent(state, dt, onLog) {
         craziness >= 2 &&
         !(state.bigBen && state.bigBen.phase !== 'on_ice') &&
         (state.ringDudesCooldown || 0) <= 0 &&
-        state.ringDudesPlayElapsed >= 10.0 &&
-        (state.ringDudesCount || 0) < 2
+        (state.crazyEventCooldown || 0) <= 0 &&
+        state.ringDudesPlayElapsed >= 18.0 &&
+        (state.ringDudesCount || 0) < 1
       ) {
         const totalSimSec = getTotalGameSimSeconds(state);
-        const hazardPerSec = 1.12 / totalSimSec;
+        const hazardPerSec = 0.24 / totalSimSec;
         if (Math.random() < hazardPerSec * dt) {
           triggerRingDudesInvasion(state, {}, onLog);
         }
@@ -3247,6 +3344,12 @@ export function callMinorPenalty(offender, callName, state, onLog, victim = null
     addPlayerFeudHeat(state, offender, fouledVictim, isDirtyPhysical ? 26 : 20, {
       kind: isDirtyPhysical ? 'dirty_penalty' : 'penalty_foul'
     });
+    fouledVictim.lastWrongedBy = {
+      culpritId: offender.id,
+      culpritName: offender.name,
+      kind: isDirtyPhysical ? 'dirty_foul' : 'penalty_foul',
+      ttl: 44.0
+    };
   } else {
     state.gameAggression = clamp((state.gameAggression || 0) + (isDirtyPhysical ? 9.5 : 7.5), 0, 100);
   }
@@ -3259,7 +3362,7 @@ export function callMinorPenalty(offender, callName, state, onLog, victim = null
     ref = d1 < d0 ? state.referees[1] : state.referees[0];
     state.referee = ref;
   }
-  state.penaltyCooldown = 17.5;
+  state.penaltyCooldown = 46.0 / getSimPaceScale(state);
 
   if (ref.type === 'wizard') {
     // WIZARD REFEREE: Immediate bolt of lightning immobilizes the offender right on the ice!
@@ -3339,19 +3442,33 @@ export function callMinorPenalty(offender, callName, state, onLog, victim = null
     return true;
   } else {
     // STANDARD REFEREE (Man / Elf / Dwarf / Hobbit in stripes):
-    // Arm goes up for a delayed penalty until offending team touches the puck or next stoppage!
+    // Arm goes up for a delayed penalty until offending team gains possession or their goalie completes a save!
     state.delayedPenalty = {
       playerId: offender.id,
       team: offender.team,
       callName,
-      refId: ref.id
+      refId: ref.id,
+      pendingSaveWhistleTimer: null
     };
     ref.armRaised = true;
 
-    const offendingHasPuck = state.puck.owner && state.puck.owner.team === offender.team;
-    if (offendingHasPuck) {
+    const offendingSkaterHasPuck = Boolean(
+      state.puck.owner &&
+      state.puck.owner.team === offender.team &&
+      !state.puck.owner.isGoalie
+    );
+    if (offendingSkaterHasPuck) {
       return enforceDelayedPenaltyStoppage(state, onLog);
     } else {
+      // Prevent the skater who just committed the foul from grabbing a popped-loose puck on the very same tick!
+      offender.pickupCooldown = Math.max(offender.pickupCooldown || 0, 1.35);
+      offender.checkCooldown = Math.max(offender.checkCooldown || 0, 1.15);
+      if (state.puck.owner && state.puck.owner.isGoalie && state.puck.owner.team === offender.team) {
+        state.delayedPenalty.pendingSaveWhistleTimer = Math.max(
+          0.18,
+          0.56 - (state.puck.owner.holdTimer || 0)
+        );
+      }
       if (onLog) {
         onLog(
           `✋ DELAYED PENALTY! Ref ${ref.name} raises an arm against ${offender.name} for ${callName}!`,
@@ -3452,33 +3569,101 @@ export function selectComedicBrawlMove(attacker, victim) {
 }
 
 /**
- * Selects a believable (instigator, target) pair weighted by lore temperament AND accumulated feud heat.
- * Noble characters (e.g., Elrond, Aragorn, Arwen, Faramir, Samwise) have weight 0 and are NEVER selected!
+ * Selects a believable (instigator, target) pair ONLY when there is a genuine hockey reason
+ * (retaliation after being fouled/flattened, avenging a shattered teammate, a boiling personal feud,
+ * or late-game blowout frustration) while strictly avoiding dumb unprovoked 10-minute majors when
+ * on a Power Play, holding a Lead, or in Overtime unless a fiery hothead was just pushed over the edge!
  */
-function pickBelievableBrawlPair(pairs, state) {
+export function pickBelievableBrawlPair(pairs, state) {
   const tension = getGameTensionProfile(state);
   const weighted = [];
   let totalW = 0;
+  const players = (state && Array.isArray(state.players)) ? state.players : [];
+
   for (const [p1, p2] of pairs) {
     for (const [inst, targ] of [[p1, p2], [p2, p1]]) {
+      if (!inst || !targ || inst.humanCtrl) continue;
       if (inst.isEmergencyVillager || targ.isEmergencyVillager) continue;
       const prof = getPlayerAggressionProfile(inst);
       if (!prof || prof.weight <= 0) continue;
+
       const feud = getPairFeud(state, inst, targ);
       const mySide = isLeftSide(inst.team) ? 'left' : 'right';
       const oppSide = mySide === 'left' ? 'right' : 'left';
-      const trailing = Math.max(0, ((state.score && state.score[oppSide]) || 0) - ((state.score && state.score[mySide]) || 0));
+      const myScore = (state.score && state.score[mySide]) || 0;
+      const oppScore = (state.score && state.score[oppSide]) || 0;
+      const scoreDiff = myScore - oppScore;
+      const trailingBy = Math.max(0, -scoreDiff);
+      const hasLead = scoreDiff > 0;
+      const isTied = scoreDiff === 0;
+      const inOT = Boolean(tension.isOT);
+
+      const myPenalized = players.some(p => p.team === inst.team && isPlayerPenalized(p));
+      const oppPenalized = players.some(p => p.team !== inst.team && isPlayerPenalized(p));
+      const onPowerPlay = oppPenalized && !myPenalized;
+
+      const hitsOnInst = (feud.hitsBy && feud.hitsBy[targ.id]) || 0;
+      const penaltiesOnInst = (feud.penaltiesBy && feud.penaltiesBy[targ.id]) || 0;
+      const scrums = feud.scrums || 0;
       const targPts = ((targ.gameStats && targ.gameStats.goals) || 0) + ((targ.gameStats && targ.gameStats.assists) || 0);
-      let w = prof.weight;
-      if (prof.archetype === 'fiery') {
-        const provokedMult = feud.heat >= 20 ? (1.45 + feud.heat / 18) : (trailing >= 2 && tension.progress >= 0.55 ? 0.85 : 0.16);
-        w *= provokedMult;
-      } else {
-        w *= 0.45 + (feud.heat / 15) + (targPts >= 2 && tension.progress >= 0.50 ? 0.40 : 0);
+
+      const freshWrong = Boolean(
+        inst.lastWrongedBy &&
+        inst.lastWrongedBy.culpritId === targ.id &&
+        (inst.lastWrongedBy.ttl || 0) > 0
+      );
+      const shatterInfo = state && state.lastShatteredTeammate && state.lastShatteredTeammate[inst.team];
+      const avengingShatteredMate = Boolean(shatterInfo && shatterInfo.culpritId === targ.id);
+
+      const hopelessBlowoutDeficit =
+        !onPowerPlay &&
+        ((trailingBy >= 4 && tension.progress >= 0.45) || (trailingBy >= 3 && tension.progress >= 0.74));
+
+      const redMistRetaliation =
+        (freshWrong && (penaltiesOnInst >= 1 || hitsOnInst >= 2 || feud.heat >= 48)) ||
+        (avengingShatteredMate && feud.heat >= 34);
+      const earnedBloodFeud =
+        (penaltiesOnInst >= 1 && feud.heat >= 28) ||
+        (hitsOnInst >= 2 && feud.heat >= 34) ||
+        (feud.heat >= 44 && scrums >= 1) ||
+        avengingShatteredMate;
+      const blowoutSnap =
+        hopelessBlowoutDeficit &&
+        (targPts >= 2 || feud.heat >= 12 || prof.archetype === 'fiery');
+
+      // Require a genuine hockey reason — zero random out-of-nowhere 10-minute majors!
+      if (!redMistRetaliation && !earnedBloodFeud && !blowoutSnap) {
+        continue;
       }
-      // Early and mid-game 10-minute majors should almost exclusively involve pairs who have already traded hits or penalties!
-      if (tension.progress < 0.52 && feud.heat < 20) {
-        w *= 0.10;
+
+      // Avoid inopportune times (Power Play, Leading, Overtime):
+      // Teammates never throw away a PP or lead unless a fiery hothead was JUST wronged and snaps in retaliation!
+      let situationMult = 1.0;
+      if (onPowerPlay || hasLead || inOT) {
+        if (!redMistRetaliation || prof.weight < 0.75) {
+          continue;
+        }
+        situationMult = onPowerPlay ? 0.10 : (inOT ? 0.08 : 0.16);
+      } else if (isTied || (trailingBy <= 2 && !hopelessBlowoutDeficit)) {
+        if (!redMistRetaliation && !earnedBloodFeud) {
+          continue;
+        }
+        situationMult = isTied ? 0.36 : 0.55;
+      } else if (hopelessBlowoutDeficit) {
+        situationMult = 1.35 + Math.min(0.65, (trailingBy - 3) * 0.25);
+      }
+
+      let w = prof.weight * situationMult;
+      if (redMistRetaliation) {
+        w *= 1.55 + (feud.heat / 28);
+      } else if (earnedBloodFeud) {
+        w *= 0.85 + (feud.heat / 32);
+      } else {
+        w *= 0.65 + (targPts >= 2 ? 0.45 : 0);
+      }
+
+      if (tension.progress < 0.38 && !redMistRetaliation) {
+        w *= 0.20;
       }
       if (w > 0.01) {
         weighted.push({ instigator: inst, target: targ, weight: w, feudHeat: feud.heat });
@@ -3510,14 +3695,18 @@ function buildBrawlJustification(attacker, victim, state, originKind) {
   const vicGs = victim.gameStats || {};
   const victimGoals = vicGs.goals || 0;
   const victimPoints = victimGoals + (vicGs.assists || 0);
+  const shatterInfo = state && state.lastShatteredTeammate && state.lastShatteredTeammate[attacker.team];
+  const avengingShattered = Boolean(shatterInfo && shatterInfo.culpritId === victim.id);
 
   let reasonKind = 'agitator_chaos';
   if (penaltiesOnAttacker >= 1 && (penaltiesOnAttacker >= hitsOnAttacker || feud.lastReason === 'penalty_foul')) {
     reasonKind = 'payback_for_penalties';
-  } else if (hitsOnAttacker >= 1) {
+  } else if (avengingShattered || hitsOnAttacker >= 1) {
     reasonKind = 'payback_for_hits';
   } else if (scrums >= 1 || feud.heat >= 32) {
     reasonKind = 'boiling_feud';
+  } else if (trailingBy >= 3) {
+    reasonKind = 'scoreboard_frustration';
   } else if (stealsOnAttacker >= 2) {
     reasonKind = 'pocket_picked_rage';
   } else if (victimGoals >= 2 || (victimPoints >= 2 && (victim.overall || 84) >= 88)) {
@@ -3545,7 +3734,7 @@ function buildBrawlJustification(attacker, victim, state, originKind) {
 }
 
 /**
- * Triggers an outrageous Major Brawl (~1x per game on average):
+ * Triggers an outrageous Major Brawl (rare, earned spectacle):
  *   - 10:00 Major Penalty (`MAJOR_PENALTY_GAME_CLOCK_SECONDS = 600s`, 10 PIM) on `attacker`
  *   - Temporary stat reduction (`rattledTimer = 600s`, ~24% skill penalty) on `victim` for the length of that penalty
  *   - Dramatic 3D Cutscene + Referees & Full-Team Outrage + Booth Commentary!
@@ -3572,8 +3761,10 @@ export function triggerMajorBrawl(attacker, victim, originKind, state, onLog) {
   }
 
   const moveSpec = selectComedicBrawlMove(attacker, victim);
-  state.brawlCooldown = 62.0; // Prevents back-to-back brawls while preserving ~1.0x/game Poisson average
-  state.penaltyCooldown = 22.0;
+  const paceScale = getSimPaceScale(state);
+  state.brawlCooldown = 145.0 / paceScale;
+  state.penaltyCooldown = Math.max(state.penaltyCooldown || 0, 42.0 / paceScale);
+  state.crazyEventCooldown = Math.max(state.crazyEventCooldown || 0, 56.0 / paceScale);
   state.majorBrawlCount = (state.majorBrawlCount || 0) + 1;
   if (!Array.isArray(state._majorBrawlPeriods)) state._majorBrawlPeriods = [];
   state._majorBrawlPeriods.push(state.period || 1);
@@ -3775,9 +3966,18 @@ export function assignPuckTo(player, state, onLog = null) {
     player.justReceivedTimer = 0;
   }
 
-  // If a delayed penalty was pending against this player's team, blow the whistle immediately!
+  // Delayed penalty stoppage:
+  // - Offending SKATER gaining possession blows the whistle immediately.
+  // - Offending GOALIE making a save waits ~0.56s AFTER completing the save so the catch/stop animation plays out!
   if (state.delayedPenalty && state.delayedPenalty.team === player.team) {
-    enforceDelayedPenaltyStoppage(state, onLog);
+    if (player.isGoalie) {
+      state.delayedPenalty.pendingSaveWhistleTimer = Math.max(
+        state.delayedPenalty.pendingSaveWhistleTimer || 0,
+        0.56
+      );
+    } else {
+      enforceDelayedPenaltyStoppage(state, onLog);
+    }
   }
 }
 
@@ -4220,7 +4420,10 @@ export function stepSimulation(state, dt, callbacks) {
     }
 
     const shatteredPl = state.players.find(pl => isPlayerShatteredOnIce(pl));
-    if (!shatteredPl) return false;
+    if (!shatteredPl) {
+      flushReadyHealedBenchSwaps(state, onLog);
+      return false;
+    }
     if (typeof state._onShatterStoppageHook === 'function' && !shatteredPl._stoppageSequenceLaunched) {
       shatteredPl._stoppageSequenceLaunched = true;
       const handledVisually = state._onShatterStoppageHook(shatteredPl);
@@ -4231,6 +4434,7 @@ export function stepSimulation(state, dt, callbacks) {
     if (isPlayerShatteredOnIce(shatteredPl)) {
       activateEmergencyVillagerSub(state, shatteredPl, onLog);
     }
+    flushReadyHealedBenchSwaps(state, onLog);
     return false;
   };
 
@@ -4251,6 +4455,13 @@ export function stepSimulation(state, dt, callbacks) {
       pl.skills = resolvePlayerSkills(pl);
       syncRatingsFromSkills(pl);
     }
+    if (pl.lastWrongedBy && state.phase === 'play') {
+      pl.lastWrongedBy.ttl -= dt;
+      if (pl.lastWrongedBy.ttl <= 0) pl.lastWrongedBy = null;
+    }
+    if ((pl._interfCooldown || 0) > 0 && state.phase === 'play') {
+      pl._interfCooldown = Math.max(0, pl._interfCooldown - dt);
+    }
   }
 
   if (state.lightningBolt && state.lightningBolt.timer > 0) {
@@ -4264,6 +4475,9 @@ export function stepSimulation(state, dt, callbacks) {
   }
   if ((state.shatterCooldown || 0) > 0 && state.phase === 'play') {
     state.shatterCooldown = Math.max(0, state.shatterCooldown - dt);
+  }
+  if ((state.crazyEventCooldown || 0) > 0 && state.phase === 'play') {
+    state.crazyEventCooldown = Math.max(0, state.crazyEventCooldown - dt);
   }
   if ((state._mascotCooldown || 0) > 0 && state.phase !== 'final') {
     state._mascotCooldown = Math.max(0, state._mascotCooldown - dt);
@@ -4293,6 +4507,8 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
   if (state.phase !== 'play' && state.phase !== 'final') {
+    // Complete any pending healed-player bench swap immediately whenever play is stopped!
+    flushReadyHealedBenchSwaps(state, onLog);
     // Big Ben knockouts keep counting down through stoppages (player stays down on the ice).
     for (const p of state.players) {
       if (!p.knockedOutByBigBen) continue;
@@ -4370,6 +4586,7 @@ export function stepSimulation(state, dt, callbacks) {
     );
 
     const tension = getGameTensionProfile(state);
+    const paceScale = getSimPaceScale(state);
     const pairEligible = Boolean(
       attNearCrease &&
       defNearCrease &&
@@ -4378,18 +4595,20 @@ export function stepSimulation(state, dt, callbacks) {
     );
 
     // Post-whistle crease scrum escalating into a 10:00 Major Brawl:
-    // Very unlikely early in the game; grows naturally as hits, penalties & personal feuds accumulate!
+    // Kept rare (max 1 major per game) and ONLY fires when pickBelievableBrawlPair finds a real hockey reason!
     const scrumFeudHeat = pairEligible ? getPairFeud(state, attNearCrease, defNearCrease).heat : 0;
-    const extremeEarlyFeud = scrumFeudHeat >= 48 && tension.progress >= 0.14;
-    const brawlAggFactor = 0.22 + 0.95 * tension.aggNorm + clamp(scrumFeudHeat / 34, 0, 1.30);
-    const rawScrumBrawl = (state.lastHeavyHit ? 0.14 : 0.068) + clamp(scrumFeudHeat * 0.0034, 0, 0.17);
+    const extremeEarlyFeud = scrumFeudHeat >= 54 && tension.progress >= 0.16;
+    const brawlAggFactor = 0.20 + 0.85 * tension.aggNorm + clamp(scrumFeudHeat / 36, 0, 1.20);
+    const rawScrumBrawl = ((state.lastHeavyHit ? 0.048 : 0.020) + clamp(scrumFeudHeat * 0.0014, 0, 0.065)) * paceScale;
     const scrumBrawlChance = extremeEarlyFeud
       ? rawScrumBrawl * 0.55
       : rawScrumBrawl * tension.brawlTimeFactor * brawlAggFactor;
 
     if (
       pairEligible &&
+      (state.majorBrawlCount || 0) < 1 &&
       (state.brawlCooldown || 0) <= 0 &&
+      (state.crazyEventCooldown || 0) <= 0 &&
       scrumBrawlChance > 0 &&
       Math.random() < scrumBrawlChance
     ) {
@@ -4402,19 +4621,18 @@ export function stepSimulation(state, dt, callbacks) {
       }
     }
 
-    // Post-whistle shoving (`ice_argument`): kept rare overall (~0.65-0.85/game, capped at 2/game with 78s cooldown)
-    // and earned by real animosity from hits/penalties rather than happening randomly in early Period 1!
+    // Post-whistle shoving (`ice_argument`): kept rare overall (max 1/game) and earned by real animosity!
     const hasRealGrudge =
-      scrumFeudHeat >= 26 ||
-      (Boolean(state.lastHeavyHit) && (scrumFeudHeat >= 16 || tension.gameAggression >= 18));
+      scrumFeudHeat >= 30 ||
+      (Boolean(state.lastHeavyHit) && (scrumFeudHeat >= 18 || tension.gameAggression >= 22));
     const shoveProb = pairEligible
       ? (hasRealGrudge
-          ? tension.scrumTimeFactor * clamp(0.10 + scrumFeudHeat * 0.0036 + (state.lastHeavyHit ? 0.09 : 0), 0.03, 0.28)
-          : (tension.progress >= 0.60 && tension.gameAggression >= 26 ? 0.018 + 0.020 * tension.progress : 0))
+          ? tension.scrumTimeFactor * clamp(0.06 + scrumFeudHeat * 0.0025 + (state.lastHeavyHit ? 0.05 : 0), 0.02, 0.18)
+          : 0)
       : 0;
     const wantsPostWhistleShove =
       pairEligible &&
-      (state._iceArgumentCount || 0) < 2 &&
+      (state._iceArgumentCount || 0) < 1 &&
       (state._scrumCooldown || 0) <= 0 &&
       shoveProb > 0 &&
       Math.random() < shoveProb;
@@ -4424,7 +4642,7 @@ export function stepSimulation(state, dt, callbacks) {
       state.lastHeavyHit = null;
       const updatedFeud = addPlayerFeudHeat(state, attNearCrease, defNearCrease, 16, { kind: 'whistle_argument' });
       state._iceArgumentCount = (state._iceArgumentCount || 0) + 1;
-      state._scrumCooldown = 78.0;
+      state._scrumCooldown = 95.0;
       if (!Array.isArray(state._iceArgumentPeriods)) state._iceArgumentPeriods = [];
       state._iceArgumentPeriods.push(state.period || 1);
       if (typeof state._onCutsceneHook === 'function') {
@@ -4439,7 +4657,7 @@ export function stepSimulation(state, dt, callbacks) {
         });
       }
     } else if (typeof state._onCutsceneHook === 'function') {
-      if (state.lastFrustration && state.lastFrustration.player) {
+      if (state.lastFrustration && state.lastFrustration.player && Math.random() < 0.55) {
         const fp = state.lastFrustration.player;
         const reason = state.lastFrustration.reason;
         state.lastFrustration = null;
@@ -4454,7 +4672,7 @@ export function stepSimulation(state, dt, callbacks) {
         state.vipSuiteGuests &&
         (state._vipSuiteShownCount || 0) < 1 &&
         (state._vipCooldown || 0) <= 0 &&
-        Math.random() < 0.25
+        Math.random() < 0.14
       ) {
         const didVip = state._onCutsceneHook({
           kind: 'vip_suite_cam',
@@ -4462,12 +4680,12 @@ export function stepSimulation(state, dt, callbacks) {
         });
         if (didVip !== false) {
           state._vipSuiteShownCount = (state._vipSuiteShownCount || 0) + 1;
-          state._vipCooldown = 90.0;
+          state._vipCooldown = 110.0;
         }
       } else if (
-        (state._fanSignShownCount || 0) < 2 &&
+        (state._fanSignShownCount || 0) < 1 &&
         (state._fanSignCooldown || 0) <= 0 &&
-        Math.random() < 0.26
+        Math.random() < 0.14
       ) {
         const didFan = state._onCutsceneHook({
           kind: 'fan_reaction',
@@ -4475,12 +4693,12 @@ export function stepSimulation(state, dt, callbacks) {
         });
         if (didFan !== false) {
           state._fanSignShownCount = (state._fanSignShownCount || 0) + 1;
-          state._fanSignCooldown = 68.0;
+          state._fanSignCooldown = 95.0;
         }
       } else if (
-        (state._mascotCutawayCount || 0) < 2 &&
+        (state._mascotCutawayCount || 0) < 1 &&
         (state._mascotCooldown || 0) <= 0 &&
-        Math.random() < 0.24
+        Math.random() < 0.14
       ) {
         const allRoutines = ['tshirt_cannon', 'drum_chant', 'glass_boogie', 'stick_guitar'];
         if (!Array.isArray(state._usedMascotRoutines)) state._usedMascotRoutines = [];
@@ -4494,7 +4712,7 @@ export function stepSimulation(state, dt, callbacks) {
         });
         if (didTrigger !== false) {
           state._mascotCutawayCount = (state._mascotCutawayCount || 0) + 1;
-          state._mascotCooldown = 62.0;
+          state._mascotCooldown = 90.0;
           state._usedMascotRoutines.push(routine);
         }
       }
@@ -4993,7 +5211,28 @@ export function stepSimulation(state, dt, callbacks) {
     }
     if (p.isEmergencyVillager && (p.healingClock || 0) > 0) {
       p.healingClock = Math.max(0, p.healingClock - dt * effPenaltyRate);
-      if (p.healingClock <= 0 && !isPlayerPenalized(p)) {
+      if (p.healingClock <= 0) {
+        p.readyForBenchSwap = true;
+        if (!p._benchCallLogged) {
+          p._benchCallLogged = true;
+          if (onLog) {
+            onLog(
+              `🏥 ${p.replacedPlayerName || 'Starter'} is healed and waiting at the bench — emergency sub ${p.name} heads for a line change!`,
+              p.team
+            );
+          }
+        }
+      }
+    }
+    if (
+      p.isEmergencyVillager &&
+      (p.readyForBenchSwap || (p.healingClock || 0) <= 0) &&
+      !isPlayerPenalized(p) &&
+      !(p.knockdownTimer > 0) &&
+      (!state.puck || state.puck.owner !== p)
+    ) {
+      const benchX = isLeftSide(p.team) ? 78.0 : 122.0;
+      if (p.y <= 9.5 && Math.abs(p.x - benchX) <= 18.5) {
         restoreHealedPlayerFromSub(state, p, onLog);
       }
     }
@@ -5040,9 +5279,23 @@ export function stepSimulation(state, dt, callbacks) {
           onLog(`The lightning spell fades — ${p.name} can move again, back to full strength!`, p.team);
         }
         if (p.isEmergencyVillager && (p.healingClock || 0) <= 0) {
-          restoreHealedPlayerFromSub(state, p, onLog);
+          p.readyForBenchSwap = true;
+          if (wasBox) {
+            // Penalty box door sits right beside the team benches along the top boards — swap cleanly right there!
+            restoreHealedPlayerFromSub(state, p, onLog);
+          }
         }
       }
+    }
+  }
+
+  // If the offending team's goalie just made a save during a delayed penalty, let the save animation
+  // complete (~0.56s) and THEN blow the whistle to enforce the penalty!
+  if (state.delayedPenalty && typeof state.delayedPenalty.pendingSaveWhistleTimer === 'number') {
+    state.delayedPenalty.pendingSaveWhistleTimer -= dt;
+    if (state.delayedPenalty.pendingSaveWhistleTimer <= 0) {
+      enforceDelayedPenaltyStoppage(state, onLog);
+      return;
     }
   }
 
@@ -5124,7 +5377,7 @@ export function stepSimulation(state, dt, callbacks) {
     if (p.lastFromTimer > 0) p.lastFromTimer = Math.max(0, p.lastFromTimer - dt);
     if (state.puck.owner === p) {
       p.holdTimer += dt;
-      p.recentPuckTimer = 0.85;
+      p.recentPuckTimer = 1.05;
     } else {
       p.holdTimer = 0;
       p.slapWindupTimer = 0;
@@ -5433,12 +5686,15 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   // Open-Ice Escalated Clash / Ambush 10:00 Major:
-  // Almost never happens early in Period 1; becomes progressively more likely in late Period 2, Period 3 & OT as hits & penalties pile up!
+  // Rare (max 1 per game) and ONLY fires when pickBelievableBrawlPair finds a genuine provocation or blowout reason!
   const openTension = getGameTensionProfile(state);
-  const openBrawlRate = 0.0054 * openTension.brawlTimeFactor * (0.24 + 1.05 * openTension.aggNorm);
+  const simPaceScale = getSimPaceScale(state);
+  const openBrawlRate = 0.0014 * simPaceScale * openTension.brawlTimeFactor * (0.22 + 0.95 * openTension.aggNorm);
   if (
     state.phase === 'play' &&
+    (state.majorBrawlCount || 0) < 1 &&
     (state.brawlCooldown || 0) <= 0 &&
+    (state.crazyEventCooldown || 0) <= 0 &&
     !state.delayedPenalty &&
     openBrawlRate > 0 &&
     Math.random() < openBrawlRate * dt
@@ -5465,11 +5721,13 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
 
-  // Clean Finishing-Check / Loose-Puck Monster Shoulder Hit Opportunity (pairs with carrier big-hits to average ~1.0x/game!)
+  // Clean Finishing-Check / Loose-Puck Monster Shoulder Hit Opportunity (kept rare & special, max 1 per game!)
   if (
     state.phase === 'play' &&
+    (state.cleanShatterCount || 0) < 1 &&
     (state.shatterCooldown || 0) <= 0 &&
-    Math.random() < 0.0145 * dt
+    (state.crazyEventCooldown || 0) <= 0 &&
+    Math.random() < 0.0032 * simPaceScale * dt
   ) {
     const activeSkaters = state.players.filter(
       pl => !pl.isGoalie && !isPlayerUnavailable(pl) && !(pl.knockdownTimer > 0)
@@ -5685,16 +5943,18 @@ export function stepSimulation(state, dt, callbacks) {
             const isHeavyKnockdown = Math.random() < knockdownShare;
 
             if (isHeavyKnockdown) {
-              // Check for 100% CLEAN Monster Shatter Hit (~1.0x per game total; ZERO penalty!)
+              // Check for 100% CLEAN Monster Shatter Hit (rare highlight spectacle, max 1 per game; ZERO penalty!)
               const shatterChance = clamp(
-                0.065 + ((defStr * 0.55 + defChk * 0.45) - 78) * 0.003 + (isGrinder ? 0.025 : (isAggro ? 0.02 : 0)) + (heatedRivalry ? 0.02 : 0),
-                0.035,
-                0.15
+                (0.020 + ((defStr * 0.55 + defChk * 0.45) - 78) * 0.0012 + (isGrinder ? 0.009 : (isAggro ? 0.007 : 0)) + (heatedRivalry ? 0.008 : 0)) * simPaceScale,
+                0.008,
+                0.055
               );
               if (
-                closingSpeed >= 27 &&
+                closingSpeed >= 27.5 &&
                 alignCos >= 0.78 &&
+                (state.cleanShatterCount || 0) < 1 &&
                 (state.shatterCooldown || 0) <= 0 &&
+                (state.crazyEventCooldown || 0) <= 0 &&
                 !victim.isEmergencyVillager &&
                 Math.random() < shatterChance
               ) {
@@ -5706,6 +5966,12 @@ export function stepSimulation(state, dt, callbacks) {
               }
 
               addPlayerFeudHeat(state, def, victim, 24, { kind: 'big_hit' });
+              victim.lastWrongedBy = {
+                culpritId: def.id,
+                culpritName: def.name,
+                kind: 'heavy_hit',
+                ttl: 28.0
+              };
               assignKnockdownVisual(victim, nx, ny, 1.26);
               victim.pickupCooldown = 1.42;
               victim.slapWindupTimer = 0;
@@ -5729,15 +5995,17 @@ export function stepSimulation(state, dt, callbacks) {
               onLog(hitCall, def.team, true);
               state.lastHeavyHit = { hitter: def, victim, ttl: 5.5 };
 
-              // Reckless hit penalty risk only on severe high-speed collisions
-              if (closingSpeed >= 29) {
-                const undisciplinedBonus = (isAggro ? 0.035 : (isGrinder ? 0.025 : 0)) + (nearBoards ? 0.04 : 0);
-                const iqDiscipline = clamp((90 - (def.ratings.iq || 82)) * 0.002, -0.015, 0.035);
-                if (Math.random() < 0.075 + undisciplinedBonus + iqDiscipline) {
+              // Reckless hit penalty risk only on severe high-speed collisions (kept modest so games average ~2-3 penalties total)
+              if (closingSpeed >= 30.5) {
+                const undisciplinedBonus = (isAggro ? 0.016 : (isGrinder ? 0.011 : 0)) + (nearBoards ? 0.018 : 0);
+                const iqDiscipline = clamp((90 - (def.ratings.iq || 82)) * 0.001, -0.008, 0.018);
+                if (Math.random() < (0.028 + undisciplinedBonus + iqDiscipline) * simPaceScale) {
                   const callName = nearBoards
                     ? 'Boarding'
                     : PHYSICAL_PENALTY_CALLS[Math.floor(Math.random() * PHYSICAL_PENALTY_CALLS.length)];
-                  callMinorPenalty(def, callName, state, onLog, victim);
+                  if (callMinorPenalty(def, callName, state, onLog, victim)) {
+                    def.pickupCooldown = Math.max(def.pickupCooldown || 0, 1.45);
+                  }
                 }
               }
             } else {
@@ -5989,8 +6257,8 @@ export function stepSimulation(state, dt, callbacks) {
         // 2) Beaten defender reaching in illegally from behind at speed risks Hooking / Tripping / Slashing!
         const atkDir = getAttackDir(carrier.team);
         const defenderTrailing = fwdProj < -0.9 || (carrier.x - def.x) * atkDir > 1.2;
-        if (defenderTrailing && carrierSpeed > 18) {
-          const foulProb = 0.058 + (isAggro ? 0.022 : 0);
+        if (defenderTrailing && carrierSpeed > 19.5) {
+          const foulProb = (0.021 + (isAggro ? 0.008 : 0)) * simPaceScale;
           if (Math.random() < foulProb) {
             const callName = STICK_PENALTY_CALLS[Math.floor(Math.random() * STICK_PENALTY_CALLS.length)];
             callMinorPenalty(def, callName, state, onLog, carrier);
@@ -6191,16 +6459,17 @@ export function stepSimulation(state, dt, callbacks) {
         }
 
         // Determine whether this off-puck hit was a legal check or Interference:
-        // 1) Target recently got rid of / lost the puck (`recentPuckTimer > 0`, ~0.85s window)
-        // 2) Target is right about to get a loose/incoming puck (`!puck.owner` and either within 10 ft
-        //    of the loose puck or the moving puck/pass is arriving at target within ~0.55s)
-        // 3) Incidental tight pileup right on top of the actual puck carrier (`<= 5.8 ft`)
+        // 1) Target recently got rid of / lost the puck (`recentPuckTimer > 0`, ~1.05s window)
+        // 2) Target is right about to get a loose/incoming puck (`!puck.owner` and either within 12.5 ft
+        //    of the loose puck or the moving puck/pass is arriving at target within ~0.72s)
+        // 3) Incidental tight pileup right on top of the actual puck carrier (`<= 7.2 ft`)
+        // 4) Only whistle when the off-puck skater was genuinely disrupted/knocked down (not a minor glancing brush)
         const puck = state.puck;
         const distToPuck = Math.hypot(target.x - puck.x, target.y - puck.y);
         const recentlyHadPuck = (target.recentPuckTimer || 0) > 0;
         let aboutToGetPuck = false;
         if (!puck.owner) {
-          if (distToPuck <= 10.0 || (puck.passTargetId === target.id && distToPuck <= 15.5)) {
+          if (distToPuck <= 12.5 || (puck.passTargetId === target.id && distToPuck <= 18.0)) {
             aboutToGetPuck = true;
           } else {
             const relPx = target.x - puck.x;
@@ -6210,10 +6479,10 @@ export function stepSimulation(state, dt, callbacks) {
             const relV2 = relVx * relVx + relVy * relVy;
             if (relV2 > 25) {
               const tClosest = (relPx * relVx + relPy * relVy) / relV2;
-              if (tClosest >= 0 && tClosest <= 0.58) {
+              if (tClosest >= 0 && tClosest <= 0.72) {
                 const closeDx = relPx - relVx * tClosest;
                 const closeDy = relPy - relVy * tClosest;
-                if (Math.hypot(closeDx, closeDy) <= 8.5) aboutToGetPuck = true;
+                if (Math.hypot(closeDx, closeDy) <= 9.6) aboutToGetPuck = true;
               }
             }
           }
@@ -6222,10 +6491,17 @@ export function stepSimulation(state, dt, callbacks) {
           puck.owner &&
           puck.owner !== target &&
           puck.owner.team === target.team &&
-          Math.hypot(target.x - puck.owner.x, target.y - puck.owner.y) <= 5.8
+          Math.hypot(target.x - puck.owner.x, target.y - puck.owner.y) <= 7.2
         );
 
-        if (!recentlyHadPuck && !aboutToGetPuck && !carrierPileupGrace) {
+        if (
+          disrupted &&
+          (hitter._interfCooldown || 0) <= 0 &&
+          !recentlyHadPuck &&
+          !aboutToGetPuck &&
+          !carrierPileupGrace
+        ) {
+          hitter._interfCooldown = 4.5;
           callMinorPenalty(hitter, 'Interference', state, onLog, target, { bypassCooldown: true });
         }
         break;
@@ -6872,6 +7148,9 @@ export function stepSimulation(state, dt, callbacks) {
           const heldAcroChance = gAth >= 94 ? 0.36 : 0.18;
           const rebAcroChance = gAth >= 94 ? 0.40 : 0.22;
 
+          const isDelayedPenGoalieSave = Boolean(
+            state.delayedPenalty && state.delayedPenalty.team === p.team
+          );
           if (Math.random() < holdProb) {
             assignPuckTo(p, state, onLog);
             const roll = Math.random();
@@ -6891,7 +7170,7 @@ export function stepSimulation(state, dt, callbacks) {
                 p.aiTag = 'DIVING SAVE!';
                 onLog(`DESPERATION SAVE! ${p.name} dives full-stretch across the crease to smother it!`, p.team, true);
               }
-              if (onSignificantSave) {
+              if (onSignificantSave && !isDelayedPenGoalieSave) {
                 onSignificantSave({ goalie: p, saveType: p.saveType, held: true });
               }
             } else if (isGloveReach || (!usePhysicsShots && isRealShot && localSide <= 0.45 && roll < 0.48)) {
@@ -6903,7 +7182,7 @@ export function stepSimulation(state, dt, callbacks) {
               if (puckSpeed > 38) {
                 onLog(`FLASHING GLOVE! ${p.name} snags the ${wasSlap ? 'slapshot' : 'shot'} cleanly in the webbing!`, p.team);
               }
-              if (onSignificantSave && (wasSlap || puckSpeed >= 104) && savedZ >= 2.55) {
+              if (onSignificantSave && !isDelayedPenGoalieSave && (wasSlap || puckSpeed >= 104) && savedZ >= 2.55) {
                 onSignificantSave({ goalie: p, saveType: 'glove', held: true });
               }
             } else if (isBodyChestHit || (isRealShot && savedZ >= 0.72 && roll < 0.80) || (!usePhysicsShots && isRealShot && roll < 0.78)) {
@@ -6957,7 +7236,7 @@ export function stepSimulation(state, dt, callbacks) {
               }
               puck.z = clamp(savedZ, 0.08, 1.35);
               puck.vz = clamp(1.2 + Math.random() * 1.6, 1.0, 3.2);
-              if (onSignificantSave && (wasSlap || puckSpeed >= 96)) {
+              if (onSignificantSave && !isDelayedPenGoalieSave && (wasSlap || puckSpeed >= 96)) {
                 onSignificantSave({ goalie: p, saveType: p.saveType, held: false });
               }
             } else if ((savedZ >= 1.05 && localSide > 0.25) || (savedZ >= 1.35 && roll >= 0.48) || roll >= 0.82) {
@@ -6983,6 +7262,12 @@ export function stepSimulation(state, dt, callbacks) {
               puck.vz = 0.55;
               onLog(`Kick SAVE by ${p.name} — lower pad shoots out to rob the shooter!`, p.team);
             }
+          }
+          if (isDelayedPenGoalieSave && state.delayedPenalty) {
+            state.delayedPenalty.pendingSaveWhistleTimer = Math.max(
+              state.delayedPenalty.pendingSaveWhistleTimer || 0,
+              0.56
+            );
           }
           if (puckSpeed > 26 && state.sfx) {
             state.sfx.save(p.saveType, puckSpeed, wasSlap);

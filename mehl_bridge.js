@@ -1501,7 +1501,8 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
       p.x = x; p.y = y; p.targetX = x; p.targetY = y; p.vx = 0; p.vy = 0;
       p.facing = p.team === 'left' ? 0 : Math.PI;
       p.pickupCooldown = 0; p.checkCooldown = 0; p.hitCooldown = 0; p.hitAnimTimer = 0;
-      p.knockdownTimer = 0; p.holdTimer = 0; p.slapWindupTimer = 0; p.slapFollowTimer = 0;
+      if (!(p.knockedOutByBigBen && p.knockdownTimer > 0)) p.knockdownTimer = 0;
+      p.holdTimer = 0; p.slapWindupTimer = 0; p.slapFollowTimer = 0;
     }
     applyPenaltyFaceoffOverrides(state);
     Object.assign(state.puck, {

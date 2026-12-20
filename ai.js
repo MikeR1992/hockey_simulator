@@ -1761,6 +1761,9 @@ export function evaluatePassOptions(carrier, players) {
   const netCenterX = goalX + attackDir * 2.3;
 
   const options = teammates.map(tm => {
+    if (tm.isEmergencyVillager && tm.readyForBenchSwap) {
+      return { target: tm, score: 0, blocked: true, blockedByTraffic: false };
+    }
     const passDist = Math.hypot(tm.x - carrier.x, tm.y - carrier.y);
     if (passDist < 13 || passDist > 128) {
       return { target: tm, score: 5, blocked: false, blockedByTraffic: false };
@@ -2847,6 +2850,17 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       const passOptions = evaluatePassOptions(owner, state.players);
       const bestPass = passOptions[0] || { score: 0, target: null };
 
+      // Emergency Villager whose starter is healed & waiting at the bench: dish or dump puck immediately so they can skate off!
+      if (owner.isEmergencyVillager && owner.readyForBenchSwap && (owner.holdTimer || 0) >= 0.14) {
+        const cleanDish = passOptions.find(o => o.target && !o.blockedByTraffic && o.leadX !== undefined);
+        if (cleanDish) {
+          executePass(owner, cleanDish, state, onLog);
+        } else {
+          executePenaltyKillClear(owner, state, onLog);
+        }
+        continue;
+      }
+
       const distToGoal = Math.hypot(oppGoalX - owner.x, 50 - owner.y);
       const forwardGoalDist = (oppGoalX - owner.x) * attackDir;
       const netDriveTargetX = oppGoalX - attackDir * 14.5;
@@ -3727,7 +3741,9 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
       let designatedChaser = skaters.find(s => s.id === puck.passTargetId);
       if (!designatedChaser) {
-        const sorted = [...skaters].sort(
+        const chaserPool = skaters.filter(s => !(s.isEmergencyVillager && s.readyForBenchSwap));
+        const pool = chaserPool.length > 0 ? chaserPool : skaters;
+        const sorted = [...pool].sort(
           (a, b) => Math.hypot(a.x - chaserLeadX, a.y - chaserLeadY) - Math.hypot(b.x - chaserLeadX, b.y - chaserLeadY)
         );
         const closest = sorted[0];
@@ -3826,6 +3842,22 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         safetyD.aiDetail = 'Dropping back goal-side to disrupt counter-rush & prevent breakaways';
         safetyD.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
       }
+    }
+
+    // Steer any off-puck AI emergency villager whose starter has finished healing directly to the bench door!
+    for (const s of skaters) {
+      if (!s.isEmergencyVillager || !s.readyForBenchSwap) continue;
+      if (s.knockdownTimer > 0 || puck.owner === s || puck.passTargetId === s.id) continue;
+      if (s.humanCtrl) {
+        s.aiTag = '✨ HEALED AT BENCH';
+        s.aiDetail = `Skate near bench (or wait for whistle) for ${s.replacedPlayerName || 'starter'} to return!`;
+        continue;
+      }
+      s.targetX = isLeftSide(team) ? 78.0 : 122.0;
+      s.targetY = 3.6;
+      s.aiTag = '🔄 BENCH CHANGE';
+      s.aiDetail = `Skating to bench so healed ${s.replacedPlayerName || 'starter'} can jump back on!`;
+      s.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
     }
   }
 }
