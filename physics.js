@@ -5819,34 +5819,43 @@ export function stepSimulation(state, dt, callbacks) {
         const refSkill = (p.skills && p.skills.reflexes) || p.ratings.reflexes || 84;
         const posSkill = (p.skills && p.skills.positioning) || p.ratings.positioning || 84;
         const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 84;
-        const refNorm = clamp((refSkill - 68) / 31, 0, 1);
-        const posNorm = clamp((posSkill - 68) / 31, 0, 1);
-        const athNorm = clamp((athSkill - 68) / 31, 0, 1);
+        const refNorm = clamp(0.30 + (refSkill - 70) / 40, 0.24, 0.94);
+        const posNorm = clamp(0.30 + (posSkill - 70) / 40, 0.24, 0.94);
+        const athNorm = clamp(0.30 + (athSkill - 70) / 40, 0.24, 0.94);
 
-        // Goalie gear size balance: full league-standard pads/glove/blocker keep smaller races competitive while preserving agile vs big-frame feel
-        const bodyW = clamp((p.build && p.build.widthScale) || 1.0, 0.92, 1.26);
-        const bodyH = clamp(((p.build && p.build.heightFt) || 6.0) / 6.0, 0.86, 1.10);
+        // Goalie gear size balance: full league-standard pads/glove/blocker keep all frames competitive & consistent
+        const bodyW = clamp((p.build && p.build.widthScale) || 1.0, 0.94, 1.18);
+        const bodyH = clamp(((p.build && p.build.heightFt) || 6.0) / 6.0, 0.90, 1.08);
         const sizeMetric = bodyW * 0.55 + bodyH * 0.45;
-        const sizeInertia = Math.pow(sizeMetric, 0.20);
+        const sizeInertia = Math.pow(sizeMetric, 0.12);
+        const shooterEdge = clamp((state.puck.shooterSkillNorm || 0.5) - (refNorm * 0.60 + posNorm * 0.40), -0.30, 0.75);
+        const isBreakaway = Boolean(state.puck.isBreakawayShot);
+        const isHighDangerRelease = Boolean(isBreakaway || state.puck.shotIsOneTimer || state.puck.shotIsWrap);
+        const originDist = state.puck.shotOriginDist || 28;
+        const closeRangeScale = isBreakaway ? clamp((originDist - 6.0) / 16.0, 0.52, 1.0) : 1.0;
         const reactionDelay =
-          (lerp(0.154, 0.058, refNorm * 0.76 + posNorm * 0.24) + (state.puck.shotScreen || 0) * 0.070 + (state.puck.dekeQuality || 0) * 0.125) *
-          sizeInertia;
+          (lerp(0.144, 0.074, refNorm * 0.76 + posNorm * 0.24) +
+            (state.puck.shotScreen || 0) * 0.066 +
+            (state.puck.dekeQuality || 0) * (isBreakaway ? 0.065 : 0.095) +
+            (isHighDangerRelease ? Math.max(0, shooterEdge) * (isBreakaway ? 0.024 : 0.044) : 0)) *
+          sizeInertia *
+          closeRangeScale;
 
         const flightAge = state.puck.shotFlightAge || 0;
         if (flightAge < reactionDelay) {
           // Pre-reaction: goalie squares up smoothly on their pre-shot angle
-          const preMax = (21.4 + 8.2 * posNorm) / sizeInertia;
+          const preMax = (22.5 + 7.2 * posNorm) / sizeInertia;
           const wantSpd = Math.min(preMax, dist * 8.0);
           p.vx = lerp(p.vx, dist > 0.05 ? (dx / dist) * wantSpd : 0, clamp(dt * 9.8, 0, 1));
           p.vy = lerp(p.vy, dist > 0.05 ? (dy / dist) * wantSpd : 0, clamp(dt * 9.8, 0, 1));
         } else {
           // Post-reaction: goalie reads release & explodes laterally toward predicted intercept Y!
-          // Speed/athleticism-based goalies (e.g. Fili: 99 ATH / 99 REF) get explosive lateral recovery push!
           const dtPlane = Math.max(0, (p.x - state.puck.x) / state.puck.vx);
           if (state.puck.goalieReadOffset === null || state.puck.goalieReadOffset === undefined) {
             const readErrMax =
-              lerp(0.82, 0.12, posNorm * 0.56 + refNorm * 0.44) *
-              (0.70 + (state.puck.shotScreen || 0) * 1.10 + (state.puck.dekeQuality || 0) * 1.85);
+              lerp(0.54, 0.18, posNorm * 0.56 + refNorm * 0.44) *
+                (0.66 + (state.puck.shotScreen || 0) * 1.10 + (state.puck.dekeQuality || 0) * 1.05 + (state.puck.shotIsOneTimer ? 0.40 : 0)) +
+              (isBreakaway ? 0.05 + (state.puck.dekeQuality || 0) * 0.32 + Math.max(0, shooterEdge) * 0.36 : 0);
             state.puck.goalieReadOffset = (Math.random() - 0.5) * 2 * readErrMax;
           }
           const predY = clamp(
@@ -5855,11 +5864,11 @@ export function stepSimulation(state, dt, callbacks) {
             RINK.GOAL_Y_MAX - 1.08
           );
           const trackDy = predY - p.y;
-          const pushSpeed = (lerp(22.6, 41.0, athNorm * 0.60 + refNorm * 0.40) / sizeInertia) * (inDesperation ? 0.40 : 1.0);
+          const pushSpeed = (lerp(28.5, 40.2, athNorm * 0.60 + refNorm * 0.40) / sizeInertia) * (inDesperation ? 0.40 : 1.0);
           const wantVy = clamp(trackDy * 15.8, -pushSpeed, pushSpeed);
           const wantVx = clamp(dx * 8.0, -16.0, 16.0);
           p.vx = lerp(p.vx, wantVx, clamp(dt * 15.0, 0, 1));
-          p.vy = lerp(p.vy, wantVy, clamp(dt * (16.8 + athNorm * 3.9) / sizeInertia, 0, 1));
+          p.vy = lerp(p.vy, wantVy, clamp(dt * (17.2 + athNorm * 3.5) / sizeInertia, 0, 1));
         }
       } else {
         const inButterfly = (p.saveTimer > 0.35 && (p.saveType === 'butterfly' || p.saveType === 'chest')) || shotIncoming;
@@ -5867,7 +5876,7 @@ export function stepSimulation(state, dt, callbacks) {
         const stanceAccelMult = inDesperation ? 0.45 : (inButterfly ? 0.76 : 1.0);
 
         const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 80;
-        const athAbility = clamp(athSkill / 100, 0.25, 1.0);
+        const athAbility = clamp(0.74 + (athSkill - 70) / 115, 0.70, 0.98);
         const maxGSpeed = 39.0 * athAbility * stanceSpeedMult;
         const wantSpeed = Math.min(maxGSpeed, dist * 10.8);
         const dvx = dist > 0.05 ? (dx / dist) * wantSpeed : 0;
@@ -7349,39 +7358,63 @@ export function stepSimulation(state, dt, callbacks) {
 
           const posSkill = (p.skills && p.skills.positioning) || p.ratings.positioning || 82;
           const athSkill = (p.skills && p.skills.athleticism) || p.ratings.reflexes || 82;
-          const refNorm = clamp((refSkill - 68) / 31, 0, 1);
-          const posNorm = clamp((posSkill - 68) / 31, 0, 1);
-          const athNorm = clamp((athSkill - 68) / 31, 0, 1);
+          const refNorm = clamp(0.30 + (refSkill - 70) / 40, 0.24, 0.94);
+          const posNorm = clamp(0.30 + (posSkill - 70) / 40, 0.24, 0.94);
+          const athNorm = clamp(0.30 + (athSkill - 70) / 40, 0.24, 0.94);
 
           // Goalie gear size balance: pairs 1-to-1 with sizeInertia in goalie reaction/push tracking!
-          const bodyW = clamp((p.build && p.build.widthScale) || 1.0, 0.92, 1.26);
-          const bodyH = clamp(((p.build && p.build.heightFt) || 6.0) / 6.0, 0.86, 1.10);
+          const bodyW = clamp((p.build && p.build.widthScale) || 1.0, 0.94, 1.18);
+          const bodyH = clamp(((p.build && p.build.heightFt) || 6.0) / 6.0, 0.90, 1.08);
           const sizeMetric = bodyW * 0.55 + bodyH * 0.45;
-          const sizeInertia = Math.pow(sizeMetric, 0.20);
-          const frameScale = Math.pow(sizeMetric, 0.20);
+          const sizeInertia = Math.pow(sizeMetric, 0.12);
+          const frameScale = Math.pow(sizeMetric, 0.12);
 
+          const shooterEdge = clamp((puck.shooterSkillNorm || 0.5) - (refNorm * 0.60 + posNorm * 0.40), -0.30, 0.75);
+          const isBreakaway = Boolean(puck.isBreakawayShot);
+          const isHighDangerRelease = Boolean(isBreakaway || puck.shotIsOneTimer || puck.shotIsWrap);
+          const originDist = puck.shotOriginDist || 28;
+          const isCleanOutsideShot =
+            !isHighDangerRelease &&
+            originDist > 30 &&
+            (puck.shotScreen || 0) < 0.18 &&
+            (puck.dekeQuality || 0) < 0.08;
+
+          const closeRangeScale = isBreakaway ? clamp((originDist - 6.0) / 16.0, 0.52, 1.0) : 1.0;
           const reactionDelay =
-            (lerp(0.146, 0.054, refNorm * 0.76 + posNorm * 0.24) + (puck.shotScreen || 0) * 0.068 + (puck.dekeQuality || 0) * 0.120) *
-            sizeInertia;
-          const lungeSpan = 0.121 * sizeInertia;
-          const baseReadyExt = 0.12 + 0.17 * posNorm;
+            (lerp(0.140, 0.070, refNorm * 0.76 + posNorm * 0.24) +
+              (puck.shotScreen || 0) * 0.066 +
+              (puck.dekeQuality || 0) * (isBreakaway ? 0.065 : 0.095) +
+              (isHighDangerRelease ? Math.max(0, shooterEdge) * (isBreakaway ? 0.024 : 0.044) : 0)) *
+            sizeInertia *
+            closeRangeScale;
+          const lungeSpan = 0.122 * sizeInertia * clamp(0.68 + 0.32 * closeRangeScale, 0.75, 1.0);
+          const baseReadyExt = clamp(0.15 + 0.14 * posNorm + (isCleanOutsideShot ? 0.12 : 0) - (isBreakaway ? 0.05 : 0), 0.08, 0.44);
           const rawLunge = clamp(((puck.shotFlightAge || 0) - reactionDelay) / Math.max(0.05, lungeSpan), 0, 1);
           const lungeFrac = clamp(baseReadyExt + (1 - baseReadyExt) * rawLunge, 0, 1);
 
-          // 1. Core Torso & Chest Protector (with realistic Five-Hole opening only during hard lateral slide!)
-          const coreW = (1.88 + 0.43 * posNorm) * frameScale;
-          const shoulderH = clamp(3.06 + 0.22 * bodyH + 0.30 * posNorm, 3.08, 3.66);
-          const slidingFast = Math.abs(p.vy) > 11.8;
-          const fiveHoleOpen = slidingFast && pz < 0.50 && dy < 0.60 * (1.17 - posNorm * 0.51);
+          // On a clean 1-on-0 breakaway, lateral dekes and quick elite releases prevent the goalie from pre-sealing post-to-post!
+          const breakawayTrim = isBreakaway
+            ? clamp(1.0 - ((puck.dekeQuality || 0) * 0.05 + Math.max(0, shooterEdge) * 0.06), 0.88, 0.99)
+            : 1.0;
 
-          // 2. Butterfly Leg Pads Along the Ice
-          const padH = 1.27 + 0.21 * athNorm;
-          const padW = (2.68 + (1.56 + 1.11 * athNorm) * lungeFrac) * frameScale;
+          // 1. Core Torso & Chest Protector (with realistic Five-Hole opening during lateral slides & breakaway dekes!)
+          const coreW = (1.86 + 0.36 * posNorm) * frameScale * (isBreakaway ? 0.97 : 1.0);
+          const shoulderH = clamp(3.06 + 0.18 * bodyH + 0.26 * posNorm, 3.06, 3.60);
+          const slidingOrDeked = Math.abs(p.vy) > 10.2 || (isBreakaway && (puck.dekeQuality || 0) >= 0.44 && Math.abs(p.vy) > 5.8);
+          const fiveHoleOpen =
+            slidingOrDeked &&
+            pz < 0.64 &&
+            dy < (0.52 + (puck.dekeQuality || 0) * 0.30) * (1.15 - posNorm * 0.44);
 
-          // 3. Active Glove / Blocker / Stick Extension (capped at 3.90 ft so pure bar-down snipes & crossbar pings still ring iron!)
-          const reachH = Math.min(3.90, 3.12 + (0.58 + 0.26 * refNorm) * lungeFrac);
-          const highCornerTaper = clamp(1.0 - Math.max(0, pz - 2.45) * 0.160, 0.74, 1.0);
-          const reachW = (2.07 + (1.94 + 1.22 * refNorm) * lungeFrac) * highCornerTaper * frameScale;
+          // 2. Butterfly Leg Pads Along the Ice (regulation width for all pro goalies; vulnerable on lateral breakaway dekes!)
+          const padH = 1.27 + 0.18 * athNorm;
+          const padW = (2.66 + (1.54 + 0.78 * athNorm) * lungeFrac) * frameScale * breakawayTrim;
+
+          // 3. Active Glove / Blocker / Stick Extension
+          const maxBarReach = isBreakaway ? 3.76 : 3.86;
+          const reachH = Math.min(maxBarReach, 3.08 + (0.56 + 0.24 * refNorm) * lungeFrac);
+          const highCornerTaper = clamp(1.0 - Math.max(0, pz - 2.40) * (isBreakaway ? 0.195 : 0.168), isBreakaway ? 0.68 : 0.73, 1.0);
+          const reachW = (2.06 + (1.88 + 0.88 * refNorm) * lungeFrac) * highCornerTaper * frameScale * breakawayTrim;
 
           if (!fiveHoleOpen && dy <= coreW && pz <= shoulderH) {
             saveTriggered = true;
@@ -7393,7 +7426,7 @@ export function stepSimulation(state, dt, callbacks) {
           } else if (pz > padH && pz <= reachH && dy <= reachW) {
             saveTriggered = true;
             physicalZone = 'glove';
-            isDesperateStretch = dy > reachW - 0.75 || pz > 3.32;
+            isDesperateStretch = dy > reachW - 0.75 || pz > 3.28;
           } else {
             // Puck physically beat the goalie's body, pads, and outstretched glove!
             puck.beatGoalieId = p.id;
@@ -7408,7 +7441,7 @@ export function stepSimulation(state, dt, callbacks) {
           if (d < saveRadius) {
             const coreHit = d < p.r * 1.00;
             const slapPenalty = puck.isSlapshot ? 0.045 : 0.0;
-            const dekePenalty = (puck.dekeQuality || 0) * 0.80;
+            const dekePenalty = (puck.dekeQuality || 0) * 0.20;
             const saveProb = (coreHit
               ? clamp(0.90 + 0.09 * reflexAbility - dekePenalty * 0.38, 0.72, 0.99)
               : clamp(0.72 + 0.26 * reflexAbility - Math.max(0, puckSpeed - 89) * 0.0036 - dekePenalty, 0.40, 0.965)) - slapPenalty;
@@ -7460,7 +7493,7 @@ export function stepSimulation(state, dt, callbacks) {
           );
 
           const rebSkill = (p.skills && p.skills.reboundCtrl) || p.ratings.reboundCtrl || 80;
-          const rebAbility = clamp(rebSkill / 100, 0.25, 1.0);
+          const rebAbility = clamp(0.70 + (rebSkill - 70) / 110, 0.66, 0.96);
           const rawHold = puckSpeed < 68
             ? clamp(0.94 * rebAbility + 0.04, 0.44, 0.92)
             : clamp(0.84 * rebAbility + 0.04, 0.28, 0.85);

@@ -584,14 +584,15 @@ function buildHollowWallGroup() {
   group.add(opaqueBoards);
 
   // Tempered arena plexiglass above boards (single-pass MeshStandardMaterial avoids
-  // Three.js's expensive full-scene transmissionRenderTarget double-render pass!)
+  // Three.js's expensive full-scene transmissionRenderTarget double-render pass; ultra-low
+  // tint opacity keeps goalies & skaters 100% vivid and solid when viewed through end glass!)
   const glassGeo = buildPerimeterBandGeometry(0.62, 4.02, 9.1, 96);
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0xcce6ff,
+    color: 0xdbeafe,
     transparent: true,
-    opacity: 0.13,
-    roughness: 0.08,
-    metalness: 0.12,
+    opacity: 0.052,
+    roughness: 0.22,
+    metalness: 0.02,
     depthWrite: false,
     side: THREE.DoubleSide
   });
@@ -599,6 +600,21 @@ function buildHollowWallGroup() {
   glassMesh.name = 'ArenaPlexiglassBand';
   glassMesh.userData.origIndices = glassGeo.index ? Array.from(glassGeo.index.array) : null;
   group.add(glassMesh);
+
+  // Crisp top tempered-glass bevel edge so glass height remains readable without milky wall fog
+  const glassRimGeo = buildPerimeterBandGeometry(0.62, 9.02, 9.12, 96);
+  const glassRimMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.26,
+    roughness: 0.20,
+    metalness: 0.08,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const glassRimMesh = new THREE.Mesh(glassRimGeo, glassRimMat);
+  glassRimMesh.name = 'ArenaPlexiglassTopRim';
+  group.add(glassRimMesh);
 
   group.matrixAutoUpdate = false;
   group.updateMatrixWorld(true);
@@ -731,56 +747,74 @@ function buildFallbackPlayerMesh(isGoalie) {
 }
 
 let _goalNettingTex = null;
+function _drawCrispNettingTile(sz) {
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, sz, sz);
+  // At distant / shallow-angle mip levels (<= 16px), keep open so sloped net panels never collapse into a frosted white sheet!
+  if (sz <= 16) return c;
+
+  const cells = sz >= 64 ? 4 : 2;
+  const step = sz / cells;
+  const outerW = sz >= 256 ? 2.2 : (sz >= 128 ? 1.15 : 0.78);
+  const innerW = sz >= 256 ? 1.4 : (sz >= 128 ? 0.85 : 0.62);
+
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.70)';
+  ctx.lineWidth = outerW;
+  for (let i = 0; i < cells; i++) {
+    const p = i * step + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, sz);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(sz, p);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.98)';
+  ctx.lineWidth = innerW;
+  for (let i = 0; i < cells; i++) {
+    const p = i * step + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, sz);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(sz, p);
+    ctx.stroke();
+  }
+  return c;
+}
+
 function getGoalNettingTexture() {
   if (_goalNettingTex) return _goalNettingTex;
   if (typeof document === 'undefined') return null;
-  const sz = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = sz;
-  canvas.height = sz;
-  const ctx = canvas.getContext('2d');
-  // 100% clear open mesh holes so goalies viewed through the net in Game Cam never look washed-out or transparent!
-  ctx.clearRect(0, 0, sz, sz);
 
-  const step = 32; // 4x4 woven white nylon cells per repeating tile
-  // Very light silver-slate edge so white cords stay readable against white ice without looking dark
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
-  ctx.lineWidth = 3.1;
-  for (let p = 0; p <= sz; p += step) {
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, sz);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, p);
-    ctx.lineTo(sz, p);
-    ctx.stroke();
-  }
-  // Crisp bright white braided nylon hockey twine core
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.98)';
-  ctx.lineWidth = 2.1;
-  for (let p = 0; p <= sz; p += step) {
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, sz);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, p);
-    ctx.lineTo(sz, p);
-    ctx.stroke();
+  const baseCanvas = _drawCrispNettingTile(256);
+  const mips = [baseCanvas];
+  for (let s = 128; s >= 1; s >>= 1) {
+    mips.push(_drawCrispNettingTile(s));
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = new THREE.CanvasTexture(baseCanvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.mipmaps = mips;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   _goalNettingTex = tex;
   return tex;
 }
 
-function applyGoalNettingUVs(geom, tileScale = 0.72) {
+function applyGoalNettingUVs(geom, tileScale = 0.56) {
   if (!geom || !geom.attributes || !geom.attributes.position) return geom;
   const g = geom.index ? geom.toNonIndexed() : geom.clone();
   if (!g.attributes.normal) g.computeVertexNormals();
@@ -796,14 +830,16 @@ function applyGoalNettingUVs(geom, tileScale = 0.72) {
   for (let i = 0; i < pos.count; i += 3) {
     const end = Math.min(pos.count, i + 3);
     fN.set(nrm.getX(i), nrm.getY(i), nrm.getZ(i)).normalize();
-    // Build orthonormal tangent basis on each net panel (sloped back, sloped roof, or side panels) for true square mesh!
+    // Build orthonormal tangent basis on each net panel; use wider open mesh cells on top roof panels
+    // so looking down through the net roof at our own goalie in 3D Game Cam stays 100% crystal-clear!
     const ref = Math.abs(fN.y) > 0.92 ? fwdRef : upRef;
+    const panelScale = fN.y > 0.60 ? tileScale * 0.62 : tileScale;
     tU.crossVectors(ref, fN).normalize();
     tV.crossVectors(fN, tU).normalize();
     for (let k = i; k < end; k++) {
       vtx.set(pos.getX(k), pos.getY(k), pos.getZ(k));
-      uv[k * 2] = vtx.dot(tU) * tileScale;
-      uv[k * 2 + 1] = vtx.dot(tV) * tileScale;
+      uv[k * 2] = vtx.dot(tU) * panelScale;
+      uv[k * 2 + 1] = vtx.dot(tV) * panelScale;
     }
   }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -818,7 +854,7 @@ function createGoalNettingMaterial() {
       color: 0xffffff,
       map: tex,
       transparent: false,
-      alphaTest: 0.22,
+      alphaTest: 0.48,
       roughness: 0.68,
       metalness: 0.02,
       side: THREE.DoubleSide
@@ -828,7 +864,7 @@ function createGoalNettingMaterial() {
     name: 'GoalNetting',
     color: 0xf8fafc,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.16,
     depthWrite: false,
     side: THREE.DoubleSide
   });
@@ -942,7 +978,11 @@ function getSweaterPatternTexture(palette) {
     // Cerulean sea-blue V-neck collar (#226896)
     drawFrontVNeckCollar(ctx, 256, collar, '#081b31');
   } else if (pat === 'erebor_forge') {
-    // Erebor2.png: Clean solid burnt forge orange torso (NO shoulder yoke, NO waist stripe!) + two-tone black/orange V-collar
+    // Erebor2.png: Clean solid burnt forge orange torso (or dark shoulder yoke on light road kit) + two-tone V-collar
+    if (hexLuminance(prim) > 0.68) {
+      ctx.fillStyle = sec;
+      ctx.fillRect(0, 0, cw, 38);
+    }
     ctx.fillStyle = 'rgba(0, 0, 0, 0.13)';
     ctx.fillRect(0, 42, cw, 2);
     ctx.fillRect(0, ch - 18, cw, 2);
@@ -954,7 +994,11 @@ function getSweaterPatternTexture(palette) {
     ctx.fillRect(0, ch - 20, cw, 2);
     drawFrontVNeckCollar(ctx, 256, collar, '#b07e06');
   } else if (pat === 'ironhills_breakers') {
-    // IronHills2.png: Deep iron-crimson red body (no shoulder yoke) + dark iron-charcoal V-collar + single wide charcoal waist band
+    // IronHills2.png: Deep iron-crimson red body + dark iron-charcoal V-collar + single wide charcoal waist band
+    if (hexLuminance(prim) > 0.68) {
+      ctx.fillStyle = sec;
+      ctx.fillRect(0, 0, cw, 38);
+    }
     ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
     ctx.fillRect(0, 40, cw, 2);
     ctx.fillStyle = sec; // #2b1f1b wide charcoal waist band
@@ -962,6 +1006,10 @@ function getSweaterPatternTexture(palette) {
     drawFrontVNeckCollar(ctx, 256, collar, '#1a1210');
   } else if (pat === 'rohan_riders') {
     // rohan.png: Deep Riddermark forest green body & green V-collar + adjacent dark-brown (#332112) & khaki-gold (#8e783e) waist band
+    if (hexLuminance(prim) > 0.68) {
+      ctx.fillStyle = sec;
+      ctx.fillRect(0, 0, cw, 38);
+    }
     ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
     ctx.fillRect(0, 40, cw, 2);
     ctx.fillStyle = sec; // #332112 dark saddle-brown upper stripe
@@ -970,7 +1018,11 @@ function getSweaterPatternTexture(palette) {
     ctx.fillRect(0, ch - 48, cw, 15);
     drawFrontVNeckCollar(ctx, 256, collar, '#082710');
   } else if (pat === 'buckland_bounders') {
-    // buckland.png: Deep charcoal-black body + pine-spruce V-collar + wide adjacent pine-spruce (#253f37) & cream (#b5ac94) waist band
+    // buckland.png: Deep charcoal-black body (or charcoal road shoulder yoke on light clash kit) + pine-spruce & cream waist band
+    if (hexLuminance(prim) > 0.68) {
+      ctx.fillStyle = sec;
+      ctx.fillRect(0, 0, cw, 38);
+    }
     ctx.fillStyle = sec; // #253f37 muted Brandywine pine-spruce upper stripe
     ctx.fillRect(0, ch - 78, cw, 24);
     ctx.fillStyle = trim; // #b5ac94 warm oatmeal-parchment cream lower stripe
@@ -1362,30 +1414,44 @@ function resolveGoaliePadColors(palette) {
   const pri = palette.skater ?? 0x2563eb;
   const sec = palette.secondary !== undefined ? palette.secondary : 0xfacc15;
   const trm = palette.trim !== undefined ? palette.trim : 0xf8fafc;
+  const hlm = palette.helmet !== undefined ? palette.helmet : sec;
 
   const priRgb = hexToRgb01(pri);
   const secRgb = hexToRgb01(sec);
   const trmRgb = hexToRgb01(trm);
+  const hlmRgb = hexToRgb01(hlm);
   const [h, s, l] = rgbToHsl01(priRgb[0], priRgb[1], priRgb[2]);
+  const [hSec, sSec, lSec] = rgbToHsl01(secRgb[0], secRgb[1], secRgb[2]);
+  const [, , lHlm] = rgbToHsl01(hlmRgb[0], hlmRgb[1], hlmRgb[2]);
+
+  // On light road clash jerseys (`isAlternate: true` with `l > 0.60`), `sec` holds the team's true bold primary color!
+  // Anchor goalie pads/glove/blocker to `sec` so road goalies keep their signature team gear instead of turning ice-white!
+  const useSecForPads = Boolean(palette.isAlternate && l > 0.60 && lSec <= 0.68);
+  const [pH, pS, pL] = useSecForPads ? [hSec, sSec, lSec] : [h, s, l];
 
   let padMain;
-  if (s >= 0.18 && l <= 0.74) {
-    // Chromatic primary team color: keep exact primary hue (0 deg shift) and ensure bright, vivid saturation & lightness!
-    const sPad = clamp(Math.max(s, s + 0.12), 0.48, 0.94);
-    const lPad = clamp(Math.max(l + 0.05, 0.40 + l * 0.28), 0.40, 0.61);
-    padMain = hsl01ToHex(h, sPad, lPad);
-  } else if (l > 0.60) {
-    // Light silver / stone-ivory primary (e.g. Lindon, Minas Tirith, alternate white/cream kits): crisp bright primary!
-    padMain = hsl01ToHex(h, clamp(s * 1.1, 0, 0.36), clamp(l + 0.05, 0.75, 0.91));
+  if (pS >= 0.18 && pL <= 0.74) {
+    // Chromatic team color: keep exact hue and ensure bright, vivid saturation & lightness!
+    const sPad = clamp(Math.max(pS, pS + 0.12), 0.48, 0.94);
+    const lPad = clamp(Math.max(pL + 0.05, 0.40 + pL * 0.28), 0.40, 0.61);
+    padMain = hsl01ToHex(pH, sPad, lPad);
+  } else if (pL > 0.60) {
+    // Native light silver / stone-ivory primary (e.g. Lindon, Minas Tirith, Team White): warm pewter-ivory below ice-white so pads pop against #f5faff ice!
+    padMain = hsl01ToHex(pH, clamp(Math.max(pS * 1.15, 0.08), 0.08, 0.36), clamp(pL - 0.06, 0.68, 0.79));
   } else {
     // Sleek charcoal/black primary (e.g. Buckland): clean lifted obsidian primary so 3D pad contours read clearly
-    padMain = hsl01ToHex(h, clamp(s, 0, 0.18), clamp(Math.max(l + 0.08, 0.17), 0.17, 0.25));
+    padMain = hsl01ToHex(pH, clamp(pS, 0, 0.18), clamp(Math.max(pL + 0.08, 0.17), 0.17, 0.25));
   }
+
+  // Goalie mask shell: never ice-white (`l > 0.66`), so the goalie's head always stands out sharply against white ice!
+  const maskMain = l <= 0.66
+    ? pri
+    : (lHlm <= 0.62 ? hlm : (lSec <= 0.64 ? sec : 0x1e293b));
 
   const mainRgb = hexToRgb01(padMain);
   const padAccent = rgbDist01(mainRgb, secRgb) >= 0.22
     ? sec
-    : (rgbDist01(mainRgb, trmRgb) >= 0.22 ? trm : (l > 0.52 ? 0x0f172a : 0xf8fafc));
+    : (rgbDist01(mainRgb, trmRgb) >= 0.22 ? trm : (pL > 0.52 ? 0x0f172a : 0xf8fafc));
   const padTrim = rgbDist01(mainRgb, trmRgb) >= 0.18 && trm !== padAccent
     ? trm
     : (rgbDist01(mainRgb, secRgb) >= 0.18 ? sec : 0xf8fafc);
@@ -1394,7 +1460,6 @@ function resolveGoaliePadColors(palette) {
   // Dark black/charcoal or deep dark muted secondary nylon shell so the upper-leg pants
   // clearly contrast with the bright solid team-colored leg pads strapped over the shins & knees!
   const [, , lPadOut] = rgbToHsl01(mainRgb[0], mainRgb[1], mainRgb[2]);
-  const [hSec, sSec, lSec] = rgbToHsl01(secRgb[0], secRgb[1], secRgb[2]);
   let pantMain;
   if (lPadOut < 0.28) {
     // Dark/black leg pads (e.g. Buckland): use a dark muted secondary / slate-navy pant shell for subtle pro contrast
@@ -1418,7 +1483,7 @@ function resolveGoaliePadColors(palette) {
   }
   const pantPiping = mixHex(pantMain, padAccent, 0.58);
 
-  return { padMain, padAccent, padTrim, pantMain, pantPiping };
+  return { padMain, padAccent, padTrim, pantMain, pantPiping, maskMain };
 }
 
 function applyPlanarPadUVs(geom) {
@@ -2012,9 +2077,9 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       } else if (mName.includes('goaliepadprimary') && goalieGearCols) {
         cloned.color.setHex(goalieGearCols.padMain);
       } else if (mName.includes('goaliemaskteam')) {
-        cloned.color.setHex(palette.skater);
+        cloned.color.setHex(goalieGearCols ? goalieGearCols.maskMain : palette.skater);
       } else if (mName.includes('helmetprimary') || mName === 'helmet') {
-        cloned.color.setHex(player.isGoalie ? palette.skater : palette.helmet);
+        cloned.color.setHex(player.isGoalie ? (goalieGearCols ? goalieGearCols.maskMain : palette.skater) : palette.helmet);
       } else if (mName.includes('pantsdark')) {
         if (player.isGoalie && goalieGearCols) {
           cloned.color.setHex(goalieGearCols.pantMain);
@@ -2089,6 +2154,16 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
     if (waistPants && waistPants.isMesh) {
       waistPants.material = goaliePantMat;
       waistPants.scale.set(1.08, 1.06, 1.06);
+    }
+    const hipNode = modelRoot.getObjectByName('HipPivot');
+    if (hipNode && !hipNode.getObjectByName('GoalieBreezerSeat')) {
+      // Solid padded breezer waist/seat bridge sealing the hip/groin gap between GoalieTorso and flared thighs
+      // so goal lines and blue creases never peek through the crouched goalie from behind in 3D Game Cam!
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.94, 2.22), goaliePantMat);
+      seat.name = 'GoalieBreezerSeat';
+      seat.position.set(0.02, -0.14, 0);
+      seat.castShadow = true;
+      hipNode.add(seat);
     }
 
     for (const [side, sideSign] of [['Left', -1], ['Right', 1]]) {

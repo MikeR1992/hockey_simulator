@@ -1997,53 +1997,95 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
     }
   }
 
-  const goalieY = oppGoalie ? oppGoalie.y : 50;
-  const topSpace = goalieY - RINK.GOAL_Y_MIN;
-  const botSpace = RINK.GOAL_Y_MAX - goalieY;
-  const postInset = pickingTopCorner ? (isSharpShooter ? 1.75 : 2.10) : (style === 'sniper' ? 1.95 : 2.38);
-  let aimY = topSpace > botSpace ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
-  if (shooter.humanCtrl && shooter.humanCtrl.aimSide) {
-    aimY = shooter.humanCtrl.aimSide < 0 ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
-  }
-
-  // Check nearby defensive pressure & distance to net:
-  // Close-range shots have low miss odds (~4–8%, still possible!), scaling up smoothly with distance!
+  // Check nearby defensive pressure, breakaway isolation & distance to net:
+  const attackDir = isLeftSide(shooter.team) ? 1 : -1;
+  const forwardGoalDist = (goalX - shooter.x) * attackDir;
   let nearestDef = 999;
+  let defendersGoalSide = 0;
   for (const p of state.players) {
     if (p.team !== shooter.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerUnavailable(p)) {
-      nearestDef = Math.min(nearestDef, Math.hypot(p.x - shooter.x, p.y - shooter.y));
+      const d = Math.hypot(p.x - shooter.x, p.y - shooter.y);
+      nearestDef = Math.min(nearestDef, d);
+      if ((goalX - p.x) * attackDir < forwardGoalDist - 1.5 && Math.abs(p.y - shooter.y) < 18.5) {
+        defendersGoalSide++;
+      }
     }
   }
   const rawDist = Math.hypot(goalX - shooter.x, 50 - shooter.y);
-  const shooterSpd = Math.hypot(shooter.vx, shooter.vy);
+  const isBreakawayShot = Boolean(
+    forwardGoalDist > 2.8 &&
+    rawDist <= 32.0 &&
+    defendersGoalSide === 0 &&
+    nearestDef >= 7.2
+  );
+
   const accNorm = accSkill <= 99
     ? clamp((accSkill - 58) / 41, -0.58, 1.0)
     : 1.0 + clamp((accSkill - 99) / 51, 0, 0.46);
+
+  const puck = state.puck;
+  const useBlade = isBreakawayShot && puck.owner === shooter && Number.isFinite(puck.x) && Number.isFinite(puck.y);
+  const startX = useBlade ? puck.x : shooter.x;
+  const startY = useBlade ? puck.y : shooter.y;
+  const goalieX = oppGoalie ? oppGoalie.x : goalX;
+  const goalieY = oppGoalie ? oppGoalie.y : 50;
+  // Breakaways: project the goalie's body center from the puck's true release position onto the goal line!
+  const dGoalX = Math.max(2.0, Math.abs(goalX - startX));
+  const dGoalieX = clamp(Math.abs(goalieX - startX), 1.0, dGoalX);
+  const projectedGoalieOnLineY = useBlade
+    ? clamp(startY + (goalieY - startY) * (dGoalX / dGoalieX), RINK.GOAL_Y_MIN - 2.0, RINK.GOAL_Y_MAX + 2.0)
+    : goalieY;
+  const topSpace = projectedGoalieOnLineY - RINK.GOAL_Y_MIN;
+  const botSpace = RINK.GOAL_Y_MAX - projectedGoalieOnLineY;
+  const postInset = isBreakawayShot
+    ? lerp(2.46, 1.86, clamp(accNorm, 0, 1)) + (shotVariant === 'across' ? 0.40 : 0)
+    : (pickingTopCorner ? (isSharpShooter ? 1.75 : 2.10) : (style === 'sniper' ? 1.95 : 2.38));
+  const huntingFiveHole =
+    shotVariant === 'deke' &&
+    !pickingTopCorner &&
+    baseAimZ < 0.68 &&
+    oppGoalie &&
+    Math.abs(oppGoalie.vy || 0) > 9.0 &&
+    Math.random() < 0.30;
+  let aimY = huntingFiveHole
+    ? clamp(projectedGoalieOnLineY, RINK.GOAL_Y_MIN + 2.0, RINK.GOAL_Y_MAX - 2.0)
+    : (topSpace > botSpace ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset);
+  if (shooter.humanCtrl) {
+    if (shooter.humanCtrl.explicitAimSide) {
+      aimY = shooter.humanCtrl.explicitAimSide < 0 ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
+    } else if (shooter.humanCtrl.aimSide && Math.abs(topSpace - botSpace) < 1.35) {
+      aimY = shooter.humanCtrl.aimSide < 0 ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
+    }
+  }
+
+  const shooterSpd = Math.hypot(shooter.vx, shooter.vy);
   const distFactor = clamp(0.44 + Math.pow(rawDist / 38, 1.32) * 0.80, 0.52, 1.45);
   const pressureMult = nearestDef < 7.0 ? 1.28 : (nearestDef < 11.5 ? 1.10 : 1.0);
-  const rushMult = shooterSpd > 30 ? 1.07 : 1.0;
+  const rushMult = (shooterSpd > 30 && !isBreakawayShot) ? 1.07 : 1.0;
   const slapMult = isSlapshot ? 1.16 : 1.0;
   const styleAcc = style === 'sniper' ? 0.84 : (style === 'aggressive' ? 1.06 : 1.0);
   const forehandAcc = isOnForehandFlank(shooter.x, shooter.y, shooter.team, hand) ? 0.93 : 1.0;
-  const variantAcc = shotVariant === 'deke' ? 0.72 : (shotVariant === 'across' ? 0.80 : 1.0);
+  const variantAcc = shotVariant === 'deke'
+    ? 0.72
+    : (shotVariant === 'across' ? 0.78 : (isBreakawayShot ? 0.82 : 1.0));
 
   const backPress = clamp(shooter.backcheckPressure || 0, 0, 1);
   const backcheckAccMult = 1.0 + backPress * 0.58;
   const backcheckPwrMult = 1.0 - backPress * 0.19;
 
   // Triangular error distribution (`random() - random()`) clusters shots tightly around aim target according to skill!
-  const baseSpreadY = Math.max(1.25, lerp(5.4, 2.25, accNorm));
+  const baseSpreadY = Math.max(1.15, lerp(5.4, 2.15, accNorm));
   const maxErrorY = baseSpreadY * distFactor * pressureMult * rushMult * slapMult * styleAcc * forehandAcc * variantAcc * backcheckAccMult;
   aimY += (Math.random() - Math.random()) * maxErrorY;
 
-  const dx = goalX - shooter.x;
-  const dy = aimY - shooter.y;
+  const dx = goalX - startX;
+  const dy = aimY - startY;
   const angle = Math.atan2(dy, dx);
   const powerBoost = style === 'aggressive' ? 1.04 : 1.0;
-  const variantSpd = shotVariant === 'deke' ? 0.83 : (shotVariant === 'across' ? 0.91 : 1.0);
+  const variantSpd = shotVariant === 'deke' ? 0.85 : (shotVariant === 'across' ? 0.92 : 1.0);
   const shotSpeed = (isSlapshot ? 143.0 : 110.0) * pwrAbility * powerBoost * variantSpd * backcheckPwrMult;
 
-  const baseSpreadZ = Math.max(0.14, lerp(0.80, 0.26, accNorm));
+  const baseSpreadZ = Math.max(0.13, lerp(0.80, 0.25, accNorm));
   const maxErrorZ = baseSpreadZ * clamp(0.46 + distFactor * 0.58, 0.54, 1.26) * pressureMult * (isSlapshot ? 1.14 : 1.0) * (1.0 + backPress * 0.50);
   const aimZ = Math.max(0.10, baseAimZ + (Math.random() - Math.random()) * maxErrorZ);
 
@@ -2064,7 +2106,7 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
       if (other === shooter || other === oppGoalie || other.isGoalie || isPlayerUnavailable(other)) continue;
       const distToGoalie = Math.hypot(other.x - oppGoalie.x, other.y - oppGoalie.y);
       if (distToGoalie < 16.5) {
-        const rayOff = pointToSegmentDist(other.x, other.y, shooter.x, shooter.y, oppGoalie.x, oppGoalie.y);
+        const rayOff = pointToSegmentDist(other.x, other.y, startX, startY, oppGoalie.x, oppGoalie.y);
         if (rayOff < 4.2) {
           screenSeverity = Math.max(screenSeverity, clamp((4.2 - rayOff) / 4.2, 0.25, 1.0));
         }
@@ -2072,10 +2114,23 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
     }
   }
 
-  const puck = state.puck;
+  const spdSkill = getEffectiveSkill(shooter, 'speed', shooter.ratings.skating || 84);
+  const pckNorm = clamp((pckSkill - 64) / 34, 0, 1.20);
+  const spdNorm = clamp((spdSkill - 64) / 34, 0, 1.20);
+  const shooterSkillNorm = clamp(((accSkill * 0.58 + pwrSkill * 0.42) - 64) / 34, 0, 1.25);
+  let rawDekeQ = 0;
+  if (shotVariant === 'deke') {
+    rawDekeQ = clamp(0.06 + 0.36 * pckNorm + (isBreakawayShot ? 0.03 : 0), 0.06, 0.50);
+  } else if (shotVariant === 'across') {
+    rawDekeQ = clamp(0.04 + 0.24 * ((pckNorm + spdNorm) * 0.5) + (isBreakawayShot ? 0.02 : 0), 0.04, 0.34);
+  } else if (isBreakawayShot) {
+    rawDekeQ = clamp(0.05 + 0.28 * shooterSkillNorm, 0.04, 0.38);
+  }
+
   puck.owner = null;
-  puck.x = shooter.x + Math.cos(angle) * (shooter.r + RINK.PUCK_R + 0.85);
-  puck.y = shooter.y + Math.sin(angle) * (shooter.r + RINK.PUCK_R + 0.85);
+  const launchOff = useBlade ? 0.45 : (shooter.r + RINK.PUCK_R + 0.85);
+  puck.x = clamp(startX + Math.cos(angle) * launchOff, RINK.PUCK_R + 0.5, RINK.W - RINK.PUCK_R - 0.5);
+  puck.y = clamp(startY + Math.sin(angle) * launchOff, RINK.PUCK_R + 0.5, RINK.H - RINK.PUCK_R - 0.5);
   puck.z = launchZ;
   puck.vx = Math.cos(angle) * shotSpeed;
   puck.vy = Math.sin(angle) * shotSpeed;
@@ -2085,15 +2140,16 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.aimTopCorner = pickingTopCorner;
   puck.shotOriginX = puck.x;
   puck.shotOriginY = puck.y;
+  puck.shotOriginDist = Math.hypot(goalX - puck.x, 50 - puck.y);
   puck.shotFlightAge = 0;
   puck.shotScreen = screenSeverity;
   puck.goalieReadOffset = null;
   puck.isShot = true;
   puck.isSlapshot = Boolean(isSlapshot);
-  puck.shotVariant = shotVariant || null;
-  puck.dekeQuality = (shotVariant === 'deke'
-    ? 0.15 * clamp((pckSkill - 60) / 38, 0.20, 1.40)
-    : (shotVariant === 'across' ? 0.115 : 0)) * (1.0 - backPress * 0.65);
+  puck.isBreakawayShot = isBreakawayShot;
+  puck.shooterSkillNorm = shooterSkillNorm;
+  puck.shotVariant = shotVariant || (isBreakawayShot ? 'snipe' : null);
+  puck.dekeQuality = rawDekeQ * (1.0 - backPress * 0.60);
   puck.shotTeam = shooter.team;
   puck.sogCountedForShot = false;
   puck.missedWideLogged = false;
@@ -2466,19 +2522,20 @@ function chooseBreakawayPlan(owner, oppGoalie, oppGoalX, attackDir) {
   const absLat = Math.abs(lateralOffset);
   const goalieBiasY = oppGoalie ? (oppGoalie.y - 50) : 0;
 
-  // Score each breakaway strategy deterministically from player skills & angle (tiny tie-breaker only)
-  let dekeAdv = 50 + (pck - 82) * 1.35 + (absLat < 15 ? 9 : -5)
-    + (style === 'elusive' ? 12 : (style === 'playmaker' ? 8 : 0))
-    + (Math.random() - 0.5) * 2.0;
+  // Mix authentic breakaway finishes (forehand-backhand deke, cross-crease cut, close-in corner snipe)
+  // weighted by player skills, approach angle & style so snipers like Boromir/Haldir don't become 100% predictable!
+  let dekeAdv = 53 + (pck - 82) * 1.15 + (absLat < 16 ? 7 : -3)
+    + (style === 'elusive' ? 10 : (style === 'playmaker' ? 7 : (style === 'sniper' ? 3 : 0)))
+    + (Math.random() - 0.5) * 22.0;
 
-  let acrossAdv = 50 + (spd - 82) * 1.15 + (pck - 82) * 0.55 + (absLat >= 10 ? 12 : 2)
-    + (Math.abs(goalieBiasY) > 1.8 ? 6 : 0)
-    + (style === 'elusive' || style === 'playmaker' ? 6 : 0)
-    + (Math.random() - 0.5) * 2.0;
+  let acrossAdv = 51 + (spd - 82) * 1.05 + (pck - 82) * 0.55 + (absLat >= 9 ? 11 : 3)
+    + (Math.abs(goalieBiasY) > 1.6 ? 6 : 0)
+    + (style === 'elusive' || style === 'playmaker' ? 6 : 2)
+    + (Math.random() - 0.5) * 22.0;
 
-  let snipeAdv = 50 + ((pwr + acc) * 0.5 - 82) * 1.30 + (absLat < 19 ? 6 : -3)
-    + (style === 'sniper' ? 14 : (style === 'aggressive' ? 9 : (style === 'grinder' ? 5 : 0)))
-    + (Math.random() - 0.5) * 2.0;
+  let snipeAdv = 50 + ((pwr + acc) * 0.5 - 82) * 1.05 + (absLat < 19 ? 5 : -2)
+    + (style === 'sniper' ? 7 : (style === 'aggressive' ? 6 : (style === 'grinder' ? 4 : 0)))
+    + (Math.random() - 0.5) * 22.0;
 
   let type = 'snipe';
   if (dekeAdv >= acrossAdv && dekeAdv >= snipeAdv) {
@@ -2555,27 +2612,61 @@ export function updateGoalieAI(g, state, onWhistle) {
     }
 
     const posRating = (g.skills && g.skills.positioning) || g.ratings.positioning || 80;
+    const refRating = (g.skills && g.skills.reflexes) || g.ratings.reflexes || 80;
     const athRating = (g.skills && g.skills.athleticism) || g.ratings.reflexes || 80;
-    const posAbility = clamp(posRating / 100, 0.25, 1.0);
-    // Athletic, speed-based goalies with weaker positioning (e.g. Fili: 99 ATH / 78 POS)
-    // challenge aggressively & occasionally drift slightly off square angles, relying on blinding recovery speed!
-    const posInconsistency = clamp((85 - posRating) / 26, 0, 0.50);
+    const posAbility = clamp(0.36 + (posRating - 62) / 56, 0.34, 0.96);
+    // Athletic, speed-based goalies with weaker positioning challenge aggressively & occasionally drift slightly off square angles
+    const posInconsistency = clamp((84 - posRating) / 38, 0, 0.32);
     g.posDriftPhase = (g.posDriftPhase ?? ((g.num || 1) * 1.73)) + 0.032;
     const wanderY = posInconsistency > 0.02
-      ? (Math.sin(g.posDriftPhase) * 0.28 + clamp((puck.vy || 0) * 0.014, -0.24, 0.24)) * posInconsistency
+      ? (Math.sin(g.posDriftPhase) * 0.24 + clamp((puck.vy || 0) * 0.012, -0.20, 0.20)) * posInconsistency
       : 0;
     const wanderDepth = posInconsistency > 0.02
-      ? Math.cos(g.posDriftPhase * 0.72) * 0.32 * posInconsistency + (athRating >= 94 ? 0.35 : 0)
+      ? Math.cos(g.posDriftPhase * 0.72) * 0.24 * posInconsistency + (athRating >= 94 ? 0.28 : 0)
       : 0;
 
     const puckGoalDist = Math.hypot(puck.x - homeX, puck.y - 50);
+    // Realistic breakaway deke/fake bite: when an attacker is in alone (<32 ft) pulling a lateral deke or crease cut,
+    // the goalie respects the initial fake and backs slightly deeper into the crease rather than telepathically mirroring carrier.y!
+    let dekeBiteY = 0;
+    let breakawayRetreat = 0;
+    const carrier = puck.owner;
+    if (carrier && carrier.team !== g.team && !carrier.isGoalie && puckGoalDist < 32) {
+      const cPck = getEffectiveSkill(carrier, 'puckControl', carrier.ratings.passing || 84);
+      const cSpd = getEffectiveSkill(carrier, 'speed', carrier.ratings.skating || 84);
+      const skillEdge = clamp(((cPck * 0.65 + cSpd * 0.35) - (posRating * 0.58 + refRating * 0.42) + 4) / 30, 0.04, 1.00);
+      const aiPlan = carrier.breakawayPlan;
+      if (aiPlan && aiPlan.cutTriggered) {
+        const crossPastCenter = Math.max(0, (carrier.y - 50) * (-aiPlan.startSide));
+        const biteFade = clamp(1.0 - crossPastCenter / 3.5, 0.08, 1.0);
+        dekeBiteY = aiPlan.startSide * 0.24 * skillEdge * biteFade;
+        breakawayRetreat = 0.20 * skillEdge;
+      } else if (carrier.humanCtrl) {
+        const hDeke = carrier.humanCtrl.dekeSide || ((carrier.humanCtrl.recentDekeTimer || 0) > 0 ? (carrier.humanCtrl.recentDekeSide || 0) : 0);
+        const crossPastCenter = Math.abs(carrier.vy || 0) > 4.0 ? Math.max(0, (carrier.y - 50) * Math.sign(carrier.vy)) : 0;
+        const biteFade = clamp(1.0 - crossPastCenter / 3.5, 0.08, 1.0);
+        if (hDeke !== 0) {
+          dekeBiteY = -Math.sign(hDeke) * 0.24 * skillEdge * biteFade;
+          breakawayRetreat = 0.20 * skillEdge;
+        } else if (Math.abs(carrier.vy || 0) > 8.8) {
+          dekeBiteY = -Math.sign(carrier.vy) * 0.16 * skillEdge * biteFade;
+          breakawayRetreat = 0.14 * skillEdge;
+        }
+      }
+    }
+
     const challengeBonus = puckGoalDist > 18 && puckGoalDist < 58 ? 0.25 : 0;
-    const creaseDepth = clamp(lerp(3.7, 5.9, posAbility) + challengeBonus + wanderDepth, 3.1, 6.4);
+    const creaseDepth = clamp(lerp(4.55, 5.75, posAbility) + challengeBonus + wanderDepth - breakawayRetreat, 3.25, 6.25);
+    // Square onto the true puck-to-net center bisector (instead of under-rotating by 3x at point-blank crease range!)
+    const bisectorY = 50 + (puck.y - 50) * clamp(creaseDepth / Math.max(creaseDepth + 1.4, Math.abs(puck.x - homeX)), 0.10, 0.46);
+    const arcY = 50 + Math.sin(clampedAngle) * (creaseDepth * 1.11);
+    const aloneCarrier = Boolean(carrier && carrier.team !== g.team && !carrier.isGoalie && carrier.breakawayPlan);
+    const closeSquareBlend = aloneCarrier ? clamp((24.0 - puckGoalDist) / 14.0, 0, 1) * (0.45 + 0.45 * posAbility) : 0;
     g.targetX = homeX + Math.cos(clampedAngle) * creaseDepth;
     g.targetY = clamp(
-      50 + Math.sin(clampedAngle) * (creaseDepth * 1.11) + wanderY,
-      RINK.GOAL_Y_MIN + 1.40,
-      RINK.GOAL_Y_MAX - 1.40
+      lerp(arcY, bisectorY, closeSquareBlend) + wanderY + dekeBiteY,
+      RINK.GOAL_Y_MIN + 1.25,
+      RINK.GOAL_Y_MAX - 1.25
     );
 
     // Goalies NEVER turn around backward to track a puck once it gets past them!
@@ -3351,17 +3442,17 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             executeShot(owner, state, onLog, false, 'across');
             continue;
           }
-          if (plan.type === 'snipe' && distToGoal <= 26.5 && distToGoal >= 14.0 && shootScore >= 54) {
+          if (plan.type === 'snipe' && distToGoal <= 20.8 && distToGoal >= 13.0 && shootScore >= 52) {
             executeShot(owner, state, onLog, false, 'snipe');
             continue;
           }
           // Safety fallback if running out of room near goal line on any breakaway
           if (forwardGoalDist <= 13.5 && distToGoal <= 22) {
-            executeShot(owner, state, onLog, false, plan.type === 'snipe' ? null : plan.type);
+            executeShot(owner, state, onLog, false, plan.type === 'snipe' ? 'snipe' : plan.type);
             continue;
           }
           // Hold onto the puck during the breakaway setup until reaching the chosen finish spot!
-          if (distToGoal > 18.5) {
+          if (distToGoal > 17.5) {
             owner.aiTag = carryTag;
             owner.aiDetail = carryDetail;
             continue;

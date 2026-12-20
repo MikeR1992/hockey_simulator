@@ -74,17 +74,22 @@ export class HumanControlDirector {
         rsWasCentered: true,
         switchCooldown: 0,
         liftCooldown: 0,
-        pokeCooldown: 0
+        pokeCooldown: 0,
+        tempLockId: null
       };
+      const nextLockId = def.lockId || null;
+      if (prev && (prev.side !== def.side || prev.lockId !== nextLockId)) {
+        slot.tempLockId = null;
+        if (prev.side !== def.side) slot.controlledId = null;
+      }
       slot.label = def.label || `P${i + 1}`;
       slot.color = def.color || SLOT_COLORS[i % SLOT_COLORS.length];
       slot.side = def.side;
-      slot.lockId = def.lockId || null;
+      slot.lockId = nextLockId;
       slot.name = def.name || slot.label;
       slot.owner = def.owner || 'local';
       slot.viewBasis = def.viewBasis || (prev && prev.viewBasis) || 'side';
       slot.camDir = def.camDir || (def.side === 'left' ? 1 : -1);
-      if (prev && prev.side !== def.side) slot.controlledId = null;
       next.push(slot);
       nextMap.set(slot.key, slot);
     });
@@ -180,21 +185,53 @@ export class HumanControlDirector {
       const owner = puck.owner;
       const claimed = new Set();
 
-      // 1. Locked slots claim their skater first (if available)
+      // 1. Locked slots claim their skater first (or lock steadily onto ONE substitute teammate while their skater serves a penalty!)
       for (const s of this.slots) {
-        if (!s.lockId) continue;
+        if (!s.lockId) {
+          s.tempLockId = null;
+          continue;
+        }
         const p = state.players.find(pl => pl.id === s.lockId);
         if (p && this._eligible(p, s.side) && !claimed.has(p.id)) {
+          s.tempLockId = null;
           s.controlledId = p.id;
           claimed.add(p.id);
-        } else if (p && p.team === s.side && isPlayerUnavailable(p)) {
-          // Locked skater is in the box / injured: borrow the nearest free teammate until they return
-          s.controlledId = null;
+        } else {
+          // Locked skater is in the penalty box / unavailable: lock onto a single substitute teammate
+          // until the original locked skater returns (never drop into auto-switching or flip-flop!)
+          let sub = s.tempLockId ? state.players.find(pl => pl.id === s.tempLockId) : null;
+          if (!sub || !this._eligible(sub, s.side) || claimed.has(sub.id)) {
+            const free = this._teamSkaters(state, s.side).filter(pl => !claimed.has(pl.id));
+            if (free.length > 0) {
+              const cur = s.controlledId ? free.find(pl => pl.id === s.controlledId) : null;
+              const draw = state.phase === 'faceoff'
+                ? (free.find(pl => pl.isDrawTaker) || free.find(pl => pl.role === 'C') || free.find(pl => pl.role === 'F'))
+                : null;
+              if (draw) {
+                sub = draw;
+              } else if (cur) {
+                sub = cur;
+              } else {
+                const dPuck = pl => Math.hypot(pl.x - puck.x, pl.y - puck.y);
+                sub = free.reduce((best, pl) => (dPuck(pl) < dPuck(best) ? pl : best), free[0]);
+              }
+            } else {
+              sub = null;
+            }
+          }
+          if (sub) {
+            s.tempLockId = sub.id;
+            s.controlledId = sub.id;
+            claimed.add(sub.id);
+          } else {
+            s.tempLockId = null;
+            s.controlledId = null;
+          }
         }
       }
 
-      // 2. Puck carrier goes to the auto slot that already controls them, else the slot that just passed/played it
-      const autoSlots = this.slots.filter(s => !s.lockId || !s.controlledId);
+      // 2. Puck carrier goes to the auto (full-team) slot that already controls them, else the slot that just passed/played it
+      const autoSlots = this.slots.filter(s => !s.lockId);
       if (owner && !owner.isGoalie && !claimed.has(owner.id)) {
         const teamAuto = autoSlots.filter(s => s.side === owner.team);
         if (teamAuto.length > 0) {
@@ -395,6 +432,10 @@ export class HumanControlDirector {
       }
 
       if (hasPuck) {
+        if (p.humanCtrl && Math.abs(cur.rx) > 0.35 && Math.abs(cur.rx) > Math.abs(cur.ry) * 0.78) {
+          p.humanCtrl.recentDekeSide = clamp(cur.rx, -1, 1);
+          p.humanCtrl.recentDekeTimer = 0.62;
+        }
         let shotQueued = false;
         // --- OFFENSE (carrying): Right-Stick Skill-Stick + Button shortcuts ---
         if (rsBack) {
@@ -554,14 +595,25 @@ export class HumanControlDirector {
   _manualSwitch(state, slot, current) {
     const puck = state.puck;
     const taken = new Set(this.slots.filter(s => s !== slot && s.controlledId).map(s => s.controlledId));
-    const options = this._teamSkaters(state, slot.side).filter(p => p !== current && !taken.has(p.id));
-    if (!options.length) return;
-    // Switch to the available teammate strictly closest to the puck
-    let best = null;
-    let bestDist = Infinity;
-    for (const p of options) {
+    const eligible = this._teamSkaters(state, slot.side).filter(p => !taken.has(p.id));
+    if (!eligible.length) return;
+    // Switch to the eligible teammate closest to the puck (or next-closest if already controlling the closest)
+    let closest = null;
+    let closestDist = Infinity;
+    for (const p of eligible) {
       const dP = Math.hypot(p.x - puck.x, p.y - puck.y);
-      if (dP < bestDist) { bestDist = dP; best = p; }
+      if (dP < closestDist) { closestDist = dP; closest = p; }
+    }
+    let best = closest;
+    if (best === current && eligible.length > 1) {
+      let nextBest = null;
+      let nextDist = Infinity;
+      for (const p of eligible) {
+        if (p === current) continue;
+        const dP = Math.hypot(p.x - puck.x, p.y - puck.y);
+        if (dP < nextDist) { nextDist = dP; nextBest = p; }
+      }
+      if (nextBest) best = nextBest;
     }
     if (best) {
       slot.controlledId = best.id;
@@ -601,7 +653,19 @@ export class HumanControlDirector {
       const hustle = down(i, BTN.L3) || i.lt > 0.45 || down(i, BTN.LT);
       const protecting = hasPuck && !s.slapCharging && down(i, BTN.A);
       p.humanCtrl.protecting = protecting;
-      p.humanCtrl.dekeSide = hasPuck && Math.abs(i.rx) > 0.35 && Math.abs(i.rx) > Math.abs(i.ry) * 0.78 ? clamp(i.rx, -1, 1) : 0;
+      const liveDeke = hasPuck && Math.abs(i.rx) > 0.35 && Math.abs(i.rx) > Math.abs(i.ry) * 0.78 ? clamp(i.rx, -1, 1) : 0;
+      p.humanCtrl.dekeSide = liveDeke;
+      if (liveDeke !== 0) {
+        p.humanCtrl.recentDekeSide = liveDeke;
+        p.humanCtrl.recentDekeTimer = 0.62;
+      } else if (!hasPuck) {
+        p.humanCtrl.recentDekeTimer = 0;
+        p.humanCtrl.recentDekeSide = 0;
+      } else if ((p.humanCtrl.recentDekeTimer || 0) > 0) {
+        p.humanCtrl.recentDekeTimer = Math.max(0, p.humanCtrl.recentDekeTimer - dt);
+      }
+      const [, rwy] = this._stickToWorld(s, i.rx, i.ry);
+      p.humanCtrl.explicitAimSide = Math.abs(i.rx) > 0.42 && Math.abs(rwy) > 0.36 ? (rwy < 0 ? -1 : 1) : 0;
       p.humanCtrl.aimSide = wy < -0.38 ? -1 : (wy > 0.38 ? 1 : 0);
 
       // --- Skating ---
@@ -880,7 +944,10 @@ export class HumanControlDirector {
   _shotVariant(p) {
     const goalX = getOpponentGoalX(p.team);
     const dist = Math.hypot(goalX - p.x, 50 - p.y);
-    if (p.humanCtrl && p.humanCtrl.dekeSide !== 0 && dist < 22) return 'deke';
+    if (p.humanCtrl && dist < 25) {
+      if (p.humanCtrl.dekeSide !== 0 || (p.humanCtrl.recentDekeTimer || 0) > 0) return 'deke';
+      if (Math.abs(p.vy || 0) > 8.8) return 'across';
+    }
     return null;
   }
 
