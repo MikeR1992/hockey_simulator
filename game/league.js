@@ -847,6 +847,205 @@ export function recordGameResult(save, gameId, mehlResult, playedBy = 'sim') {
   return save;
 }
 
+/**
+ * Records a custom / manually restored game outcome with complete skater & goalie stats,
+ * Three Stars, and GWG attribution so standings and league leaderboards stay 100% consistent.
+ */
+export function recordCustomGameResult(save, gameId, {
+  scoreAway = 0,
+  scoreHome = 0,
+  overtime = false,
+  gwgPlayerId = null,
+  gwgPlayerName = null,
+  gwgClock = '00:30',
+  gwgPeriod = 3,
+  sogAway = null,
+  sogHome = null,
+  playedBy = 'human'
+} = {}) {
+  const game = getGame(save, gameId);
+  if (!game) throw new Error(`Unknown game: ${gameId}`);
+  if (game.status === 'final') throw new Error(`Game already final: ${gameId}`);
+
+  const sa = Math.max(0, Math.round(Number(scoreAway) || 0));
+  const sh = Math.max(0, Math.round(Number(scoreHome) || 0));
+  if (sa === sh) throw new Error('Final score cannot be tied');
+
+  const awayTeam = save.teams[game.away] || normalizeTeamSpec(game.away);
+  const homeTeam = save.teams[game.home] || normalizeTeamSpec(game.home);
+  const winnerSide = sa > sh ? 'away' : 'home';
+  const winnerTeamId = sa > sh ? game.away : game.home;
+  const loserTeamId = sa > sh ? game.home : game.away;
+
+  const awayShots = sogAway != null ? Math.max(sa, Number(sogAway)) : Math.max(sa + 12, 16 + sa * 2);
+  const homeShots = sogHome != null ? Math.max(sh, Number(sogHome)) : Math.max(sh + 12, 16 + sh * 2);
+
+  const normRoster = (teamSpec, teamId) => {
+    const raw = (teamSpec && (teamSpec.players || teamSpec.roster)) || normalizeTeamSpec(teamId).players || [];
+    return raw.slice(0, 4).map((p, idx) => {
+      const pos = String(p.role || p.position || '').toLowerCase();
+      const role = pos === 'g' || pos.startsWith('goal') ? 'G'
+        : (pos === 'c' || pos.startsWith('cap') ? 'C' : (pos === 'd' || pos.startsWith('def') ? 'D' : (idx === 3 ? 'G' : 'F')));
+      const name = String(p.name || p.player_name || p.player_id || `Player ${idx + 1}`).trim();
+      const pid = String(p.player_id || p.id || name).toLowerCase().replace(/[^a-z0-9_]+/g, '');
+      return { player_id: pid, name, role, team_id: teamId };
+    });
+  };
+
+  const awayRoster = normRoster(awayTeam, game.away);
+  const homeRoster = normRoster(homeTeam, game.home);
+
+  const buildSideStats = (roster, side, goalsFor, goalsAgainst, shotsFor, shotsAgainst) => {
+    const skaters = roster.filter(p => p.role !== 'G');
+    const goalie = roster.find(p => p.role === 'G');
+    const isWinSide = side === winnerSide;
+
+    const wantPid = gwgPlayerId ? String(gwgPlayerId).toLowerCase().replace(/[^a-z0-9_]+/g, '') : '';
+    const wantName = gwgPlayerName ? String(gwgPlayerName).trim().toLowerCase() : '';
+    let gwgSkater = null;
+    if (isWinSide && skaters.length > 0) {
+      gwgSkater =
+        skaters.find(p => (wantPid && p.player_id === wantPid) || (wantName && p.name.toLowerCase() === wantName)) ||
+        skaters.find(p => p.role === 'C') ||
+        skaters[0];
+    }
+
+    const goalCounts = new Map(skaters.map(s => [s.player_id, 0]));
+    const assistCounts = new Map(skaters.map(s => [s.player_id, 0]));
+    let remGoals = goalsFor;
+    if (gwgSkater && remGoals > 0) {
+      goalCounts.set(gwgSkater.player_id, 1);
+      remGoals -= 1;
+    }
+    for (let gi = 0; gi < remGoals && skaters.length > 0; gi++) {
+      const pick = skaters[gi % skaters.length];
+      goalCounts.set(pick.player_id, (goalCounts.get(pick.player_id) || 0) + 1);
+      if (skaters.length > 1) {
+        const helper = skaters[(gi + 1) % skaters.length];
+        assistCounts.set(helper.player_id, (assistCounts.get(helper.player_id) || 0) + 1);
+      }
+    }
+
+    let remShots = shotsFor;
+    const out = skaters.map((s, idx) => {
+      const g = goalCounts.get(s.player_id) || 0;
+      const a = assistCounts.get(s.player_id) || 0;
+      const share = idx === skaters.length - 1
+        ? Math.max(g, remShots)
+        : Math.max(g, Math.round(shotsFor * (s.role === 'D' ? 0.24 : 0.38)));
+      remShots = Math.max(0, remShots - share);
+      return {
+        player_id: s.player_id,
+        name: s.name,
+        team_id: s.team_id,
+        side,
+        role: s.role,
+        goals: g,
+        assists: a,
+        points: g + a,
+        shots_taken: share,
+        pim: 0,
+        hits: s.role === 'D' ? 3 : 2,
+        takeaways: 2,
+        saves: 0,
+        shots_seen: 0,
+        shots_against: 0,
+        goals_against: 0,
+        save_pct: null,
+        shutout: 0,
+        is_gwg: Boolean(gwgSkater && s.player_id === gwgSkater.player_id && goalsFor > 0)
+      };
+    });
+
+    if (goalie) {
+      const sv = Math.max(0, shotsAgainst - goalsAgainst);
+      const svPct = shotsAgainst > 0 ? Number((sv / shotsAgainst).toFixed(3)) : 1.0;
+      out.push({
+        player_id: goalie.player_id,
+        name: goalie.name,
+        team_id: goalie.team_id,
+        side,
+        role: 'G',
+        goals: 0,
+        assists: 0,
+        points: 0,
+        shots_taken: 0,
+        pim: 0,
+        hits: 0,
+        takeaways: 0,
+        saves: sv,
+        shots_seen: shotsAgainst,
+        shots_against: shotsAgainst,
+        goals_against: goalsAgainst,
+        save_pct: svPct,
+        shutout: (isWinSide && goalsAgainst === 0) ? 1 : 0,
+        is_gwg: false
+      });
+    }
+    return { rows: out, gwgSkater };
+  };
+
+  const awayBuilt = buildSideStats(awayRoster, 'away', sa, sh, awayShots, homeShots);
+  const homeBuilt = buildSideStats(homeRoster, 'home', sh, sa, homeShots, awayShots);
+  const playerStats = [...awayBuilt.rows, ...homeBuilt.rows];
+  const gwgWinner = winnerSide === 'away' ? awayBuilt.gwgSkater : homeBuilt.gwgSkater;
+
+  const hasExplicitGwgHero = Boolean(gwgPlayerId || gwgPlayerName);
+  const starScored = playerStats.map(ps => {
+    let sc = 0;
+    if (ps.role === 'G') {
+      const svPct = ps.shots_against > 0 ? ps.saves / ps.shots_against : 1;
+      sc = (svPct >= 0.900 ? 4.5 + (svPct - 0.900) * 110 : (svPct - 0.900) * 50) + (ps.shutout ? 4.6 : 0) + (ps.side === winnerSide ? 1.5 : 0);
+    } else {
+      sc = ps.goals * 5.0 + ps.assists * 2.8 + ps.shots_taken * 0.3 + (ps.is_gwg ? (hasExplicitGwgHero ? 16.5 : 3.5) : 0);
+    }
+    return { ...ps, _star: sc };
+  }).sort((a, b) => b._star - a._star);
+
+  const threeStars = starScored.slice(0, 3).map((s, idx) => ({
+    rank: idx + 1,
+    player_id: s.player_id,
+    name: s.name,
+    team_id: s.team_id,
+    role: s.role,
+    statLine: s.role === 'G'
+      ? `${s.saves} SV / ${s.shots_against} SA (${Math.round((s.save_pct || 0) * 100)}%)${s.shutout ? ' • SO' : ''}`
+      : `${s.goals} G, ${s.assists} A (${s.points} PTS), ${s.shots_taken} SOG${s.is_gwg && gwgClock ? ` • GWG ${gwgClock} P${gwgPeriod}` : ''}`
+  }));
+
+  const mehlResult = {
+    gameId,
+    completedAt: nowIso(),
+    finalStatus: overtime ? 'FINAL/OT' : 'FINAL',
+    wentToOvertime: Boolean(overtime),
+    overtimePeriods: overtime ? 1 : 0,
+    score_away: sa,
+    score_home: sh,
+    winner: winnerSide,
+    winnerTeamId,
+    loserTeamId,
+    otLossTeamId: overtime ? loserTeamId : null,
+    isShutout: Math.min(sa, sh) === 0,
+    teams: {
+      away: { team_id: game.away, goals: sa, shotsOnGoal: awayShots, shots_on_goal: awayShots },
+      home: { team_id: game.home, goals: sh, shotsOnGoal: homeShots, shots_on_goal: homeShots }
+    },
+    gameWinningGoal: gwgWinner
+      ? {
+          player_id: gwgWinner.player_id,
+          name: gwgWinner.name,
+          team_id: winnerTeamId,
+          period: gwgPeriod,
+          clock: gwgClock
+        }
+      : null,
+    threeStars,
+    playerStats
+  };
+
+  return recordGameResult(save, gameId, mehlResult, playedBy);
+}
+
 // ---------------------------------------------------------------------------
 // Standings & leaders
 // ---------------------------------------------------------------------------

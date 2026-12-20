@@ -398,7 +398,7 @@ export class CutsceneController {
         cy,
         offenderId: off.id,
         refId: ref ? ref.id : null,
-        kicker: `🔥 HEATED REACTION • 5:00 ${String(callName).toUpperCase()}`,
+        kicker: `🔥 HEATED REACTION • 7:00 ${String(callName).toUpperCase()}`,
         title: `#${off.num || ''} ${off.name} furiously argues the call with Ref ${refName}!`.trim()
       };
       this._emitHud();

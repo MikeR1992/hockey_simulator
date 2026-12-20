@@ -37,8 +37,8 @@ import {
 // across the 200-ft rink, crisp trackable passes & shots) while keeping 100% identical game stats & balance.
 export const LIVE_BROADCAST_PACE = 0.75;
 
-// 5:00 minor penalty, 10:00 major brawl penalty, 10:00 House of Healing villager sub, 10:00 150% healed boost & 2:30 Big Ben dazed timer
-export const PENALTY_GAME_CLOCK_SECONDS = 300;
+// 7:00 minor penalty, 10:00 major brawl penalty, 10:00 House of Healing villager sub, 10:00 150% healed boost & 2:30 Big Ben dazed timer
+export const PENALTY_GAME_CLOCK_SECONDS = 420;
 export const MAJOR_PENALTY_GAME_CLOCK_SECONDS = 600;
 export const HEALING_GAME_CLOCK_SECONDS = 600;
 export const HEALED_BOOST_GAME_CLOCK_SECONDS = 600;
@@ -247,113 +247,152 @@ export function applyPenaltyFaceoffOverrides(state) {
   if (state.phase !== 'play') {
     flushReadyHealedBenchSwaps(state, null);
   }
-  const teams = Array.from(new Set(state.players.map(p => p.team)));
-  const isOutForDraw = p => isPlayerUnavailable(p) || Boolean(p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0.5);
+  const teams = Array.from(new Set(state.players.filter(p => p && !p.isRingDude).map(p => p.team)));
+  const isOutForDraw = p =>
+    !p ||
+    p.isRingDude ||
+    isPlayerUnavailable(p) ||
+    Boolean(p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0);
   const dot = state.nextFaceoffDot || FACEOFF_DOTS.center || { x: 100, y: 50 };
   const fx = dot.x ?? 100;
   const fy = dot.y ?? 50;
   const inSign = fy < 50 ? 1 : -1;
+  const wingSign = state._faceoffWingSign === -1 ? -1 : 1;
+
+  const placeAt = (pl, px, py, facing) => {
+    if (!pl) return;
+    pl.x = px;
+    pl.y = py;
+    pl.targetX = px;
+    pl.targetY = py;
+    pl.vx = 0;
+    pl.vy = 0;
+    pl.facing = facing;
+  };
+
+  for (const p of state.players) {
+    if (p) p.isDrawTaker = false;
+  }
 
   for (const team of teams) {
     const isLeft = isLeftSide(team);
-    const activeSkaters = state.players.filter(p => p.team === team && !p.isGoalie && !isOutForDraw(p));
-    // Compute exact deterministic draw & defensive-slot PK spots directly from `dot`
-    // (never copy from `center.x`, which moves to the penalty box `(94/-3.8)` after tick 1!)
-    const isCenterDot = fx >= 60 && fx <= 140;
-    const drawX = isCenterDot ? (isLeft ? 94.5 : 105.5) : (isLeft ? fx - 5.2 : fx + 5.2);
-    const drawY = fy;
     const drawFacing = isLeft ? 0 : Math.PI;
+    const goalie = state.players.find(p => p && !p.isRingDude && p.team === team && p.isGoalie);
+    if (goalie && !isPlayerUnavailable(goalie)) {
+      placeAt(goalie, isLeft ? (RINK.GOAL_LEFT_X + 3.8) : (RINK.GOAL_RIGHT_X - 3.8), 50.0, drawFacing);
+    }
 
-    if (activeSkaters.length === 2) {
-      // 2v3 Penalty Kill: 1 draw-taker at the dot + 1 defender positioned goal-side between dot and own net!
-      const drawTaker =
-        activeSkaters.find(p => p.role === 'C') ||
-        activeSkaters.find(p => p.role === 'F') ||
-        activeSkaters[0];
-      const slotDefender = activeSkaters.find(p => p.id !== drawTaker.id) || activeSkaters[1];
+    const activeSkaters = state.players.filter(
+      p => p && !p.isRingDude && p.team === team && !p.isGoalie && !isOutForDraw(p)
+    );
+    if (activeSkaters.length === 0) continue;
 
-      let defX;
-      let defY;
+    // Exact deterministic draw & formation spots computed directly from `dot`
+    const isCenterDot = fx >= 60 && fx <= 140;
+    const drawX = isCenterDot ? (isLeft ? 94.8 : 105.2) : (isLeft ? fx - 4.8 : fx + 4.8);
+    const drawY = fy;
+
+    const drawTaker =
+      activeSkaters.find(p => p.role === 'C') ||
+      activeSkaters.find(p => p.role === 'F') ||
+      activeSkaters[0];
+    drawTaker.isDrawTaker = true;
+    placeAt(drawTaker, drawX, drawY, drawFacing);
+
+    const rem = activeSkaters.filter(p => p.id !== drawTaker.id);
+    if (rem.length >= 2) {
+      // Full-strength 3v3 formation: 1 draw-taker at dot + 1 circle winger + 1 goal-side/point defender
+      const winger = rem.find(p => p.role === 'F') || rem[0];
+      const pointD = rem.find(p => p.id !== winger.id) || rem[1];
+      let wx, wy, dx, dy;
       if (fx < 60) {
-        defX = isLeft ? (fx - 12.5) : (fx + 26.0);
-        defY = isLeft ? (fy + inSign * 11.5) : (fy + inSign * 9.0);
+        if (isLeft) {
+          dx = clamp(fx - 12.0, 24.5, 50.0);
+          dy = clamp(fy + inSign * 13.5, 14.0, 86.0);
+          wx = fx - 3.5;
+          wy = clamp(fy + inSign * 16.5, 12.0, 88.0);
+        } else {
+          wx = fx + 5.5;
+          wy = clamp(fy + inSign * 16.5, 12.0, 88.0);
+          dx = fx + 22.0;
+          dy = clamp(fy + inSign * 10.0, 14.0, 86.0);
+        }
       } else if (fx > 140) {
-        defX = isLeft ? (fx - 26.0) : (fx + 12.5);
-        defY = isLeft ? (fy + inSign * 9.0) : (fy + inSign * 11.5);
+        if (isLeft) {
+          wx = fx - 5.5;
+          wy = clamp(fy + inSign * 16.5, 12.0, 88.0);
+          dx = fx - 22.0;
+          dy = clamp(fy + inSign * 10.0, 14.0, 86.0);
+        } else {
+          dx = clamp(fx + 12.0, 150.0, 175.5);
+          dy = clamp(fy + inSign * 13.5, 14.0, 86.0);
+          wx = fx + 3.5;
+          wy = clamp(fy + inSign * 16.5, 12.0, 88.0);
+        }
       } else {
-        defX = isLeft ? 68.0 : 132.0;
+        wx = isLeft ? 86.5 : 113.5;
+        wy = clamp(fy + (isLeft ? -1 : 1) * wingSign * 17.5, 14.0, 86.0);
+        dx = isLeft ? 74.0 : 126.0;
+        dy = clamp(fy + (isLeft ? 1 : -1) * wingSign * 9.0, 14.0, 86.0);
+      }
+      placeAt(winger, wx, wy, drawFacing);
+      placeAt(pointD, dx, dy, drawFacing);
+      for (let extraIdx = 2; extraIdx < rem.length; extraIdx++) {
+        placeAt(rem[extraIdx], dx, clamp(dy + (extraIdx - 1) * 7.5, 12.0, 88.0), drawFacing);
+      }
+    } else if (rem.length === 1) {
+      // 2v3 Penalty Kill (or 2v2): 1 draw-taker at the dot + 1 defender positioned goal-side between dot and own net!
+      const slotDefender = rem[0];
+      let defX, defY;
+      if (fx < 60) {
+        defX = isLeft ? clamp(fx - 12.0, 24.5, 50.0) : (fx + 22.0);
+        defY = isLeft ? clamp(fy + inSign * 13.5, 14.0, 86.0) : clamp(fy + inSign * 10.0, 14.0, 86.0);
+      } else if (fx > 140) {
+        defX = isLeft ? (fx - 22.0) : clamp(fx + 12.0, 150.0, 175.5);
+        defY = isLeft ? clamp(fy + inSign * 10.0, 14.0, 86.0) : clamp(fy + inSign * 13.5, 14.0, 86.0);
+      } else {
+        defX = isLeft ? 78.0 : 122.0;
         defY = 50.0;
       }
-
-      drawTaker.x = drawX;
-      drawTaker.y = drawY;
-      drawTaker.targetX = drawX;
-      drawTaker.targetY = drawY;
-      drawTaker.vx = 0;
-      drawTaker.vy = 0;
-      drawTaker.facing = drawFacing;
-
-      if (slotDefender) {
-        slotDefender.x = defX;
-        slotDefender.y = defY;
-        slotDefender.targetX = defX;
-        slotDefender.targetY = defY;
-        slotDefender.vx = 0;
-        slotDefender.vy = 0;
-        slotDefender.facing = drawFacing;
-      }
-    } else if (activeSkaters.length === 1) {
-      const lone = activeSkaters[0];
-      lone.x = drawX;
-      lone.y = drawY;
-      lone.targetX = drawX;
-      lone.targetY = drawY;
-      lone.vx = 0;
-      lone.vy = 0;
-      lone.facing = drawFacing;
+      placeAt(slotDefender, defX, defY, drawFacing);
     }
   }
 
   for (const p of state.players) {
+    if (!p || p.isRingDude) continue;
     if (p.penaltyState === 'box' && p.penaltyClock > 0) {
       const boxX = isLeftSide(p.team) ? 94.0 : 106.0;
-      p.x = boxX;
-      p.y = -3.8;
-      p.targetX = boxX;
-      p.targetY = -3.8;
-      p.vx = 0;
-      p.vy = 0;
-      p.facing = Math.PI * 0.5;
+      placeAt(p, boxX, -3.8, Math.PI * 0.5);
       p.aiTag = 'SIN BIN';
       p.aiDetail = `Serving ${p.penaltyCall || 'Minor'} penalty in box`;
     } else if (p.penaltyState === 'lightning' && p.penaltyClock > 0) {
-      p.x = p.freezeX ?? p.x;
-      p.y = p.freezeY ?? p.y;
-      p.targetX = p.x;
-      p.targetY = p.y;
-      p.vx = 0;
-      p.vy = 0;
+      let zx = Number.isFinite(p.freezeX) ? p.freezeX : p.x;
+      let zy = Number.isFinite(p.freezeY) ? p.freezeY : p.y;
+      const zDist = Math.hypot(zx - fx, zy - fy);
+      if (zDist < 15.0) {
+        const ang = zDist > 0.2 ? Math.atan2(zy - fy, zx - fx) : -0.75;
+        zx = clamp(fx + Math.cos(ang) * 16.2, 18.5, 181.5);
+        zy = clamp(fy + Math.sin(ang) * 16.2, 12.0, 88.0);
+        p.freezeX = zx;
+        p.freezeY = zy;
+      }
+      placeAt(p, zx, zy, p.facing || 0);
       p.aiTag = '⚡ ZAPPED!';
       p.aiDetail = `Immobilized on ice (${p.penaltyCall || 'Minor'})`;
-    } else if (p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0.5) {
+    } else if (p.knockedOutByBigBen && (p.knockdownTimer || 0) > 0) {
       let kx = Number.isFinite(p.knockedOutX) ? p.knockedOutX : p.x;
       let ky = Number.isFinite(p.knockedOutY) ? p.knockedOutY : p.y;
       const dx = kx - fx;
       const dy = ky - fy;
       const dist = Math.hypot(dx, dy);
-      if (dist < 14.5) {
+      if (dist < 15.0) {
         const ang = dist > 0.2 ? Math.atan2(dy, dx) : 0.7;
-        kx = clamp(fx + Math.cos(ang) * 15.5, 18, 182);
-        ky = clamp(fy + Math.sin(ang) * 15.5, 10, 90);
+        kx = clamp(fx + Math.cos(ang) * 16.2, 18.5, 181.5);
+        ky = clamp(fy + Math.sin(ang) * 16.2, 10.0, 90.0);
         p.knockedOutX = kx;
         p.knockedOutY = ky;
       }
-      p.x = kx;
-      p.y = ky;
-      p.targetX = kx;
-      p.targetY = ky;
-      p.vx = 0;
-      p.vy = 0;
+      placeAt(p, kx, ky, p.facing || 0);
       p.aiTag = '💫 KNOCKED OUT!';
       p.aiDetail = 'Knocked out cold after bumping into Big Ben!';
     }
@@ -843,6 +882,9 @@ export function activateEmergencyVillagerSub(state, victim, onLog) {
   // Step onto ice from team bench side if not about to be placed by setupFaceoff
   victim.x = isLeftSide(victim.team) ? 76.0 : 124.0;
   victim.y = 8.5;
+  victim.targetX = victim.x;
+  victim.targetY = 18.0;
+  victim.thinkTimer = 0;
   victim.aiTag = '🌾 30 OVR SUB';
   victim.aiDetail = `${vSpec.occupation} filling in while ${orig.name} heals at ${dest.name}!`;
 
@@ -923,7 +965,10 @@ export function restoreHealedPlayerFromSub(state, player, onLog) {
   if (state.phase === 'play' && state.puck && state.puck.owner !== player) {
     const benchX = isLeftSide(player.team) ? 78.0 : 122.0;
     player.x = clamp(player.x, benchX - 12.0, benchX + 12.0);
-    player.y = clamp(player.y, 4.4, 8.8);
+    player.y = clamp(player.y, 5.2, 8.8);
+    player.targetX = player.x + getAttackDir(player.team) * 10.0;
+    player.targetY = 20.0;
+    player.thinkTimer = 0;
     player.vx = getAttackDir(player.team) * 14;
     player.vy = 18;
     player.pickupCooldown = 0.20;
@@ -3106,7 +3151,12 @@ export function releasePowerPlayPenaltyOnGoal(state, scoringSide, onLog) {
     const wasLightning = released.penaltyState === 'lightning';
     if (released.penaltyState === 'box') {
       released.x = isLeftSide(released.team) ? 94.0 : 106.0;
-      released.y = 4.2;
+      released.y = 6.2;
+      released.targetX = released.x;
+      released.targetY = 18.0;
+      released.vx = 0;
+      released.vy = 0;
+      released.thinkTimer = 0;
     }
     released.penaltyState = null;
     released.penaltyIsMajor = false;
@@ -3248,7 +3298,7 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
   offender.vy = 0;
   offender.facing = Math.PI * 0.5;
   offender.aiTag = 'SIN BIN';
-  offender.aiDetail = `5:00 in Penalty Box for ${dp.callName}`;
+  offender.aiDetail = `7:00 in Penalty Box for ${dp.callName}`;
 
   if (state.puck.owner === offender) {
     state.puck.owner = null;
@@ -3259,11 +3309,11 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
   state.puck.isSlapshot = false;
 
   const gs = ensurePlayerGameStats(offender);
-  gs.pim += 5;
+  gs.pim += 7;
   gs.penalties += 1;
   if (!state.stats.pim) state.stats.pim = { left: 0, right: 0 };
   if (typeof state.stats.pim[offender.team] === 'number') {
-    state.stats.pim[offender.team] += 5;
+    state.stats.pim[offender.team] += 7;
   }
 
   // Faceoff goes to the offending team's defensive zone!
@@ -3273,7 +3323,8 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
     : (topSide ? FACEOFF_DOTS.rightTop : FACEOFF_DOTS.rightBot);
   state.nextFaceoffDot = dot;
   state.phase = 'whistle';
-  state.phaseTimer = 0.95;
+  state.phaseTimer = 0.55;
+  state.statusText = `PENALTY — ${String(dp.callName || 'MINOR').toUpperCase()}`;
 
   if (state.sfx && state.sfx.whistle) state.sfx.whistle();
   const refObj = dp.refId && Array.isArray(state.referees)
@@ -3282,7 +3333,7 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
   const refName = (refObj && refObj.name) || 'Referee';
   if (onLog) {
     onLog(
-      `🟨 PENALTY! Whistle! Ref ${refName} sends ${offender.name} to the penalty box — 5:00 for ${dp.callName}!`,
+      `🟨 PENALTY! Whistle! Ref ${refName} sends ${offender.name} to the penalty box — 7:00 for ${dp.callName}!`,
       offender.team,
       true
     );
@@ -3362,7 +3413,7 @@ export function callMinorPenalty(offender, callName, state, onLog, victim = null
     ref = d1 < d0 ? state.referees[1] : state.referees[0];
     state.referee = ref;
   }
-  state.penaltyCooldown = 46.0 / getSimPaceScale(state);
+  state.penaltyCooldown = 95.0 / Math.min(1.0, getSimPaceScale(state));
 
   if (ref.type === 'wizard') {
     // WIZARD REFEREE: Immediate bolt of lightning immobilizes the offender right on the ice!
@@ -3399,7 +3450,7 @@ export function callMinorPenalty(offender, callName, state, onLog, victim = null
     offender.knockdownTimer = 0;
     offender.slapWindupTimer = 0;
     offender.aiTag = '⚡ ZAPPED!';
-    offender.aiDetail = `Struck by ${ref.name}'s lightning — 5:00 ${callName}!`;
+    offender.aiDetail = `Struck by ${ref.name}'s lightning — 7:00 ${callName}!`;
 
     state.lightningBolt = {
       fromX: ref.x,
@@ -3415,17 +3466,17 @@ export function callMinorPenalty(offender, callName, state, onLog, victim = null
     state.coachUpsetReason = 'penalty';
 
     const gs = ensurePlayerGameStats(offender);
-    gs.pim += 5;
+    gs.pim += 7;
     gs.penalties += 1;
     if (!state.stats.pim) state.stats.pim = { left: 0, right: 0 };
     if (typeof state.stats.pim[offender.team] === 'number') {
-      state.stats.pim[offender.team] += 5;
+      state.stats.pim[offender.team] += 7;
     }
 
     if (state.sfx && state.sfx.lightningStrike) state.sfx.lightningStrike();
     if (onLog) {
       onLog(
-        `⚡ ZAP!! Wizard Ref ${ref.name} strikes ${offender.name} with a bolt of lightning — 5:00 ${callName} penalty, immobilized on the ice!`,
+        `⚡ ZAP!! Wizard Ref ${ref.name} strikes ${offender.name} with a bolt of lightning — 7:00 ${callName} penalty, immobilized on the ice!`,
         offender.team,
         true
       );
@@ -4773,11 +4824,21 @@ export function stepSimulation(state, dt, callbacks) {
     if (state.phaseTimer <= 0) {
       state.phase = 'play';
       state.puck.z = 0;
-      const leftActive = state.players.filter(p => isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
-      const rightActive = state.players.filter(p => !isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
+      const leftActive = state.players.filter(p => !p.isRingDude && isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
+      const rightActive = state.players.filter(p => !p.isRingDude && !isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
 
-      const lC = leftActive.find(p => p.role === 'C') || leftActive[0] || state.players.find(p => isLeftSide(p.team) && !p.isGoalie);
-      const rC = rightActive.find(p => !isLeftSide(p.team) && p.role === 'C') || rightActive[0] || state.players.find(p => !isLeftSide(p.team) && !p.isGoalie);
+      const lC =
+        leftActive.find(p => p.isDrawTaker) ||
+        leftActive.find(p => p.role === 'C') ||
+        leftActive.find(p => p.role === 'F') ||
+        leftActive[0] ||
+        state.players.find(p => !p.isRingDude && isLeftSide(p.team) && !p.isGoalie);
+      const rC =
+        rightActive.find(p => p.isDrawTaker) ||
+        rightActive.find(p => p.role === 'C') ||
+        rightActive.find(p => p.role === 'F') ||
+        rightActive[0] ||
+        state.players.find(p => !p.isRingDude && !isLeftSide(p.team) && !p.isGoalie);
 
       const fi = state.faceoffInput || null;
       state.faceoffInput = null;
@@ -5186,8 +5247,12 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   const clockRate = state.clockRate || 1;
-  // Tick active penalties, 10:00 House of Healing villager subs, 10:00 150% healed boosts, rattled & dazed timers in exact lockstep!
-  const effPenaltyRate = Math.max(clockRate, 16.5);
+  const periodDurationSec = Number(state.gameRules && state.gameRules.periodDurationSec) || 1200;
+  // On 20:00 broadcast clocks (`periodDurationSec >= 900`), tick penalties 1:1 with `clockRate` so a 7:00 minor lasts an exact 7:00 (35% of a period).
+  // On shorter real-clock sandbox periods (`periodDurationSec < 900`), scale proportionally so 7:00 still equals 35% of a period.
+  const effPenaltyRate = periodDurationSec >= 900
+    ? clockRate
+    : clockRate * (1200 / Math.max(180, periodDurationSec));
   for (const p of state.players) {
     if ((p.dazedTimer || 0) > 0) {
       if (p.bigBenAffected) {
@@ -5267,7 +5332,10 @@ export function stepSimulation(state, dt, callbacks) {
         }
         if (wasBox) {
           p.x = isLeftSide(p.team) ? 94.0 : 106.0;
-          p.y = 4.5;
+          p.y = 6.2;
+          p.targetX = p.x;
+          p.targetY = 18.0;
+          p.thinkTimer = 0;
           p.vx = 0;
           p.vy = 16;
           p.aiTag = 'BACK ON ICE!';
@@ -5313,9 +5381,13 @@ export function stepSimulation(state, dt, callbacks) {
         offender.penaltyTotalClock = PENALTY_GAME_CLOCK_SECONDS;
         offender.penaltyCall = dp.callName;
         const gs = ensurePlayerGameStats(offender);
-        gs.pim += 5;
+        gs.pim += 7;
         gs.penalties += 1;
-        onLog(`🟨 PENALTY! ${offender.name} will start next period in the box — 5:00 for ${dp.callName}!`, offender.team, true);
+        if (!state.stats.pim) state.stats.pim = { left: 0, right: 0 };
+        if (typeof state.stats.pim[offender.team] === 'number') {
+          state.stats.pim[offender.team] += 7;
+        }
+        onLog(`🟨 PENALTY! ${offender.name} will start next period in the box — 7:00 for ${dp.callName}!`, offender.team, true);
       }
     }
     if (resolveShatteredBeforeResume()) {
@@ -5377,7 +5449,7 @@ export function stepSimulation(state, dt, callbacks) {
     if (p.lastFromTimer > 0) p.lastFromTimer = Math.max(0, p.lastFromTimer - dt);
     if (state.puck.owner === p) {
       p.holdTimer += dt;
-      p.recentPuckTimer = 1.05;
+      p.recentPuckTimer = 1.45;
     } else {
       p.holdTimer = 0;
       p.slapWindupTimer = 0;
@@ -5995,11 +6067,12 @@ export function stepSimulation(state, dt, callbacks) {
               onLog(hitCall, def.team, true);
               state.lastHeavyHit = { hitter: def, victim, ttl: 5.5 };
 
-              // Reckless hit penalty risk only on severe high-speed collisions (kept modest so games average ~2-3 penalties total)
-              if (closingSpeed >= 30.5) {
-                const undisciplinedBonus = (isAggro ? 0.016 : (isGrinder ? 0.011 : 0)) + (nearBoards ? 0.018 : 0);
-                const iqDiscipline = clamp((90 - (def.ratings.iq || 82)) * 0.001, -0.008, 0.018);
-                if (Math.random() < (0.028 + undisciplinedBonus + iqDiscipline) * simPaceScale) {
+              // Reckless hit penalty risk only on extreme high-speed collisions (kept genuinely rare so normal games stay clean)
+              if (closingSpeed >= 33.0) {
+                const undisciplinedBonus = (isAggro ? 0.0055 : (isGrinder ? 0.0035 : 0)) + (nearBoards ? 0.0065 : 0);
+                const iqDiscipline = clamp((90 - (def.ratings.iq || 82)) * 0.00035, -0.003, 0.006);
+                const effPace = Math.min(1.0, simPaceScale);
+                if (Math.random() < (0.0075 + undisciplinedBonus + iqDiscipline) * effPace) {
                   const callName = nearBoards
                     ? 'Boarding'
                     : PHYSICAL_PENALTY_CALLS[Math.floor(Math.random() * PHYSICAL_PENALTY_CALLS.length)];
@@ -6254,11 +6327,13 @@ export function stepSimulation(state, dt, callbacks) {
           break;
         }
 
-        // 2) Beaten defender reaching in illegally from behind at speed risks Hooking / Tripping / Slashing!
+        // 2) Beaten defender reaching in illegally from behind at high speed rarely risks Hooking / Tripping / Slashing
+        //    (human-controlled skaters are never randomly penalized here unless actively lunging with Poke from behind!)
         const atkDir = getAttackDir(carrier.team);
-        const defenderTrailing = fwdProj < -0.9 || (carrier.x - def.x) * atkDir > 1.2;
-        if (defenderTrailing && carrierSpeed > 19.5) {
-          const foulProb = (0.021 + (isAggro ? 0.008 : 0)) * simPaceScale;
+        const defenderTrailing = fwdProj < -1.1 || (carrier.x - def.x) * atkDir > 1.6;
+        const humanActivePokeBehind = !def.humanCtrl || (def.pokeLungeTimer || 0) > 0;
+        if (defenderTrailing && humanActivePokeBehind && carrierSpeed > 22.5) {
+          const foulProb = (0.0045 + (isAggro ? 0.0025 : 0)) * Math.min(1.0, simPaceScale);
           if (Math.random() < foulProb) {
             const callName = STICK_PENALTY_CALLS[Math.floor(Math.random() * STICK_PENALTY_CALLS.length)];
             callMinorPenalty(def, callName, state, onLog, carrier);
@@ -6376,15 +6451,16 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   // Human Intentional Off-Puck / Finishing Body Checks:
-  // Legal ONLY when finishing a check on someone who just got rid of the puck, or contesting someone
-  // who is right about to get a loose/incoming puck; otherwise whistles an Interference penalty!
+  // Legal ONLY when finishing a check on someone who just got rid of the puck, contesting someone
+  // near a loose/incoming puck, or incidental contact while aiming a check at the actual carrier;
+  // deliberately body-checking an opponent clearly away from the puck draws Interference at high probability!
   if (state.phase === 'play') {
     for (const hitter of state.players) {
       if (!hitter.humanCtrl || hitter.isGoalie || isPlayerUnavailable(hitter) || hitter.knockdownTimer > 0) continue;
       if ((hitter.checkIntentTimer || 0) <= 0) continue;
       if ((hitter.hitCooldown || 0) > 0 && !((hitter.checkLungeTimer || 0) > 0)) continue;
       const hSpd = Math.hypot(hitter.vx, hitter.vy);
-      if (hSpd < 10.5) continue;
+      if (hSpd < 11.5) continue;
 
       for (const target of state.players) {
         if (target.team === hitter.team || target.isGoalie || isPlayerUnavailable(target) || target.knockdownTimer > 0) continue;
@@ -6392,14 +6468,15 @@ export function stepSimulation(state, dt, callbacks) {
         const dx = target.x - hitter.x;
         const dy = target.y - hitter.y;
         const d = Math.hypot(dx, dy);
-        if (d > target.r + hitter.r + 0.95 || d < 0.01) continue;
+        if (d > target.r + hitter.r + 0.90 || d < 0.01) continue;
         const nx = dx / d;
         const ny = dy / d;
         const alignCos = (hitter.vx * nx + hitter.vy * ny) / hSpd;
         const closing = (hitter.vx - target.vx) * nx + (hitter.vy - target.vy) * ny;
-        if (alignCos < 0.52 || (closing < 8.0 && hSpd < 16.5)) continue;
+        if (alignCos < 0.56 || (closing < 9.5 && hSpd < 17.5)) continue;
 
         hitter.hitCooldown = 1.35;
+        hitter.checkLanded = true;
         assignCheckVisual(hitter, target, nx, ny);
         const hStr = getEffectiveSkill(hitter, 'strength', 82);
         const hChk = getEffectiveSkill(hitter, 'checking', 82);
@@ -6412,8 +6489,8 @@ export function stepSimulation(state, dt, callbacks) {
         const impactSpd = Math.max(closing, hSpd * 0.82);
         const contactQ = clamp((impactSpd - 14) / 24, 0, 1) * clamp((alignCos - 0.48) / 0.48, 0.25, 1);
         const disruptProb = clamp(
-          0.40 + contactQ * 0.22 + ((hChk * 0.58 + hStr * 0.42) - tResist) * 0.011 + massDelta,
-          0.18,
+          0.38 + contactQ * 0.24 + ((hChk * 0.58 + hStr * 0.42) - tResist) * 0.011 + massDelta,
+          0.16,
           0.74
         );
         const disrupted = Math.random() < disruptProb;
@@ -6458,18 +6535,17 @@ export function stepSimulation(state, dt, callbacks) {
           else state.sfx.bump();
         }
 
-        // Determine whether this off-puck hit was a legal check or Interference:
-        // 1) Target recently got rid of / lost the puck (`recentPuckTimer > 0`, ~1.05s window)
-        // 2) Target is right about to get a loose/incoming puck (`!puck.owner` and either within 12.5 ft
-        //    of the loose puck or the moving puck/pass is arriving at target within ~0.72s)
-        // 3) Incidental tight pileup right on top of the actual puck carrier (`<= 7.2 ft`)
-        // 4) Only whistle when the off-puck skater was genuinely disrupted/knocked down (not a minor glancing brush)
+        // Determine whether this off-puck hit was legal hockey contact or blatant Interference:
+        // 1) Target recently had the puck (`recentPuckTimer > 0`, 1.45s finishing-your-check window)
+        // 2) Target is contesting or about to receive a loose/incoming puck (`!puck.owner` within 16.5 ft or incoming pass)
+        // 3) Tight battle around the actual puck carrier (`<= 10.5 ft`) or collateral bump when check was aimed at carrier/RingDude
+        // 4) Blatant off-puck checks clearly away from the play have a high (~64%–88%) penalty probability!
         const puck = state.puck;
         const distToPuck = Math.hypot(target.x - puck.x, target.y - puck.y);
         const recentlyHadPuck = (target.recentPuckTimer || 0) > 0;
         let aboutToGetPuck = false;
         if (!puck.owner) {
-          if (distToPuck <= 12.5 || (puck.passTargetId === target.id && distToPuck <= 18.0)) {
+          if (distToPuck <= 16.5 || (puck.passTargetId === target.id && distToPuck <= 22.0)) {
             aboutToGetPuck = true;
           } else {
             const relPx = target.x - puck.x;
@@ -6479,29 +6555,39 @@ export function stepSimulation(state, dt, callbacks) {
             const relV2 = relVx * relVx + relVy * relVy;
             if (relV2 > 25) {
               const tClosest = (relPx * relVx + relPy * relVy) / relV2;
-              if (tClosest >= 0 && tClosest <= 0.72) {
+              if (tClosest >= 0 && tClosest <= 0.85) {
                 const closeDx = relPx - relVx * tClosest;
                 const closeDy = relPy - relVy * tClosest;
-                if (Math.hypot(closeDx, closeDy) <= 9.6) aboutToGetPuck = true;
+                if (Math.hypot(closeDx, closeDy) <= 11.5) aboutToGetPuck = true;
               }
             }
           }
         }
-        const carrierPileupGrace = Boolean(
-          puck.owner &&
-          puck.owner !== target &&
-          puck.owner.team === target.team &&
-          Math.hypot(target.x - puck.owner.x, target.y - puck.owner.y) <= 7.2
+        const aimedTarget = hitter.checkTargetId
+          ? state.players.find(pl => pl.id === hitter.checkTargetId)
+          : null;
+        const aimedAtLegalCarrier = Boolean(
+          (hitter.checkTargetId && String(hitter.checkTargetId).startsWith('RD_')) ||
+          (aimedTarget && aimedTarget !== target && (puck.owner === aimedTarget || (aimedTarget.recentPuckTimer || 0) > 0))
         );
+        const carrierPileupGrace = Boolean(
+          aimedAtLegalCarrier ||
+          (puck.owner &&
+            puck.owner !== target &&
+            puck.owner.team === target.team &&
+            Math.hypot(target.x - puck.owner.x, target.y - puck.owner.y) <= 10.5)
+        );
+        const interferenceProb = clamp(0.64 + contactQ * 0.14 + (heavy ? 0.10 : 0), 0.64, 0.88);
 
         if (
           disrupted &&
           (hitter._interfCooldown || 0) <= 0 &&
           !recentlyHadPuck &&
           !aboutToGetPuck &&
-          !carrierPileupGrace
+          !carrierPileupGrace &&
+          Math.random() < interferenceProb
         ) {
-          hitter._interfCooldown = 4.5;
+          hitter._interfCooldown = 14.0;
           callMinorPenalty(hitter, 'Interference', state, onLog, target, { bypassCooldown: true });
         }
         break;

@@ -1915,9 +1915,9 @@ export class CommentaryDirector {
             speaker: 'pbp',
             text: pick([
               `Penalty! Wizard Referee ${refName} strikes ${offenderName} with lightning for ${callLower}!`,
-              `Lightning from ${refName}! ${offenderName} is zapped in place — five minutes for ${callLower}!`,
+              `Lightning from ${refName}! ${offenderName} is zapped in place — seven minutes for ${callLower}!`,
               `CRACK OF THUNDER! ${refName} zaps ${offenderName} right on the spot for ${callLower}!`,
-              `Staff goes up and ${offenderName} gets hit with a five-minute lightning bolt for ${callLower}!`
+              `Staff goes up and ${offenderName} gets hit with a seven-minute lightning bolt for ${callLower}!`
             ]),
             delayAfter: 200
           },
@@ -1925,8 +1925,8 @@ export class CommentaryDirector {
             speaker: 'color',
             text: pick([
               `${offenderName} cannot move a muscle out there — ${ppTeam} goes to a three-on-two power play!`,
-              `Frozen solid right on the ice! Huge five-minute power play chance for ${ppTeam}.`,
-              `You do not argue with a Wizard official — ${offenderName} is a statue on the ice for five minutes!`,
+              `Frozen solid right on the ice! Huge seven-minute power play chance for ${ppTeam}.`,
+              `You do not argue with a Wizard official — ${offenderName} is a statue on the ice for seven minutes!`,
               `Now skaters have to weave right around ${offenderName} while ${ppTeam} works the man advantage!`
             ])
           }
@@ -1966,10 +1966,10 @@ export class CommentaryDirector {
           {
             speaker: 'pbp',
             text: pick([
-              `Whistle blows! ${refName} sends ${offenderName} to the penalty box — five minutes for ${callLower}!`,
-              `Penalty call by ${refName}! ${offenderName} gets five minutes in the box for ${callLower}!`,
-              `There is the whistle — ${offenderName} heads to the sin bin for five minutes on the ${callLower} call!`,
-              `${refName} makes it official: five minutes in the box for ${offenderName} for ${callLower}!`
+              `Whistle blows! ${refName} sends ${offenderName} to the penalty box — seven minutes for ${callLower}!`,
+              `Penalty call by ${refName}! ${offenderName} gets seven minutes in the box for ${callLower}!`,
+              `There is the whistle — ${offenderName} heads to the sin bin for seven minutes on the ${callLower} call!`,
+              `${refName} makes it official: seven minutes in the box for ${offenderName} for ${callLower}!`
             ]),
             delayAfter: 200
           },
@@ -1979,7 +1979,7 @@ export class CommentaryDirector {
               `${offenderName} is furious with that call, slamming the stick — ${ppTeam} gets a huge three-on-two power play!`,
               `${offenderName} is barking at the officials all the way to the box. Big power play ahead for ${ppTeam}!`,
               `Undisciplined stick there by ${offenderName}, and now ${ppTeam} has tons of open ice on the man advantage.`,
-              `Coach is shaking his head on the bench — tough time to hand ${ppTeam} a five-minute power play.`
+              `Coach is shaking his head on the bench — tough time to hand ${ppTeam} a seven-minute power play.`
             ])
           }
         ],

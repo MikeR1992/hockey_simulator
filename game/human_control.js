@@ -218,15 +218,26 @@ export class HumanControlDirector {
         }
       }
 
-      // 3. Remaining auto slots keep their current skater whenever their team does NOT have the puck
-      //    (only switching automatically when their team gains possession in step 2, or when the player
-      //    presses Pass/Switch to jump to the skater closest to the puck!)
+      // 3. During a faceoff, ensure each side's first unlocked/borrowed slot controls the actual draw-taker at the dot
+      //    (critical when the Captain `role === 'C'` is in the penalty box so the human player & Game Cam are at the dot!).
+      //    During live play, remaining auto slots keep their current skater whenever their team does NOT have the puck.
+      const isFaceoffPhase = state.phase === 'faceoff';
       for (const s of autoSlots) {
         if (s.controlledId && claimed.has(s.controlledId) && (owner && s.controlledId === owner.id)) continue;
         const free = this._teamSkaters(state, s.side).filter(p => !claimed.has(p.id));
         if (free.length === 0) { s.controlledId = null; continue; }
-        const cur = free.find(p => p.id === s.controlledId);
-        let chosen = cur;
+        let chosen = null;
+        if (isFaceoffPhase) {
+          const teamAlreadyHasDrawTaker = state.players.some(
+            p => p && p.team === s.side && p.isDrawTaker && claimed.has(p.id)
+          );
+          if (!teamAlreadyHasDrawTaker) {
+            chosen = free.find(p => p.isDrawTaker) || free.find(p => p.role === 'C') || free.find(p => p.role === 'F') || null;
+          }
+        }
+        if (!chosen) {
+          chosen = free.find(p => p.id === s.controlledId) || null;
+        }
         if (!chosen) {
           const dPuck = p => Math.hypot(p.x - puck.x, p.y - puck.y);
           let nearest = free[0];
@@ -356,7 +367,10 @@ export class HumanControlDirector {
             back: cur.ry > 0.45 && Math.abs(cur.ry) >= Math.abs(cur.rx) * 0.7,
             forward: cur.ry < -0.45 && Math.abs(cur.ry) >= Math.abs(cur.rx) * 0.7
           };
-          const center = state.players.find(pl => pl.team === s.side && pl.role === 'C' && !isPlayerUnavailable(pl)) || p;
+          const center =
+            state.players.find(pl => pl.team === s.side && pl.isDrawTaker && !isPlayerUnavailable(pl)) ||
+            state.players.find(pl => pl.team === s.side && pl.role === 'C' && !isPlayerUnavailable(pl)) ||
+            p;
           if (center) center.hitAnimTimer = Math.max(center.hitAnimTimer || 0, 0.18);
           if (state.sfx) state.sfx.stickTap();
         }

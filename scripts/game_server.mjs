@@ -183,12 +183,18 @@ async function serveStatic(req, res, pathname) {
 
 function sendFile(req, res, filePath, st) {
   const ext = path.extname(filePath).toLowerCase();
+  const noCache = NO_CACHE_EXT.has(ext);
   const headers = {
     'Content-Type': MIME[ext] || 'application/octet-stream',
     'Content-Length': st.size,
-    'Last-Modified': st.mtime.toUTCString(),
   };
-  if (NO_CACHE_EXT.has(ext)) headers['Cache-Control'] = 'no-cache';
+  if (noCache) {
+    headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0';
+    headers['Pragma'] = 'no-cache';
+    headers['Expires'] = '0';
+  } else {
+    headers['Last-Modified'] = st.mtime.toUTCString();
+  }
   res.writeHead(200, headers);
   if (req.method === 'HEAD') return res.end();
   const stream = fs.createReadStream(filePath);

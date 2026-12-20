@@ -714,6 +714,36 @@ body.is-fullscreen:not(.ph-menu-active) .hud-quick-bar {
 }
 body.ph-guest #btnHudPause { display: none !important; }
 
+.ph-setscore-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-size: .78rem;
+}
+.ph-setscore-form label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+.ph-setscore-num, .ph-setscore-clk {
+  width: 52px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: #0f172a;
+  color: #f8fafc;
+  font-weight: 700;
+}
+.ph-setscore-clk { width: 58px; }
+
 @media (max-width: 900px) {
   .ph-ts-grid, .ph-league-grid, .ph-controls { grid-template-columns: 1fr; }
   .hud-team-name { max-width: 86px; font-size: .74rem; }

@@ -1124,7 +1124,7 @@ class PlayHub {
       if (!from) {
         this.settings.immersive = !this.settings.immersive;
         try { localStorage.setItem('hsim_play_settings', JSON.stringify(this.settings)); } catch (_) { /* ignore */ }
-        if (this.api.setImmersiveMode && ((this.mode === 'host' && this.match) || (this.mode === 'guest' && this.guestInGame))) {
+        if (this.api.setImmersiveMode && ((this.mode !== 'guest' && this.match) || (this.mode === 'guest' && this.guestInGame))) {
           this.api.setImmersiveMode(Boolean(this.settings.immersive));
         }
         this.dirty = true;
@@ -1389,6 +1389,49 @@ class PlayHub {
         this._refreshLeagueView();
         break;
       }
+      case 'openSetScore': {
+        m.editGameId = m.editGameId === arg ? null : (arg || null);
+        this.dirty = true;
+        break;
+      }
+      case 'cancelSetScore': {
+        m.editGameId = null;
+        this.dirty = true;
+        break;
+      }
+      case 'saveSetScore': {
+        if (!this.save || !arg || this.mode === 'guest') break;
+        const g = League.getGame(this.save, arg);
+        if (!g || g.status === 'final') { m.editGameId = null; break; }
+        const sa = Number(this._readInput(`phSetAway_${arg}`));
+        const sh = Number(this._readInput(`phSetHome_${arg}`));
+        const otEl = this.root.querySelector(`#phSetOt_${arg}`);
+        const ot = Boolean(otEl && otEl.checked);
+        const gwgName = (this._readInput(`phSetGwg_${arg}`) || '').trim();
+        const gwgClock = (this._readInput(`phSetClock_${arg}`) || '00:30').trim();
+        if (!Number.isFinite(sa) || !Number.isFinite(sh) || sa < 0 || sh < 0 || Math.round(sa) === Math.round(sh)) {
+          this._toast('Enter a non-tied final score (e.g. 1 and 0).', 'warn');
+          break;
+        }
+        try {
+          League.recordCustomGameResult(this.save, arg, {
+            scoreAway: Math.round(sa),
+            scoreHome: Math.round(sh),
+            overtime: ot,
+            gwgPlayerName: gwgName || null,
+            gwgClock: gwgClock || '00:30',
+            gwgPeriod: ot ? 4 : 3,
+            playedBy: League.isUserGame(this.save, g) ? 'human' : 'sim'
+          });
+          m.editGameId = null;
+          await this.store.save(this.save);
+          this._refreshLeagueView();
+          this._toast(`Saved final score: ${this._teamShort(g.away)} ${Math.round(sa)}–${Math.round(sh)} ${this._teamShort(g.home)}`, 'ok');
+        } catch (err) {
+          this._toast('Could not set score: ' + (err.message || err), 'warn');
+        }
+        break;
+      }
       case 'continue': this._continueAfterGame(); break;
       case 'rematch': if (this.match && this.match.kind === 'exhibition') this._startMatch(); break;
       default:
@@ -1590,7 +1633,7 @@ class PlayHub {
 
   /** Called by index.html when a game reaches FINAL (result = MEHL result object). */
   async onGameFinal(result) {
-    if (!this.match || this.mode !== 'host') return;
+    if (!this.match || this.mode === 'guest') return;
     if (this.isOnlineHost) this.net.send({ t: 'final', result: { ...result, log_text: undefined, chronological_logs: undefined } });
     const match = this.match;
     match.finished = true;
@@ -1668,8 +1711,10 @@ class PlayHub {
       teamIds,
       divisions: divs,
       gamesPerTeam: s.gamesPerTeam,
-      userTeamIds
+      userTeamIds,
+      restoredBucklandRohan10: true
     });
+    save._restoredBucklandRohan10 = true;
     save.slug = await this.store.uniqueSlug(name);
     await this.store.save(save);
     this.save = save;
@@ -1700,6 +1745,7 @@ class PlayHub {
       seriesLength: s.seriesLength,
       userTeamIds: (s.userTeams || []).filter(k => chosen.includes(k))
     });
+    save._restoredBucklandRohan10 = true;
     save.slug = await this.store.uniqueSlug(name);
     await this.store.save(save);
     this.save = save;
@@ -1711,6 +1757,7 @@ class PlayHub {
     if (!this.save || this.save.kind !== 'season') return;
     const name = `${this.save.name} Playoffs`;
     const po = League.seasonToPlayoffs(this.save, { teamsCount: Math.min(this.settings.playoffTeams || 8, Object.keys(this.save.teams).length), seriesLength: this.settings.seriesLength || 7, name });
+    po._restoredBucklandRohan10 = true;
     po.slug = await this.store.uniqueSlug(name);
     await this.store.save(po);
     this.save = po;
@@ -1723,9 +1770,45 @@ class PlayHub {
     this.dirty = true;
   }
 
+  async _maybeRestoreRequestedGames(save) {
+    if (!save || save._restoredBucklandRohan10 || !Array.isArray(save.schedule)) return false;
+    const userTeams = Array.isArray(save.userTeamIds) ? save.userTeamIds : [];
+    if (!userTeams.includes('buckland')) return false;
+    const isBukVsRoh = g =>
+      g &&
+      g.status === 'scheduled' &&
+      ((g.away === 'buckland' && g.home === 'rohan') || (g.away === 'rohan' && g.home === 'buckland'));
+
+    const nextUser = League.getNextUserGame(save);
+    const nextBuckland = save.schedule.find(g => g && g.status === 'scheduled' && (g.away === 'buckland' || g.home === 'buckland'));
+    const target = isBukVsRoh(nextUser)
+      ? nextUser
+      : (isBukVsRoh(nextBuckland) ? nextBuckland : null);
+    if (!target) return false;
+
+    const bucklandAway = target.away === 'buckland';
+    League.recordCustomGameResult(save, target.id, {
+      scoreAway: bucklandAway ? 1 : 0,
+      scoreHome: bucklandAway ? 0 : 1,
+      overtime: false,
+      gwgPlayerId: 'haldir',
+      gwgPlayerName: 'Haldir',
+      gwgClock: '00:30',
+      gwgPeriod: 3,
+      sogAway: bucklandAway ? 18 : 16,
+      sogHome: bucklandAway ? 16 : 18,
+      playedBy: 'human'
+    });
+    save._restoredBucklandRohan10 = true;
+    await this.store.save(save);
+    this._toast('Restored Buckland Bounders 1–0 Rohan Riders (Haldir GWG, 0:30 3rd • Fili SO)!', 'ok');
+    return true;
+  }
+
   async _loadSave(slug) {
     const s = await this.store.load(slug);
     if (!s) { this._toast('Save not found', 'warn'); return; }
+    try { await this._maybeRestoreRequestedGames(s); } catch (err) { console.warn(err); }
     this.save = s;
     this._openLeagueHub();
   }
@@ -2320,17 +2403,17 @@ class PlayHub {
   _renderNetBadge() {
     const b = this.netBadge;
     if (!b) return;
-    const inGame = (this.mode === 'host' && this.match && !this.visible) || (this.mode === 'guest' && this.guestInGame);
+    const inGame = (this.mode !== 'guest' && this.match && !this.visible) || (this.mode === 'guest' && this.guestInGame);
     b.classList.toggle('ph-hidden', !inGame);
     if (!inGame) return;
     const peers = this.net ? this.net.peers : [];
-    const statusTxt = this.mode === 'host'
+    const statusTxt = this.mode !== 'guest'
       ? (this.net && this.net.connected ? `HOSTING • ${this.guestCount} friend${this.guestCount === 1 ? '' : 's'}` : 'LOCAL GAME')
       : (this.net && this.net.connected ? `ONLINE • ${this.net.myPing != null ? Math.round(this.net.myPing) + ' ms' : '…'}` : 'RECONNECTING…');
     const model = this.mode === 'guest' ? (this.guestView || this.model) : this._publicModel();
     const devs = (model.devices || []).filter(d => d.side);
     b.innerHTML = `
-      <div class="ph-nb-head"><span class="ph-dot ${this.net && this.net.connected ? 'ph-dot-green' : (this.mode === 'host' ? 'ph-dot-gray' : 'ph-dot-red')}"></span>${esc(statusTxt)}</div>
+      <div class="ph-nb-head"><span class="ph-dot ${this.net && this.net.connected ? 'ph-dot-green' : (this.mode !== 'guest' ? 'ph-dot-gray' : 'ph-dot-red')}"></span>${esc(statusTxt)}</div>
       <div class="ph-nb-body">
         ${peers.map(p => `<div class="ph-nb-row"><span class="ph-dot ${pingClass(p.role === 'host' ? 0 : p.ping)}"></span>${esc(p.name)}${p.role === 'host' ? ' (host)' : ''}<span class="ph-nb-ping">${p.role === 'host' ? '' : (p.ping != null ? Math.round(p.ping) + ' ms' : '…')}</span></div>`).join('')}
         ${devs.map(d => {
@@ -2986,11 +3069,31 @@ class PlayHub {
       const metaLine = (g.seriesNote || (detailed && g.firstStar))
         ? `<div class="ph-game-meta">${g.seriesNote ? `<span>${esc(g.seriesNote)}</span>` : ''}${detailed && g.sog ? `<span>${esc(g.sog)}</span>` : ''}${detailed && g.firstStar ? `<span class="ph-gstar">${esc(g.firstStar)}</span>` : ''}</div>`
         : '';
+      const setBtn = (detailed && this.mode !== 'guest') ? this._btn('✏️ Set', 'openSetScore', g.id, 'ph-sm') : '';
       const actions = g.status === 'final'
         ? `<b>${esc(g.score)}</b> <em class="ph-pbadge ph-pbadge-${esc(g.playedBy || 'sim')}">${esc(playedLabel(g.playedBy))}</em>`
         : (g.isUser
-            ? `${this._btn('▶ Play', 'playGame', g.id, 'ph-primary ph-sm')}${this._btn('👁 Spectate', 'spectateGame', g.id, 'ph-sm')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}`
-            : `${this._btn('👁 Spectate', 'spectateGame', g.id, 'ph-sm ph-spectate')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}`);
+            ? `${this._btn('▶ Play', 'playGame', g.id, 'ph-primary ph-sm')}${this._btn('👁 Spectate', 'spectateGame', g.id, 'ph-sm')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}${setBtn}`
+            : `${this._btn('👁 Spectate', 'spectateGame', g.id, 'ph-sm ph-spectate')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}${setBtn}`);
+      let setForm = '';
+      if (detailed && g.status !== 'final' && m.editGameId === g.id && this.mode !== 'guest') {
+        const awaySk = this._resolveTeamForSelect(g.away).players || [];
+        const homeSk = this._resolveTeamForSelect(g.home).players || [];
+        const skOpts = [...awaySk, ...homeSk]
+          .filter(p => p && p.role !== 'G')
+          .map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`)
+          .join('');
+        setForm = `
+          <div class="ph-setscore-form">
+            <label>${esc(g.awayShort)} <input id="phSetAway_${esc(g.id)}" type="number" min="0" max="30" value="1" class="ph-setscore-num"/></label>
+            <label>${esc(g.homeShort)} <input id="phSetHome_${esc(g.id)}" type="number" min="0" max="30" value="0" class="ph-setscore-num"/></label>
+            <label class="ph-setscore-chk"><input id="phSetOt_${esc(g.id)}" type="checkbox"/> OT</label>
+            <label>GWG <select id="phSetGwg_${esc(g.id)}" class="ph-select"><option value="">Auto</option>${skOpts}</select></label>
+            <label>Clock <input id="phSetClock_${esc(g.id)}" type="text" value="00:30" class="ph-setscore-clk"/></label>
+            ${this._btn('Save Result', 'saveSetScore', g.id, 'ph-primary ph-sm')}
+            ${this._btn('Cancel', 'cancelSetScore', g.id, 'ph-sm')}
+          </div>`;
+      }
       return `<div class="ph-game ${g.isUser ? 'ph-usergame' : ''} ${detailed ? 'ph-game-wide' : ''}">
           <div class="ph-game-main">
             <img src="${this._crest(g.away)}" alt=""/>
@@ -3001,6 +3104,7 @@ class PlayHub {
             <span class="ph-game-act">${actions}</span>
           </div>
           ${metaLine}
+          ${setForm}
         </div>`;
     };
 

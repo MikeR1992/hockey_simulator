@@ -701,31 +701,12 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
 
   function setupFaceoff(dot = FACEOFF_DOTS.center) {
     state.nextFaceoffDot = dot;
-    const fx = dot.x, fy = dot.y, inSign = fy < 50 ? 1 : -1;
-    const flipWings = dot === FACEOFF_DOTS.center && Math.random() < 0.45 ? -1 : 1;
-    const jx = () => (Math.random() - 0.5) * 3.2;
-    const jy = () => (Math.random() - 0.5) * 3.2;
-    let spots;
-    if (fx < 60) {
-      spots = {
-        left:  { C: [fx - 5.2, fy], D: [fx - 13 + jx(), fy + inSign * 12 + jy()], F: [fx - 2.5 + jx(), fy + inSign * 17 + jy()], G: [RINK.GOAL_LEFT_X + 3.6, 50] },
-        right: { C: [fx + 5.2, fy], F: [fx + 5.0 + jx(), fy + inSign * 17 + jy()], D: [fx + 26 + jx(), fy + inSign * 9 + jy()], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
-      };
-    } else if (fx > 140) {
-      spots = {
-        left:  { C: [fx - 5.2, fy], F: [fx - 5.0 + jx(), fy + inSign * 17 + jy()], D: [fx - 26 + jx(), fy + inSign * 9 + jy()], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
-        right: { C: [fx + 5.2, fy], D: [fx + 13 + jx(), fy + inSign * 12 + jy()], F: [fx + 2.5 + jx(), fy + inSign * 17 + jy()], G: [RINK.GOAL_RIGHT_X - 3.6, 50] }
-      };
-    } else {
-      spots = {
-        left:  { C: [94.5, 50], F: [83 + jx(), 50 - flipWings * 22 + jy()], D: [66 + jx(), 50 + flipWings * 12 + jy()], G: [RINK.GOAL_LEFT_X + 3.8, 50] },
-        right: { C: [105.5, 50], F: [117 + jx(), 50 + flipWings * 22 + jy()], D: [134 + jx(), 50 - flipWings * 12 + jy()], G: [RINK.GOAL_RIGHT_X - 3.8, 50] }
-      };
-    }
+    const fx = dot.x, fy = dot.y;
+    state._faceoffWingSign = (dot === FACEOFF_DOTS.center && Math.random() < 0.45) ? -1 : 1;
     for (const p of state.players) {
-      const [x, y] = spots[p.team][p.role];
-      p.x = x; p.y = y; p.targetX = x; p.targetY = y; p.vx = 0; p.vy = 0;
-      p.facing = p.team === 'left' ? 0 : Math.PI;
+      if (!p || p.isRingDude) continue;
+      p.vx = 0; p.vy = 0;
+      p.facing = isLeftSide(p.team) ? 0 : Math.PI;
       p.pickupCooldown = 0; p.checkCooldown = 0; p.hitCooldown = 0; p.hitAnimTimer = 0;
       if (!(p.knockedOutByBigBen && p.knockdownTimer > 0)) p.knockdownTimer = 0;
       p.holdTimer = 0; p.slapWindupTimer = 0; p.slapFollowTimer = 0;

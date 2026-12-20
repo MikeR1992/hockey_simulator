@@ -32,6 +32,14 @@ class SimRequestHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT_DIR, **kwargs)
 
+    def end_headers(self):
+        clean_path = self.path.split("?", 1)[0].lower()
+        if clean_path in ("", "/") or clean_path.endswith((".html", ".js", ".mjs", ".css", ".json")):
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
+        super().end_headers()
+
     def log_message(self, fmt, *args):
         pass
 

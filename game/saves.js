@@ -137,6 +137,21 @@ export class SaveStore {
     } catch (_) { /* ignore */ }
   }
 
+  _isLocalNewer(localObj, srvObj) {
+    if (!localObj) return false;
+    if (!srvObj) return true;
+    const localFinals = Array.isArray(localObj.schedule)
+      ? localObj.schedule.filter(g => g && g.status === 'final').length
+      : -1;
+    const srvFinals = Array.isArray(srvObj.schedule)
+      ? srvObj.schedule.filter(g => g && g.status === 'final').length
+      : (srvObj.summary && typeof srvObj.summary.played === 'number' ? srvObj.summary.played : -1);
+    if (localFinals >= 0 && srvFinals >= 0 && localFinals !== srvFinals) {
+      return localFinals > srvFinals;
+    }
+    return ts(localObj.updatedAt) > ts(srvObj.updatedAt);
+  }
+
   async _syncLocalToServer(serverList = null) {
     if (this.backend !== 'server') return serverList;
     const localIdx = this._readIndex();
@@ -160,7 +175,7 @@ export class SaveStore {
         SaveStore.validate(localObj);
       } catch (_) { continue; }
       const srvEntry = srvBySlug.get(slug);
-      if (!srvEntry || ts(localObj.updatedAt) > ts(srvEntry.updatedAt)) {
+      if (this._isLocalNewer(localObj, srvEntry)) {
         const { ok } = await this._api(`/api/saves/${encodeURIComponent(slug)}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
@@ -180,9 +195,13 @@ export class SaveStore {
   async list() {
     let saves;
     if (this.backend === 'server') {
-      const { ok, body } = await this._api('/api/saves');
-      if (!ok || !body || !body.ok) throw new Error((body && body.error) || 'Failed to list saves');
-      saves = (await this._syncLocalToServer(body.saves || [])) || (body.saves || []);
+      try {
+        const { ok, body } = await this._api('/api/saves');
+        if (!ok || !body || !body.ok) throw new Error((body && body.error) || 'Failed to list saves');
+        saves = (await this._syncLocalToServer(body.saves || [])) || (body.saves || []);
+      } catch (_) {
+        saves = this._readIndex();
+      }
     } else {
       saves = this._readIndex();
     }
@@ -191,29 +210,50 @@ export class SaveStore {
 
   async load(slug) {
     if (!SLUG_RE.test(String(slug || ''))) return null;
+    let localObj = null;
+    const localRaw = this.storage.getItem(LOCAL_PREFIX + slug);
+    if (localRaw) {
+      try { localObj = migrateSave(JSON.parse(localRaw)); } catch (_) { localObj = null; }
+    }
+
     if (this.backend === 'server') {
-      const { status, ok, body } = await this._api(`/api/saves/${encodeURIComponent(slug)}`);
+      let status = 0, ok = false, body = null;
+      try {
+        ({ status, ok, body } = await this._api(`/api/saves/${encodeURIComponent(slug)}`));
+      } catch (_) {
+        if (localObj) return localObj;
+        throw new Error(`Failed to load save ${slug}`);
+      }
       if (status === 404) {
-        const localRaw = this.storage.getItem(LOCAL_PREFIX + slug);
-        if (!localRaw) return null;
+        if (!localObj) return null;
         try {
-          const obj = migrateSave(JSON.parse(localRaw));
           await this._api(`/api/saves/${encodeURIComponent(slug)}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(obj)
+            body: JSON.stringify(localObj)
           });
-          return obj;
-        } catch (_) { return null; }
+        } catch (_) { /* best effort */ }
+        return localObj;
       }
-      if (!ok) throw new Error((body && body.error) || `Failed to load save ${slug}`);
+      if (!ok) {
+        if (localObj) return localObj;
+        throw new Error((body && body.error) || `Failed to load save ${slug}`);
+      }
       const migrated = migrateSave(body);
+      if (localObj && this._isLocalNewer(localObj, migrated)) {
+        try {
+          await this._api(`/api/saves/${encodeURIComponent(slug)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(localObj)
+          });
+        } catch (_) { /* best effort */ }
+        return localObj;
+      }
       this._mirrorToLocal(migrated);
       return migrated;
     }
-    const raw = this.storage.getItem(LOCAL_PREFIX + slug);
-    if (!raw) return null;
-    try { return migrateSave(JSON.parse(raw)); } catch (_) { return null; }
+    return localObj;
   }
 
   async exists(slug) {
@@ -232,13 +272,21 @@ export class SaveStore {
     saveObj.updatedAt = new Date().toISOString();
     const json = JSON.stringify(saveObj);
     if (this.backend === 'server') {
-      const { ok, body } = await this._api(`/api/saves/${encodeURIComponent(saveObj.slug)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: json
-      });
-      if (!ok || !body || !body.ok) throw new Error((body && body.error) || 'Failed to save');
+      // Synchronously persist to browser localStorage FIRST so even an immediate tab reload
+      // or transient server disconnect during post-game cutscenes never loses a completed game!
       this._mirrorToLocal(saveObj, json);
+      try {
+        const { ok, body } = await this._api(`/api/saves/${encodeURIComponent(saveObj.slug)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: json
+        });
+        if (!ok || !body || !body.ok) {
+          console.warn('[SaveStore] Server PUT failed; game preserved in localStorage mirror for next sync:', body && body.error);
+        }
+      } catch (err) {
+        console.warn('[SaveStore] Server unreachable during save; game preserved in localStorage mirror for next sync:', err);
+      }
       return saveObj;
     }
     try {
