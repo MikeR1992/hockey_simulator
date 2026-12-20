@@ -589,7 +589,7 @@ function buildHollowWallGroup() {
   const glassMat = new THREE.MeshStandardMaterial({
     color: 0xcce6ff,
     transparent: true,
-    opacity: 0.18,
+    opacity: 0.13,
     roughness: 0.08,
     metalness: 0.12,
     depthWrite: false,
@@ -730,10 +730,114 @@ function buildFallbackPlayerMesh(isGoalie) {
   return root;
 }
 
+let _goalNettingTex = null;
+function getGoalNettingTexture() {
+  if (_goalNettingTex) return _goalNettingTex;
+  if (typeof document === 'undefined') return null;
+  const sz = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = sz;
+  canvas.height = sz;
+  const ctx = canvas.getContext('2d');
+  // 100% clear open mesh holes so goalies viewed through the net in Game Cam never look washed-out or transparent!
+  ctx.clearRect(0, 0, sz, sz);
+
+  const step = 32; // 4x4 woven white nylon cells per repeating tile
+  // Very light silver-slate edge so white cords stay readable against white ice without looking dark
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+  ctx.lineWidth = 3.1;
+  for (let p = 0; p <= sz; p += step) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, sz);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(sz, p);
+    ctx.stroke();
+  }
+  // Crisp bright white braided nylon hockey twine core
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.98)';
+  ctx.lineWidth = 2.1;
+  for (let p = 0; p <= sz; p += step) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, sz);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(sz, p);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  _goalNettingTex = tex;
+  return tex;
+}
+
+function applyGoalNettingUVs(geom, tileScale = 0.72) {
+  if (!geom || !geom.attributes || !geom.attributes.position) return geom;
+  const g = geom.index ? geom.toNonIndexed() : geom.clone();
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const pos = g.attributes.position;
+  const nrm = g.attributes.normal;
+  const uv = new Float32Array(pos.count * 2);
+  const fN = new THREE.Vector3();
+  const tU = new THREE.Vector3();
+  const tV = new THREE.Vector3();
+  const upRef = new THREE.Vector3(0, 1, 0);
+  const fwdRef = new THREE.Vector3(0, 0, 1);
+  const vtx = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 3) {
+    const end = Math.min(pos.count, i + 3);
+    fN.set(nrm.getX(i), nrm.getY(i), nrm.getZ(i)).normalize();
+    // Build orthonormal tangent basis on each net panel (sloped back, sloped roof, or side panels) for true square mesh!
+    const ref = Math.abs(fN.y) > 0.92 ? fwdRef : upRef;
+    tU.crossVectors(ref, fN).normalize();
+    tV.crossVectors(fN, tU).normalize();
+    for (let k = i; k < end; k++) {
+      vtx.set(pos.getX(k), pos.getY(k), pos.getZ(k));
+      uv[k * 2] = vtx.dot(tU) * tileScale;
+      uv[k * 2 + 1] = vtx.dot(tV) * tileScale;
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
+function createGoalNettingMaterial() {
+  const tex = getGoalNettingTexture();
+  if (tex) {
+    return new THREE.MeshStandardMaterial({
+      name: 'GoalNetting',
+      color: 0xffffff,
+      map: tex,
+      transparent: false,
+      alphaTest: 0.22,
+      roughness: 0.68,
+      metalness: 0.02,
+      side: THREE.DoubleSide
+    });
+  }
+  return new THREE.MeshStandardMaterial({
+    name: 'GoalNetting',
+    color: 0xf8fafc,
+    transparent: true,
+    opacity: 0.22,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+}
+
 function buildFallbackNetMesh() {
   const root = new THREE.Group();
   const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.4, roughness: 0.3 });
-  const netMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.32, side: THREE.DoubleSide });
+  const netMat = createGoalNettingMaterial();
   const postGeo = new THREE.CylinderGeometry(0.35, 0.35, 5.4, 14);
   const pL = new THREE.Mesh(postGeo, redMat);
   pL.position.set(0, 2.7, -6.8);
@@ -742,7 +846,7 @@ function buildFallbackNetMesh() {
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 13.8, 14), redMat);
   bar.rotation.x = Math.PI / 2;
   bar.position.set(0, 5.4, 0);
-  const box = new THREE.Mesh(new THREE.BoxGeometry(4.6, 5.2, 13.4), netMat);
+  const box = new THREE.Mesh(applyGoalNettingUVs(new THREE.BoxGeometry(4.6, 5.2, 13.4)), netMat);
   box.position.set(-2.4, 2.6, 0);
   root.add(pL, pR, bar, box);
   mergeStaticLeafMeshes(root);
@@ -1892,10 +1996,15 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
       if (!mat) return mat;
       if (matCache.has(mat)) return matCache.get(mat);
       const cloned = mat.clone();
+      const mName = (cloned.name || '').toLowerCase();
+      if (player.isGoalie && !mName.includes('visor')) {
+        cloned.transparent = false;
+        cloned.opacity = 1.0;
+        cloned.depthWrite = true;
+      }
       if (!cloned.transparent && cloned.opacity >= 0.999) {
         cloned.side = THREE.FrontSide;
       }
-      const mName = (cloned.name || '').toLowerCase();
       if (mName.includes('jerseytrim')) {
         cloned.color.setHex(secondaryHex);
       } else if (mName.includes('jerseyprimary') || mName === 'jersey') {
@@ -2425,6 +2534,7 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
         map: crestTexture,
         transparent: true,
         alphaTest: 0.04,
+        depthWrite: false,
         roughness: 0.48,
         metalness: 0.04,
         polygonOffset: true,
@@ -2447,6 +2557,7 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
         map: numTex,
         transparent: true,
         alphaTest: 0.04,
+        depthWrite: false,
         roughness: 0.50,
         metalness: 0.03,
         polygonOffset: true,
@@ -2963,17 +3074,16 @@ export class HockeyRenderer3D {
         let nettingMat = null;
         net.traverse(o => {
           if (o.isMesh) {
-            o.castShadow = true;
             o.receiveShadow = false;
             if (o.material && o.material.name === 'GoalNetting') {
               if (!nettingMat) {
-                nettingMat = o.material.clone();
-                nettingMat.transparent = true;
-                nettingMat.opacity = 0.34;
-                nettingMat.side = THREE.DoubleSide;
-                nettingMat.depthWrite = false;
+                nettingMat = createGoalNettingMaterial();
               }
+              o.geometry = applyGoalNettingUVs(o.geometry);
               o.material = nettingMat;
+              o.castShadow = false;
+            } else {
+              o.castShadow = true;
             }
           }
         });

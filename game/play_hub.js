@@ -122,6 +122,14 @@ class PlayHub {
       ts: { mode: 'exhibition', away: initPool.includes('buckland') ? 'buckland' : (initPool[0] || 'buckland'), home: initPool.includes('rivendell') ? 'rivendell' : (initPool[1] || initPool[0] || 'rivendell'), locked: false, title: 'Exhibition' },
       busy: null,
       league: null,
+      leagueTab: 'overview',
+      schedScope: 'upcoming',
+      schedDay: 1,
+      schedTeam: 'all',
+      statsSection: 'leaders',
+      statsSkaterSort: 'pts',
+      statsGoalieSort: 'svpct',
+      statsTeam: 'all',
       saves: [],
       confirm: null,
       paused: false,
@@ -388,6 +396,7 @@ class PlayHub {
   }
 
   _allowedSidesForMatchup(ts = this.model && this.model.ts) {
+    if ((ts && ts.spectateOnly) || (this.match && this.match.spectated)) return [];
     const isLeague = Boolean(
       (ts && ts.mode === 'league') ||
       (this.match && (this.match.kind === 'season' || this.match.kind === 'playoffs'))
@@ -1306,15 +1315,80 @@ class PlayHub {
         break;
       case 'exportSave': { const s = await this.store.load(arg); if (s) this.store.exportToFile(s); break; }
       case 'importSave': this._fileInput.click(); break;
-      case 'playGame': this._prepareLeagueGame(arg); break;
+      case 'playGame': this._prepareLeagueGame(arg, { spectateOnly: false }); break;
+      case 'spectateGame': this._prepareLeagueGame(arg, { spectateOnly: true }); break;
       case 'simGame': await this._simGames([arg]); break;
       case 'simDay': await this._simDay(); break;
+      case 'simRound': await this._simRound(); break;
       case 'simToUser': await this._simToUser(); break;
       case 'simAll': await this._simAll(); break;
       case 'abortSim': if (this._simAbort) this._simAbort.abort(); break;
       case 'toPlayoffs': await this._seasonToPlayoffs(); break;
       case 'saveAs': await this._duplicateSave(this.save && this.save.slug); break;
       case 'leagueHub': this._openLeagueHub(); break;
+      case 'leagueTab': {
+        m.leagueTab = ['overview', 'schedule', 'stats'].includes(arg) ? arg : 'overview';
+        if (m.leagueTab === 'schedule' && m.schedScope === 'day' && this.save) {
+          const curDay = League.getCurrentDay(this.save) || 1;
+          if (!m.schedDay || m.schedDay < 1) m.schedDay = curDay;
+        }
+        this._refreshLeagueView();
+        break;
+      }
+      case 'schedScope': {
+        m.schedScope = ['upcoming', 'day', 'completed', 'all'].includes(arg) ? arg : 'upcoming';
+        if (m.schedScope === 'day' && this.save) {
+          const curDay = League.getCurrentDay(this.save);
+          const maxD = (this.model.league && this.model.league.totalDays) || 1;
+          m.schedDay = Math.max(1, Math.min(maxD, curDay != null ? curDay : (m.schedDay || maxD)));
+        }
+        this._refreshLeagueView();
+        break;
+      }
+      case 'schedDayStep': {
+        const maxD = Math.max(1, (this.model.league && this.model.league.totalDays) || 1);
+        const base = m.schedScope === 'day'
+          ? (m.schedDay || 1)
+          : ((this.save && League.getCurrentDay(this.save)) || m.schedDay || 1);
+        m.schedScope = 'day';
+        m.schedDay = Math.max(1, Math.min(maxD, base + Number(arg || 0)));
+        this._refreshLeagueView();
+        break;
+      }
+      case 'schedDayPick': {
+        const maxD = Math.max(1, (this.model.league && this.model.league.totalDays) || 1);
+        m.schedScope = 'day';
+        m.schedDay = Math.max(1, Math.min(maxD, Number(arg) || 1));
+        this._refreshLeagueView();
+        break;
+      }
+      case 'schedTeam': {
+        m.schedTeam = arg || 'all';
+        this._refreshLeagueView();
+        break;
+      }
+      case 'statsSection': {
+        m.statsSection = ['leaders', 'skaters', 'goalies'].includes(arg) ? arg : 'leaders';
+        this._refreshLeagueView();
+        break;
+      }
+      case 'statsSort': {
+        const [grp, col] = String(arg || '').split('|');
+        if (grp === 'goalie' && col) {
+          m.statsGoalieSort = col;
+          m.statsSection = 'goalies';
+        } else if (col) {
+          m.statsSkaterSort = col;
+          m.statsSection = 'skaters';
+        }
+        this._refreshLeagueView();
+        break;
+      }
+      case 'statsTeam': {
+        m.statsTeam = arg || 'all';
+        this._refreshLeagueView();
+        break;
+      }
       case 'continue': this._continueAfterGame(); break;
       case 'rematch': if (this.match && this.match.kind === 'exhibition') this._startMatch(); break;
       default:
@@ -1435,8 +1509,10 @@ class PlayHub {
         meta: { seriesBanner: 'Exhibition' }
       };
     }
+    const anyAssignedBeforeLaunch = Array.from(this.devices.values()).some(d => d.side);
+    const isSpectated = Boolean(m.ts.spectateOnly || !anyAssignedBeforeLaunch);
     this.api.setHubContinueVisible(false);
-    this.match = { kind, gameId, saveSlug: this.save ? this.save.slug : null, config };
+    this.match = { kind, gameId, saveSlug: this.save ? this.save.slug : null, config, spectated: isSpectated };
     this._applyPresentationSettings();
     this._applySlots();
     this.encoder.reset();
@@ -1521,7 +1597,8 @@ class PlayHub {
     match.result = result;
     if ((match.kind === 'season' || match.kind === 'playoffs') && this.save && match.gameId) {
       try {
-        League.recordGameResult(this.save, match.gameId, result, 'human');
+        const playedBy = match.spectated ? 'spectated' : 'human';
+        League.recordGameResult(this.save, match.gameId, result, playedBy);
         await this.store.save(this.save);
         this._toast('Result saved to ' + this.save.name, 'ok');
       } catch (e) {
@@ -1535,14 +1612,21 @@ class PlayHub {
 
   _continueAfterGame() {
     const kind = this.match ? this.match.kind : 'exhibition';
+    const wasSpectated = Boolean(this.match && this.match.spectated);
     this._endMatch(false);
     if (kind === 'season' || kind === 'playoffs') {
       this._openLeagueHub();
-      // auto-sim the rest of today's games so the day completes
+      // Auto-sim the rest of today's CPU games after playing a human game (unless we were spectating,
+      // another human game remains today, or all user playoff teams were just eliminated!)
       const day = this.save ? League.getCurrentDay(this.save) : null;
-      if (day != null) {
-        const others = League.getNextDayGames(this.save).filter(g => !League.isUserGame(this.save, g));
-        if (others.length) this._simGames(others.map(g => g.id));
+      const poElim = Boolean(this.save && this.save.kind === 'playoffs' && League.getUserPlayoffStatus(this.save).allEliminated);
+      if (day != null && !wasSpectated && !poElim) {
+        const remainingToday = League.getNextDayGames(this.save);
+        const userStillToday = remainingToday.some(g => League.isUserGame(this.save, g));
+        if (!userStillToday) {
+          const others = remainingToday.filter(g => !League.isUserGame(this.save, g));
+          if (others.length) this._simGames(others.map(g => g.id));
+        }
       }
     } else {
       this.model.screen = 'teamselect';
@@ -1676,60 +1760,267 @@ class PlayHub {
   _refreshLeagueView() {
     const s = this.save;
     if (!s) { this.model.league = null; return; }
+    const m = this.model;
     const day = League.getCurrentDay(s);
-    const gameView = g => ({
-      id: g.id, day: g.day, away: g.away, home: g.home, awayName: this._teamName(g.away), homeName: this._teamName(g.home),
-      awayShort: this._teamShort(g.away), homeShort: this._teamShort(g.home), status: g.status, isUser: League.isUserGame(s, g),
-      score: g.result ? `${g.result.score_away}–${g.result.score_home}${g.result.overtime ? ' OT' : ''}` : '', playedBy: g.result ? g.result.playedBy : null
-    });
+    const totalDays = s.schedule.reduce((mx, g) => Math.max(mx, g.day || 0), 0);
+    const userSet = new Set(s.userTeamIds || []);
+
+    // Reset team filters if they belong to a different save's teams
+    if (m.schedTeam && m.schedTeam !== 'all' && m.schedTeam !== 'user' && !(s.teams && s.teams[m.schedTeam])) {
+      m.schedTeam = 'all';
+    }
+    if (m.statsTeam && m.statsTeam !== 'all' && m.statsTeam !== 'user' && !(s.teams && s.teams[m.statsTeam])) {
+      m.statsTeam = 'all';
+    }
+    if (totalDays > 0) {
+      if (!m.schedDay || m.schedDay < 1 || m.schedDay > totalDays) {
+        m.schedDay = day != null ? day : totalDays;
+      }
+    }
+
+    const seriesNoteFor = g => {
+      if (s.kind !== 'playoffs' || !g.seriesId || !s.playoffs) return '';
+      const se = League.getSeries(s, g.seriesId);
+      const rName = s.playoffs.rounds[g.round]?.name || `Round ${(g.round || 0) + 1}`;
+      if (!se || s.playoffs.seriesLength === 1) return `${rName}`;
+      const hw = se.wins?.[se.highSeed] || 0;
+      const lw = se.wins?.[se.lowSeed] || 0;
+      let statusStr = `Tied ${hw}–${lw}`;
+      if (se.winner) {
+        statusStr = `${this._teamShort(se.winner)} won ${Math.max(hw, lw)}–${Math.min(hw, lw)}`;
+      } else if (hw !== lw) {
+        const leadId = hw > lw ? se.highSeed : se.lowSeed;
+        statusStr = `${this._teamShort(leadId)} leads ${Math.max(hw, lw)}–${Math.min(hw, lw)}`;
+      }
+      return `${rName} • G${g.seriesGame} (${statusStr})`;
+    };
+
+    const gameView = g => {
+      const star1 = g.result && Array.isArray(g.result.threeStars) && g.result.threeStars[0]
+        ? `★ ${g.result.threeStars[0].name} (${g.result.threeStars[0].statLine || ''})`
+        : '';
+      return {
+        id: g.id,
+        day: g.day,
+        away: g.away,
+        home: g.home,
+        awayName: this._teamName(g.away),
+        homeName: this._teamName(g.home),
+        awayShort: this._teamShort(g.away),
+        homeShort: this._teamShort(g.home),
+        status: g.status,
+        isUser: League.isUserGame(s, g),
+        round: g.round ?? null,
+        seriesId: g.seriesId || null,
+        seriesGame: g.seriesGame || null,
+        seriesNote: seriesNoteFor(g),
+        score: g.result ? `${g.result.score_away}–${g.result.score_home}${g.result.overtime ? ' OT' : ''}` : '',
+        sog: g.result ? `${g.result.sog_away}–${g.result.sog_home} SOG` : '',
+        winnerTeamId: g.result ? g.result.winnerTeamId : null,
+        playedBy: g.result ? g.result.playedBy : null,
+        firstStar: star1
+      };
+    };
+
     const finals = s.schedule.filter(g => g.status === 'final');
     const nextUser = League.getNextUserGame(s);
-    const lead = (stat, n = 5, opts) => League.getLeaders(s, stat, n, opts).map(r => ({ name: r.name, team: this._teamShort(r.teamId), value: typeof r.value === 'number' ? (stat === 'svpct' ? r.value.toFixed(3) : (stat === 'gaa' ? r.value.toFixed(2) : r.value)) : r.value }));
+
+    const mapLeader = (r, stat) => ({
+      playerId: r.player_id,
+      name: r.name,
+      num: r.num,
+      role: r.role,
+      teamId: r.teamId,
+      team: r.teamShort || this._teamShort(r.teamId),
+      teamName: r.teamName || this._teamName(r.teamId),
+      gp: ['svpct', 'gaa', 'w', 'so', 'sv', 'sa', 'ga'].includes(stat) ? (r.gpG || r.gp || 0) : (r.gp || 0),
+      isUserTeam: Boolean(r.isUserTeam),
+      value: r.displayValue != null
+        ? r.displayValue
+        : (typeof r.value === 'number'
+            ? (stat === 'svpct' ? League.formatPct3(r.value) : (stat === 'gaa' ? r.value.toFixed(2) : String(r.value)))
+            : String(r.value ?? '0'))
+    });
+    const lead = (stat, n = 5, opts = {}) => League.getLeaders(s, stat, n, opts).map(r => mapLeader(r, stat));
+    const statsTeam = m.statsTeam || 'all';
+    const leadFiltered = (stat, n = 8, extra = {}) => lead(stat, n, { ...extra, teamFilter: statsTeam });
+
+    // Schedule filtering & grouping by day
+    const schedScope = m.schedScope || 'upcoming';
+    const schedTeam = m.schedTeam || 'all';
+    const schedDay = m.schedDay || day || 1;
+    const schedFiltered = s.schedule.filter(g => {
+      if (schedTeam === 'user' && !League.isUserGame(s, g)) return false;
+      if (schedTeam !== 'all' && schedTeam !== 'user' && g.away !== schedTeam && g.home !== schedTeam) return false;
+      if (schedScope === 'upcoming') return g.status !== 'final';
+      if (schedScope === 'completed') return g.status === 'final';
+      if (schedScope === 'day') return g.day === schedDay;
+      return true;
+    });
+    const dayMap = new Map();
+    for (const g of schedFiltered) {
+      if (!dayMap.has(g.day)) dayMap.set(g.day, []);
+      dayMap.get(g.day).push(gameView(g));
+    }
+    const sortedDays = Array.from(dayMap.keys()).sort((a, b) =>
+      schedScope === 'completed' ? b - a : a - b
+    );
+    const scheduleGroups = sortedDays.map(d => ({
+      day: d,
+      isCurrentDay: d === day,
+      games: dayMap.get(d)
+    }));
+
+    const teamOrder = (s.teamOrder || Object.keys(s.teams || {})).slice();
+    const teamOptions = teamOrder
+      .map(id => ({
+        id,
+        short: this._teamShort(id),
+        name: this._teamName(id),
+        isUser: userSet.has(id)
+      }))
+      .sort((a, b) => (Number(b.isUser) - Number(a.isUser)) || a.name.localeCompare(b.name));
+
+    const poStatusRaw = League.getUserPlayoffStatus(s);
+    const activeRoundIdx = League.getActivePlayoffRoundIndex(s);
+    const activeRoundName = (activeRoundIdx != null && s.playoffs && s.playoffs.rounds[activeRoundIdx])
+      ? s.playoffs.rounds[activeRoundIdx].name
+      : null;
+    const playoffStatus = {
+      ...poStatusRaw,
+      activeRoundIdx,
+      activeRoundName,
+      eliminatedTeams: [
+        ...poStatusRaw.eliminatedTeamIds.map(id => ({ id, name: this._teamName(id), short: this._teamShort(id), missed: false })),
+        ...poStatusRaw.missedTeamIds.map(id => ({ id, name: this._teamName(id), short: this._teamShort(id), missed: true }))
+      ]
+    };
+
+    const standings = s.kind === 'season'
+      ? League.computeStandings(s).map(r => ({ ...r, isUser: userSet.has(r.teamId) }))
+      : null;
+    const recordByTeam = {};
+    if (standings) {
+      for (const r of standings) recordByTeam[r.teamId] = `${r.w}-${r.l}-${r.otl} (${r.ptsPctStr})`;
+    }
+
     const view = {
-      kind: s.kind, name: s.name, slug: s.slug, summary: League.summarizeSave(s), day,
+      kind: s.kind,
+      name: s.name,
+      slug: s.slug,
+      summary: League.summarizeSave(s),
+      day,
+      totalDays,
+      totalGames: s.schedule.length,
+      finalsCount: finals.length,
       userTeamIds: s.userTeamIds || [],
+      teamOptions,
+      recordByTeam,
+      playoffStatus,
       dayGames: day != null ? League.getNextDayGames(s).map(gameView) : [],
       recent: finals.slice(-8).reverse().map(gameView),
       nextUserGame: nextUser ? gameView(nextUser) : null,
       complete: League.isComplete(s),
-      leaders: { pts: lead('pts'), g: lead('g'), svpct: lead('svpct', 5, { minGP: 1 }) },
-      standings: s.kind === 'season' ? League.computeStandings(s).map(r => ({ ...r, isUser: (s.userTeamIds || []).includes(r.teamId) })) : null,
+      scheduleGroups,
+      scheduleMatchCount: schedFiltered.length,
+      leaders: {
+        pts: lead('pts', 5),
+        g: lead('g', 5),
+        a: lead('a', 5),
+        svpct: lead('svpct', 5, { minGP: 1 })
+      },
+      fullLeaders: {
+        pts: leadFiltered('pts', 8),
+        g: leadFiltered('g', 8),
+        a: leadFiltered('a', 8),
+        sog: leadFiltered('sog', 8),
+        hits: leadFiltered('hits', 8),
+        takeaways: leadFiltered('takeaways', 8),
+        svpct: leadFiltered('svpct', 8, { minGP: 1 }),
+        gaa: leadFiltered('gaa', 8, { minGP: 1 }),
+        w: leadFiltered('w', 8, { minGP: 1 }),
+        so: leadFiltered('so', 8, { minGP: 1 }),
+        sv: leadFiltered('sv', 8, { minGP: 1 })
+      },
+      skaterStats: League.getSkaterStats(s, {
+        sortBy: m.statsSkaterSort || 'pts',
+        teamFilter: statsTeam,
+        includeZeroGP: finals.length === 0
+      }).slice(0, 200),
+      goalieStats: League.getGoalieStats(s, {
+        sortBy: m.statsGoalieSort || 'svpct',
+        teamFilter: statsTeam,
+        includeZeroGP: finals.length === 0
+      }),
+      standings,
       bracket: s.kind === 'playoffs' && s.playoffs ? s.playoffs.rounds.map(r => ({
         name: r.name,
-        series: r.series.map(se => ({
-          id: se.id, status: se.status, winner: se.winner,
-          high: se.highSeed, low: se.lowSeed, highName: se.highSeed ? this._teamShort(se.highSeed) : 'TBD', lowName: se.lowSeed ? this._teamShort(se.lowSeed) : (se.status === 'bye' ? 'BYE' : 'TBD'),
-          highSeedNum: se.highSeedNum, lowSeedNum: se.lowSeedNum,
-          hw: se.wins ? (se.wins[se.highSeed] || 0) : 0, lw: se.wins ? (se.wins[se.lowSeed] || 0) : 0
-        }))
+        series: r.series.map(se => {
+          let nextGameId = null;
+          let nextGameNum = null;
+          if (se.status === 'active' && Array.isArray(se.gameIds)) {
+            for (const gid of se.gameIds) {
+              const sg = League.getGame(s, gid);
+              if (sg && sg.status === 'scheduled') {
+                nextGameId = sg.id;
+                nextGameNum = sg.seriesGame;
+                break;
+              }
+            }
+          }
+          const isUserSeries = Boolean((se.highSeed && userSet.has(se.highSeed)) || (se.lowSeed && userSet.has(se.lowSeed)));
+          return {
+            id: se.id,
+            status: se.status,
+            winner: se.winner,
+            isUserSeries,
+            nextGameId,
+            nextGameNum,
+            high: se.highSeed,
+            low: se.lowSeed,
+            highName: se.highSeed ? this._teamShort(se.highSeed) : 'TBD',
+            lowName: se.lowSeed ? this._teamShort(se.lowSeed) : (se.status === 'bye' ? 'BYE' : 'TBD'),
+            highSeedNum: se.highSeedNum,
+            lowSeedNum: se.lowSeedNum,
+            hw: se.wins ? (se.wins[se.highSeed] || 0) : 0,
+            lw: se.wins ? (se.wins[se.lowSeed] || 0) : 0
+          };
+        })
       })) : null,
-      champion: s.playoffs && s.playoffs.champion ? this._teamName(s.playoffs.champion) : null
+      champion: s.playoffs && s.playoffs.champion ? this._teamName(s.playoffs.champion) : null,
+      championId: s.playoffs && s.playoffs.champion ? s.playoffs.champion : null
     };
     this.model.league = view;
     this.dirty = true;
   }
 
-  _prepareLeagueGame(gameId) {
+  _prepareLeagueGame(gameId, { spectateOnly = false } = {}) {
     const g = this.save && League.getGame(this.save, gameId);
     if (!g || g.status === 'final') return;
     const banner = League.buildMatchupInput(this.save, g).meta.seriesBanner;
     const userIds = (this.save && Array.isArray(this.save.userTeamIds)) ? this.save.userTeamIds : [];
     const allowedSides = [];
-    if (userIds.includes(g.away)) allowedSides.push('left');
-    if (userIds.includes(g.home)) allowedSides.push('right');
+    if (!spectateOnly) {
+      if (userIds.includes(g.away)) allowedSides.push('left');
+      if (userIds.includes(g.home)) allowedSides.push('right');
+    }
+    const isSpectateMatchup = Boolean(spectateOnly || allowedSides.length === 0);
     this.model.ts = {
       mode: 'league',
       away: g.away,
       home: g.home,
       locked: true,
+      spectateOnly: isSpectateMatchup,
       allowedSides,
       gameId: g.id,
-      title: `${this.save.name} • ${banner}`
+      title: `${this.save.name} • ${banner}${isSpectateMatchup ? ' (Spectating)' : ''}`
     };
-    // Assign controllers strictly to human-selected team(s) (or Spectate if watching a CPU-vs-CPU game)
+    // Assign controllers strictly to human-selected team(s) (or Spectate if watching a CPU-vs-CPU / spectated game)
     const defaultSide = allowedSides.length === 1 ? allowedSides[0] : null;
     for (const d of this.devices.values()) {
-      if (d.side && !allowedSides.includes(d.side)) {
+      if (isSpectateMatchup) {
+        d.side = null;
+      } else if (d.side && !allowedSides.includes(d.side)) {
         d.side = defaultSide;
       } else if (!d.side && defaultSide) {
         d.side = defaultSide;
@@ -1781,10 +2072,34 @@ class PlayHub {
     await this._simGames(games.map(g => g.id));
   }
 
+  async _simRound() {
+    if (!this.save || this.save.kind !== 'playoffs') {
+      await this._simDay();
+      return;
+    }
+    const targetRound = League.getActivePlayoffRoundIndex(this.save);
+    if (targetRound == null) return;
+    this._lastSimAborted = false;
+    for (let guard = 0; guard < 120; guard++) {
+      if (League.isComplete(this.save) || this._lastSimAborted) break;
+      const roundGames = this.save.schedule.filter(
+        g => g.status === 'scheduled' && g.round === targetRound
+      );
+      if (!roundGames.length) break;
+      await this._simGames(roundGames.map(g => g.id));
+      if (roundGames.some(g => g.status !== 'final') || this._lastSimAborted) break;
+    }
+  }
+
   async _simToUser() {
     if (!this.save) return;
+    if (!League.getNextUserGame(this.save)) {
+      this._toast('No upcoming games for your team — use Sim day / Sim round or Spectate!', 'local');
+      return;
+    }
+    this._lastSimAborted = false;
     for (let guard = 0; guard < 400; guard++) {
-      if (League.isComplete(this.save) || (this.model.busy === null && this._stopLoop)) break;
+      if (League.isComplete(this.save) || this._lastSimAborted || (this.model.busy === null && this._stopLoop)) break;
       const games = League.getNextDayGames(this.save);
       if (!games.length) break;
       const nonUser = games.filter(g => !League.isUserGame(this.save, g));
@@ -1798,13 +2113,13 @@ class PlayHub {
   async _simAll() {
     if (!this.save) return;
     this._stopLoop = false;
+    this._lastSimAborted = false;
     for (let guard = 0; guard < 600; guard++) {
-      if (League.isComplete(this.save)) break;
+      if (League.isComplete(this.save) || this._lastSimAborted) break;
       const games = League.getNextDayGames(this.save);
       if (!games.length) break;
-      const abortedBefore = this._simAborted;
       await this._simGames(games.map(g => g.id));
-      if (games.some(g => g.status !== 'final') || abortedBefore) break;
+      if (games.some(g => g.status !== 'final') || this._lastSimAborted) break;
     }
   }
 
@@ -1881,6 +2196,18 @@ class PlayHub {
         this._setLocalPlayerName(e.target.value);
       } else if (e.target.dataset && e.target.dataset.devTag) {
         this._dispatch('setDeviceTag', `${e.target.dataset.devTag}|${e.target.value}`, null);
+      } else if (e.target.id === 'phSchedTeamSelect') {
+        this._dispatch('schedTeam', e.target.value, null).then(() => {
+          if (this.visible) this._renderIfDirty();
+        });
+      } else if (e.target.id === 'phStatsTeamSelect') {
+        this._dispatch('statsTeam', e.target.value, null).then(() => {
+          if (this.visible) this._renderIfDirty();
+        });
+      } else if (e.target.id === 'phSchedDaySelect') {
+        this._dispatch('schedDayPick', e.target.value, null).then(() => {
+          if (this.visible) this._renderIfDirty();
+        });
       }
     });
     root.addEventListener('keydown', e => {
@@ -2310,22 +2637,26 @@ class PlayHub {
     this._chipSk = m.tsSkaters || {};
     this._chipDevices = m.devices || [];
     this._chipAllowedSides = Array.isArray(m.ts && m.ts.allowedSides) ? m.ts.allowedSides : ['left', 'right'];
+    const isSpectateOnly = Boolean((m.ts && m.ts.spectateOnly) || this._chipAllowedSides.length === 0);
     const unassigned = (m.devices || []).filter(d => !d.side);
     const editName = this._editablePlayerName();
+    const startLabel = m.ts.midGame
+      ? (isSpectateOnly ? '▶ Back to Spectating' : '▶ Back to the game')
+      : (isSpectateOnly ? '👁 Start Spectating' : '🏒 Drop the Puck');
     return `
       <div class="ph-ts">
         <div class="ph-ts-title">${esc(m.ts.title || 'Exhibition')}${m.ts.midGame ? ' — change sides / locked players' : ''}</div>
         <div class="ph-ts-grid">
           ${this._renderTeamPanel(m, 'left')}
           <div class="ph-ts-center">
-            <div class="ph-venue">SPECTATE</div>
-            <div class="ph-chips">${unassigned.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${this._chipAllowedSides.length === 2 ? 'Move a controller left or right to pick a team' : (this._chipAllowedSides.length === 1 ? 'Only your human-selected Season team can be controlled' : 'CPU vs CPU matchup — spectating only')}</div>`}</div>
-            <label class="ph-ts-namebox" for="phTsPlayerName">
+            <div class="ph-venue">${isSpectateOnly ? '👁 SPECTATING MATCHUP' : 'SPECTATE'}</div>
+            <div class="ph-chips">${unassigned.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${this._chipAllowedSides.length === 2 ? 'Move a controller left or right to pick a team' : (this._chipAllowedSides.length === 1 ? 'Only your human-selected Season team can be controlled' : 'CPU vs CPU live broadcast — spectating only')}</div>`}</div>
+            ${isSpectateOnly ? '' : `<label class="ph-ts-namebox" for="phTsPlayerName">
               <span>🏷️ Your On-Ice Name <small>(replaces P1)</small></span>
               <input id="phTsPlayerName" data-act="setName" maxlength="14" value="${esc(editName)}" placeholder="Enter your name…"/>
-            </label>
+            </label>`}
             <div class="ph-ts-actions">
-              ${this._btn(m.ts.midGame ? '▶ Back to the game' : '🏒 Drop the Puck', 'startMatch', '', 'ph-primary')}
+              ${this._btn(startLabel, 'startMatch', '', 'ph-primary')}
               ${m.ts.locked ? '' : this._btn('⇄ Swap teams', 'swapTeams')}
               ${this._btn(`⏱ ${esc((GAME_LENGTHS[(m.settings || this.settings).gameLength] || GAME_LENGTHS.broadcast20).label)}`, 'setting', 'gameLength')}
               ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}
@@ -2413,50 +2744,352 @@ class PlayHub {
       </div>`;
   }
 
+  _renderLeaderCard(title, rows, unitHint = '') {
+    const items = (rows && rows.length)
+      ? rows.map((r, idx) => `
+          <div class="ph-lrow ${idx === 0 ? 'ph-lrow-top' : ''} ${r.isUserTeam ? 'ph-lrow-user' : ''}">
+            <span class="ph-lrank">${idx + 1}</span>
+            ${r.teamId ? `<img class="ph-lcrest" src="${this._crest(r.teamId)}" alt=""/>` : ''}
+            <div class="ph-lwho">
+              <span class="ph-lname">${r.num != null ? `<small>#${esc(r.num)}</small> ` : ''}${esc(r.name)}</span>
+              <span class="ph-lmeta">${esc(r.team)}${r.role ? ` • ${esc(r.role)}` : ''}${r.gp != null ? ` • ${r.gp} GP` : ''}</span>
+            </div>
+            <b class="ph-lval">${esc(r.value)}</b>
+          </div>`).join('')
+      : '<div class="ph-lempty">No games played yet</div>';
+    return `
+      <div class="ph-lcard">
+        <div class="ph-lcard-head"><h4>${esc(title)}</h4>${unitHint ? `<span>${esc(unitHint)}</span>` : ''}</div>
+        <div class="ph-lcard-body">${items}</div>
+      </div>`;
+  }
+
+  _renderLeagueSchedule(m, L, renderGameRow) {
+    const scope = m.schedScope || 'upcoming';
+    const selTeam = m.schedTeam || 'all';
+    const curDay = L.day != null ? L.day : (L.totalDays || 1);
+    const activeDay = m.schedDay || curDay || 1;
+    const hasUsers = (L.userTeamIds || []).length > 0;
+    const dayOpts = [];
+    for (let d = 1; d <= Math.max(1, L.totalDays || 1); d++) {
+      dayOpts.push(`<option value="${d}" ${d === activeDay ? 'selected' : ''}>Day ${d}${d === L.day ? ' (Current)' : ''}</option>`);
+    }
+    const teamOpts = (L.teamOptions || []).map(t =>
+      `<option value="${esc(t.id)}" ${selTeam === t.id ? 'selected' : ''}>${t.isUser ? '🎮 ' : ''}${esc(t.name)} (${esc(t.short)})</option>`
+    ).join('');
+    const selectedTeamObj = selTeam !== 'all' && selTeam !== 'user'
+      ? (L.teamOptions || []).find(t => t.id === selTeam)
+      : null;
+
+    return `
+      <div class="ph-subpanel">
+        <div class="ph-filterbar">
+          <div class="ph-filtergroup">
+            <span class="ph-flabel">Show:</span>
+            ${this._btn('Upcoming', 'schedScope', 'upcoming', `ph-sm ${scope === 'upcoming' ? 'ph-on' : ''}`)}
+            ${this._btn(`By Day (${activeDay})`, 'schedScope', 'day', `ph-sm ${scope === 'day' ? 'ph-on' : ''}`)}
+            ${this._btn('Completed', 'schedScope', 'completed', `ph-sm ${scope === 'completed' ? 'ph-on' : ''}`)}
+            ${this._btn(`All (${L.totalGames || 0})`, 'schedScope', 'all', `ph-sm ${scope === 'all' ? 'ph-on' : ''}`)}
+          </div>
+          <div class="ph-filtergroup">
+            ${this._btn('◀ Prev Day', 'schedDayStep', '-1', 'ph-sm')}
+            <select id="phSchedDaySelect" class="ph-select" data-nav ${this.mode === 'guest' ? 'disabled' : ''}>${dayOpts.join('')}</select>
+            ${this._btn('Next Day ▶', 'schedDayStep', '1', 'ph-sm')}
+          </div>
+          <div class="ph-filtergroup">
+            <span class="ph-flabel">Team:</span>
+            ${this._btn('All Teams', 'schedTeam', 'all', `ph-sm ${selTeam === 'all' ? 'ph-on' : ''}`)}
+            ${hasUsers ? this._btn('🎮 My Team', 'schedTeam', 'user', `ph-sm ${selTeam === 'user' ? 'ph-on' : ''}`) : ''}
+            ${selectedTeamObj ? `<img class="ph-filter-crest" src="${this._crest(selectedTeamObj.id)}" alt=""/>` : ''}
+            <select id="phSchedTeamSelect" class="ph-select" data-nav ${this.mode === 'guest' ? 'disabled' : ''}>
+              <option value="all" ${selTeam === 'all' ? 'selected' : ''}>All Teams (${(L.teamOptions || []).length})</option>
+              ${hasUsers ? `<option value="user" ${selTeam === 'user' ? 'selected' : ''}>🎮 My Team(s)</option>` : ''}
+              ${teamOpts}
+            </select>
+          </div>
+        </div>
+        <div class="ph-sched-summary">
+          Showing <b>${L.scheduleMatchCount || 0}</b> game${L.scheduleMatchCount === 1 ? '' : 's'} • Click <b>👁 Spectate</b> on any upcoming matchup to watch it live in 3D!
+        </div>
+        <div class="ph-sched-days">
+          ${(L.scheduleGroups && L.scheduleGroups.length)
+            ? L.scheduleGroups.map(grp => `
+                <div class="ph-dayblock ${grp.isCurrentDay ? 'ph-dayblock-cur' : ''}">
+                  <div class="ph-dayhead">
+                    <strong>Day ${grp.day}</strong>
+                    ${grp.isCurrentDay ? '<span class="ph-badge ph-badge-live">Current Day</span>' : ''}
+                    <span class="ph-sub">${grp.games.length} game${grp.games.length === 1 ? '' : 's'}</span>
+                  </div>
+                  <div class="ph-daygames">
+                    ${grp.games.map(g => renderGameRow(g, true)).join('')}
+                  </div>
+                </div>`).join('')
+            : '<p class="ph-note">No games match this filter.</p>'}
+        </div>
+      </div>`;
+  }
+
+  _renderLeagueStats(m, L) {
+    const sec = m.statsSection || 'leaders';
+    const selTeam = m.statsTeam || 'all';
+    const hasUsers = (L.userTeamIds || []).length > 0;
+    const teamOpts = (L.teamOptions || []).map(t =>
+      `<option value="${esc(t.id)}" ${selTeam === t.id ? 'selected' : ''}>${t.isUser ? '🎮 ' : ''}${esc(t.name)} (${esc(t.short)})</option>`
+    ).join('');
+    const selectedTeamObj = selTeam !== 'all' && selTeam !== 'user'
+      ? (L.teamOptions || []).find(t => t.id === selTeam)
+      : null;
+
+    let bodyHtml = '';
+    if (sec === 'leaders') {
+      const FL = L.fullLeaders || {};
+      bodyHtml = `
+        <h3 class="ph-sec-heading">⛸ Skater League Leaders</h3>
+        <div class="ph-leaders-grid">
+          ${this._renderLeaderCard('Points', FL.pts, 'PTS')}
+          ${this._renderLeaderCard('Goals', FL.g, 'G')}
+          ${this._renderLeaderCard('Assists', FL.a, 'A')}
+          ${this._renderLeaderCard('Shots on Goal', FL.sog, 'SOG')}
+          ${this._renderLeaderCard('Hits', FL.hits, 'HIT')}
+          ${this._renderLeaderCard('Takeaways', FL.takeaways, 'TK')}
+        </div>
+        <h3 class="ph-sec-heading">🥅 Goalie League Leaders</h3>
+        <div class="ph-leaders-grid ph-leaders-grid-4">
+          ${this._renderLeaderCard('Save Percentage', FL.svpct, 'SV%')}
+          ${this._renderLeaderCard('Goals Against Avg', FL.gaa, 'GAA')}
+          ${this._renderLeaderCard('Wins', FL.w, 'W')}
+          ${this._renderLeaderCard('Saves', FL.sv, 'SV')}
+        </div>`;
+    } else if (sec === 'skaters') {
+      const curSort = m.statsSkaterSort || 'pts';
+      const sortTh = (col, label, title = '') =>
+        `<th><button type="button" class="ph-thbtn ${curSort === col ? 'ph-thon' : ''}" data-nav data-act="statsSort" data-arg="skater|${col}" title="${esc(title || label)}">${esc(label)}${curSort === col ? ' ▾' : ''}</button></th>`;
+      const rows = L.skaterStats || [];
+      bodyHtml = rows.length ? `
+        <div class="ph-table-wrap">
+          <table class="ph-table ph-statstable">
+            <thead>
+              <tr>
+                <th>#</th><th>Player</th><th>Team</th><th>Pos</th>
+                ${sortTh('gp', 'GP', 'Games Played')}
+                ${sortTh('g', 'G', 'Goals')}
+                ${sortTh('a', 'A', 'Assists')}
+                ${sortTh('pts', 'PTS', 'Points')}
+                ${sortTh('ppg', 'P/GP', 'Points Per Game')}
+                ${sortTh('sog', 'SOG', 'Shots on Goal')}
+                ${sortTh('shpct', 'SH%', 'Shooting Percentage')}
+                ${sortTh('hits', 'HIT', 'Hits')}
+                ${sortTh('takeaways', 'TK', 'Takeaways')}
+                ${sortTh('gwg', 'GWG', 'Game-Winning Goals')}
+                ${sortTh('pim', 'PIM', 'Penalty Minutes')}
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => `<tr class="${r.isUserTeam ? 'ph-user' : ''}">
+                <td>${r.rank}</td>
+                <td><b>${r.num != null ? `<small class="ph-pnum">#${esc(r.num)}</small> ` : ''}${esc(r.name)}</b></td>
+                <td class="ph-td-team"><img src="${this._crest(r.teamId)}" alt=""/> <span>${esc(r.teamShort)}</span></td>
+                <td>${esc(r.role || 'F')}</td>
+                <td>${r.gp}</td>
+                <td class="${curSort === 'g' ? 'ph-col-hi' : ''}">${r.g}</td>
+                <td class="${curSort === 'a' ? 'ph-col-hi' : ''}">${r.a}</td>
+                <td class="ph-col-hi"><b>${r.pts}</b></td>
+                <td>${r.ptsPerGame.toFixed(2)}</td>
+                <td>${r.sog || 0}</td>
+                <td>${r.shPct.toFixed(1)}%</td>
+                <td>${r.hits || 0}</td>
+                <td>${r.takeaways || 0}</td>
+                <td>${r.gwg || 0}</td>
+                <td>${r.pim || 0}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : '<p class="ph-note">No skater statistics recorded yet — play or simulate a game to populate stats.</p>';
+    } else {
+      const curSort = m.statsGoalieSort || 'svpct';
+      const sortTh = (col, label, title = '') =>
+        `<th><button type="button" class="ph-thbtn ${curSort === col ? 'ph-thon' : ''}" data-nav data-act="statsSort" data-arg="goalie|${col}" title="${esc(title || label)}">${esc(label)}${curSort === col ? ' ▾' : ''}</button></th>`;
+      const rows = L.goalieStats || [];
+      bodyHtml = rows.length ? `
+        <div class="ph-table-wrap">
+          <table class="ph-table ph-statstable">
+            <thead>
+              <tr>
+                <th>#</th><th>Goalie</th><th>Team</th>
+                ${sortTh('gpG', 'GP', 'Games Played in Goal')}
+                ${sortTh('w', 'W', 'Wins')}
+                ${sortTh('l', 'L', 'Regulation Losses')}
+                ${sortTh('otl', 'OTL', 'Overtime Losses')}
+                ${sortTh('svpct', 'SV%', 'Save Percentage')}
+                ${sortTh('gaa', 'GAA', 'Goals Against Average')}
+                ${sortTh('sv', 'SV', 'Saves')}
+                ${sortTh('sa', 'SA', 'Shots Against')}
+                ${sortTh('ga', 'GA', 'Goals Against')}
+                ${sortTh('so', 'SO', 'Shutouts')}
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => `<tr class="${r.isUserTeam ? 'ph-user' : ''}">
+                <td>${r.rank}</td>
+                <td><b>${r.num != null ? `<small class="ph-pnum">#${esc(r.num)}</small> ` : ''}${esc(r.name)}</b></td>
+                <td class="ph-td-team"><img src="${this._crest(r.teamId)}" alt=""/> <span>${esc(r.teamShort)}</span></td>
+                <td>${r.gpG || 0}</td>
+                <td class="${curSort === 'w' ? 'ph-col-hi' : ''}">${r.w || 0}</td>
+                <td>${r.l || 0}</td>
+                <td>${r.otl || 0}</td>
+                <td class="ph-col-hi"><b>${esc(r.svpctStr)}</b></td>
+                <td class="${curSort === 'gaa' ? 'ph-col-hi' : ''}">${esc(r.gaaStr)}</td>
+                <td>${r.sv || 0}</td>
+                <td>${r.sa || 0}</td>
+                <td>${r.ga || 0}</td>
+                <td>${r.so || 0}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : '<p class="ph-note">No goalie statistics recorded yet — play or simulate a game to populate stats.</p>';
+    }
+
+    return `
+      <div class="ph-subpanel">
+        <div class="ph-filterbar">
+          <div class="ph-filtergroup">
+            ${this._btn('🏆 League Leaders', 'statsSection', 'leaders', `ph-sm ${sec === 'leaders' ? 'ph-on' : ''}`)}
+            ${this._btn('⛸ All Skaters', 'statsSection', 'skaters', `ph-sm ${sec === 'skaters' ? 'ph-on' : ''}`)}
+            ${this._btn('🥅 All Goalies', 'statsSection', 'goalies', `ph-sm ${sec === 'goalies' ? 'ph-on' : ''}`)}
+          </div>
+          <div class="ph-filtergroup">
+            <span class="ph-flabel">Team:</span>
+            ${this._btn('All Teams', 'statsTeam', 'all', `ph-sm ${selTeam === 'all' ? 'ph-on' : ''}`)}
+            ${hasUsers ? this._btn('🎮 My Team', 'statsTeam', 'user', `ph-sm ${selTeam === 'user' ? 'ph-on' : ''}`) : ''}
+            ${selectedTeamObj ? `<img class="ph-filter-crest" src="${this._crest(selectedTeamObj.id)}" alt=""/>` : ''}
+            <select id="phStatsTeamSelect" class="ph-select" data-nav ${this.mode === 'guest' ? 'disabled' : ''}>
+              <option value="all" ${selTeam === 'all' ? 'selected' : ''}>All Teams (${(L.teamOptions || []).length})</option>
+              ${hasUsers ? `<option value="user" ${selTeam === 'user' ? 'selected' : ''}>🎮 My Team(s)</option>` : ''}
+              ${teamOpts}
+            </select>
+          </div>
+        </div>
+        ${bodyHtml}
+      </div>`;
+  }
+
   _renderLeague(m) {
     const L = m.league;
     if (!L) return '<p>No league loaded.</p>';
-    const gameRow = g => `<div class="ph-game ${g.isUser ? 'ph-usergame' : ''}">
-        <img src="${this._crest(g.away)}" alt=""/><span>${esc(g.awayShort)}</span><b>@</b><span>${esc(g.homeShort)}</span><img src="${this._crest(g.home)}" alt=""/>
-        <span class="ph-game-act">${g.status === 'final' ? `<b>${esc(g.score)}</b> <em>${g.playedBy === 'human' ? 'played' : 'sim'}</em>` : `${g.isUser ? this._btn('▶ Play', 'playGame', g.id, 'ph-primary ph-sm') : this._btn('👁 Watch', 'playGame', g.id, 'ph-sm')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}`}</span>
-      </div>`;
-    const standings = L.standings ? `<table class="ph-table ph-standings"><thead><tr><th>#</th><th>Team</th><th>GP</th><th>W</th><th>L</th><th>OTL</th><th>PTS</th><th>GF</th><th>GA</th><th>STRK</th></tr></thead><tbody>
-        ${L.standings.map(r => `<tr class="${r.isUser ? 'ph-user' : ''}"><td>${r.rank}</td><td><img src="${this._crest(r.teamId)}" alt=""/> ${esc(r.name)}</td><td>${r.gp}</td><td>${r.w}</td><td>${r.l}</td><td>${r.otl}</td><td><b>${r.pts}</b></td><td>${r.gf}</td><td>${r.ga}</td><td>${esc(r.streak)}</td></tr>`).join('')}
-      </tbody></table>` : '';
+    const tab = ['overview', 'schedule', 'stats'].includes(m.leagueTab) ? m.leagueTab : 'overview';
+    const recMap = L.recordByTeam || {};
+    const playedLabel = pb => (pb === 'human' ? 'played' : (pb === 'spectated' ? '👁 watched' : 'sim'));
+
+    const gameRow = (g, detailed = false) => {
+      const awayRec = detailed && recMap[g.away] ? `<small class="ph-grec">${esc(recMap[g.away])}</small>` : '';
+      const homeRec = detailed && recMap[g.home] ? `<small class="ph-grec">${esc(recMap[g.home])}</small>` : '';
+      const metaLine = (g.seriesNote || (detailed && g.firstStar))
+        ? `<div class="ph-game-meta">${g.seriesNote ? `<span>${esc(g.seriesNote)}</span>` : ''}${detailed && g.sog ? `<span>${esc(g.sog)}</span>` : ''}${detailed && g.firstStar ? `<span class="ph-gstar">${esc(g.firstStar)}</span>` : ''}</div>`
+        : '';
+      const actions = g.status === 'final'
+        ? `<b>${esc(g.score)}</b> <em class="ph-pbadge ph-pbadge-${esc(g.playedBy || 'sim')}">${esc(playedLabel(g.playedBy))}</em>`
+        : (g.isUser
+            ? `${this._btn('▶ Play', 'playGame', g.id, 'ph-primary ph-sm')}${this._btn('👁 Spectate', 'spectateGame', g.id, 'ph-sm')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}`
+            : `${this._btn('👁 Spectate', 'spectateGame', g.id, 'ph-sm ph-spectate')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}`);
+      return `<div class="ph-game ${g.isUser ? 'ph-usergame' : ''} ${detailed ? 'ph-game-wide' : ''}">
+          <div class="ph-game-main">
+            <img src="${this._crest(g.away)}" alt=""/>
+            <span class="ph-gteam ${g.winnerTeamId && g.winnerTeamId === g.away ? 'ph-gwin' : ''}">${esc(detailed ? g.awayName : g.awayShort)}${awayRec}</span>
+            <b class="ph-gat">@</b>
+            <img src="${this._crest(g.home)}" alt=""/>
+            <span class="ph-gteam ${g.winnerTeamId && g.winnerTeamId === g.home ? 'ph-gwin' : ''}">${esc(detailed ? g.homeName : g.homeShort)}${homeRec}</span>
+            <span class="ph-game-act">${actions}</span>
+          </div>
+          ${metaLine}
+        </div>`;
+    };
+
+    const standings = L.standings ? `<div class="ph-table-wrap"><table class="ph-table ph-standings">
+        <thead><tr><th>#</th><th>Team</th><th>GP</th><th>W</th><th>L</th><th>OTL</th><th title="Points Percentage (Primary Sort)">P% ▾</th><th>PTS</th><th>GF</th><th>GA</th><th>DIFF</th><th>STRK</th></tr></thead>
+        <tbody>
+          ${L.standings.map(r => {
+            const diffStr = r.diff > 0 ? `+${r.diff}` : String(r.diff || 0);
+            return `<tr class="${r.isUser ? 'ph-user' : ''}">
+              <td>${r.rank}</td>
+              <td class="ph-td-team"><img src="${this._crest(r.teamId)}" alt=""/> <span>${esc(r.name)}</span></td>
+              <td>${r.gp}</td><td>${r.w}</td><td>${r.l}</td><td>${r.otl}</td>
+              <td class="ph-col-hi"><b>${esc(r.ptsPctStr || '—')}</b></td>
+              <td><b>${r.pts}</b></td>
+              <td>${r.gf}</td><td>${r.ga}</td><td>${esc(diffStr)}</td><td>${esc(r.streak)}</td>
+            </tr>`;
+          }).join('')}
+        </tbody></table></div>` : '';
+
     const bracket = L.bracket ? `<div class="ph-bracket">${L.bracket.map(r => `<div class="ph-round"><div class="ph-round-name">${esc(r.name)}</div>${r.series.map(se => `
-        <div class="ph-series ${se.status}">
-          <div class="${se.winner && se.winner === se.high ? 'ph-win' : ''}">${se.highSeedNum ? `<i>${se.highSeedNum}</i>` : ''}${se.high ? `<img src="${this._crest(se.high)}" alt=""/>` : ''}${esc(se.highName)}<b>${se.status === 'bye' ? '' : se.hw}</b></div>
-          <div class="${se.winner && se.winner === se.low ? 'ph-win' : ''}">${se.lowSeedNum ? `<i>${se.lowSeedNum}</i>` : ''}${se.low ? `<img src="${this._crest(se.low)}" alt=""/>` : ''}${esc(se.lowName)}<b>${se.status === 'bye' ? '' : se.lw}</b></div>
+        <div class="ph-series ${se.status} ${se.isUserSeries ? 'ph-series-user' : ''}">
+          <div class="${se.winner && se.winner === se.high ? 'ph-win' : ''}">${se.highSeedNum ? `<i>${se.highSeedNum}</i>` : ''}${se.high ? `<img src="${this._crest(se.high)}" alt=""/>` : ''}<span>${esc(se.highName)}</span><b>${se.status === 'bye' ? '' : se.hw}</b></div>
+          <div class="${se.winner && se.winner === se.low ? 'ph-win' : ''}">${se.lowSeedNum ? `<i>${se.lowSeedNum}</i>` : ''}${se.low ? `<img src="${this._crest(se.low)}" alt=""/>` : ''}<span>${esc(se.lowName)}</span><b>${se.status === 'bye' ? '' : se.lw}</b></div>
+          ${se.nextGameId ? `<div class="ph-series-act"><span>G${se.nextGameNum}</span>${se.isUserSeries ? this._btn('▶ Play', 'playGame', se.nextGameId, 'ph-primary ph-xs') : ''}${this._btn('👁 Watch', 'spectateGame', se.nextGameId, 'ph-xs ph-spectate')}${this._btn('Sim', 'simGame', se.nextGameId, 'ph-xs')}</div>` : ''}
         </div>`).join('')}</div>`).join('')}</div>` : '';
-    const leaders = `<div class="ph-leaders">
-        <div><h4>Points</h4>${L.leaders.pts.map(r => `<div>${esc(r.name)} <em>${esc(r.team)}</em><b>${esc(r.value)}</b></div>`).join('') || '<em>—</em>'}</div>
-        <div><h4>Goals</h4>${L.leaders.g.map(r => `<div>${esc(r.name)} <em>${esc(r.team)}</em><b>${esc(r.value)}</b></div>`).join('') || '<em>—</em>'}</div>
-        <div><h4>Save %</h4>${L.leaders.svpct.map(r => `<div>${esc(r.name)} <em>${esc(r.team)}</em><b>${esc(r.value)}</b></div>`).join('') || '<em>—</em>'}</div>
+
+    const quickLeaders = `
+      <div class="ph-leaders-head">
+        <h3>🏆 League Leaders</h3>
+        ${this._btn('📊 Full Stats & Leaders ▸', 'leagueTab', 'stats', 'ph-sm')}
+      </div>
+      <div class="ph-leaders-grid ph-leaders-grid-4">
+        ${this._renderLeaderCard('Points', L.leaders.pts, 'PTS')}
+        ${this._renderLeaderCard('Goals', L.leaders.g, 'G')}
+        ${this._renderLeaderCard('Assists', L.leaders.a, 'A')}
+        ${this._renderLeaderCard('Save %', L.leaders.svpct, 'SV%')}
       </div>`;
+
+    const poStatus = L.playoffStatus;
+    const showElimBanner = Boolean(L.kind === 'playoffs' && poStatus && poStatus.allEliminated && !L.complete);
+    const elimTeamsHtml = showElimBanner
+      ? (poStatus.eliminatedTeams || []).map(t =>
+          `<span class="ph-elim-team"><img src="${this._crest(t.id)}" alt=""/> <b>${esc(t.name)}</b>${t.missed ? ' <em>(missed playoffs)</em>' : ''}</span>`
+        ).join(' ')
+      : '';
+    const elimBanner = showElimBanner ? `
+      <div class="ph-elim-banner">
+        <div>
+          <strong>👀 Following Remaining Playoffs:</strong> ${elimTeamsHtml} ${(poStatus.eliminatedTeams || []).every(x => x.missed) ? 'did not qualify for the bracket' : 'has been eliminated'} — you can still <b>👁 Spectate</b> any playoff game live, simulate day-by-day, or advance round-by-round to crown a champion!
+        </div>
+      </div>` : '';
+
+    const overviewBody = `
+      <div class="ph-league-grid">
+        <div class="ph-col">
+          <div class="ph-col-head">
+            <h3>${L.day != null ? `Day ${L.day}` : 'Complete'}</h3>
+            ${this._btn('📅 Full Schedule ▸', 'leagueTab', 'schedule', 'ph-sm')}
+          </div>
+          ${L.dayGames.map(g => gameRow(g, false)).join('') || '<p class="ph-note">No games remaining.</p>'}
+          ${L.nextUserGame && !L.dayGames.some(g => g.id === L.nextUserGame.id) ? `<h4>Next game for your team (Day ${L.nextUserGame.day})</h4>${gameRow(L.nextUserGame, false)}` : ''}
+          <h4>Recent results</h4>
+          ${L.recent.map(g => gameRow(g, false)).join('') || '<p class="ph-note">—</p>'}
+        </div>
+        <div class="ph-col ph-col-wide">${standings}${bracket}${quickLeaders}</div>
+      </div>`;
+
     return `
       <div class="ph-league">
         <div class="ph-league-head">
           <h2>${esc(L.name)} <span class="ph-sub">${esc((L.summary && L.summary.label) || (L.kind === 'playoffs' ? 'Playoffs' : 'Season'))}</span></h2>
-          <div class="ph-row">
+          <div class="ph-row ph-wrap">
             ${L.complete ? '' : this._btn('Sim day', 'simDay')}
-            ${L.complete || !L.userTeamIds.length ? '' : this._btn('Sim to my next game', 'simToUser')}
+            ${!L.complete && L.nextUserGame ? this._btn('Sim to my next game', 'simToUser') : ''}
+            ${!L.complete && L.kind === 'playoffs' ? this._btn(`Sim ${esc((poStatus && poStatus.activeRoundName) || 'round')}`, 'simRound') : ''}
             ${L.complete ? '' : this._btn(L.kind === 'playoffs' ? 'Sim rest of playoffs' : 'Sim rest of season', 'simAll')}
             ${L.kind === 'season' && L.complete ? this._btn('🏆 Start Playoffs from standings', 'toPlayoffs', '', 'ph-primary') : ''}
             ${this._btn('Save a copy', 'saveAs')}
             ${this._btn('Main menu', 'nav', 'home')}
           </div>
         </div>
-        ${L.champion ? `<div class="ph-champ">🏆 ${esc(L.champion)} are champions!</div>` : ''}
-        <div class="ph-league-grid">
-          <div class="ph-col">
-            <h3>${L.day != null ? `Day ${L.day}` : 'Complete'}</h3>
-            ${L.dayGames.map(gameRow).join('') || '<p class="ph-note">No games left.</p>'}
-            ${L.nextUserGame && !L.dayGames.some(g => g.id === L.nextUserGame.id) ? `<h4>Next game for your team (Day ${L.nextUserGame.day})</h4>${gameRow(L.nextUserGame)}` : ''}
-            <h4>Recent results</h4>
-            ${L.recent.map(gameRow).join('') || '<p class="ph-note">—</p>'}
-          </div>
-          <div class="ph-col ph-col-wide">${standings}${bracket}${leaders}</div>
+        <div class="ph-tabs">
+          ${this._btn('🏠 Overview', 'leagueTab', 'overview', `ph-tab ${tab === 'overview' ? 'ph-tab-on' : ''}`)}
+          ${this._btn(`📅 Schedule (${L.finalsCount || 0}/${L.totalGames || 0})`, 'leagueTab', 'schedule', `ph-tab ${tab === 'schedule' ? 'ph-tab-on' : ''}`)}
+          ${this._btn('📊 Statistics & Leaders', 'leagueTab', 'stats', `ph-tab ${tab === 'stats' ? 'ph-tab-on' : ''}`)}
         </div>
+        ${L.champion ? `<div class="ph-champ">${L.championId ? `<img class="ph-champ-crest" src="${this._crest(L.championId)}" alt=""/> ` : ''}🏆 ${esc(L.champion)} are champions!</div>` : ''}
+        ${elimBanner}
+        ${tab === 'schedule' ? this._renderLeagueSchedule(m, L, gameRow) : (tab === 'stats' ? this._renderLeagueStats(m, L) : overviewBody)}
       </div>`;
   }
 

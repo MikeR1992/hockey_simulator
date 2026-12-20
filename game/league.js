@@ -552,17 +552,21 @@ export function seasonToPlayoffs(seasonSave, {
   const seeded = standings.slice(0, n).map(s => s.teamId);
   const teams = {};
   for (const id of seeded) teams[id] = seasonSave.teams[id];
-  return createPlayoffSave({
+  const rawUsers = (userTeamIds || seasonSave.userTeamIds || []).map(teamIdOf).filter(Boolean);
+  const po = createPlayoffSave({
     name: name || `${seasonSave.name} Playoffs`,
     teamIds: seeded,
     divisions: seasonSave.divisions || null,
     seriesLength,
-    userTeamIds: userTeamIds || seasonSave.userTeamIds || [],
+    userTeamIds: rawUsers.filter(id => Boolean(teams[id])),
     rules: rules || seasonSave.rules,
     sourceSeasonSlug: seasonSave.slug,
     teams,
     seed: hashSeed(`${seasonSave.seed}-playoffs`)
   });
+  const missed = rawUsers.filter(id => !teams[id]);
+  if (missed.length) po.missedPlayoffUserTeamIds = missed;
+  return po;
 }
 
 // ---------------------------------------------------------------------------
@@ -685,6 +689,47 @@ export function getNextUserGame(save) {
   return scheduledSorted(save).find(g => isUserGame(save, g)) || null;
 }
 
+export function getUserPlayoffStatus(save) {
+  const userIds = Array.isArray(save?.userTeamIds) ? save.userTeamIds : [];
+  const missedIds = Array.isArray(save?.missedPlayoffUserTeamIds) ? save.missedPlayoffUserTeamIds : [];
+  if (!save || save.kind !== 'playoffs' || !save.playoffs) {
+    return {
+      hasUserTeams: userIds.length > 0,
+      aliveTeamIds: [...userIds],
+      eliminatedTeamIds: [],
+      missedTeamIds: [],
+      allEliminated: false
+    };
+  }
+  const allSeries = (save.playoffs.rounds || []).flatMap(r => r.series || []);
+  const aliveTeamIds = [];
+  const eliminatedTeamIds = [];
+  for (const tid of userIds) {
+    const lostFinalSeries = allSeries.some(
+      s => s.status === 'final' && (s.highSeed === tid || s.lowSeed === tid) && s.winner && s.winner !== tid
+    );
+    if (lostFinalSeries) eliminatedTeamIds.push(tid);
+    else aliveTeamIds.push(tid);
+  }
+  const hasUserTeams = (userIds.length + missedIds.length) > 0;
+  return {
+    hasUserTeams,
+    aliveTeamIds,
+    eliminatedTeamIds,
+    missedTeamIds: [...missedIds],
+    allEliminated: hasUserTeams && aliveTeamIds.length === 0
+  };
+}
+
+export function getActivePlayoffRoundIndex(save) {
+  if (!save || save.kind !== 'playoffs' || !save.playoffs) return null;
+  for (let r = 0; r < save.playoffs.rounds.length; r++) {
+    const round = save.playoffs.rounds[r];
+    if (round.series.some(s => s.status === 'active')) return r;
+  }
+  return null;
+}
+
 export function isComplete(save) {
   if (save.kind === 'playoffs') return Boolean(save.playoffs && save.playoffs.champion);
   return save.schedule.length > 0 && save.schedule.every(g => g.status === 'final');
@@ -700,6 +745,7 @@ function compactResult(mehl, playedBy, swapped) {
   const sogA = swapped ? teams.home?.shotsOnGoal : teams.away?.shotsOnGoal;
   const sogH = swapped ? teams.away?.shotsOnGoal : teams.home?.shotsOnGoal;
   const ot = Boolean(mehl.wentToOvertime ?? mehl.went_overtime);
+  const tag = playedBy === 'human' ? 'human' : (playedBy === 'spectated' ? 'spectated' : 'sim');
   return {
     score_away: Number(sa) || 0,
     score_home: Number(sh) || 0,
@@ -710,7 +756,7 @@ function compactResult(mehl, playedBy, swapped) {
     loserTeamId: mehl.loserTeamId || null,
     sog_away: Number(sogA) || 0,
     sog_home: Number(sogH) || 0,
-    playedBy: playedBy === 'human' ? 'human' : 'sim',
+    playedBy: tag,
     playedAt: mehl.completedAt || nowIso(),
     threeStars: Array.isArray(mehl.threeStars)
       ? mehl.threeStars.map(s => ({ player_id: s.player_id, name: s.name, team_id: s.team_id, role: s.role, statLine: s.statLine }))
@@ -836,6 +882,9 @@ export function computeStandings(save) {
   const out = Object.values(rows).map(row => {
     row.pts = row.w * 2 + row.otl + row.t;
     row.diff = row.gf - row.ga;
+    const rawPct = row.gp > 0 ? row.pts / (row.gp * 2) : 0;
+    const ptsPct = row.gp > 0 ? Number(rawPct.toFixed(4)) : 0;
+    const ptsPctStr = row.gp > 0 ? formatPct3(rawPct) : '—';
     const seq = row._seq;
     let streak = '';
     if (seq.length) {
@@ -850,6 +899,8 @@ export function computeStandings(save) {
     const { _seq, hw, hl, hotl, aw, al, aotl, ...rest } = row;
     return {
       ...rest,
+      ptsPct,
+      ptsPctStr,
       streak,
       last10: `${c('W')}-${c('L')}-${c('O')}${t ? `-${t}` : ''}`,
       home: `${hw}-${hl}-${hotl}`,
@@ -857,35 +908,183 @@ export function computeStandings(save) {
     };
   });
   out.sort((a, b) =>
-    (b.pts - a.pts) || (b.w - a.w) || (b.diff - a.diff) || (b.gf - a.gf) || a.name.localeCompare(b.name));
+    (b.ptsPct - a.ptsPct) ||
+    (b.pts - a.pts) ||
+    (b.w - a.w) ||
+    (a.gp - b.gp) ||
+    (b.diff - a.diff) ||
+    (b.gf - a.gf) ||
+    a.name.localeCompare(b.name));
   out.forEach((r, i) => { r.rank = i + 1; });
   return out;
 }
 
-export function getLeaders(save, stat = 'pts', n = 10, { minGP = 0 } = {}) {
-  const all = Object.values(save.playerStats || {});
+export function formatPct3(v) {
+  const n = Math.max(0, Math.min(1, Number(v) || 0));
+  if (n >= 0.9995) return '1.000';
+  return n.toFixed(3).replace(/^0/, '');
+}
+
+function buildRosterMetaLookup(save) {
+  const map = new Map();
+  if (!save || !save.teams) return map;
+  for (const [teamId, spec] of Object.entries(save.teams)) {
+    if (!spec) continue;
+    const list = spec.players || spec.roster || [spec.captain, spec.forward, spec.defender, spec.goalie].filter(Boolean);
+    for (const p of (list || [])) {
+      if (!p) continue;
+      const pName = String(p.name || p.player_name || p.player_id || '').trim();
+      const pidA = String(p.player_id || p.id || pName).toLowerCase();
+      const pidB = pidA.replace(/[^a-z0-9_]+/g, '');
+      const meta = {
+        num: p.num != null ? p.num : null,
+        overall: p.overall || p.rating || null
+      };
+      if (pidA) map.set(`${teamId}|${pidA}`, meta);
+      if (pidB) map.set(`${teamId}|${pidB}`, meta);
+      if (pName) map.set(`${teamId}|${pName.toLowerCase()}`, meta);
+    }
+  }
+  return map;
+}
+
+function enrichStatRow(save, p, metaMap) {
+  const tid = p.teamId || '';
+  const k1 = `${tid}|${String(p.player_id || '').toLowerCase()}`;
+  const k2 = `${tid}|${String(p.name || '').toLowerCase()}`;
+  const meta = metaMap.get(k1) || metaMap.get(k2) || null;
+  const gp = Number(p.gp) || 0;
+  const gpG = Number(p.gpG) || 0;
+  const g = Number(p.g) || 0;
+  const a = Number(p.a) || 0;
+  const pts = Number(p.pts) || 0;
+  const sog = Number(p.sog) || 0;
+  const sa = Number(p.sa) || 0;
+  const sv = Number(p.sv) || 0;
+  const ga = Number(p.ga) || 0;
+  const svpct = gpG > 0 ? (sa > 0 ? Number((sv / sa).toFixed(4)) : 1) : 0;
+  const gaa = gpG > 0 ? Number((ga / gpG).toFixed(2)) : 0;
+  return {
+    ...p,
+    num: meta ? meta.num : null,
+    overall: meta ? meta.overall : null,
+    teamShort: tid ? teamLabel(save, tid, 'short') : '—',
+    teamName: tid ? teamLabel(save, tid, 'name') : '—',
+    isUserTeam: Array.isArray(save?.userTeamIds) && save.userTeamIds.includes(tid),
+    ptsPerGame: gp > 0 ? Number((pts / gp).toFixed(2)) : 0,
+    shPct: sog > 0 ? Number(((g / sog) * 100).toFixed(1)) : 0,
+    svpct,
+    svpctStr: gpG > 0 ? formatPct3(svpct) : '—',
+    gaa,
+    gaaStr: gpG > 0 ? gaa.toFixed(2) : '—'
+  };
+}
+
+export function getLeaders(save, stat = 'pts', n = 10, { minGP = 0, teamFilter = 'all' } = {}) {
+  const metaMap = buildRosterMetaLookup(save);
+  const userSet = new Set(save?.userTeamIds || []);
+  const all = Object.values(save.playerStats || {})
+    .filter(p => {
+      if (teamFilter === 'user') return userSet.has(p.teamId);
+      if (teamFilter && teamFilter !== 'all') return p.teamId === teamFilter;
+      return true;
+    })
+    .map(p => enrichStatRow(save, p, metaMap));
+
   let rows;
   let asc = false;
   if (stat === 'svpct' || stat === 'gaa') {
-    rows = all.filter(p => p.gpG > 0 && p.gpG >= minGP).map(p => ({
-      ...p,
-      value: stat === 'svpct'
-        ? (p.sa > 0 ? Number((p.sv / p.sa).toFixed(3)) : 1)
-        : Number((p.ga / p.gpG).toFixed(2))
-    }));
+    rows = all
+      .filter(p => p.gpG > 0 && p.gpG >= minGP && (stat !== 'svpct' || p.sa > 0 || p.gpG > 0))
+      .map(p => ({
+        ...p,
+        value: stat === 'svpct' ? Number(p.svpct.toFixed(3)) : p.gaa,
+        displayValue: stat === 'svpct' ? p.svpctStr : p.gaaStr
+      }));
     asc = stat === 'gaa';
   } else {
     const goalieStat = ['gpG', 'sa', 'sv', 'ga', 'w', 'l', 'otl', 'so'].includes(stat);
     rows = all
-      .filter(p => (goalieStat ? p.gpG > 0 : p.gp > 0) && (goalieStat ? p.gpG : p.gp) >= minGP)
-      .map(p => ({ ...p, value: Number(p[stat]) || 0 }));
+      .filter(p => {
+        if (goalieStat) return p.gpG > 0 && p.gpG >= minGP;
+        // Keep goalies off skater leaderboards unless they actually recorded a non-zero skater stat
+        if (p.role === 'G' && !(Number(p[stat]) > 0)) return false;
+        return p.gp > 0 && p.gp >= minGP;
+      })
+      .map(p => {
+        const val = Number(p[stat]) || 0;
+        return { ...p, value: val, displayValue: String(val) };
+      });
   }
   rows.sort((a, b) =>
     (asc ? a.value - b.value : b.value - a.value) ||
     (stat === 'pts' ? b.g - a.g : 0) ||
-    (a.gp - b.gp) ||
+    (stat === 'svpct' ? b.sv - a.sv : 0) ||
+    (stat === 'gaa' ? b.svpct - a.svpct : 0) ||
+    ((goalieStatForTie(stat) ? a.gpG - b.gpG : a.gp - b.gp)) ||
     a.name.localeCompare(b.name));
   return rows.slice(0, n);
+}
+
+function goalieStatForTie(stat) {
+  return ['svpct', 'gaa', 'gpG', 'sa', 'sv', 'ga', 'w', 'l', 'otl', 'so'].includes(stat);
+}
+
+export function getSkaterStats(save, { sortBy = 'pts', teamFilter = 'all', includeZeroGP = true } = {}) {
+  const metaMap = buildRosterMetaLookup(save);
+  const userSet = new Set(save?.userTeamIds || []);
+  const rows = Object.values(save?.playerStats || {})
+    .filter(p => p.role !== 'G')
+    .filter(p => includeZeroGP || (Number(p.gp) || 0) > 0)
+    .filter(p => {
+      if (teamFilter === 'user') return userSet.has(p.teamId);
+      if (teamFilter && teamFilter !== 'all') return p.teamId === teamFilter;
+      return true;
+    })
+    .map(p => enrichStatRow(save, p, metaMap));
+
+  const getVal = r => {
+    if (sortBy === 'ppg') return r.ptsPerGame;
+    if (sortBy === 'shpct') return r.shPct;
+    return Number(r[sortBy]) || 0;
+  };
+  rows.sort((a, b) =>
+    (getVal(b) - getVal(a)) ||
+    (b.pts - a.pts) ||
+    (b.g - a.g) ||
+    (a.gp - b.gp) ||
+    a.name.localeCompare(b.name));
+  rows.forEach((r, idx) => { r.rank = idx + 1; });
+  return rows;
+}
+
+export function getGoalieStats(save, { sortBy = 'svpct', teamFilter = 'all', includeZeroGP = true } = {}) {
+  const metaMap = buildRosterMetaLookup(save);
+  const userSet = new Set(save?.userTeamIds || []);
+  const rows = Object.values(save?.playerStats || {})
+    .filter(p => p.role === 'G')
+    .filter(p => includeZeroGP || (Number(p.gpG) || 0) > 0)
+    .filter(p => {
+      if (teamFilter === 'user') return userSet.has(p.teamId);
+      if (teamFilter && teamFilter !== 'all') return p.teamId === teamFilter;
+      return true;
+    })
+    .map(p => enrichStatRow(save, p, metaMap));
+
+  rows.sort((a, b) => {
+    const aPlayed = a.gpG > 0 ? 1 : 0;
+    const bPlayed = b.gpG > 0 ? 1 : 0;
+    if (bPlayed !== aPlayed) return bPlayed - aPlayed;
+    if (sortBy === 'gaa') {
+      return (a.gaa - b.gaa) || (b.svpct - a.svpct) || (b.w - a.w) || a.name.localeCompare(b.name);
+    }
+    if (sortBy === 'svpct') {
+      return (b.svpct - a.svpct) || (b.sv - a.sv) || (b.w - a.w) || a.name.localeCompare(b.name);
+    }
+    return ((Number(b[sortBy]) || 0) - (Number(a[sortBy]) || 0)) || (b.svpct - a.svpct) || (b.w - a.w) || a.name.localeCompare(b.name);
+  });
+  rows.forEach((r, idx) => { r.rank = idx + 1; });
+  return rows;
 }
 
 // ---------------------------------------------------------------------------
