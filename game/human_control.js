@@ -355,23 +355,40 @@ export class HumanControlDirector {
         s.passCharge = 0;
         p.passChargeRatio = 0;
         if (p.humanCtrl) p.humanCtrl.passCharge = 0;
-        if (!state.faceoffInput) state.faceoffInput = { left: null, right: null };
-        if (rsFaceoffFlick && !state.faceoffInput[s.side]) {
-          const [fdx, fdy] = this._stickToWorld(s, cur.rx, cur.ry);
-          const tRem = state.phaseTimer || 0;
-          const rawErr = Math.abs(tRem - 0.10) + (tRem > 0.36 ? 0.22 : 0);
-          state.faceoffInput[s.side] = {
-            errSec: rawErr,
-            dx: fdx,
-            dy: fdy,
-            back: cur.ry > 0.45 && Math.abs(cur.ry) >= Math.abs(cur.rx) * 0.7,
-            forward: cur.ry < -0.45 && Math.abs(cur.ry) >= Math.abs(cur.rx) * 0.7
-          };
-          const center =
-            state.players.find(pl => pl.team === s.side && pl.isDrawTaker && !isPlayerUnavailable(pl)) ||
-            state.players.find(pl => pl.team === s.side && pl.role === 'C' && !isPlayerUnavailable(pl)) ||
-            p;
-          if (center) center.hitAnimTimer = Math.max(center.hitAnimTimer || 0, 0.18);
+
+        const drawCenter =
+          state.players.find(pl => !pl.isRingDude && pl.team === s.side && pl.isDrawTaker && !isPlayerUnavailable(pl)) ||
+          state.players.find(pl => !pl.isRingDude && pl.team === s.side && pl.role === 'C' && !isPlayerUnavailable(pl)) ||
+          state.players.find(pl => !pl.isRingDude && pl.team === s.side && pl.role === 'F' && !isPlayerUnavailable(pl)) ||
+          null;
+        const controlsDrawTaker = !drawCenter || p.id === drawCenter.id;
+
+        if (controlsDrawTaker) {
+          if (!state.faceoffInput) state.faceoffInput = { left: null, right: null };
+          const btnDraw = passJustPressed || pressed(BTN.A) || pressed(BTN.X) || pressed(BTN.RB);
+          if ((rsFaceoffFlick || btnDraw) && !state.faceoffInput[s.side]) {
+            const useLsAim = !rsFaceoffFlick && Math.hypot(cur.mx, cur.my) > 0.35;
+            const aimX = rsFaceoffFlick ? cur.rx : (useLsAim ? cur.mx : 0);
+            const aimY = rsFaceoffFlick ? cur.ry : (useLsAim ? cur.my : 1);
+            const [fdx, fdy] = this._stickToWorld(s, aimX, aimY);
+            const tRem = state.phaseTimer || 0;
+            const rawErr = Math.abs(tRem - 0.10) + (tRem > 0.36 ? 0.22 : 0);
+            state.faceoffInput[s.side] = {
+              errSec: rawErr,
+              dx: fdx,
+              dy: fdy,
+              back: aimY > 0.45 && Math.abs(aimY) >= Math.abs(aimX) * 0.7,
+              forward: aimY < -0.45 && Math.abs(aimY) >= Math.abs(aimX) * 0.7
+            };
+            const center = drawCenter || p;
+            if (center) center.hitAnimTimer = Math.max(center.hitAnimTimer || 0, 0.18);
+            if (state.sfx) state.sfx.stickTap();
+          }
+        } else if (passJustPressed) {
+          // Human locked to Defender / Wing tapped Pass during faceoff setup: ask AI center to win it to them if won!
+          if (!state.faceoffCallTarget) state.faceoffCallTarget = { left: null, right: null };
+          state.faceoffCallTarget[s.side] = p.id;
+          p.hitAnimTimer = Math.max(p.hitAnimTimer || 0, 0.14);
           if (state.sfx) state.sfx.stickTap();
         }
         continue;

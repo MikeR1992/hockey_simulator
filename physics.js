@@ -4956,7 +4956,27 @@ export function stepSimulation(state, dt, callbacks) {
     }
     applyPenaltyFaceoffOverrides(state);
     updateRefereePosition(state, dt);
+
+    const leftActive = state.players.filter(p => !p.isRingDude && isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
+    const rightActive = state.players.filter(p => !p.isRingDude && !isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
+    const lC =
+      leftActive.find(p => p.isDrawTaker) ||
+      leftActive.find(p => p.role === 'C') ||
+      leftActive.find(p => p.role === 'F') ||
+      leftActive[0] ||
+      state.players.find(p => !p.isRingDude && isLeftSide(p.team) && !p.isGoalie);
+    const rC =
+      rightActive.find(p => p.isDrawTaker) ||
+      rightActive.find(p => p.role === 'C') ||
+      rightActive.find(p => p.role === 'F') ||
+      rightActive[0] ||
+      state.players.find(p => !p.isRingDude && !isLeftSide(p.team) && !p.isGoalie);
+
     const hasHuman = state.players.some(p => p.humanCtrl);
+    const leftDrawHuman = Boolean(lC && lC.humanCtrl);
+    const rightDrawHuman = Boolean(rC && rC.humanCtrl);
+    const anyDrawHuman = leftDrawHuman || rightDrawHuman;
+
     if (hasHuman) {
       for (const pl of state.players) {
         if (pl.hitAnimTimer > 0) pl.hitAnimTimer = Math.max(0, pl.hitAnimTimer - dt);
@@ -4967,62 +4987,58 @@ export function stepSimulation(state, dt, callbacks) {
       // Visual puck drop cue: puck hovers in ref's hand, then drops onto the dot at 0.24s -> 0.08s
       if (state.phaseTimer > 0.24) {
         state.puck.z = 2.4;
-        state.statusText = 'FACEOFF — FLICK RS ON DROP';
+        state.statusText = anyDrawHuman ? 'FACEOFF — FLICK RS ON DROP' : 'FACEOFF';
       } else {
         const dropFrac = clamp((0.24 - state.phaseTimer) / 0.16, 0, 1);
         state.puck.z = 2.4 * (1 - dropFrac * dropFrac);
-        state.statusText = 'DROP! FLICK RS!';
+        state.statusText = anyDrawHuman ? 'DROP! FLICK RS!' : 'FACEOFF';
       }
     }
     if (state.phaseTimer <= 0) {
       state.phase = 'play';
       state.puck.z = 0;
-      const leftActive = state.players.filter(p => !p.isRingDude && isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
-      const rightActive = state.players.filter(p => !p.isRingDude && !isLeftSide(p.team) && !p.isGoalie && !isPlayerUnavailable(p));
-
-      const lC =
-        leftActive.find(p => p.isDrawTaker) ||
-        leftActive.find(p => p.role === 'C') ||
-        leftActive.find(p => p.role === 'F') ||
-        leftActive[0] ||
-        state.players.find(p => !p.isRingDude && isLeftSide(p.team) && !p.isGoalie);
-      const rC =
-        rightActive.find(p => p.isDrawTaker) ||
-        rightActive.find(p => p.role === 'C') ||
-        rightActive.find(p => p.role === 'F') ||
-        rightActive[0] ||
-        state.players.find(p => !p.isRingDude && !isLeftSide(p.team) && !p.isGoalie);
 
       const fi = state.faceoffInput || null;
       state.faceoffInput = null;
+      const callTargets = state.faceoffCallTarget || null;
+      state.faceoffCallTarget = null;
       const dotName = (state.nextFaceoffDot && state.nextFaceoffDot.name) || 'Center Ice';
+
+      const sideSkill = c => {
+        if (!c) return 80;
+        const iq = (c.ratings && c.ratings.iq) || c.overall || 80;
+        const def = (c.ratings && c.ratings.defense) || c.overall || 80;
+        const str = getEffectiveSkill(c, 'strength', c.overall || 80);
+        return clamp(iq * 0.35 + def * 0.35 + str * 0.30, 50, 99);
+      };
 
       let winTeam;
       let winFi = null;
-      if (hasHuman || (fi && (fi.left || fi.right))) {
-        const sideHasHuman = sideKey => state.players.some(p => p.team === sideKey && p.humanCtrl);
-        const sideSkill = c => clamp(((c && (c.ratings.iq + c.ratings.defense) * 0.5) || 80), 50, 99);
-        const evalSideErr = (sideKey, center, input) => {
+      if (anyDrawHuman || (fi && (fi.left || fi.right))) {
+        const evalSideErr = (isCenterHuman, center, input) => {
           const sk = sideSkill(center);
           if (input) {
-            // Human timed their RS draw: closer to drop time (0.00s error) wins, with a subtle skill tiebreak
+            // Human timed their RS/button draw: closer to drop time (0.00s error) wins, with a subtle skill tiebreak
             return Math.max(0, input.errSec - (sk - 80) * 0.0012);
           }
-          if (sideHasHuman(sideKey)) {
-            // Human didn't flick RS before drop
+          if (isCenterHuman) {
+            // Human actually controlling the draw-taker didn't flick RS or press draw before drop
             return 0.52 + Math.random() * 0.18;
           }
-          // AI opponent timing error: skill-scaled bell curve around the puck drop time
+          // AI draw-taker (including an AI Captain whose human teammate is locked to Defender or Wing!):
+          // use full skill-scaled AI timing curve around the puck drop
           const maxErr = lerp(0.32, 0.12, clamp((sk - 60) / 38, 0, 1));
           return Math.abs((Math.random() + Math.random() - 1) * maxErr) + 0.015;
         };
-        const lErr = evalSideErr(leftTeamKey, lC, fi && fi.left);
-        const rErr = evalSideErr(rightTeamKey, rC, fi && fi.right);
+        const lInput = leftDrawHuman || !(fi && fi.left) ? (fi && fi.left) : (fi && fi.left);
+        const rInput = rightDrawHuman || !(fi && fi.right) ? (fi && fi.right) : (fi && fi.right);
+        const lErr = evalSideErr(leftDrawHuman, lC, lInput);
+        const rErr = evalSideErr(rightDrawHuman, rC, rInput);
         winTeam = lErr <= rErr ? leftTeamKey : rightTeamKey;
-        winFi = isLeftSide(winTeam) ? (fi && fi.left) : (fi && fi.right);
+        winFi = isLeftSide(winTeam) ? lInput : rInput;
       } else {
-        const lWeight = ((lC && (lC.ratings.iq + lC.ratings.defense)) || 160) * 0.75 + Math.random() * 115;
-        const rWeight = ((rC && (rC.ratings.iq + rC.ratings.defense)) || 160) * 0.75 + Math.random() * 115;
+        const lWeight = sideSkill(lC) * 1.5 + Math.random() * 115;
+        const rWeight = sideSkill(rC) * 1.5 + Math.random() * 115;
         winTeam = lWeight >= rWeight ? leftTeamKey : rightTeamKey;
       }
 
@@ -5034,6 +5050,9 @@ export function stepSimulation(state, dt, callbacks) {
       if (state.sfx) state.sfx.stickTap();
       const winD = mates.find(p => p.role === 'D') || mates[0];
       const winF = mates.find(p => p.role === 'F' || p.id !== (winD && winD.id)) || mates[0];
+      const winSideKey = isLeftSide(winTeam) ? 'left' : 'right';
+      const calledMateId = callTargets && callTargets[winSideKey];
+      const calledMate = calledMateId ? mates.find(m => m.id === calledMateId) : null;
 
       if (winFi && winCenter) {
         // Human won the faceoff — direct the puck where they pushed/pulled the Right Stick!
@@ -5094,6 +5113,19 @@ export function stepSimulation(state, dt, callbacks) {
             winTeam
           );
         }
+      } else if (calledMate && winCenter) {
+        // Locked human Defender/Wing called for the puck and their AI Captain won the draw!
+        const ang = Math.atan2(calledMate.y - state.puck.y, calledMate.x - state.puck.x) + (Math.random() - 0.5) * 0.10;
+        const spd = 52 + Math.random() * 10;
+        state.puck.vx = Math.cos(ang) * spd;
+        state.puck.vy = Math.sin(ang) * spd;
+        state.puck.lastTouchTeam = winTeam;
+        state.puck.passTargetId = calledMate.id;
+        state.puck.lastPasserId = winCenter.id;
+        recordTeamTouch(state.puck, winCenter);
+        if (lC) lC.pickupCooldown = 0.38;
+        if (rC) rC.pickupCooldown = 0.38;
+        onLog(`${winCenter.name} wins the draw cleanly to ${calledMate.name} (${dotName})!`, winTeam);
       } else {
         const drawRoll = Math.random();
         if (drawRoll < 0.36 && winD && winCenter) {
