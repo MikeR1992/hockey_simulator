@@ -11,11 +11,22 @@ export class HockeyAudioEngine {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
+    this.quoteBusGain = null;
+    this.quoteInput = null;
     this.enabled = true;
     this.volume = 0.75;
+    this.quoteVolume = 0.64; // Sits clearly on the ice slightly below broadcast announcers (0.96)
+    this.commentarySpeaking = false;
 
     this.whiteBuffer = null;
     this.pinkBuffer = null;
+
+    // Decoded LOTR character voice clip cache: relPath -> { buffer, normGain, duration }
+    this.quoteBufferCache = new Map();
+    this.quoteInflight = new Map();
+    this.activeQuoteSource = null;
+    this.activeQuoteEndsAt = 0;
+    this._quoteSeq = 0;
 
     // Continuous subtle skating bed
     this.skateSource = null;
@@ -48,7 +59,7 @@ export class HockeyAudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.enabled ? this.volume : 0;
 
-      // Gentle master compressor so overlapping hits + horn never clip
+      // Gentle master compressor so overlapping hits + horn + on-ice quotes never clip
       const comp = this.ctx.createDynamicsCompressor();
       comp.threshold.value = -10;
       comp.knee.value = 12;
@@ -57,6 +68,36 @@ export class HockeyAudioEngine {
       comp.release.value = 0.16;
 
       this.masterGain.connect(comp);
+
+      // Dedicated On-Ice Character Quote Bus:
+      // - High-pass at 140 Hz removes low rumble so quotes sound crisp out on the rink
+      // - Gentle -2.4 dB pocket at 2.6 kHz carves space right where Halbarad & Bilbo's +2.2 dB presence sits
+      // - Smoothly ducks slightly when announcers speak so both are clearly intelligible!
+      this.quoteBusGain = this.ctx.createGain();
+      const qTarget = this.enabled ? this.quoteVolume * (this.commentarySpeaking ? 0.68 : 1.0) : 0;
+      this.quoteBusGain.gain.value = qTarget;
+
+      const qHp = this.ctx.createBiquadFilter();
+      qHp.type = 'highpass';
+      qHp.frequency.value = 140;
+
+      const qPocket = this.ctx.createBiquadFilter();
+      qPocket.type = 'peaking';
+      qPocket.frequency.value = 2600;
+      qPocket.Q.value = 1.0;
+      qPocket.gain.value = -2.4;
+
+      const qAir = this.ctx.createBiquadFilter();
+      qAir.type = 'highshelf';
+      qAir.frequency.value = 5200;
+      qAir.gain.value = -1.2;
+
+      qHp.connect(qPocket);
+      qPocket.connect(qAir);
+      qAir.connect(this.quoteBusGain);
+      this.quoteBusGain.connect(comp);
+      this.quoteInput = qHp;
+
       comp.connect(this.ctx.destination);
 
       this._buildNoiseBuffers();
@@ -72,6 +113,8 @@ export class HockeyAudioEngine {
     this.enabled = Boolean(flag);
     if (this.enabled) {
       this.ensureContext();
+    } else {
+      this.stopQuoteClips();
     }
     this._syncMasterGain();
   }
@@ -82,6 +125,7 @@ export class HockeyAudioEngine {
   }
 
   setCommentaryDucking(isSpeaking) {
+    this.commentarySpeaking = Boolean(isSpeaking);
     this.duckFactor = isSpeaking ? 0.58 : 1.0;
     this._syncMasterGain();
   }
@@ -90,6 +134,13 @@ export class HockeyAudioEngine {
     if (this.masterGain && this.ctx) {
       const target = this.enabled ? this.volume * (this.duckFactor ?? 1.0) : 0;
       this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
+    }
+    if (this.quoteBusGain && this.ctx) {
+      // Keep character quotes clearly audible on the ice, sitting just underneath announcers when booth speaks
+      const qDuck = this.commentarySpeaking ? 0.68 : 1.0;
+      const qScale = clamp(this.volume / 0.75, 0, 1.25);
+      const qTarget = this.enabled ? this.quoteVolume * qScale * qDuck : 0;
+      this.quoteBusGain.gain.setTargetAtTime(qTarget, this.ctx.currentTime, 0.08);
     }
   }
 
@@ -610,6 +661,168 @@ export class HockeyAudioEngine {
       attack: 0.01,
       pink: true,
       delay: 0.32
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. On-Ice LOTR Character Sound Quotes (Contextual, Loudness-Balanced, Spatial)
+  // --------------------------------------------------------------------------
+  _resolveQuoteUrl(relPath) {
+    const clean = String(relPath || '').replace(/^\/+/, '');
+    const rel = `./sounds/quotes/${clean}`;
+    if (typeof import.meta !== 'undefined' && import.meta.url && /^https?:|^file:/i.test(import.meta.url)) {
+      try {
+        return new URL(rel, import.meta.url).href;
+      } catch (_) {}
+    }
+    if (typeof document !== 'undefined') {
+      try {
+        const scriptEl = document.querySelector('script[src*="hockey_sim_widget"]');
+        if (scriptEl && scriptEl.src && /\/dist\/hockey_sim_widget/i.test(scriptEl.src)) {
+          const base = scriptEl.src.replace(/\/dist\/hockey_sim_widget[^/]*$/i, '/');
+          return new URL(`sounds/quotes/${clean}`, base).href;
+        }
+      } catch (_) {}
+    }
+    return rel;
+  }
+
+  _computeQuoteNormGain(audioBuf) {
+    if (!audioBuf || typeof audioBuf.getChannelData !== 'function' || audioBuf.length <= 0) {
+      return { normGain: 1.0, duration: (audioBuf && audioBuf.duration) || 1.8 };
+    }
+    const ch = audioBuf.getChannelData(0);
+    const len = ch.length;
+    const step = Math.max(1, Math.floor(len / 8000));
+    let sumSq = 0;
+    let count = 0;
+    let peak = 0;
+    for (let i = 0; i < len; i += step) {
+      const s = Math.abs(ch[i]);
+      if (s > peak) peak = s;
+      // Ignore near-silent leading/trailing pad when measuring speech loudness
+      if (s > 0.006) {
+        sumSq += s * s;
+        count++;
+      }
+    }
+    const rms = count > 16 ? Math.sqrt(sumSq / count) : Math.max(peak * 0.35, 0.05);
+    // Normalize whispered vs shouted clips toward a consistent ~0.19 RMS target while preventing peak clipping
+    const rmsTargetGain = clamp(0.19 / Math.max(rms, 0.018), 0.38, 1.85);
+    const peakCapGain = 0.90 / Math.max(peak, 0.05);
+    return {
+      normGain: clamp(Math.min(rmsTargetGain, peakCapGain), 0.32, 1.85),
+      duration: audioBuf.duration || 1.8
+    };
+  }
+
+  async _loadQuoteEntry(relPath) {
+    if (!relPath) return null;
+    const cached = this.quoteBufferCache.get(relPath);
+    if (cached) return cached;
+    const inflight = this.quoteInflight.get(relPath);
+    if (inflight) return inflight;
+
+    const ctx = this.ensureContext();
+    if (!ctx || typeof fetch !== 'function') return null;
+
+    const url = this._resolveQuoteUrl(relPath);
+    const task = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const arr = await res.arrayBuffer();
+        const audioBuf = await ctx.decodeAudioData(arr.slice(0));
+        const { normGain, duration } = this._computeQuoteNormGain(audioBuf);
+        const entry = { buffer: audioBuf, normGain, duration };
+        this.quoteBufferCache.set(relPath, entry);
+        return entry;
+      } catch (_) {
+        return null;
+      } finally {
+        this.quoteInflight.delete(relPath);
+      }
+    })();
+
+    this.quoteInflight.set(relPath, task);
+    return task;
+  }
+
+  stopQuoteClips() {
+    this._quoteSeq = (this._quoteSeq || 0) + 1;
+    if (this.activeQuoteSource) {
+      try { this.activeQuoteSource.onended = null; } catch (_) {}
+      try { this.activeQuoteSource.stop(0); } catch (_) {}
+      try { this.activeQuoteSource.disconnect(); } catch (_) {}
+      this.activeQuoteSource = null;
+    }
+    this.activeQuoteEndsAt = 0;
+  }
+
+  playQuoteClip(relPath, panNorm = 0, gainScale = 1.0, interrupt = false) {
+    if (!this.enabled || !relPath) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.quoteInput) return;
+
+    // Never let two on-ice character quotes talk over each other
+    const now = ctx.currentTime || 0;
+    if (this.activeQuoteSource && now < (this.activeQuoteEndsAt || 0) - 0.06) {
+      if (!interrupt) return;
+      this.stopQuoteClips();
+    }
+
+    const seq = ++this._quoteSeq;
+    const safePan = clamp(Number(panNorm) || 0, -0.5, 0.5);
+    const safeScale = clamp(Number(gainScale) || 1.0, 0.45, 1.25);
+
+    this._loadQuoteEntry(relPath).then(entry => {
+      if (!entry || !entry.buffer || !this.enabled || !this.ctx || !this.quoteInput) return;
+      if (seq !== this._quoteSeq) return;
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+
+      // Stop any lingering quote source just in case
+      if (this.activeQuoteSource) {
+        try { this.activeQuoteSource.onended = null; } catch (_) {}
+        try { this.activeQuoteSource.stop(0); } catch (_) {}
+        try { this.activeQuoteSource.disconnect(); } catch (_) {}
+        this.activeQuoteSource = null;
+      }
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = entry.buffer;
+
+      const clipGain = this.ctx.createGain();
+      clipGain.gain.value = entry.normGain * safeScale;
+
+      src.connect(clipGain);
+      if (typeof this.ctx.createStereoPanner === 'function') {
+        const panner = this.ctx.createStereoPanner();
+        panner.pan.value = safePan;
+        clipGain.connect(panner);
+        panner.connect(this.quoteInput);
+      } else {
+        clipGain.connect(this.quoteInput);
+      }
+
+      this.activeQuoteSource = src;
+      this.activeQuoteEndsAt = (this.ctx.currentTime || 0) + entry.duration;
+      src.onended = () => {
+        if (this.activeQuoteSource === src) {
+          this.activeQuoteSource = null;
+          this.activeQuoteEndsAt = 0;
+        }
+        try { src.disconnect(); } catch (_) {}
+      };
+      try {
+        src.start(0);
+      } catch (_) {
+        if (this.activeQuoteSource === src) {
+          this.activeQuoteSource = null;
+          this.activeQuoteEndsAt = 0;
+        }
+      }
     });
   }
 }

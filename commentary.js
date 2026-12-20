@@ -655,6 +655,8 @@ export class CommentaryDirector {
     this.audioCtx = null;
     this.voiceGain = null;
     this.activeSource = null;
+    this._activeSources = new Set();
+    this._speechSeq = 0;
 
     // Neural TTS status: defaults to false until /api/tts/status explicitly responds 200 OK
     this.neuralAvailable = false;
@@ -842,19 +844,37 @@ export class CommentaryDirector {
     if (this.remoteQueue) this.remoteQueue.length = 0;
     this._suspendedRemoteLine = null;
     this._stopCurrentAudioOnly();
+    if (clearSubtitle && this.sfx && typeof this.sfx.stopQuoteClips === 'function') {
+      this.sfx.stopQuoteClips();
+    }
     if (clearSubtitle && this.onSubtitle) {
       this.onSubtitle(null);
     }
   }
 
   _stopCurrentAudioOnly() {
+    this._speechSeq = (this._speechSeq || 0) + 1;
+    for (const tid of this.pendingTimers) clearTimeout(tid);
+    this.pendingTimers.clear();
     if (this.currentSpeech && this.currentSpeech.cancelFn) {
       const fn = this.currentSpeech.cancelFn;
       this.currentSpeech = null;
       try { fn(); } catch (_) {}
+    } else {
+      this.currentSpeech = null;
+    }
+    if (this._activeSources && this._activeSources.size > 0) {
+      for (const s of this._activeSources) {
+        try { s.onended = null; } catch (_) {}
+        try { s.stop(); } catch (_) {}
+        try { s.disconnect(); } catch (_) {}
+      }
+      this._activeSources.clear();
     }
     if (this.activeSource) {
+      try { this.activeSource.onended = null; } catch (_) {}
       try { this.activeSource.stop(); } catch (_) {}
+      try { this.activeSource.disconnect(); } catch (_) {}
       this.activeSource = null;
     }
     this._activeBufferEndsAt = 0;
@@ -1011,20 +1031,16 @@ export class CommentaryDirector {
       return;
     }
 
+    // Enforce hard single-announcer audio mutex before starting any remote turn
+    this._stopCurrentAudioOnly();
+    const seq = ++this._speechSeq;
     let cancelled = false;
     this.currentSpeech = {
+      seq,
       priority: turn.major ? 4 : 2,
       isBanter: false,
       cancelFn: () => {
         cancelled = true;
-        if (this.activeSource) {
-          try { this.activeSource.stop(); } catch (_) {}
-          this.activeSource = null;
-        }
-        this._activeBufferEndsAt = 0;
-        if (typeof window !== 'undefined' && window.speechSynthesis) {
-          try { window.speechSynthesis.cancel(); } catch (_) {}
-        }
       }
     };
 
@@ -1033,24 +1049,26 @@ export class CommentaryDirector {
       if (ctx && ctx.state === 'suspended') {
         await ctx.resume().catch(() => {});
       }
-      if (cancelled) return;
+      if (cancelled || seq !== this._speechSeq) return;
 
       // If browser autoplay still holds AudioContext suspended (guest hasn't clicked the tab yet),
       // save this fresh line so the guest's first click/keypress plays it instead of hanging the queue!
       if (ctx && ctx.state === 'suspended') {
         this._suspendedRemoteLine = { line: turn, at: Date.now() };
-        // Prefetch the WAV into RAM cache anyway so it plays instantly on click!
         if (this.neuralAvailable !== false) {
           this._fetchNeuralAudioBuffer(turn.speaker, turn.text).catch(() => {});
         }
-        this.currentSpeech = null;
+        if (seq === this._speechSeq) this.currentSpeech = null;
         return;
       }
 
       const audioBuf = await this._fetchNeuralAudioBuffer(turn.speaker, turn.text);
-      if (cancelled) return;
+      if (cancelled || seq !== this._speechSeq) return;
 
       if (audioBuf && this.audioCtx && this.audioCtx.state === 'running') {
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
         if (this.sfx && this.sfx.setCommentaryDucking) {
           this.sfx.setCommentaryDucking(true);
         }
@@ -1058,13 +1076,15 @@ export class CommentaryDirector {
         src.buffer = audioBuf;
         src.connect(this._voiceInput || this.audioCtx.destination);
         this.activeSource = src;
+        this._activeSources.add(src);
         this._activeBufferEndsAt = this.audioCtx.currentTime + (audioBuf.duration || 0);
         src.onended = () => {
+          this._activeSources.delete(src);
           if (this.activeSource === src) {
             this.activeSource = null;
             this._activeBufferEndsAt = 0;
           }
-          if (cancelled) return;
+          if (cancelled || seq !== this._speechSeq) return;
           this.currentSpeech = null;
           if (this.sfx && this.sfx.setCommentaryDucking && (!this.remoteQueue || this.remoteQueue.length === 0)) {
             this.sfx.setCommentaryDucking(false);
@@ -1077,6 +1097,7 @@ export class CommentaryDirector {
 
       const neuralWarming = this.neuralAvailable && !this.neuralReady;
       if (!neuralWarming && typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
         const utter = new SpeechSynthesisUtterance(this._prepareSpeechText(turn.text));
         const voices = window.speechSynthesis.getVoices() || [];
         const enVoices = voices.filter(v => /^en/i.test(v.lang));
@@ -1091,7 +1112,7 @@ export class CommentaryDirector {
         }
         if (this.sfx && this.sfx.setCommentaryDucking) this.sfx.setCommentaryDucking(true);
         utter.onend = () => {
-          if (cancelled) return;
+          if (cancelled || seq !== this._speechSeq) return;
           this.currentSpeech = null;
           if (this.sfx && this.sfx.setCommentaryDucking && (!this.remoteQueue || this.remoteQueue.length === 0)) {
             this.sfx.setCommentaryDucking(false);
@@ -1099,7 +1120,7 @@ export class CommentaryDirector {
           this._advanceRemoteQueue();
         };
         utter.onerror = () => {
-          if (cancelled) return;
+          if (cancelled || seq !== this._speechSeq) return;
           this.currentSpeech = null;
           if (this.sfx && this.sfx.setCommentaryDucking) this.sfx.setCommentaryDucking(false);
           this._advanceRemoteQueue();
@@ -1108,16 +1129,22 @@ export class CommentaryDirector {
         return;
       }
 
-      this.currentSpeech = null;
-      this._advanceRemoteQueue();
+      if (seq === this._speechSeq) {
+        this.currentSpeech = null;
+        this._advanceRemoteQueue();
+      }
     })();
   }
 
   _speakTurn(turn) {
     if (this.mode === 'off' || !turn || !turn.text) {
-      this._advanceQueue();
+      this._advanceQueue(0);
       return;
     }
+
+    // Hard mutex: stop any active source, Web Speech utterance, or pending inter-turn timer first!
+    this._stopCurrentAudioOnly();
+    const seq = ++this._speechSeq;
 
     const cleanText = this._stripPartnerVocative(turn.text);
     this.lastSpokenTurnText = cleanText;
@@ -1145,12 +1172,13 @@ export class CommentaryDirector {
         : Math.min(5200, Math.max(1800, turn.text.length * 48));
       let cancelled = false;
       this.currentSpeech = {
+        seq,
         priority: turn.priority,
         isBanter: Boolean(turn.isBanter),
         cancelFn: () => { cancelled = true; }
       };
       this._scheduleTimeout(() => {
-        if (cancelled) return;
+        if (cancelled || seq !== this._speechSeq) return;
         this.currentSpeech = null;
         this._advanceQueue(turn.delayAfter ?? (isQuickMicro ? 90 : 220));
       }, readMs);
@@ -1160,18 +1188,11 @@ export class CommentaryDirector {
     // Voice mode: Neural TTS first, fallback to browser Web Speech API
     let cancelled = false;
     this.currentSpeech = {
+      seq,
       priority: turn.priority,
       isBanter: Boolean(turn.isBanter),
       cancelFn: () => {
         cancelled = true;
-        if (this.activeSource) {
-          try { this.activeSource.stop(); } catch (_) {}
-          this.activeSource = null;
-        }
-        this._activeBufferEndsAt = 0;
-        if (typeof window !== 'undefined' && window.speechSynthesis) {
-          try { window.speechSynthesis.cancel(); } catch (_) {}
-        }
       }
     };
 
@@ -1180,13 +1201,18 @@ export class CommentaryDirector {
 
     (async () => {
       const audioBuf = await this._fetchNeuralAudioBuffer(turn.speaker, turn.text);
-      if (cancelled) return;
+      if (cancelled || seq !== this._speechSeq) return;
 
       if (audioBuf && this.audioCtx) {
         if (this.audioCtx.state === 'suspended') {
           await this.audioCtx.resume().catch(() => {});
         }
-        if (cancelled) return;
+        if (cancelled || seq !== this._speechSeq) return;
+
+        // Ensure browser speechSynthesis is never left talking from an earlier warmup fallback!
+        if (typeof window !== 'undefined' && window.speechSynthesis) {
+          try { window.speechSynthesis.cancel(); } catch (_) {}
+        }
 
         if (this.sfx && this.sfx.setCommentaryDucking) {
           this.sfx.setCommentaryDucking(true);
@@ -1198,13 +1224,15 @@ export class CommentaryDirector {
         src.buffer = audioBuf;
         src.connect(this._voiceInput || this.audioCtx.destination);
         this.activeSource = src;
+        this._activeSources.add(src);
         this._activeBufferEndsAt = this.audioCtx.currentTime + (audioBuf.duration || 0);
         src.onended = () => {
+          this._activeSources.delete(src);
           if (this.activeSource === src) {
             this.activeSource = null;
             this._activeBufferEndsAt = 0;
           }
-          if (cancelled) return;
+          if (cancelled || seq !== this._speechSeq) return;
           this.currentSpeech = null;
           if (this.sfx && this.sfx.setCommentaryDucking && this.queue.length === 0) {
             this.sfx.setCommentaryDucking(false);
@@ -1219,6 +1247,7 @@ export class CommentaryDirector {
       // neural voices are truly unavailable (not while they are still warming up).
       const neuralWarming = this.neuralAvailable && !this.neuralReady;
       if (!neuralWarming && typeof window !== 'undefined' && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
         const utter = new SpeechSynthesisUtterance(this._prepareSpeechText(turn.text));
         const voices = window.speechSynthesis.getVoices() || [];
         const enVoices = voices.filter(v => /^en/i.test(v.lang));
@@ -1233,7 +1262,7 @@ export class CommentaryDirector {
         }
         if (this.sfx && this.sfx.setCommentaryDucking) this.sfx.setCommentaryDucking(true);
         utter.onend = () => {
-          if (cancelled) return;
+          if (cancelled || seq !== this._speechSeq) return;
           this.currentSpeech = null;
           if (this.sfx && this.sfx.setCommentaryDucking && this.queue.length === 0) {
             this.sfx.setCommentaryDucking(false);
@@ -1241,7 +1270,7 @@ export class CommentaryDirector {
           this._advanceQueue(turn.delayAfter ?? 240);
         };
         utter.onerror = () => {
-          if (cancelled) return;
+          if (cancelled || seq !== this._speechSeq) return;
           this.currentSpeech = null;
           if (this.sfx && this.sfx.setCommentaryDucking) this.sfx.setCommentaryDucking(false);
           this._advanceQueue(150);
@@ -1253,7 +1282,7 @@ export class CommentaryDirector {
       // Pure caption fallback if audio completely unavailable
       const fallbackMs = Math.min(4500, Math.max(1800, turn.text.length * 46));
       this._scheduleTimeout(() => {
-        if (cancelled) return;
+        if (cancelled || seq !== this._speechSeq) return;
         this.currentSpeech = null;
         this._advanceQueue(220);
       }, fallbackMs);
@@ -1266,7 +1295,21 @@ export class CommentaryDirector {
     if (delayMs <= 0) {
       this._speakTurn(next);
     } else {
-      this._scheduleTimeout(() => this._speakTurn(next), delayMs);
+      // Hold `this.currentSpeech` active across the inter-turn breath so routine micro-calls or banter
+      // can NEVER sneak into the 200ms pause between Halbarad and Bilbo and cause overlapping speech!
+      const waitSeq = ++this._speechSeq;
+      let cancelled = false;
+      this.currentSpeech = {
+        seq: waitSeq,
+        priority: next.priority,
+        isBanter: Boolean(next.isBanter),
+        isInterTurnPause: true,
+        cancelFn: () => { cancelled = true; }
+      };
+      this._scheduleTimeout(() => {
+        if (cancelled || waitSeq !== this._speechSeq) return;
+        this._speakTurn(next);
+      }, delayMs);
     }
   }
 
@@ -1291,10 +1334,15 @@ export class CommentaryDirector {
     // Major Events ONLY (Goals & 10-Minute Majors: priority >= 4 / opts.majorInterrupt) immediately interrupt
     // active speech — even mid-banter — while all routine plays, minor penalties, and whistles still respect non-interruption!
     if ((opts && opts.majorInterrupt) || priority >= 4) {
-      if (busy && curPrio < 4) {
+      if (opts && opts.majorInterrupt) {
         this._stopCurrentAudioOnly();
+        this.queue.length = 0;
+      } else {
+        if (busy && curPrio < 4) {
+          this._stopCurrentAudioOnly();
+        }
+        this.queue = this.queue.filter(q => q.priority >= 4);
       }
-      this.queue = this.queue.filter(q => q.priority >= 4);
       for (const t of turns) {
         this.queue.push({ ...t, priority: Math.max(priority, 4), isBanter: false });
       }

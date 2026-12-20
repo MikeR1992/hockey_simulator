@@ -32,6 +32,7 @@ import {
   resolveCrazinessLevel,
   RING_DUDES_ROSTER
 } from './ai.js';
+import { triggerQuoteEvent, stepAmbientQuotes } from './quotes.js';
 
 // Calibrates 1x live visual playback to authentic TV hockey broadcast pace (~18–20.5 mph skating
 // across the 200-ft rink, crisp trackable passes & shots) while keeping 100% identical game stats & balance.
@@ -806,6 +807,16 @@ export function triggerCleanShatterHit(hitter, victim, nx, ny, closingSpeed, sta
       meta: victim.shatteredMeta
     });
   }
+  triggerQuoteEvent(state, {
+    tag: 'shatter',
+    actor: hitter,
+    target: victim,
+    team: victim.team,
+    allowReferee: true,
+    allowCoach: true,
+    allowAnyPresent: true,
+    chance: 0.90
+  });
   return true;
 }
 
@@ -907,6 +918,14 @@ export function activateEmergencyVillagerSub(state, victim, onLog) {
       true
     );
   }
+  triggerQuoteEvent(state, {
+    tag: 'villager_sub',
+    actor: victim,
+    team: victim.team,
+    allowCoach: true,
+    allowAnyPresent: true,
+    chance: 0.72
+  });
   return true;
 }
 
@@ -993,6 +1012,15 @@ export function restoreHealedPlayerFromSub(state, player, onLog) {
       destination: dest
     });
   }
+  triggerQuoteEvent(state, {
+    tag: 'healed_return',
+    actor: player,
+    team: player.team,
+    allowCoach: true,
+    allowReferee: true,
+    allowAnyPresent: true,
+    chance: 0.85
+  });
   return true;
 }
 
@@ -1459,6 +1487,13 @@ export function triggerBigBenGlassEvent(state, opts = {}, onLog = null) {
   if (typeof state._onShatterEventHook === 'function') {
     state._onShatterEventHook({ stage: 'big_ben_banging', bigBen: bb });
   }
+  triggerQuoteEvent(state, {
+    tag: 'big_ben',
+    allowReferee: true,
+    allowCoach: true,
+    allowAnyPresent: true,
+    chance: 0.95
+  });
   return bb;
 }
 
@@ -2625,6 +2660,15 @@ export function triggerRingDudesInvasion(state, opts = {}, onLog = null) {
   if (typeof state._onShatterEventHook === 'function') {
     state._onShatterEventHook({ stage: 'ring_dudes_invasion', ringDudes: rd });
   }
+  triggerQuoteEvent(state, {
+    tag: 'ring_dudes',
+    team: oppSide,
+    targetRace: 'hobbit',
+    allowReferee: true,
+    allowCoach: true,
+    allowAnyPresent: true,
+    chance: 0.92
+  });
   return rd;
 }
 
@@ -3265,6 +3309,38 @@ export function initGoalCelebrationState(state, scoringSide, explicitScorerId = 
     goalieReaction: beatenGoalieReaction ? beatenGoalieReaction.id : 'disappointed_sky',
     elapsed: 0
   };
+
+  // Play either a triumphant scorer/coach celebration quote or an anguished conceded reaction
+  const beatenGoalie = state.players.find(p => p && p.team === oppSide && p.isGoalie) || null;
+  const preferConceded = Math.random() < 0.30;
+  const playedPrimary = preferConceded
+    ? triggerQuoteEvent(state, {
+        tag: 'goal_conceded',
+        actor: beatenGoalie,
+        team: oppSide,
+        allowCoach: true,
+        allowAnyPresent: true,
+        chance: 0.85
+      })
+    : triggerQuoteEvent(state, {
+        tag: 'goal_scored',
+        actor: scorer || null,
+        team: side,
+        allowCoach: true,
+        allowAnyPresent: true,
+        chance: 0.88
+      });
+  if (!playedPrimary) {
+    triggerQuoteEvent(state, {
+      tag: preferConceded ? 'goal_scored' : 'goal_conceded',
+      actor: preferConceded ? (scorer || null) : beatenGoalie,
+      team: preferConceded ? side : oppSide,
+      allowCoach: true,
+      allowAnyPresent: true,
+      chance: 0.80
+    });
+  }
+
   return state.goalCelebration;
 }
 
@@ -3371,6 +3447,15 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
       });
     }
   }
+  triggerQuoteEvent(state, {
+    tag: 'penalty_committed',
+    actor: offender,
+    team: offender.team,
+    allowReferee: true,
+    allowCoach: true,
+    allowAnyPresent: true,
+    chance: 0.88
+  });
   return true;
 }
 
@@ -3490,6 +3575,15 @@ export function callMinorPenalty(offender, callName, state, onLog, victim = null
         callName
       });
     }
+    triggerQuoteEvent(state, {
+      tag: 'wizard_lightning',
+      actor: offender,
+      team: offender.team,
+      allowReferee: true,
+      allowCoach: true,
+      allowAnyPresent: true,
+      chance: 0.96
+    });
     return true;
   } else {
     // STANDARD REFEREE (Man / Elf / Dwarf / Hobbit in stripes):
@@ -3967,6 +4061,16 @@ export function triggerMajorBrawl(attacker, victim, originKind, state, onLog) {
       iceY: brawlY
     });
   }
+  triggerQuoteEvent(state, {
+    tag: ref.type === 'wizard' ? 'wizard_lightning' : 'major_brawl',
+    actor: attacker,
+    target: victim,
+    team: attacker.team,
+    allowReferee: true,
+    allowCoach: true,
+    allowAnyPresent: true,
+    chance: 0.94
+  });
 
   return true;
 }
@@ -4582,6 +4686,8 @@ export function stepSimulation(state, dt, callbacks) {
   if (state.phase === 'final') {
     return;
   }
+
+  stepAmbientQuotes(state, dt);
 
   if (state.phase === 'intermission') {
     stepShatteredPieces(state, dt);
@@ -6122,6 +6228,17 @@ export function stepSimulation(state, dt, callbacks) {
 
             if (state.sfx) state.sfx.bodyCheck(isHeavyKnockdown ? Math.max(closingSpeed, 36) : Math.max(impactSpd, 24), nearBoards);
 
+            // Let either the heavy hitter boast or the knocked-down victim react ("Nobody tosses a dwarf!", "Not the beard!")
+            if (isHeavyKnockdown && Math.random() < 0.48) {
+              if (!triggerQuoteEvent(state, { tag: 'hit_taken', actor: victim, target: def, allowCoach: false, chance: 0.72 })) {
+                triggerQuoteEvent(state, { tag: 'hit_delivered', actor: def, target: victim, allowCoach: true, chance: 0.65 });
+              }
+            } else {
+              if (!triggerQuoteEvent(state, { tag: 'hit_delivered', actor: def, target: victim, allowCoach: true, chance: 0.52 })) {
+                triggerQuoteEvent(state, { tag: 'hit_taken', actor: victim, target: def, allowCoach: false, chance: 0.45 });
+              }
+            }
+
             carrier = null;
             break;
           } else {
@@ -6289,8 +6406,24 @@ export function stepSimulation(state, dt, callbacks) {
             state.puck.passTargetId = null;
             onLog(`${def.name} pokes the puck off ${strippedCarrier.name}'s blade!`, def.team);
           }
+          triggerQuoteEvent(state, {
+            tag: 'takeaway',
+            actor: def,
+            target: strippedCarrier,
+            allowCoach: true,
+            chance: 0.68
+          });
           carrier = null;
           break;
+        } else {
+          // Unsuccessful poke-check attempt right on the puck ("It should be mine!", "Give it to me!")
+          triggerQuoteEvent(state, {
+            tag: 'steal_attempt',
+            actor: def,
+            target: carrier,
+            allowCoach: false,
+            chance: 0.52
+          });
         }
       } else if (!canPhysicallyReachPuck && d < carrier.r + def.r + 1.35 && def.checkCooldown <= 0) {
         // Trailing / overtaking backchecker CANNOT steal the puck from behind!
@@ -6983,6 +7116,13 @@ export function stepSimulation(state, dt, callbacks) {
           const shooter = findAttackerForShot(scoringSide);
           if (shooter) state.lastFrustration = { player: shooter, reason: 'Rang the crossbar!', ttl: 6.5 };
           onLog(`CLANG! ${shooter ? shooter.name + ' rings' : 'Shot rings'} the crossbar! (No SOG)`, scoringSide, true);
+          triggerQuoteEvent(state, {
+            tag: 'close_call',
+            actor: shooter || null,
+            allowCoach: true,
+            allowAnyPresent: true,
+            chance: 0.78
+          });
           puck.isShot = false;
           puck.missedWideLogged = true;
           puck.x = crossedLeft ? goalX + 0.6 : goalX - 0.6;
@@ -7358,6 +7498,16 @@ export function stepSimulation(state, dt, callbacks) {
           if (puckSpeed > 26 && state.sfx) {
             state.sfx.save(p.saveType, puckSpeed, wasSlap);
           }
+          if (wasSlap || puckSpeed > 78 || p.saveType === 'glove') {
+            triggerQuoteEvent(state, {
+              tag: 'big_save',
+              actor: p,
+              team: p.team,
+              allowCoach: true,
+              allowAnyPresent: true,
+              chance: 0.62
+            });
+          }
           return;
         }
       } else {
@@ -7383,6 +7533,13 @@ export function stepSimulation(state, dt, callbacks) {
             p.aiTag = 'BLOCK!';
             if (state.sfx) state.sfx.save('blocker', puckSpeed, false);
             onLog(`${p.name} sacrifices the body to block the ${puckSpeed > 108 ? 'slapshot' : 'shot'}!`, p.team);
+            triggerQuoteEvent(state, {
+              tag: 'defensive_stop',
+              actor: p,
+              team: p.team,
+              allowCoach: true,
+              chance: 0.65
+            });
             return;
           }
 
@@ -7395,6 +7552,13 @@ export function stepSimulation(state, dt, callbacks) {
             }
             state.stats.steals[p.team]++;
             onLog(`${p.name} intercepts the pass!`, p.team);
+            triggerQuoteEvent(state, {
+              tag: 'takeaway',
+              actor: p,
+              team: p.team,
+              allowCoach: true,
+              chance: 0.55
+            });
           }
 
           assignPuckTo(p, state, onLog);
