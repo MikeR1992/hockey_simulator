@@ -13,9 +13,12 @@ export class HockeyAudioEngine {
     this.masterGain = null;
     this.quoteBusGain = null;
     this.quoteInput = null;
+    this.musicBusGain = null;
     this.enabled = true;
+    this.musicEnabled = this._loadStoredMusicEnabled();
     this.volume = 0.75;
-    this.quoteVolume = 0.96; // Matched ~1:1 with broadcast announcers (0.96) so character lines are clearly audible over commentary
+    this.quoteVolume = 1.15; // ~20% louder than broadcast announcers (0.96 -> 1.15) so LOTR character lines cut clearly over commentary
+    this.musicVolume = 0.44;
     this.commentarySpeaking = false;
 
     this.whiteBuffer = null;
@@ -28,6 +31,23 @@ export class HockeyAudioEngine {
     this.activeQuoteEndsAt = 0;
     this._quoteSeq = 0;
 
+    // Synchronized Menu Music playlist state (plays across host & multiplayer guests in lockstep)
+    this.menuMusicTracks = [
+      { id: 'kingdoms-on-ice', title: 'Kingdoms on Ice', file: 'kingdoms-on-ice.mp3', duration: 128.81 },
+      { id: 'arena-of-the-ice-kings', title: 'Arena of the Ice Kings', file: 'arena-of-the-ice-kings.mp3', duration: 80.06 },
+      { id: 'championship-start', title: 'Championship Start', file: 'championship-start.mp3', duration: 90.05 },
+      { id: 'championship-fanfare', title: 'Championship Fanfare', file: 'championship-fanfare.mp3', duration: 64.01 },
+      { id: 'championship-start-2', title: 'Championship Start II', file: 'championship-start-2.mp3', duration: 62.45 },
+      { id: 'championship-fanfare-2', title: 'Championship Fanfare II', file: 'championship-fanfare-2.mp3', duration: 64.13 }
+    ];
+    this.menuMusicActive = false;
+    this.menuMusicAudio = null;
+    this.menuMusicMediaNode = null;
+    this.menuMusicTrackIdx = -1;
+    this.menuMusicLocked = false;
+    this._menuMusicAnchorEpochMs = null; // shared epoch anchor (default 0 = wall-clock UTC, or host-issued epoch on track skip)
+    this._lastMenuMusicSyncAt = 0;
+
     // Continuous subtle skating bed
     this.skateSource = null;
     this.skateGain = null;
@@ -39,10 +59,22 @@ export class HockeyAudioEngine {
     this._installUnlockListeners();
   }
 
+  _loadStoredMusicEnabled() {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem('hsim_menu_music_enabled');
+        if (raw === '0' || raw === 'false') return false;
+      }
+    } catch (_) {}
+    return true;
+  }
+
   _installUnlockListeners() {
     const unlock = () => {
-      if (!this.enabled) return;
-      this.ensureContext();
+      if (this.enabled) this.ensureContext();
+      if (this.menuMusicActive && this.musicEnabled && this.enabled) {
+        this._kickMenuMusicPlayback(true);
+      }
     };
     ['pointerdown', 'click', 'keydown', 'touchstart'].forEach(evt => {
       window.addEventListener(evt, unlock, { passive: true });
@@ -69,12 +101,12 @@ export class HockeyAudioEngine {
 
       this.masterGain.connect(comp);
 
-      // Dedicated Character Quote Voice Bus:
+      // Dedicated Character Quote Voice Bus (~20% louder than booth announcers):
       // - High-pass at 130 Hz clears low background rumble from movie clips
-      // - +1.8 dB vocal presence boost at 2.1 kHz (offset from booth's 2.6 kHz peak) keeps dialogue crisp & clear alongside announcers
-      // - Dedicated transparent peak limiter directly to destination so SFX hits/horns never compress character speech
+      // - +2.4 dB vocal presence boost at 2.1 kHz (offset from booth's 2.6 kHz peak) keeps dialogue crisp & prominent over commentary
+      // - Dedicated transparent peak limiter (-1.5 dB ceiling) directly to destination so SFX hits/horns never compress character speech
       this.quoteBusGain = this.ctx.createGain();
-      const qTarget = this.enabled ? this.quoteVolume * (this.commentarySpeaking ? 0.96 : 1.0) : 0;
+      const qTarget = this.enabled ? this.quoteVolume * (this.commentarySpeaking ? 0.98 : 1.0) : 0;
       this.quoteBusGain.gain.value = qTarget;
 
       const qHp = this.ctx.createBiquadFilter();
@@ -85,20 +117,25 @@ export class HockeyAudioEngine {
       qPresence.type = 'peaking';
       qPresence.frequency.value = 2100;
       qPresence.Q.value = 0.95;
-      qPresence.gain.value = 1.8;
+      qPresence.gain.value = 2.4;
 
       const qLimiter = this.ctx.createDynamicsCompressor();
-      qLimiter.threshold.value = -3;
-      qLimiter.knee.value = 6;
-      qLimiter.ratio.value = 12;
+      qLimiter.threshold.value = -1.5;
+      qLimiter.knee.value = 5;
+      qLimiter.ratio.value = 14;
       qLimiter.attack.value = 0.002;
-      qLimiter.release.value = 0.08;
+      qLimiter.release.value = 0.07;
 
       qHp.connect(qPresence);
       qPresence.connect(this.quoteBusGain);
       this.quoteBusGain.connect(qLimiter);
       qLimiter.connect(this.ctx.destination);
       this.quoteInput = qHp;
+
+      // Dedicated Menu Music Bus (smooth fades on menu open / match drop)
+      this.musicBusGain = this.ctx.createGain();
+      this.musicBusGain.gain.value = (this.enabled && this.musicEnabled && this.menuMusicActive) ? this.musicVolume : 0;
+      this.musicBusGain.connect(this.ctx.destination);
 
       comp.connect(this.ctx.destination);
 
@@ -115,8 +152,25 @@ export class HockeyAudioEngine {
     this.enabled = Boolean(flag);
     if (this.enabled) {
       this.ensureContext();
+      if (this.menuMusicActive && this.musicEnabled) this._kickMenuMusicPlayback(true);
     } else {
       this.stopQuoteClips();
+      this._pauseMenuMusicElement();
+    }
+    this._syncMasterGain();
+  }
+
+  setMusicEnabled(flag) {
+    this.musicEnabled = Boolean(flag);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('hsim_menu_music_enabled', this.musicEnabled ? '1' : '0');
+      }
+    } catch (_) {}
+    if (this.musicEnabled && this.enabled && this.menuMusicActive) {
+      this._kickMenuMusicPlayback(true);
+    } else if (!this.musicEnabled) {
+      this._pauseMenuMusicElement();
     }
     this._syncMasterGain();
   }
@@ -138,11 +192,22 @@ export class HockeyAudioEngine {
       this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.06);
     }
     if (this.quoteBusGain && this.ctx) {
-      // Keep character quotes at ~equal volume with the announcers even when the booth is talking!
-      const qDuck = this.commentarySpeaking ? 0.96 : 1.0;
-      const qScale = clamp(this.volume / 0.75, 0, 1.25);
+      // Keep character quotes ~20% louder than the announcers even when the booth is talking!
+      const qDuck = this.commentarySpeaking ? 0.98 : 1.0;
+      const qScale = clamp(this.volume / 0.75, 0, 1.30);
       const qTarget = this.enabled ? this.quoteVolume * qScale * qDuck : 0;
       this.quoteBusGain.gain.setTargetAtTime(qTarget, this.ctx.currentTime, 0.06);
+    }
+    if (this.musicBusGain && this.ctx) {
+      const mScale = clamp(this.volume / 0.75, 0, 1.25);
+      const mTarget = (this.enabled && this.musicEnabled && this.menuMusicActive) ? this.musicVolume * mScale : 0;
+      this.musicBusGain.gain.setTargetAtTime(mTarget, this.ctx.currentTime, 0.12);
+    }
+    if (this.menuMusicAudio && !this.menuMusicMediaNode) {
+      const mScale = clamp(this.volume / 0.75, 0, 1.25);
+      this.menuMusicAudio.volume = (this.enabled && this.musicEnabled && this.menuMusicActive)
+        ? clamp(this.musicVolume * mScale, 0, 1)
+        : 0;
     }
   }
 
@@ -709,12 +774,12 @@ export class HockeyAudioEngine {
       }
     }
     const rms = count > 16 ? Math.sqrt(sumSq / count) : Math.max(peak * 0.35, 0.03);
-    // Normalize quiet movie rips (e.g. 0.02–0.05 RMS) all the way up to ~0.21 RMS to match Piper announcer loudness (~0.19–0.21 RMS),
-    // while qLimiter (-3 dB threshold, 12:1 ratio) transparently catches any isolated transient peaks!
-    const rmsTargetGain = clamp(0.215 / Math.max(rms, 0.008), 0.55, 8.5);
-    const peakCapGain = 1.22 / Math.max(peak, 0.03);
+    // Normalize quiet movie rips (e.g. 0.02–0.05 RMS) up to ~0.258 RMS (~20% louder than Piper announcer loudness ~0.19–0.21 RMS),
+    // while qLimiter (-1.5 dB threshold, 14:1 ratio) transparently catches any isolated transient peaks!
+    const rmsTargetGain = clamp(0.258 / Math.max(rms, 0.008), 0.65, 10.2);
+    const peakCapGain = 1.46 / Math.max(peak, 0.03);
     return {
-      normGain: clamp(Math.min(rmsTargetGain, peakCapGain), 0.45, 8.5),
+      normGain: clamp(Math.min(rmsTargetGain, peakCapGain), 0.55, 10.2),
       duration: audioBuf.duration || 1.8
     };
   }
@@ -776,7 +841,7 @@ export class HockeyAudioEngine {
 
     const seq = ++this._quoteSeq;
     const safePan = clamp(Number(panNorm) || 0, -0.4, 0.4);
-    const safeScale = clamp(Number(gainScale) || 1.0, 0.50, 1.40);
+    const safeScale = clamp(Number(gainScale) || 1.0, 0.50, 1.65);
 
     this._loadQuoteEntry(relPath).then(entry => {
       if (!entry || !entry.buffer || !this.enabled || !this.ctx || !this.quoteInput) return;
@@ -827,5 +892,215 @@ export class HockeyAudioEngine {
         }
       }
     });
+  }
+
+  // --------------------------------------------------------------------------
+  // 11. Synchronized Menu Music Playlist (Host + All Multiplayer Guests)
+  // --------------------------------------------------------------------------
+  _resolveMusicUrl(fileName) {
+    const clean = String(fileName || '').replace(/^\/+/, '');
+    const rel = `./sounds/music/${clean}`;
+    if (typeof import.meta !== 'undefined' && import.meta.url && /^https?:|^file:/i.test(import.meta.url)) {
+      try {
+        return new URL(rel, import.meta.url).href;
+      } catch (_) {}
+    }
+    if (typeof document !== 'undefined') {
+      try {
+        const scriptEl = document.querySelector('script[src*="hockey_sim_widget"]');
+        if (scriptEl && scriptEl.src && /\/dist\/hockey_sim_widget/i.test(scriptEl.src)) {
+          const base = scriptEl.src.replace(/\/dist\/hockey_sim_widget[^/]*$/i, '/');
+          return new URL(`sounds/music/${clean}`, base).href;
+        }
+      } catch (_) {}
+    }
+    return rel;
+  }
+
+  _totalMenuPlaylistSec() {
+    return this.menuMusicTracks.reduce((sum, t) => sum + (t.duration || 60), 0);
+  }
+
+  /**
+   * Computes the deterministic track index and playback offset (seconds) for a given
+   * shared server/UTC timestamp (`nowEpochMs`) relative to `anchorEpochMs` (default 0).
+   */
+  computeMenuMusicPosition(nowEpochMs = Date.now(), anchorEpochMs = this._menuMusicAnchorEpochMs) {
+    const total = this._totalMenuPlaylistSec();
+    const anchor = Number.isFinite(anchorEpochMs) ? anchorEpochMs : 0;
+    const elapsedSec = ((nowEpochMs - anchor) / 1000);
+    const wrapped = ((elapsedSec % total) + total) % total;
+    let acc = 0;
+    for (let i = 0; i < this.menuMusicTracks.length; i++) {
+      const d = this.menuMusicTracks[i].duration || 60;
+      if (wrapped < acc + d || i === this.menuMusicTracks.length - 1) {
+        return {
+          trackIdx: i,
+          track: this.menuMusicTracks[i],
+          offsetSec: Math.max(0, Math.min(d - 0.05, wrapped - acc)),
+          anchorEpochMs: anchor
+        };
+      }
+      acc += d;
+    }
+    return { trackIdx: 0, track: this.menuMusicTracks[0], offsetSec: 0, anchorEpochMs: anchor };
+  }
+
+  /**
+   * Returns a new `anchorEpochMs` that jumps the synchronized shared timeline
+   * directly to the start (0.0s) of the next track for everyone!
+   */
+  advanceMenuMusicAnchor(nowEpochMs = Date.now(), currentAnchorMs = this._menuMusicAnchorEpochMs) {
+    const cur = this.computeMenuMusicPosition(nowEpochMs, currentAnchorMs);
+    const nextIdx = (cur.trackIdx + 1) % this.menuMusicTracks.length;
+    let startOfNext = 0;
+    for (let i = 0; i < nextIdx; i++) {
+      startOfNext += this.menuMusicTracks[i].duration || 60;
+    }
+    const nextAnchor = Math.round(nowEpochMs - startOfNext * 1000);
+    this._menuMusicAnchorEpochMs = nextAnchor;
+    if (this.menuMusicActive) this._kickMenuMusicPlayback(true, nowEpochMs);
+    return nextAnchor;
+  }
+
+  getCurrentMenuTrackTitle() {
+    const idx = this.menuMusicTrackIdx >= 0 ? this.menuMusicTrackIdx : this.computeMenuMusicPosition().trackIdx;
+    const tr = this.menuMusicTracks[idx];
+    return tr ? tr.title : 'Kingdoms on Ice';
+  }
+
+  isMenuMusicLocked() {
+    return Boolean(this.menuMusicActive && this.enabled && this.musicEnabled && this.menuMusicLocked);
+  }
+
+  _ensureMenuMusicAudio() {
+    if (this.menuMusicAudio || typeof Audio === 'undefined') return this.menuMusicAudio;
+    const el = new Audio();
+    el.preload = 'auto';
+    el.crossOrigin = 'anonymous';
+    el.loop = false;
+    el.addEventListener('ended', () => {
+      if (this.menuMusicActive && this.enabled && this.musicEnabled) {
+        this._kickMenuMusicPlayback(true);
+      }
+    });
+    el.addEventListener('playing', () => {
+      this.menuMusicLocked = false;
+    });
+    this.menuMusicAudio = el;
+    return el;
+  }
+
+  _connectMenuMusicToWebAudio() {
+    if (!this.menuMusicAudio || this.menuMusicMediaNode || !this.ctx || !this.musicBusGain) return;
+    try {
+      this.menuMusicMediaNode = this.ctx.createMediaElementSource(this.menuMusicAudio);
+      this.menuMusicAudio.volume = 1.0;
+      this.menuMusicMediaNode.connect(this.musicBusGain);
+      this._syncMasterGain();
+    } catch (_) {
+      // Fallback to HTMLAudioElement.volume if MediaElementSource cannot attach
+    }
+  }
+
+  _pauseMenuMusicElement() {
+    if (!this.menuMusicAudio) return;
+    try {
+      if (!this.menuMusicAudio.paused) this.menuMusicAudio.pause();
+    } catch (_) {}
+  }
+
+  _kickMenuMusicPlayback(forceSeek = false, nowEpochMs = Date.now()) {
+    if (!this.menuMusicActive || !this.enabled || !this.musicEnabled) {
+      this._pauseMenuMusicElement();
+      return;
+    }
+    const el = this._ensureMenuMusicAudio();
+    if (!el) return;
+    if (this.ctx && this.ctx.state === 'running') {
+      this._connectMenuMusicToWebAudio();
+    }
+    this._syncMasterGain();
+
+    const pos = this.computeMenuMusicPosition(nowEpochMs, this._menuMusicAnchorEpochMs);
+    const wantUrl = this._resolveMusicUrl(pos.track.file);
+    const trackChanged = this.menuMusicTrackIdx !== pos.trackIdx || el.dataset.trackId !== pos.track.id;
+
+    if (trackChanged) {
+      this.menuMusicTrackIdx = pos.trackIdx;
+      el.dataset.trackId = pos.track.id;
+      el.src = wantUrl;
+      const clockDeltaMs = nowEpochMs - Date.now();
+      const seekOnMeta = () => {
+        try {
+          const livePos = this.computeMenuMusicPosition(Date.now() + clockDeltaMs, this._menuMusicAnchorEpochMs);
+          if (livePos.trackIdx !== pos.trackIdx) return;
+          const maxDur = Number.isFinite(el.duration) && el.duration > 1 ? el.duration - 0.15 : livePos.track.duration;
+          el.currentTime = clamp(livePos.offsetSec, 0, Math.max(0, maxDur));
+        } catch (_) {}
+      };
+      if (el.readyState >= 1) seekOnMeta();
+      else el.addEventListener('loadedmetadata', seekOnMeta, { once: true });
+    } else if (el.readyState >= 1) {
+      const drift = Math.abs((el.currentTime || 0) - pos.offsetSec);
+      const maxDrift = forceSeek ? 0.18 : 0.35;
+      if (drift > maxDrift && drift < (pos.track.duration || 60) - 0.7) {
+        try {
+          const maxDur = Number.isFinite(el.duration) && el.duration > 1 ? el.duration - 0.15 : pos.track.duration;
+          el.currentTime = clamp(pos.offsetSec, 0, Math.max(0, maxDur));
+        } catch (_) {}
+      }
+    }
+
+    if (el.paused) {
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          this.menuMusicLocked = false;
+        }).catch(() => {
+          this.menuMusicLocked = true;
+        });
+      }
+    }
+  }
+
+  /**
+   * Updates menu music playback & tight synchronization.
+   * @param {object} opts
+   * @param {boolean} opts.inMenu true while in main menu / Play Hub lobby / league / team select (not in live gameplay)
+   * @param {number} [opts.syncedNowMs] authoritative server/host UTC timestamp in ms
+   * @param {number|null} [opts.anchorEpochMs] shared playlist epoch anchor from host
+   */
+  syncMenuMusic({ inMenu = false, syncedNowMs = Date.now(), anchorEpochMs = undefined } = {}) {
+    const wantActive = Boolean(inMenu);
+    let anchorChanged = false;
+    if (anchorEpochMs !== undefined && anchorEpochMs !== this._menuMusicAnchorEpochMs) {
+      this._menuMusicAnchorEpochMs = anchorEpochMs;
+      anchorChanged = true;
+    }
+
+    if (!wantActive) {
+      if (this.menuMusicActive) {
+        this.menuMusicActive = false;
+        this.menuMusicLocked = false;
+        this._syncMasterGain();
+        this._pauseMenuMusicElement();
+      }
+      return;
+    }
+
+    const becameActive = !this.menuMusicActive;
+    this.menuMusicActive = true;
+    if (!this.enabled || !this.musicEnabled) {
+      this._syncMasterGain();
+      this._pauseMenuMusicElement();
+      return;
+    }
+
+    const perfNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (becameActive || anchorChanged || (perfNow - this._lastMenuMusicSyncAt >= 1200)) {
+      this._lastMenuMusicSyncAt = perfNow;
+      this._kickMenuMusicPlayback(becameActive || anchorChanged, syncedNowMs);
+    }
   }
 }

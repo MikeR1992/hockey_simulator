@@ -186,7 +186,7 @@ function sendFile(req, res, filePath, st) {
   const noCache = NO_CACHE_EXT.has(ext);
   const headers = {
     'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Content-Length': st.size,
+    'Accept-Ranges': 'bytes',
   };
   if (noCache) {
     headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0';
@@ -195,6 +195,34 @@ function sendFile(req, res, filePath, st) {
   } else {
     headers['Last-Modified'] = st.mtime.toUTCString();
   }
+
+  const rangeHeader = req.headers.range;
+  if (rangeHeader && st.size > 0) {
+    const m = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim());
+    if (m) {
+      let start = m[1] !== '' ? parseInt(m[1], 10) : 0;
+      let end = m[2] !== '' ? parseInt(m[2], 10) : st.size - 1;
+      if (m[1] === '' && m[2] !== '') {
+        start = Math.max(0, st.size - parseInt(m[2], 10));
+        end = st.size - 1;
+      }
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < st.size) {
+        end = Math.min(end, st.size - 1);
+        headers['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
+        headers['Content-Length'] = end - start + 1;
+        res.writeHead(206, headers);
+        if (req.method === 'HEAD') return res.end();
+        const stream = fs.createReadStream(filePath, { start, end });
+        stream.on('error', () => res.destroy());
+        stream.pipe(res);
+        return;
+      }
+    }
+    res.writeHead(416, { 'Content-Range': `bytes */${st.size}` });
+    return res.end();
+  }
+
+  headers['Content-Length'] = st.size;
   res.writeHead(200, headers);
   if (req.method === 'HEAD') return res.end();
   const stream = fs.createReadStream(filePath);
@@ -1419,7 +1447,7 @@ function onWsConnect(conn) {
       };
       peers.set(id, peer);
       if (role === 'host') hostId = id;
-      conn.sendText(JSON.stringify({ t: 'welcome', id, role, hostId, isLoopback }));
+      conn.sendText(JSON.stringify({ t: 'welcome', id, role, hostId, isLoopback, serverTs: Date.now() }));
       log(`+ ${peer.name} (${id}, ${role}${isLoopback ? ', local' : ''}) from ${conn.remoteAddress}`);
       broadcastPresence();
       return;

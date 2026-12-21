@@ -744,6 +744,22 @@ body.ph-guest #btnHudPause { display: none !important; }
 }
 .ph-setscore-clk { width: 58px; }
 
+.ph-music-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ph-music-pill .ph-fs-btn {
+  max-width: 215px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ph-music-pill .ph-music-skip {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
 @media (max-width: 900px) {
   .ph-ts-grid, .ph-league-grid, .ph-controls { grid-template-columns: 1fr; }
   .hud-team-name { max-width: 86px; font-size: .74rem; }

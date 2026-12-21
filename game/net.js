@@ -43,6 +43,24 @@ export class NetClient {
     this._closedByUser = false;
     this.bytesIn = 0;
     this.bytesOut = 0;
+    this.serverOffsetMs = 0;
+    this._hasServerOffset = false;
+  }
+
+  syncedNow() {
+    return Date.now() + (this._hasServerOffset ? this.serverOffsetMs : 0);
+  }
+
+  _updateServerOffset(serverTs) {
+    if (!Number.isFinite(serverTs) || serverTs <= 0) return;
+    const oneWay = this.myPing != null ? Math.max(0, this.myPing * 0.5) : 0;
+    const sample = (serverTs + oneWay) - Date.now();
+    if (!this._hasServerOffset || Math.abs(sample - this.serverOffsetMs) > 2500) {
+      this.serverOffsetMs = sample;
+      this._hasServerOffset = true;
+    } else {
+      this.serverOffsetMs = this.serverOffsetMs * 0.8 + sample * 0.2;
+    }
   }
 
   on(type, fn) {
@@ -90,12 +108,14 @@ export class NetClient {
       try { msg = JSON.parse(text); } catch (_) { return; }
       switch (msg.t) {
         case 'ping':
+          this._updateServerOffset(Number(msg.ts));
           this._sendRaw(JSON.stringify({ t: 'pong', ts: msg.ts }));
           return;
         case 'welcome':
           this.id = msg.id;
           this.role = msg.role;
           this.hostId = msg.hostId;
+          if (msg.serverTs) this._updateServerOffset(Number(msg.serverTs));
           this.connected = true;
           this.status = 'online';
           this._emit('status', this.status);

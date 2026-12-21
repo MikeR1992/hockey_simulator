@@ -53,7 +53,19 @@ const BOOTH_LABELS = {
 const SNAP_INTERVAL_MS = 33;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pingClass = ms => (ms == null ? 'ph-dot-gray' : ms < 80 ? 'ph-dot-green' : ms < 160 ? 'ph-dot-yellow' : 'ph-dot-red');
-const SFX_LOCAL_ONLY = new Set(['updateSkating', 'ensureContext', 'setEnabled', 'setVolume', 'setCommentaryDucking']);
+const SFX_LOCAL_ONLY = new Set([
+  'updateSkating',
+  'ensureContext',
+  'setEnabled',
+  'setMusicEnabled',
+  'setVolume',
+  'setCommentaryDucking',
+  'syncMenuMusic',
+  'computeMenuMusicPosition',
+  'advanceMenuMusicAnchor',
+  'getCurrentMenuTrackTitle',
+  'isMenuMusicLocked'
+]);
 
 function loadSettings() {
   const def = {
@@ -119,6 +131,7 @@ class PlayHub {
       screen: 'home',
       focus: 0,
       divMenuOpen: false,
+      musicAnchorEpochMs: 0,
       ts: { mode: 'exhibition', away: initPool.includes('buckland') ? 'buckland' : (initPool[0] || 'buckland'), home: initPool.includes('rivendell') ? 'rivendell' : (initPool[1] || initPool[0] || 'rivendell'), locked: false, title: 'Exhibition' },
       busy: null,
       league: null,
@@ -339,6 +352,11 @@ class PlayHub {
       this.model = msg.model;
       if (msg.model.matchActive && !this.guestInGame) this._guestEnterGame();
       if (!msg.model.matchActive && this.guestInGame) this._guestLeaveGame();
+      if (this.guestInGame) {
+        if (msg.model.paused && !this.visible) this.open();
+        else if (!msg.model.paused && this.visible) this.hide();
+      }
+      this._syncMenuMusic();
       this.dirty = true;
     });
     net.on('snap', msg => {
@@ -803,9 +821,45 @@ class PlayHub {
   // ==========================================================================
   // Frame hooks (called from index.html's animation loop)
   // ==========================================================================
+  _syncedNowMs() {
+    return (this.net && this.net.connected && typeof this.net.syncedNow === 'function')
+      ? this.net.syncedNow()
+      : Date.now();
+  }
+
+  _isInMenuForMusic() {
+    const classicMenu = Boolean(this.api && typeof this.api.isClassicMenuOpen === 'function' && this.api.isClassicMenuOpen());
+    if (this.mode === 'guest') {
+      const gv = this.guestView || this.model;
+      const hostInMenu = Boolean(!gv.matchActive || gv.paused);
+      return Boolean((this.visible && hostInMenu) || !this.guestInGame);
+    }
+    if (this.match && !this.visible) return false; // live match in progress (unpaused)
+    return Boolean(this.visible || classicMenu);
+  }
+
+  _syncMenuMusic() {
+    const sfx = this.api && this.api.sfx;
+    if (!sfx || typeof sfx.syncMenuMusic !== 'function') return;
+    const inMenu = this._isInMenuForMusic();
+    const anchor = this.mode === 'guest'
+      ? Number(((this.guestView || this.model).musicAnchorEpochMs) ?? 0)
+      : Number(this.model.musicAnchorEpochMs ?? 0);
+    const prevIdx = sfx.menuMusicTrackIdx;
+    sfx.syncMenuMusic({
+      inMenu,
+      syncedNowMs: this._syncedNowMs(),
+      anchorEpochMs: Number.isFinite(anchor) ? anchor : 0
+    });
+    if (inMenu && this.visible && sfx.menuMusicTrackIdx !== prevIdx) {
+      this.dirty = true;
+    }
+  }
+
   frame(rawDt) {
     if (this.mode === 'guest') {
       this._guestFrame(rawDt);
+      this._syncMenuMusic();
       this._renderIfDirty();
       return;
     }
@@ -827,6 +881,7 @@ class PlayHub {
       this.director.beginFrame(this.state, rawDt);
     }
     for (const d of this.devices.values()) d.menuPrev = d.cur;
+    this._syncMenuMusic();
     this._renderIfDirty();
     this._broadcastView();
   }
@@ -1145,6 +1200,17 @@ class PlayHub {
       }
       return;
     }
+    if (act === 'toggleMenuMusic') {
+      if (!from && this.api && this.api.sfx && typeof this.api.sfx.setMusicEnabled === 'function') {
+        const next = !this.api.sfx.musicEnabled;
+        this.api.sfx.setMusicEnabled(next);
+        if (next && this.api.unlockAudio) this.api.unlockAudio();
+        if (typeof this.api.syncMenuMusicUi === 'function') this.api.syncMenuMusicUi();
+        this._syncFocusBanner();
+        this.dirty = true;
+      }
+      return;
+    }
     if (this.mode === 'guest') {
       if (act === 'setName') return; // handled locally
       if (this.net) this.net.send({ t: 'act', act, arg });
@@ -1152,6 +1218,13 @@ class PlayHub {
     }
     const m = this.model;
     switch (act) {
+      case 'nextMusicTrack': {
+        if (this.api && this.api.sfx && typeof this.api.sfx.advanceMenuMusicAnchor === 'function') {
+          m.musicAnchorEpochMs = this.api.sfx.advanceMenuMusicAnchor(this._syncedNowMs(), m.musicAnchorEpochMs);
+          this._lastViewSent = '';
+        }
+        break;
+      }
       case 'nav': this._go(arg); break;
       case 'back': this._back(); break;
       case 'skipPres': if (this.api.isPresentationActive()) this._voteOrSkipPresentation(null, from); break;
@@ -2217,7 +2290,7 @@ class PlayHub {
   _broadcastView() {
     if (this.mode !== 'host' || !this.net || !this.net.connected || this.guestCount === 0) return;
     const now = performance.now();
-    if (now - this._lastViewAt < 100) return;
+    if (this._lastViewSent !== '' && now - this._lastViewAt < 100) return;
     const model = this._publicModel();
     const str = JSON.stringify(model);
     if (str === this._lastViewSent && now - this._lastViewAt < 3000) return;
@@ -2373,8 +2446,14 @@ class PlayHub {
     const showFocus = Boolean(inGame && hasLocalPad && unfocused);
     this.focusBanner.classList.toggle('ph-hidden', !showFocus);
     if (this.audioBanner) {
-      const audioLocked = Boolean(this.api.isAudioLocked && this.api.isAudioLocked());
-      const showAudio = Boolean(!showFocus && audioLocked && (inGame || this.mode === 'guest'));
+      const voiceLocked = Boolean(this.api.isAudioLocked && this.api.isAudioLocked());
+      const musicLocked = Boolean(this.api.sfx && this.api.sfx.isMenuMusicLocked && this.api.sfx.isMenuMusicLocked());
+      const showAudio = Boolean(!showFocus && ((voiceLocked && (inGame || this.mode === 'guest')) || musicLocked));
+      if (showAudio) {
+        this.audioBanner.textContent = musicLocked && !inGame
+          ? '🎵 Click anywhere once to start synchronized menu music & arena audio'
+          : '🔊 Click anywhere once to enable announcer voices & rink audio';
+      }
       this.audioBanner.classList.toggle('ph-hidden', !showAudio);
     }
   }
@@ -2484,6 +2563,12 @@ class PlayHub {
     }
     const editName = this._editablePlayerName();
     const nameField = `<label class="ph-name ph-name-highlight" title="Shows above your skater on the ice instead of P1"><span>🏷️ On-Ice Name</span><input id="phPlayerName" data-act="setName" maxlength="14" value="${esc(editName)}" placeholder="Enter name (replaces P1)"/></label>`;
+    const sfx = this.api && this.api.sfx;
+    const musicOn = Boolean(sfx && sfx.enabled && sfx.musicEnabled);
+    const trackTitle = (sfx && typeof sfx.getCurrentMenuTrackTitle === 'function') ? sfx.getCurrentMenuTrackTitle() : 'Kingdoms on Ice';
+    const musicCtrl = `<div class="ph-music-pill" title="Synchronized Menu Music">${
+      `<button class="ph-fs-btn" type="button" data-act="toggleMenuMusic">${musicOn ? `🎵 ${esc(trackTitle)}` : '🔇 Music: Off'}</button>`
+    }${musicOn ? `<button class="ph-fs-btn ph-music-skip" type="button" data-act="nextMusicTrack" title="Next track (synced for all players)">⏭</button>` : ''}</div>`;
     const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
     const fsBtn = `<button class="ph-fs-btn" type="button" data-act="toggleFullscreen" title="Toggle Full Screen">${isFs ? '✕ Exit Full Screen' : '⛶ Full Screen'}</button>`;
     return `
@@ -2492,6 +2577,7 @@ class PlayHub {
           <div class="ph-brand">🏒 <span>Middle-earth Hockey</span> <em>Play</em></div>
           <div class="ph-header-mid">${connHtml}</div>
           ${nameField}
+          ${musicCtrl}
           ${fsBtn}
         </header>
         ${this._renderJoinBox(m)}
@@ -3201,6 +3287,9 @@ class PlayHub {
     const s = m.settings || this.settings;
     const localImm = this.settings.immersive !== false;
     const localBooth = BOOTH_LABELS[this.settings.booth || 'voice'] || BOOTH_LABELS.voice;
+    const sfx = this.api && this.api.sfx;
+    const musicOn = Boolean(sfx && sfx.enabled && sfx.musicEnabled);
+    const trackTitle = (sfx && typeof sfx.getCurrentMenuTrackTitle === 'function') ? sfx.getCurrentMenuTrackTitle() : 'Kingdoms on Ice';
     const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
     const onOff = v => (v ? 'On' : 'Off');
     return `
@@ -3210,6 +3299,8 @@ class PlayHub {
           ${this._btn(isFs ? '✕ Exit Full Screen' : '⛶ Full Screen', 'toggleFullscreen')}
           ${this._btn(`🖥 Screen mode: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
           ${this._btn(`🎙 Commentary: ${esc(localBooth)}`, 'cycleBooth')}
+          ${this._btn(`🎵 Menu Music: ${musicOn ? `On (${esc(trackTitle)})` : 'Off'}`, 'toggleMenuMusic')}
+          ${musicOn ? this._btn('⏭ Next Menu Song (Synced)', 'nextMusicTrack') : ''}
           ${this._btn(`⏱ Game length: ${esc((GAME_LENGTHS[s.gameLength] || GAME_LENGTHS.broadcast20).label)}`, 'setting', 'gameLength')}
           ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_LABELS[s.craziness ?? 2])}`, 'setting', 'craziness')}
           ${this._btn(`Overtime: ${s.overtime ? 'Sudden death' : 'Allow ties'}`, 'setting', 'overtime')}
@@ -3221,7 +3312,7 @@ class PlayHub {
           ${this._btn(`Playoff series: best of ${s.seriesLength}`, 'setting', `seriesLength|${s.seriesLength === 7 ? 5 : s.seriesLength === 5 ? 3 : s.seriesLength === 3 ? 1 : 7}`)}
         </div>
         <p class="ph-note"><b>Craziness:</b> 0 = Regular penalties only • 1 = +10-minute Majors &amp; breaking apart / House-of-Healing comeback • 2 = +Big Ben glass crash &amp; The RingDudes fan invasion.</p>
-        <p class="ph-note">Online games skip the pre-game show. Instant replays, cutscenes, and announcer voices play for everyone (click anywhere on the page once after joining so your browser unlocks audio); cutscenes skip once more than 50% of players press Start / A.</p>
+        <p class="ph-note">Online games skip the pre-game show. Menu music, instant replays, cutscenes, and announcer voices play synchronized for everyone (click anywhere on the page once after joining so your browser unlocks audio); cutscenes skip once more than 50% of players press Start / A.</p>
         <div class="ph-controls">
           <div><h3>🎮 Xbox controller</h3><table class="ph-table">${PAD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>
           <div><h3>⌨️ Keyboard</h3><table class="ph-table">${KEYBOARD_HELP.map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('')}</table></div>
@@ -3233,6 +3324,9 @@ class PlayHub {
   _renderPause(m) {
     const localImm = this.settings.immersive !== false;
     const localBooth = BOOTH_LABELS[this.settings.booth || 'voice'] || BOOTH_LABELS.voice;
+    const sfx = this.api && this.api.sfx;
+    const musicOn = Boolean(sfx && sfx.enabled && sfx.musicEnabled);
+    const trackTitle = (sfx && typeof sfx.getCurrentMenuTrackTitle === 'function') ? sfx.getCurrentMenuTrackTitle() : 'Kingdoms on Ice';
     const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
     return `
       <div class="ph-pause">
@@ -3242,6 +3336,7 @@ class PlayHub {
           ${this._btn(isFs ? '✕ Exit Full Screen' : '⛶ Full Screen', 'toggleFullscreen')}
           ${this._btn(`🖥 Screen: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
           ${this._btn(`🎙 Commentary: ${esc(localBooth)}`, 'cycleBooth')}
+          ${this._btn(`🎵 Menu Music: ${musicOn ? `On (${esc(trackTitle)})` : 'Off'}`, 'toggleMenuMusic')}
           ${this._btn('🎮 Change sides / locked players', 'changeControls')}
           ${this._btn(`🎥 Camera: ${esc((m.settings || this.settings).camera)}`, 'setting', 'camera')}
           ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}

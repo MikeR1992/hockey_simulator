@@ -730,7 +730,7 @@ export function triggerQuoteEvent(state, ev) {
   }
 
   const panNorm = clamp((((Number.isFinite(pick.x) ? pick.x : 100) - 100) / 160), -0.28, 0.28);
-  const gainScale = isMajor ? 1.12 : 1.05;
+  const gainScale = isMajor ? 1.24 : 1.16;
   const shouldInterrupt = Boolean(
     INTERRUPT_EVENT_TAGS.has(tag) && (now - qd.lastMajorQuoteAt >= 1.6 || ev.force)
   );

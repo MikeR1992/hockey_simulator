@@ -155,6 +155,10 @@
                 <span>Arena Sound Effects</span>
                 <button id="btnMenuSound" type="button" style="height:31px">Sound: On</button>
               </label>
+              <label>
+                <span>Menu Music</span>
+                <button id="btnMenuMusic" type="button" style="height:31px">🎵 Music: On</button>
+              </label>
             </div>
           </div>
         </div>
@@ -2449,14 +2453,25 @@
     document.getElementById('menuQualitySelect').addEventListener('change', e => syncQualityPreset(e.target.value));
     document.getElementById('qualitySelect').addEventListener('change', e => syncQualityPreset(e.target.value));
 
+    function syncMenuMusicUi() {
+      const btn = document.getElementById('btnMenuMusic');
+      if (btn) btn.textContent = (sfx.enabled && sfx.musicEnabled) ? '🎵 Music: On' : '🔇 Music: Off';
+      if (playHubRef) playHubRef.dirty = true;
+    }
     function toggleSound() {
       sfx.setEnabled(!sfx.enabled);
       const txt = sfx.enabled ? 'Sound: On' : 'Sound: Off';
       document.getElementById('btnSound').textContent = txt;
       document.getElementById('btnMenuSound').textContent = txt;
+      syncMenuMusicUi();
     }
     document.getElementById('btnSound').onclick = toggleSound;
     document.getElementById('btnMenuSound').onclick = toggleSound;
+    document.getElementById('btnMenuMusic').onclick = () => {
+      sfx.setMusicEnabled(!sfx.musicEnabled);
+      syncMenuMusicUi();
+    };
+    syncMenuMusicUi();
     document.getElementById('btnBooth').onclick = e => {
       const nextMode = commentary.cycleMode();
       e.target.textContent = commentary.getModeLabel();
@@ -2948,6 +2963,8 @@
             document.getElementById('btnShowBoxScore').classList.remove('hidden');
             renderAndOpenBoxScoreModal(result);
           },
+          isClassicMenuOpen: () => appMode === 'menu',
+          syncMenuMusicUi,
           setHubContinueVisible,
           syncCrazinessUi: syncCrazinessBtn
         });
@@ -2993,6 +3010,8 @@
       // Play Hub: controllers, menus, networking (host) / snapshot smoothing (guest)
       if (playHubRef) {
         try { playHubRef.frame(rawDt); } catch (err) { console.error('PlayHub frame error', err); }
+      } else if (!isMehlEmbed) {
+        sfx.syncMenuMusic({ inMenu: appMode === 'menu', syncedNowMs: Date.now() });
       }
 
       // Stay completely idle on Main Menu so zero GPU/CPU is burned before choosing a mode
