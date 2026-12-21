@@ -7020,19 +7020,27 @@ export function stepSimulation(state, dt, callbacks) {
           const opps = state.players.filter(
             pl => pl.team !== carrier.team && !pl.isGoalie && !isPlayerUnavailable(pl)
           );
-          let outX = 100;
-          let outY = exitTopSide < 0 ? 64 : 36;
+          const attackDir = carrier.team === 'left' ? 1 : -1;
+          const inOffHalf = carrier.team === 'left' ? refX > 105 : refX < 95;
+          let outX = inOffHalf ? (carrier.team === 'left' ? 182.0 : 18.0) : clamp(refX + attackDir * 28.0, 26.0, 174.0);
+          let outY = exitTopSide < 0 ? 18.0 : 82.0;
           if (nearBehindCage) {
             outX = refX < 100 ? 30.0 : 170.0;
             outY = exitTopSide < 0 ? 18.0 : 82.0;
           } else if (mates.length > 0) {
-            const bestMate = [...mates].sort((a, b) => {
-              const clearA = opps.reduce((m, o) => Math.min(m, Math.hypot(o.x - a.x, o.y - a.y)), 99);
-              const clearB = opps.reduce((m, o) => Math.min(m, Math.hypot(o.x - b.x, o.y - b.y)), 99);
-              return clearB - clearA;
-            })[0];
-            outX = bestMate.x;
-            outY = bestMate.y;
+            const safeMates = mates
+              .map(m => {
+                const dist = Math.hypot(m.x - carrier.x, m.y - carrier.y);
+                const clear = opps.reduce((best, o) => Math.min(best, Math.hypot(o.x - m.x, o.y - m.y)), 99);
+                const isBack = (m.x - carrier.x) * attackDir < -1.0;
+                return { m, dist, clear, isBack };
+              })
+              .filter(c => c.isBack ? (c.dist >= 23.0 && c.clear >= 21.5) : (c.dist >= 17.0 && c.clear >= 13.5))
+              .sort((a, b) => b.clear - a.clear);
+            if (safeMates.length > 0) {
+              outX = safeMates[0].m.x;
+              outY = safeMates[0].m.y;
+            }
           }
           carrier.pickupCooldown = 0.72;
           carrier.behindNetTimer = 2.5;
