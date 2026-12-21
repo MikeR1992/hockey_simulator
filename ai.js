@@ -2569,7 +2569,10 @@ export function updateGoalieAI(g, state, onWhistle) {
   const isLeft = isLeftSide(g.team);
   const homeX = getOwnGoalX(g.team);
   const forwardBase = isLeft ? 0 : Math.PI;
-  const puckBehindMyNet = isLeft ? puck.x < homeX - 0.35 : puck.x > homeX + 0.35;
+  // Hysteresis: once hugging the post, require the puck to clearly leave the sharp-angle zone before releasing
+  const wasHugging = Boolean(g.postHugMode);
+  const behindThresh = wasHugging ? -0.45 : 0.35;
+  const puckBehindMyNet = isLeft ? puck.x < homeX - behindThresh : puck.x > homeX + behindThresh;
 
   const relAngleFromGoal = isLeft
     ? Math.atan2(puck.y - 50, puck.x - homeX)
@@ -2577,9 +2580,9 @@ export function updateGoalieAI(g, state, onWhistle) {
   const sharpCornerAngle =
     !puckBehindMyNet &&
     !puck.isShot &&
-    Math.abs(puck.x - homeX) < 30.0 &&
-    Math.abs(puck.y - 50) > 16.0 &&
-    Math.abs(relAngleFromGoal) > Math.PI * 0.38;
+    Math.abs(puck.x - homeX) < (wasHugging ? 32.5 : 30.0) &&
+    Math.abs(puck.y - 50) > (wasHugging ? 14.5 : 16.0) &&
+    Math.abs(relAngleFromGoal) > Math.PI * (wasHugging ? 0.35 : 0.38);
 
   if ((puckBehindMyNet || sharpCornerAngle) && state.phase !== 'goal') {
     const puckTop = resolveStableTopHalf(puck, 3.0);
@@ -2595,7 +2598,11 @@ export function updateGoalieAI(g, state, onWhistle) {
     g.postHugSide = puckTop ? -1 : 1;
     // Slightly angle chest toward the active post without ever turning backward toward the net!
     const postYaw = (puckTop ? -1 : 1) * (isLeft ? 0.28 : -0.28);
-    g.facing = forwardBase + postYaw;
+    const curF = Number.isFinite(g.facing) ? g.facing : forwardBase;
+    let pTurn = (forwardBase + postYaw) - curF;
+    while (pTurn > Math.PI) pTurn -= Math.PI * 2;
+    while (pTurn < -Math.PI) pTurn += Math.PI * 2;
+    g.facing = curF + clamp(pTurn * 0.30, -0.11, 0.11);
   } else {
     g.postHugMode = null;
     g.postHugSide = 0;
@@ -2671,14 +2678,26 @@ export function updateGoalieAI(g, state, onWhistle) {
 
     // Goalies NEVER turn around backward to track a puck once it gets past them!
     const puckPastGoalie = isLeft ? puck.x <= g.x + 0.8 : puck.x >= g.x - 0.8;
-    if (state.phase === 'goal' || puckPastGoalie) {
-      g.facing = forwardBase;
+    let desiredFacing;
+    if (puck.owner === g) {
+      // Holding/covering the puck: the held puck sits in the glove at an offset that depends on facing,
+      // so aiming at it would chase itself (flicker). Hold the current angle, easing gently square to the play.
+      desiredFacing = g.facing ?? forwardBase;
+    } else if (state.phase === 'goal' || puckPastGoalie) {
+      desiredFacing = forwardBase;
     } else if (isLeft) {
-      g.facing = clamp(Math.atan2(puck.y - g.y, Math.max(1.2, puck.x - g.x)), -Math.PI * 0.38, Math.PI * 0.38);
+      desiredFacing = clamp(Math.atan2(puck.y - g.y, Math.max(2.4, puck.x - g.x)), -Math.PI * 0.38, Math.PI * 0.38);
     } else {
-      const rel = clamp(Math.atan2(puck.y - g.y, Math.max(1.2, g.x - puck.x)), -Math.PI * 0.38, Math.PI * 0.38);
-      g.facing = Math.PI - rel;
+      const rel = clamp(Math.atan2(puck.y - g.y, Math.max(2.4, g.x - puck.x)), -Math.PI * 0.38, Math.PI * 0.38);
+      desiredFacing = Math.PI - rel;
     }
+    // Rate-limited, smoothed turning (no frame-to-frame snapping between angles)
+    const curFacing = Number.isFinite(g.facing) ? g.facing : forwardBase;
+    let turn = desiredFacing - curFacing;
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    const step = clamp(turn * 0.30, -0.11, 0.11);
+    g.facing = Math.abs(turn) < 0.004 ? desiredFacing : curFacing + step;
   }
 
   if (puck.owner === g) {
