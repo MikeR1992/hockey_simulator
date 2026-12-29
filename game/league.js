@@ -78,7 +78,9 @@ import {
   MEHL_FRANCHISE_ORDER,
   MEHL_FRANCHISE_TEAMS,
   getDivisionForTeam,
-  normalizeEnabledDivisions
+  getTeamIdsForDivisions,
+  normalizeEnabledDivisions,
+  normalizeTeamSpec
 } from '../mehl_bridge.js';
 import { DEFAULT_TEAMS } from '../ai.js';
 
@@ -187,7 +189,9 @@ export function resolveTeamSpec(teamIdOrSpec) {
 }
 
 function teamLabel(save, teamId, field = 'short') {
-  const t = save.teams && save.teams[teamId];
+  const t = (save?.teams && save.teams[teamId]) ||
+    (save?.franchiseTeams && save.franchiseTeams[teamId]) ||
+    MEHL_FRANCHISE_TEAMS[teamId];
   if (!t) return String(teamId || '?').toUpperCase();
   if (field === 'short') return String(t.short || t.abbreviation || teamId.slice(0, 3)).toUpperCase();
   return String(t.name || (t.home && t.team_name ? `${t.home} ${t.team_name}` : t.team_name) || teamId);
@@ -322,6 +326,426 @@ export function generateSchedule(teamIds, gamesPerTeam = 16, seed = Date.now()) 
 // ---------------------------------------------------------------------------
 // Save creation
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 4-Round Snake Fantasy Draft (3 Skaters + 1 Goalie per active team)
+// ---------------------------------------------------------------------------
+export const FANTASY_DRAFT_ROUNDS = 4;
+
+function buildSnakeSlots(draftOrder, rounds = FANTASY_DRAFT_ROUNDS, userTeamIds = []) {
+  const n = draftOrder.length;
+  const userSet = new Set(userTeamIds || []);
+  const slots = [];
+  let pickNumber = 0;
+  for (let r = 0; r < rounds; r++) {
+    const rev = (r % 2) === 1;
+    for (let i = 0; i < n; i++) {
+      const orderIdx = rev ? (n - 1 - i) : i;
+      const pickIndex = pickNumber;
+      pickNumber++;
+      const teamId = draftOrder[orderIdx];
+      slots.push({
+        pickIndex,
+        pickNumber,
+        round: r + 1,
+        pickInRound: i + 1,
+        slotInRound: i + 1,
+        direction: rev ? 'reverse' : 'forward',
+        teamId,
+        isHuman: userSet.has(teamId),
+        isSnakeTurn: i === 0 && r > 0
+      });
+    }
+  }
+  return slots;
+}
+
+function extractRawPlayerFromTeam(rawTeam, normPlayer, origTeamId, origTeamName, origTeamShort) {
+  const rawList = (rawTeam && (rawTeam.players || rawTeam.roster)) || [];
+  const matchRaw = rawList.find(rp => {
+    const rpid = String(rp.player_id || rp.id || rp.name || '').toLowerCase().replace(/[^a-z0-9_]+/g, '');
+    return rpid === normPlayer.player_id || String(rp.name || '').toLowerCase() === normPlayer.name.toLowerCase();
+  }) || {};
+  return {
+    poolId: `${origTeamId}__${normPlayer.player_id}`,
+    player_id: normPlayer.player_id,
+    name: normPlayer.name,
+    origTeamId,
+    origTeamName,
+    origTeamShort,
+    origRole: normPlayer.role, // 'C' | 'F' | 'D' | 'G'
+    naturalRole: normPlayer.role,
+    isGoalie: Boolean(normPlayer.isGoalie || normPlayer.role === 'G'),
+    position: normPlayer.position,
+    overall: normPlayer.overall,
+    rating: normPlayer.overall,
+    num: normPlayer.num,
+    race: normPlayer.race,
+    hand: normPlayer.hand,
+    style: normPlayer.style,
+    spec: {
+      race: normPlayer.race || '',
+      style: normPlayer.style || ''
+    },
+    special_ability: normPlayer.special_ability || matchRaw.special_ability || null,
+    ability_effect: normPlayer.ability_effect || matchRaw.ability_effect || null,
+    skillDeltas: Array.isArray(normPlayer.skillDeltas)
+      ? [...normPlayer.skillDeltas]
+      : (Array.isArray(matchRaw.skillDeltas) ? [...matchRaw.skillDeltas] : null),
+    look: clone(normPlayer.look || matchRaw.look || null),
+    build: clone(matchRaw.build || normPlayer.build || null),
+    model: normPlayer.model || matchRaw.model || null,
+    skills: clone(normPlayer.skills || null),
+    ratings: clone(normPlayer.ratings || null)
+  };
+}
+
+export function createFantasyDraftState({
+  teamIds = MEHL_FRANCHISE_ORDER,
+  divisions = null,
+  userTeamIds = [],
+  seed = Date.now(),
+  randomizeOrder = true
+} = {}) {
+  const { teams: baseTeams, ids } = buildTeamsMap(teamIds, null);
+  if (ids.length < 2) throw new Error('Fantasy Draft requires at least 2 active teams');
+  const rng = makeRng(seed);
+  const draftOrder = randomizeOrder ? shuffleInPlace(ids.slice(), rng) : ids.slice();
+
+  const pool = [];
+  for (const tid of ids) {
+    const rawTeam = baseTeams[tid];
+    const normTeam = normalizeTeamSpec(rawTeam, tid);
+    const tName = teamLabel({ teams: baseTeams }, tid, 'name');
+    const tShort = teamLabel({ teams: baseTeams }, tid, 'short');
+    for (const np of (normTeam.players || []).slice(0, 4)) {
+      pool.push(extractRawPlayerFromTeam(rawTeam, np, tid, tName, tShort));
+    }
+  }
+  pool.sort((a, b) => (b.overall - a.overall) || (Number(a.isGoalie) - Number(b.isGoalie)) || a.name.localeCompare(b.name));
+
+  const rosters = Object.fromEntries(ids.map(id => [id, []]));
+  const validUsers = (userTeamIds || []).map(teamIdOf).filter(id => Boolean(baseTeams[id]));
+  const slots = buildSnakeSlots(draftOrder, FANTASY_DRAFT_ROUNDS, validUsers);
+
+  return {
+    seed: hashSeed(seed),
+    rounds: FANTASY_DRAFT_ROUNDS,
+    totalPicks: slots.length,
+    divisions: Array.isArray(divisions) && divisions.length ? normalizeEnabledDivisions(divisions) : inferDivisionsFromTeams(ids),
+    teamIds: ids,
+    userTeamIds: validUsers,
+    draftOrder,
+    baseTeams,
+    slots,
+    pickSlots: slots,
+    currentIndex: 0,
+    currentPickIndex: 0,
+    pool,
+    draftedPoolIds: {},
+    draftedIds: new Set(),
+    rosters,
+    picks: [],
+    complete: false
+  };
+}
+
+export function rerollFantasyDraftOrder(draft, newSeed = Date.now()) {
+  if (!draft || draft.picks.length > 0) return draft;
+  const rng = makeRng(newSeed);
+  draft.seed = hashSeed(newSeed);
+  draft.draftOrder = shuffleInPlace(draft.teamIds.slice(), rng);
+  const slots = buildSnakeSlots(draft.draftOrder, draft.rounds || FANTASY_DRAFT_ROUNDS, draft.userTeamIds || []);
+  draft.slots = slots;
+  draft.pickSlots = slots;
+  draft.totalPicks = slots.length;
+  draft.currentIndex = 0;
+  draft.currentPickIndex = 0;
+  return draft;
+}
+
+export function getDraftCurrentSlot(draft) {
+  if (!draft || draft.complete || draft.currentIndex >= draft.slots.length) return null;
+  return draft.slots[draft.currentIndex] || null;
+}
+
+export function isPlayerEligibleForDraftTeam(draft, teamId, player) {
+  if (!draft || !player || draft.draftedPoolIds[player.poolId]) return false;
+  const roster = draft.rosters[teamId] || [];
+  if (roster.length >= 4) return false;
+  const hasGoalie = roster.some(p => p.isGoalie);
+  const skaterCount = roster.filter(p => !p.isGoalie).length;
+  if (player.isGoalie) return !hasGoalie;
+  if (!hasGoalie && skaterCount >= 3) return false; // final slot must be a Goalie!
+  return skaterCount < 3;
+}
+
+export function getDraftEligiblePool(draft, teamId = null, { filter = 'all', search = '' } = {}) {
+  if (!draft) return [];
+  const slot = getDraftCurrentSlot(draft);
+  const tid = teamId || (slot && slot.teamId);
+  const q = String(search || '').trim().toLowerCase();
+  return draft.pool.filter(p => {
+    if (draft.draftedPoolIds[p.poolId]) return false;
+    if (tid && !isPlayerEligibleForDraftTeam(draft, tid, p)) return false;
+    if (filter === 'skaters' && p.isGoalie) return false;
+    if (filter === 'G' && !p.isGoalie) return false;
+    if ((filter === 'C' || filter === 'F' || filter === 'D') && p.naturalRole !== filter) return false;
+    if (q) {
+      const hay = `${p.name} ${p.origTeamName} ${p.origTeamShort} ${p.naturalRole} ${p.race || ''} ${p.style || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+export function chooseCpuFantasyPick(draft, explicitTeamId = null) {
+  const slot = getDraftCurrentSlot(draft);
+  if (!slot && !explicitTeamId) return null;
+  const teamId = explicitTeamId || slot.teamId;
+  const eligible = getDraftEligiblePool(draft, teamId);
+  if (!eligible.length) return null;
+
+  const roster = draft.rosters[teamId] || [];
+  const skaters = roster.filter(p => !p.isGoalie);
+  const hasNatC = skaters.some(p => p.origRole === 'C');
+  const hasNatF = skaters.some(p => p.origRole === 'F');
+  const hasNatD = skaters.some(p => p.origRole === 'D');
+  const roundNum = slot ? slot.round : (roster.length + 1);
+  const pickNum = slot ? slot.pickNumber : 1;
+  const rng = makeRng(hashSeed(`${draft.seed}-pick-${pickNum}-${teamId}`));
+
+  let best = eligible[0];
+  let bestScore = -Infinity;
+  for (const p of eligible) {
+    let sc = Number(p.overall) || 80;
+    if (!p.isGoalie) {
+      if (p.origRole === 'D') sc += hasNatD ? -1.1 : 2.3;
+      else if (p.origRole === 'C') sc += hasNatC ? 0.0 : 1.5;
+      else if (p.origRole === 'F') sc += hasNatF ? 0.0 : 1.2;
+    } else {
+      if (roundNum === 1) sc += p.overall >= 93 ? 0.4 : -1.4;
+      else if (roundNum === 2) sc += 0.4;
+      else if (roundNum === 3) sc += 1.5;
+    }
+    sc += (rng() - 0.5) * 2.1;
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = p;
+    }
+  }
+  return best;
+}
+
+export function makeFantasyDraftPick(draft, poolIdOrPlayerId, pickedBy = 'human') {
+  const slot = getDraftCurrentSlot(draft);
+  if (!slot) throw new Error('Fantasy Draft is already complete');
+  const key = String(poolIdOrPlayerId || '').trim();
+  const keyClean = key.toLowerCase();
+  const player = draft.pool.find(
+    p => !draft.draftedPoolIds[p.poolId] && (p.poolId === key || p.player_id.toLowerCase() === keyClean)
+  );
+  if (!player) throw new Error(`Player not available in draft pool: ${poolIdOrPlayerId}`);
+  if (!isPlayerEligibleForDraftTeam(draft, slot.teamId, player)) {
+    const roster = draft.rosters[slot.teamId] || [];
+    const hasG = roster.some(p => p.isGoalie);
+    throw new Error(hasG ? 'This team already drafted a Goalie — pick a Skater!' : 'This team already has 3 Skaters — final pick must be a Goalie!');
+  }
+
+  draft.draftedPoolIds[player.poolId] = slot.teamId;
+  if (draft.draftedIds && typeof draft.draftedIds.add === 'function') {
+    draft.draftedIds.add(player.poolId);
+  }
+  const draftedCopy = {
+    ...clone(player),
+    draftRound: slot.round,
+    draftPickNumber: slot.pickNumber,
+    draftPickInRound: slot.pickInRound,
+    draftPick: {
+      round: slot.round,
+      pickNumber: slot.pickNumber,
+      slotInRound: slot.slotInRound,
+      naturalRole: player.naturalRole
+    }
+  };
+  draft.rosters[slot.teamId].push(draftedCopy);
+  const pickRec = {
+    pickIndex: slot.pickIndex,
+    pickNumber: slot.pickNumber,
+    round: slot.round,
+    pickInRound: slot.pickInRound,
+    slotInRound: slot.slotInRound,
+    teamId: slot.teamId,
+    poolId: player.poolId,
+    player_id: player.player_id,
+    name: player.name,
+    origTeamId: player.origTeamId,
+    origTeamShort: player.origTeamShort,
+    origRole: player.origRole,
+    naturalRole: player.naturalRole,
+    isGoalie: player.isGoalie,
+    overall: player.overall,
+    pickedBy: pickedBy || (slot.isHuman ? 'human' : 'cpu')
+  };
+  draft.picks.push(pickRec);
+
+  draft.currentIndex += 1;
+  draft.currentPickIndex = draft.currentIndex;
+  if (draft.currentIndex >= draft.slots.length) {
+    draft.complete = true;
+  }
+  return pickRec;
+}
+
+export function stepCpuFantasyDraftPick(draft) {
+  const choice = chooseCpuFantasyPick(draft);
+  if (!choice) return null;
+  return makeFantasyDraftPick(draft, choice.poolId, 'cpu');
+}
+
+export function autoAdvanceFantasyDraft(draft, { stopAtUserTeam = true, maxSteps = 2000 } = {}) {
+  const made = [];
+  const userSet = new Set(draft?.userTeamIds || []);
+  let safety = 0;
+  while (draft && !draft.complete && safety++ < maxSteps) {
+    const slot = getDraftCurrentSlot(draft);
+    if (!slot) break;
+    if (stopAtUserTeam && userSet.has(slot.teamId)) break;
+    const picked = stepCpuFantasyDraftPick(draft);
+    if (!picked) break;
+    made.push(picked);
+  }
+  return made;
+}
+
+/**
+ * Assigns up to 4 drafted players (3 Skaters + 1 Goalie) cleanly into `[C, F, D, G]` lineup slots
+ * while preserving every player's true attributes, look, 3D model, race, and voice identity.
+ */
+export function assignDraftedTeamLineup(draftedPlayers = []) {
+  const list = clone(draftedPlayers || []);
+  const goalie = list.find(p => p.isGoalie) || null;
+  const skaters = list.filter(p => !p.isGoalie);
+
+  const defSuitability = p => {
+    const sk = p.skills || {};
+    const chk = Number(sk.checking ?? p.overall ?? 80);
+    const str = Number(sk.strength ?? p.overall ?? 80);
+    const acc = Number(sk.shotAccuracy ?? p.overall ?? 80);
+    return (p.origRole === 'D' ? 1000 : 0) + chk * 0.65 + str * 0.35 - acc * 0.18;
+  };
+  const capSuitability = p => {
+    const sk = p.skills || {};
+    const str = Number(sk.strength ?? p.overall ?? 80);
+    const ctl = Number(sk.puckControl ?? p.overall ?? 80);
+    return (p.origRole === 'C' ? 1000 : 0) + (Number(p.overall) || 80) * 0.55 + str * 0.25 + ctl * 0.20;
+  };
+
+  let defPlayer = null;
+  let capPlayer = null;
+  let fwdPlayer = null;
+
+  if (skaters.length >= 3) {
+    const byDef = skaters.slice().sort((a, b) => defSuitability(b) - defSuitability(a));
+    defPlayer = byDef[0];
+    const rem = skaters.filter(p => p !== defPlayer).sort((a, b) => capSuitability(b) - capSuitability(a));
+    capPlayer = rem[0];
+    fwdPlayer = rem[1];
+  } else {
+    for (const p of skaters) {
+      if (!defPlayer && p.origRole === 'D') defPlayer = p;
+      else if (!capPlayer && p.origRole === 'C') capPlayer = p;
+      else if (!fwdPlayer && p.origRole === 'F') fwdPlayer = p;
+    }
+    for (const p of skaters) {
+      if (p === defPlayer || p === capPlayer || p === fwdPlayer) continue;
+      if (!capPlayer) capPlayer = p;
+      else if (!fwdPlayer) fwdPlayer = p;
+      else if (!defPlayer) defPlayer = p;
+    }
+  }
+
+  const usedNums = new Set();
+  const toSavedSpec = (p, roleCode, posName) => {
+    if (!p) return null;
+    let num = Number(p.num) || (roleCode === 'G' ? 30 : 10);
+    while (usedNums.has(num)) {
+      num = ((num + 7) % 97) + 2;
+    }
+    usedNums.add(num);
+    const out = {
+      player_id: p.player_id,
+      name: p.name,
+      role: roleCode,
+      position: posName,
+      isCaptain: roleCode === 'C',
+      rating: p.overall,
+      overall: p.overall,
+      num,
+      race: p.race || 'man',
+      hand: p.hand || 'R',
+      style: p.style || 'balanced'
+    };
+    if (p.origTeamId) out.origTeamId = p.origTeamId;
+    if (p.origTeamShort) out.origTeamShort = p.origTeamShort;
+    if (p.origRole) out.origRole = p.origRole;
+    if (p.draftRound) out.draftRound = p.draftRound;
+    if (p.draftPick && typeof p.draftPick === 'object') {
+      out.draftPick = clone(p.draftPick);
+    } else if (p.draftPickNumber || p.draftPick) {
+      out.draftPick = {
+        round: p.draftRound || 1,
+        pickNumber: p.draftPickNumber || p.draftPick,
+        naturalRole: p.naturalRole || p.origRole || roleCode
+      };
+    }
+    if (p.special_ability) out.special_ability = p.special_ability;
+    if (p.ability_effect) out.ability_effect = p.ability_effect;
+    if (Array.isArray(p.skillDeltas)) out.skillDeltas = [...p.skillDeltas];
+    if (p.look) out.look = clone(p.look);
+    if (p.build) out.build = clone(p.build);
+    if (p.model) out.model = p.model;
+    return out;
+  };
+
+  return {
+    slots: {
+      C: toSavedSpec(capPlayer, 'C', 'captain'),
+      F: toSavedSpec(fwdPlayer, 'F', 'forward'),
+      D: toSavedSpec(defPlayer, 'D', 'defender'),
+      G: toSavedSpec(goalie, 'G', 'goalie')
+    },
+    players: [
+      toSavedSpec(capPlayer, 'C', 'captain'),
+      toSavedSpec(fwdPlayer, 'F', 'forward'),
+      toSavedSpec(defPlayer, 'D', 'defender'),
+      toSavedSpec(goalie, 'G', 'goalie')
+    ].filter(Boolean)
+  };
+}
+
+export function finalizeFantasyDraftTeams(draft) {
+  if (!draft || !draft.complete) throw new Error('Fantasy Draft is not complete yet');
+  const out = {};
+  for (const tid of draft.teamIds) {
+    const base = clone(draft.baseTeams[tid]);
+    const assigned = assignDraftedTeamLineup(draft.rosters[tid] || []);
+    if (assigned.players.length !== 4) {
+      throw new Error(`Drafted roster for ${tid} is incomplete (${assigned.players.length}/4)`);
+    }
+    delete base.captain;
+    delete base.forward;
+    delete base.defender;
+    delete base.goalie;
+    delete base.roster;
+    base.players = assigned.players;
+    out[tid] = base;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Save creation & multi-season Franchise lifecycle
+// ---------------------------------------------------------------------------
 function inferDivisionsFromTeams(teamOrder = []) {
   const seen = new Set();
   for (const tid of teamOrder) {
@@ -331,15 +755,41 @@ function inferDivisionsFromTeams(teamOrder = []) {
   return seen.size > 0 ? normalizeEnabledDivisions(Array.from(seen)) : ['middle_earth'];
 }
 
-function baseSave({ kind, name, rules, userTeamIds, teams, teamOrder, divisions, seed }) {
+function backfillTeamsVisualMetadata(teamsMap) {
+  if (!teamsMap || typeof teamsMap !== 'object') return;
+  for (const tid of Object.keys(teamsMap)) {
+    const t = teamsMap[tid];
+    const bundled = MEHL_FRANCHISE_TEAMS[tid];
+    if (t && typeof t === 'object' && bundled) {
+      if (!t.team_id) t.team_id = tid;
+      if (!t.name && bundled.name) t.name = bundled.name;
+      if (!t.short && bundled.short) t.short = bundled.short;
+      if (!t.coach && bundled.coach) t.coach = bundled.coach;
+      if (!t.color_1 && bundled.color_1) t.color_1 = bundled.color_1;
+      if (!t.logoUrl && bundled.logoUrl) t.logoUrl = bundled.logoUrl;
+      if (!t.jersey && bundled.jersey) t.jersey = clone(bundled.jersey);
+      if (!t.emblem && bundled.emblem) t.emblem = bundled.emblem;
+      if (!t.division) {
+        const d = getDivisionForTeam(tid);
+        if (d) t.division = d.id;
+      }
+    }
+  }
+}
+
+function baseSave({ kind, name, rules, userTeamIds, teams, teamOrder, divisions, seed, isFranchise = false, seasonNumber = 1 }) {
   const ts = nowIso();
-  const label = name || (kind === 'season' ? 'New Season' : 'New Playoffs');
+  const label = name || (kind === 'season' ? 'New Franchise' : 'New Playoffs');
   const resolvedDivs = Array.isArray(divisions) && divisions.length
     ? normalizeEnabledDivisions(divisions)
     : inferDivisionsFromTeams(teamOrder);
+  const validUsers = (userTeamIds || []).map(teamIdOf).filter(id => teams[id]);
   return {
     version: SAVE_VERSION,
     kind,
+    isFranchise: Boolean(isFranchise),
+    seasonNumber: Math.max(1, Math.floor(Number(seasonNumber) || 1)),
+    franchiseName: label,
     slug: slugify(label),
     name: label,
     createdAt: ts,
@@ -347,28 +797,52 @@ function baseSave({ kind, name, rules, userTeamIds, teams, teamOrder, divisions,
     seed,
     rules,
     divisions: resolvedDivs,
-    userTeamIds: (userTeamIds || []).map(teamIdOf).filter(id => teams[id]),
+    userTeamIds: validUsers,
     teamOrder,
     teams,
     schedule: [],
     playerStats: {},
+    franchiseHistory: [],
+    careerRegularStats: {},
+    careerPlayoffStats: {},
+    fantasyDraft: null,
     summary: null
   };
 }
 
 export function createSeasonSave({
-  name = 'New Season',
+  name = 'New Franchise',
   teamIds = MEHL_FRANCHISE_ORDER,
   divisions = null,
   gamesPerTeam = 16,
   userTeamIds = [],
   rules = {},
   seed = Date.now(),
-  teams: providedTeams = null
+  teams: providedTeams = null,
+  isFranchise = true,
+  seasonNumber = 1,
+  fantasyDraft = null
 } = {}) {
   const { teams, ids } = buildTeamsMap(teamIds, providedTeams);
-  const save = baseSave({ kind: 'season', name, rules: normalizeRules(rules), userTeamIds, teams, teamOrder: ids, divisions, seed });
+  const save = baseSave({
+    kind: 'season',
+    name,
+    rules: normalizeRules(rules),
+    userTeamIds,
+    teams,
+    teamOrder: ids,
+    divisions,
+    seed,
+    isFranchise,
+    seasonNumber
+  });
   save.gamesPerTeam = Math.max(1, Math.floor(gamesPerTeam));
+  save.franchiseTeams = clone(teams);
+  save.franchiseTeamOrder = [...ids];
+  save.franchiseUserTeamIds = [...save.userTeamIds];
+  if (fantasyDraft) {
+    save.fantasyDraft = clone(fantasyDraft);
+  }
   save.schedule = generateSchedule(ids, save.gamesPerTeam, seed);
   seedPlayerStats(save);
   save.summary = summarizeSave(save);
@@ -376,8 +850,8 @@ export function createSeasonSave({
 }
 
 /**
- * Upgrades/backfills any existing save from earlier updates so saved seasons & playoffs
- * continue seamlessly across code/roster/UI updates without losing schedule or stats.
+ * Upgrades/backfills any existing save from earlier updates so saved seasons, franchises & playoffs
+ * continue seamlessly across code/roster/UI updates without losing schedule, rosters or stats.
  */
 export function migrateSave(save) {
   if (!save || typeof save !== 'object') throw new Error('Save is not an object');
@@ -395,24 +869,33 @@ export function migrateSave(save) {
     save.divisions = normalizeEnabledDivisions(save.divisions);
   }
   // Backfill newly added visual/division metadata on known franchise teams without touching saved rosters
-  for (const tid of Object.keys(save.teams)) {
-    const t = save.teams[tid];
-    const bundled = MEHL_FRANCHISE_TEAMS[tid];
-    if (t && typeof t === 'object' && bundled) {
-      if (!t.team_id) t.team_id = tid;
-      if (!t.name && bundled.name) t.name = bundled.name;
-      if (!t.short && bundled.short) t.short = bundled.short;
-      if (!t.coach && bundled.coach) t.coach = bundled.coach;
-      if (!t.color_1 && bundled.color_1) t.color_1 = bundled.color_1;
-      if (!t.logoUrl && bundled.logoUrl) t.logoUrl = bundled.logoUrl;
-      if (!t.jersey && bundled.jersey) t.jersey = clone(bundled.jersey);
-      if (!t.emblem && bundled.emblem) t.emblem = bundled.emblem;
-      if (!t.division) {
-        const d = getDivisionForTeam(tid);
-        if (d) t.division = d.id;
-      }
-    }
+  backfillTeamsVisualMetadata(save.teams);
+
+  // Backfill multi-season Franchise fields non-destructively on all legacy & current saves
+  if (save.isFranchise === undefined) {
+    save.isFranchise = save.kind === 'season' || Boolean(save.sourceSeasonSlug) || Boolean(save.franchiseTeams);
   }
+  save.seasonNumber = Math.max(1, Math.floor(Number(save.seasonNumber) || 1));
+  if (!save.franchiseName) {
+    save.franchiseName = String(save.name || 'Franchise').replace(/\s+Playoffs$/i, '').trim() || 'Franchise';
+  }
+  if (save.kind === 'season') {
+    if (!save.franchiseTeams || typeof save.franchiseTeams !== 'object' || Object.keys(save.franchiseTeams).length === 0) {
+      save.franchiseTeams = clone(save.teams);
+    }
+    if (!Array.isArray(save.franchiseTeamOrder) || save.franchiseTeamOrder.length === 0) {
+      save.franchiseTeamOrder = [...save.teamOrder];
+    }
+    if (!Array.isArray(save.franchiseUserTeamIds)) {
+      save.franchiseUserTeamIds = [...save.userTeamIds];
+    }
+  } else if (save.franchiseTeams && typeof save.franchiseTeams === 'object') {
+    backfillTeamsVisualMetadata(save.franchiseTeams);
+  }
+  if (!Array.isArray(save.franchiseHistory)) save.franchiseHistory = [];
+  if (!save.careerRegularStats || typeof save.careerRegularStats !== 'object') save.careerRegularStats = {};
+  if (!save.careerPlayoffStats || typeof save.careerPlayoffStats !== 'object') save.careerPlayoffStats = {};
+
   if (!save.playerStats || typeof save.playerStats !== 'object') save.playerStats = {};
   seedPlayerStats(save);
   if (!Array.isArray(save.schedule)) save.schedule = [];
@@ -540,6 +1023,85 @@ export function createPlayoffSave({
   return save;
 }
 
+const STAT_SUM_FIELDS = [
+  'gp', 'g', 'a', 'pts', 'sog', 'pim', 'hits', 'takeaways', 'gwg',
+  'gpG', 'sa', 'sv', 'ga', 'w', 'l', 'otl', 'so'
+];
+
+export function mergePlayerStatsInto(destMap = {}, srcMap = {}) {
+  if (!srcMap || typeof srcMap !== 'object') return destMap;
+  for (const [pid, src] of Object.entries(srcMap)) {
+    if (!src || typeof src !== 'object') continue;
+    const key = String(src.player_id || pid).toLowerCase();
+    if (!destMap[key]) {
+      destMap[key] = emptyPlayerStats(
+        src.player_id || key,
+        src.name || key,
+        src.teamId || '',
+        src.role || 'F'
+      );
+    }
+    const dst = destMap[key];
+    if (src.name) dst.name = src.name;
+    if (src.teamId) dst.teamId = src.teamId;
+    if (src.role) dst.role = src.role;
+    for (const f of STAT_SUM_FIELDS) {
+      dst[f] = (Number(dst[f]) || 0) + (Number(src[f]) || 0);
+    }
+  }
+  return destMap;
+}
+
+function summarizeLeaderEntry(row, statLine) {
+  if (!row) return null;
+  return {
+    player_id: row.player_id,
+    name: row.name,
+    teamId: row.teamId,
+    teamShort: row.teamShort,
+    role: row.role,
+    value: row.value,
+    displayValue: row.displayValue,
+    statLine
+  };
+}
+
+function captureRegularSeasonSummary(seasonSave) {
+  const standings = computeStandings(seasonSave);
+  const top = standings[0] || null;
+  const ptsL = getLeaders(seasonSave, 'pts', 1)[0] || null;
+  const goalsL = getLeaders(seasonSave, 'g', 1)[0] || null;
+  const goalieL = getLeaders(seasonSave, 'svpct', 1, { minGP: 2 })[0] ||
+    getLeaders(seasonSave, 'svpct', 1, { minGP: 1 })[0] || null;
+  const trackedUsers = Array.isArray(seasonSave.franchiseUserTeamIds) && seasonSave.franchiseUserTeamIds.length
+    ? seasonSave.franchiseUserTeamIds
+    : (seasonSave.userTeamIds || []);
+  const userFinishes = trackedUsers.map(uid => {
+    const r = standings.find(s => s.teamId === uid);
+    return r ? {
+      teamId: uid,
+      short: r.short,
+      name: r.name,
+      rank: r.rank,
+      record: `${r.w}-${r.l}-${r.otl}`,
+      pts: r.pts,
+      ptsPctStr: r.ptsPctStr
+    } : null;
+  }).filter(Boolean);
+
+  return {
+    seasonNumber: seasonSave.seasonNumber || 1,
+    regWinnerTeamId: top ? top.teamId : null,
+    regWinnerName: top ? top.name : null,
+    regWinnerShort: top ? top.short : null,
+    regWinnerRecord: top ? `${top.w}-${top.l}-${top.otl} (${top.ptsPctStr})` : null,
+    ptsLeader: ptsL ? summarizeLeaderEntry(ptsL, `${ptsL.g}G ${ptsL.a}A (${ptsL.pts} PTS)`) : null,
+    goalsLeader: goalsL ? summarizeLeaderEntry(goalsL, `${goalsL.g}G in ${goalsL.gp} GP`) : null,
+    goalieLeader: goalieL ? summarizeLeaderEntry(goalieL, `${goalieL.svpctStr} SV% • ${goalieL.gaaStr} GAA`) : null,
+    userFinishes
+  };
+}
+
 export function seasonToPlayoffs(seasonSave, {
   teamsCount,
   seriesLength = 7,
@@ -552,21 +1114,224 @@ export function seasonToPlayoffs(seasonSave, {
   const seeded = standings.slice(0, n).map(s => s.teamId);
   const teams = {};
   for (const id of seeded) teams[id] = seasonSave.teams[id];
-  const rawUsers = (userTeamIds || seasonSave.userTeamIds || []).map(teamIdOf).filter(Boolean);
+  const allFranchiseUsers = (
+    userTeamIds ||
+    (Array.isArray(seasonSave.franchiseUserTeamIds) && seasonSave.franchiseUserTeamIds.length
+      ? seasonSave.franchiseUserTeamIds
+      : seasonSave.userTeamIds) ||
+    []
+  ).map(teamIdOf).filter(Boolean);
+
   const po = createPlayoffSave({
     name: name || `${seasonSave.name} Playoffs`,
     teamIds: seeded,
     divisions: seasonSave.divisions || null,
     seriesLength,
-    userTeamIds: rawUsers.filter(id => Boolean(teams[id])),
+    userTeamIds: allFranchiseUsers.filter(id => Boolean(teams[id])),
     rules: rules || seasonSave.rules,
     sourceSeasonSlug: seasonSave.slug,
     teams,
-    seed: hashSeed(`${seasonSave.seed}-playoffs`)
+    seed: hashSeed(`${seasonSave.seed}-playoffs-s${seasonSave.seasonNumber || 1}`)
   });
-  const missed = rawUsers.filter(id => !teams[id]);
+  po.isFranchise = seasonSave.isFranchise !== false;
+  po.seasonNumber = Math.max(1, Math.floor(Number(seasonSave.seasonNumber) || 1));
+  po.franchiseName = seasonSave.franchiseName || seasonSave.name;
+  po.gamesPerTeam = seasonSave.gamesPerTeam || 16;
+  po.franchiseTeams = clone(
+    seasonSave.franchiseTeams && Object.keys(seasonSave.franchiseTeams).length
+      ? seasonSave.franchiseTeams
+      : seasonSave.teams
+  );
+  po.franchiseTeamOrder = Array.isArray(seasonSave.franchiseTeamOrder) && seasonSave.franchiseTeamOrder.length
+    ? [...seasonSave.franchiseTeamOrder]
+    : [...seasonSave.teamOrder];
+  po.franchiseUserTeamIds = [...allFranchiseUsers];
+  po.franchiseHistory = clone(seasonSave.franchiseHistory || []);
+  po.careerRegularStats = mergePlayerStatsInto(
+    clone(seasonSave.careerRegularStats || {}),
+    seasonSave.playerStats || {}
+  );
+  po.careerPlayoffStats = clone(seasonSave.careerPlayoffStats || {});
+  po.currentRegSummary = captureRegularSeasonSummary(seasonSave);
+  po.fantasyDraft = clone(seasonSave.fantasyDraft || null);
+
+  const missed = allFranchiseUsers.filter(id => !teams[id]);
   if (missed.length) po.missedPlayoffUserTeamIds = missed;
+  po.summary = summarizeSave(po);
   return po;
+}
+
+/**
+ * Transitions a completed regular-season Franchise save in place into its Season N Playoffs,
+ * keeping the same save slot/slug, full league rosters (including non-playoff teams & Fantasy Draft),
+ * and career stats intact.
+ */
+export function advanceFranchiseToPlayoffs(save, {
+  teamsCount,
+  seriesLength = 7
+} = {}) {
+  if (!save || save.kind !== 'season') throw new Error('Expected a regular-season Franchise save');
+  if (!isComplete(save)) throw new Error('Finish the regular season before starting the Playoffs');
+
+  const keepSlug = save.slug;
+  const keepName = save.franchiseName || save.name;
+  const keepCreatedAt = save.createdAt;
+  const keepRestoredFlag = save._restoredBucklandRohan10;
+
+  const po = seasonToPlayoffs(save, {
+    teamsCount,
+    seriesLength,
+    name: keepName,
+    userTeamIds: save.franchiseUserTeamIds || save.userTeamIds
+  });
+
+  for (const k of Object.keys(save)) delete save[k];
+  Object.assign(save, po);
+  save.isFranchise = true;
+  save.slug = keepSlug;
+  save.name = keepName;
+  save.franchiseName = keepName;
+  save.createdAt = keepCreatedAt;
+  save.updatedAt = nowIso();
+  save._restoredBucklandRohan10 = keepRestoredFlag ?? true;
+  save.summary = summarizeSave(save);
+  return save;
+}
+
+/**
+ * Archives a completed Playoff championship into `save.franchiseHistory`, merges Playoff stats
+ * into `save.careerPlayoffStats`, restores all active Franchise teams/rosters, and generates
+ * the Season N+1 regular-season schedule in place.
+ */
+export function advanceFranchiseToNextSeason(save, {
+  gamesPerTeam,
+  recoveredTeams = null
+} = {}) {
+  if (!save || save.kind !== 'playoffs') throw new Error('Expected a completed Playoff save');
+  if (!isComplete(save)) throw new Error('Crown a Playoff Champion before advancing to the next season');
+
+  const prevSeasonNum = Math.max(1, Math.floor(Number(save.seasonNumber) || 1));
+  save.careerPlayoffStats = mergePlayerStatsInto(
+    clone(save.careerPlayoffStats || {}),
+    save.playerStats || {}
+  );
+  if (!save.careerRegularStats || typeof save.careerRegularStats !== 'object') {
+    save.careerRegularStats = {};
+  }
+
+  const po = save.playoffs || null;
+  const championTeamId = po?.champion || null;
+  let runnerUpTeamId = null;
+  let finalSeriesScore = null;
+  if (po && Array.isArray(po.rounds) && po.rounds.length > 0) {
+    const finalRound = po.rounds[po.rounds.length - 1];
+    const finalSeries = finalRound?.series?.[0] || null;
+    if (finalSeries && finalSeries.highSeed && finalSeries.lowSeed) {
+      runnerUpTeamId = finalSeries.winner === finalSeries.highSeed ? finalSeries.lowSeed : finalSeries.highSeed;
+      const wA = finalSeries.wins?.[finalSeries.winner] || 0;
+      const wB = runnerUpTeamId ? (finalSeries.wins?.[runnerUpTeamId] || 0) : 0;
+      finalSeriesScore = `${wA}-${wB}`;
+    }
+  }
+  const mvpRow = getLeaders(save, 'pts', 1)[0] ||
+    getLeaders(save, 'svpct', 1, { minGP: 1 })[0] || null;
+  const regSum = save.currentRegSummary || null;
+
+  if (!Array.isArray(save.franchiseHistory)) save.franchiseHistory = [];
+  save.franchiseHistory.push({
+    seasonNumber: prevSeasonNum,
+    completedAt: nowIso(),
+    championTeamId,
+    championName: championTeamId ? teamLabel(save, championTeamId, 'name') : null,
+    championShort: championTeamId ? teamLabel(save, championTeamId, 'short') : null,
+    runnerUpTeamId,
+    runnerUpName: runnerUpTeamId ? teamLabel(save, runnerUpTeamId, 'name') : null,
+    runnerUpShort: runnerUpTeamId ? teamLabel(save, runnerUpTeamId, 'short') : null,
+    finalSeriesScore,
+    regWinnerTeamId: regSum?.regWinnerTeamId || null,
+    regWinnerName: regSum?.regWinnerName || null,
+    regWinnerShort: regSum?.regWinnerShort || null,
+    regWinnerRecord: regSum?.regWinnerRecord || null,
+    ptsLeader: regSum?.ptsLeader || null,
+    goalsLeader: regSum?.goalsLeader || null,
+    goalieLeader: regSum?.goalieLeader || null,
+    playoffMvp: mvpRow ? {
+      player_id: mvpRow.player_id,
+      name: mvpRow.name,
+      teamId: mvpRow.teamId,
+      teamShort: mvpRow.teamShort,
+      role: mvpRow.role,
+      statLine: mvpRow.role === 'G'
+        ? `${mvpRow.w || 0}W • ${mvpRow.svpctStr} SV%`
+        : `${mvpRow.g}G ${mvpRow.a}A (${mvpRow.pts} PTS)`
+    } : null,
+    userFinishes: regSum?.userFinishes || []
+  });
+
+  // Resolve full league teams & order (preserving Fantasy Drafted or saved rosters)
+  let nextTeams = null;
+  let nextOrder = null;
+  if (save.franchiseTeams && typeof save.franchiseTeams === 'object' && Object.keys(save.franchiseTeams).length >= 2) {
+    nextTeams = clone(save.franchiseTeams);
+    // Keep any roster metadata updates from playoff teams
+    for (const [tid, spec] of Object.entries(save.teams || {})) {
+      if (spec && nextTeams[tid]) nextTeams[tid] = clone(spec);
+    }
+    nextOrder = Array.isArray(save.franchiseTeamOrder) && save.franchiseTeamOrder.length >= 2
+      ? save.franchiseTeamOrder.filter(id => Boolean(nextTeams[id]))
+      : Object.keys(nextTeams);
+  } else if (recoveredTeams && typeof recoveredTeams === 'object' && Object.keys(recoveredTeams).length >= 2) {
+    nextTeams = clone(recoveredTeams);
+    for (const [tid, spec] of Object.entries(save.teams || {})) {
+      if (spec) nextTeams[tid] = clone(spec);
+    }
+    nextOrder = Object.keys(nextTeams);
+  } else {
+    const divIds = getTeamIdsForDivisions(save.divisions || ['middle_earth']);
+    const mergedIds = Array.from(new Set([...(divIds || []), ...Object.keys(save.teams || {})]));
+    const built = buildTeamsMap(mergedIds, save.teams || null);
+    nextTeams = built.teams;
+    nextOrder = built.ids;
+  }
+  for (const tid of Object.keys(nextTeams)) {
+    if (!nextOrder.includes(tid)) nextOrder.push(tid);
+  }
+
+  const rawUsers = Array.isArray(save.franchiseUserTeamIds) && save.franchiseUserTeamIds.length
+    ? save.franchiseUserTeamIds
+    : [...(save.userTeamIds || []), ...(save.missedPlayoffUserTeamIds || [])];
+  const nextUsers = Array.from(new Set(rawUsers.map(teamIdOf).filter(id => Boolean(nextTeams[id]))));
+
+  const nextSeasonNum = prevSeasonNum + 1;
+  const cleanName = save.franchiseName || String(save.name || 'Franchise').replace(/\s+Playoffs$/i, '').trim() || 'Franchise';
+  const nextGpt = Math.max(1, Math.floor(Number(gamesPerTeam || save.gamesPerTeam || 16)));
+  const nextSeed = hashSeed(`${save.seed}-season-${nextSeasonNum}`);
+
+  save.isFranchise = true;
+  save.kind = 'season';
+  save.seasonNumber = nextSeasonNum;
+  save.name = cleanName;
+  save.franchiseName = cleanName;
+  save.gamesPerTeam = nextGpt;
+  save.seed = nextSeed;
+  save.rules = normalizeRules(save.rules || {});
+  save.teams = clone(nextTeams);
+  save.teamOrder = [...nextOrder];
+  save.franchiseTeams = clone(nextTeams);
+  save.franchiseTeamOrder = [...nextOrder];
+  save.userTeamIds = [...nextUsers];
+  save.franchiseUserTeamIds = [...nextUsers];
+  save.playoffs = null;
+  save.currentRegSummary = null;
+  save.missedPlayoffUserTeamIds = [];
+  save.sourceSeasonSlug = null;
+  save.schedule = generateSchedule(nextOrder, nextGpt, nextSeed);
+  save.playerStats = {};
+  seedPlayerStats(save);
+  save._restoredBucklandRohan10 = true;
+  save.updatedAt = nowIso();
+  save.summary = summarizeSave(save);
+  return save;
 }
 
 // ---------------------------------------------------------------------------
@@ -1126,25 +1891,69 @@ export function formatPct3(v) {
 
 function buildRosterMetaLookup(save) {
   const map = new Map();
-  if (!save || !save.teams) return map;
-  for (const [teamId, spec] of Object.entries(save.teams)) {
-    if (!spec) continue;
-    const list = spec.players || spec.roster || [spec.captain, spec.forward, spec.defender, spec.goalie].filter(Boolean);
-    for (const p of (list || [])) {
-      if (!p) continue;
-      const pName = String(p.name || p.player_name || p.player_id || '').trim();
-      const pidA = String(p.player_id || p.id || pName).toLowerCase();
-      const pidB = pidA.replace(/[^a-z0-9_]+/g, '');
-      const meta = {
-        num: p.num != null ? p.num : null,
-        overall: p.overall || p.rating || null
-      };
-      if (pidA) map.set(`${teamId}|${pidA}`, meta);
-      if (pidB) map.set(`${teamId}|${pidB}`, meta);
-      if (pName) map.set(`${teamId}|${pName.toLowerCase()}`, meta);
+  if (!save) return map;
+  const sources = [];
+  if (save.franchiseTeams && typeof save.franchiseTeams === 'object') sources.push(save.franchiseTeams);
+  if (save.teams && typeof save.teams === 'object') sources.push(save.teams);
+  for (const teamMap of sources) {
+    for (const [teamId, spec] of Object.entries(teamMap)) {
+      if (!spec) continue;
+      const list = spec.players || spec.roster || [spec.captain, spec.forward, spec.defender, spec.goalie].filter(Boolean);
+      for (const p of (list || [])) {
+        if (!p) continue;
+        const pName = String(p.name || p.player_name || p.player_id || '').trim();
+        const pidA = String(p.player_id || p.id || pName).toLowerCase();
+        const pidB = pidA.replace(/[^a-z0-9_]+/g, '');
+        const meta = {
+          num: p.num != null ? p.num : null,
+          overall: p.overall || p.rating || null,
+          draftPick: p.draftPick || null
+        };
+        if (pidA) map.set(`${teamId}|${pidA}`, meta);
+        if (pidB) map.set(`${teamId}|${pidB}`, meta);
+        if (pName) map.set(`${teamId}|${pName.toLowerCase()}`, meta);
+      }
     }
   }
   return map;
+}
+
+export function buildCareerStatsMap(save) {
+  const combined = {};
+  if (!save) return combined;
+  // Seed 0-GP entries from full franchise rosters so every active player is represented
+  const fullTeams = (save.franchiseTeams && Object.keys(save.franchiseTeams).length)
+    ? save.franchiseTeams
+    : (save.teams || {});
+  for (const [teamId, spec] of Object.entries(fullTeams)) {
+    if (!spec) continue;
+    const players = spec.players || spec.roster || [spec.captain, spec.forward, spec.defender, spec.goalie].filter(Boolean);
+    for (const p of (players || []).slice(0, 4)) {
+      const pName = String(p.name || p.player_name || p.player_id || '').trim();
+      const pid = String(p.player_id || p.id || pName).toLowerCase().replace(/[^a-z0-9_]+/g, '');
+      if (!pid || combined[pid]) continue;
+      const pos = String(p.role || p.position || '').toLowerCase();
+      const role = pos === 'g' || pos.startsWith('goal') ? 'G'
+        : (pos === 'c' || pos.startsWith('cap') ? 'C' : (pos === 'd' || pos.startsWith('def') ? 'D' : 'F'));
+      combined[pid] = emptyPlayerStats(pid, pName, teamId, role);
+    }
+  }
+  mergePlayerStatsInto(combined, save.careerRegularStats || {});
+  mergePlayerStatsInto(combined, save.careerPlayoffStats || {});
+  mergePlayerStatsInto(combined, save.playerStats || {});
+  return combined;
+}
+
+function resolveStatsSourceMap(save, scope = 'season') {
+  if (scope === 'career') return buildCareerStatsMap(save);
+  return save?.playerStats || {};
+}
+
+function franchiseTrackedUserIds(save) {
+  if (Array.isArray(save?.franchiseUserTeamIds) && save.franchiseUserTeamIds.length) {
+    return save.franchiseUserTeamIds;
+  }
+  return Array.isArray(save?.userTeamIds) ? save.userTeamIds : [];
 }
 
 function enrichStatRow(save, p, metaMap) {
@@ -1163,13 +1972,14 @@ function enrichStatRow(save, p, metaMap) {
   const ga = Number(p.ga) || 0;
   const svpct = gpG > 0 ? (sa > 0 ? Number((sv / sa).toFixed(4)) : 1) : 0;
   const gaa = gpG > 0 ? Number((ga / gpG).toFixed(2)) : 0;
+  const userIds = franchiseTrackedUserIds(save);
   return {
     ...p,
     num: meta ? meta.num : null,
     overall: meta ? meta.overall : null,
     teamShort: tid ? teamLabel(save, tid, 'short') : '—',
     teamName: tid ? teamLabel(save, tid, 'name') : '—',
-    isUserTeam: Array.isArray(save?.userTeamIds) && save.userTeamIds.includes(tid),
+    isUserTeam: userIds.includes(tid),
     ptsPerGame: gp > 0 ? Number((pts / gp).toFixed(2)) : 0,
     shPct: sog > 0 ? Number(((g / sog) * 100).toFixed(1)) : 0,
     svpct,
@@ -1179,10 +1989,11 @@ function enrichStatRow(save, p, metaMap) {
   };
 }
 
-export function getLeaders(save, stat = 'pts', n = 10, { minGP = 0, teamFilter = 'all' } = {}) {
+export function getLeaders(save, stat = 'pts', n = 10, { minGP = 0, teamFilter = 'all', scope = 'season' } = {}) {
   const metaMap = buildRosterMetaLookup(save);
-  const userSet = new Set(save?.userTeamIds || []);
-  const all = Object.values(save.playerStats || {})
+  const userSet = new Set(franchiseTrackedUserIds(save));
+  const statsMap = resolveStatsSourceMap(save, scope);
+  const all = Object.values(statsMap)
     .filter(p => {
       if (teamFilter === 'user') return userSet.has(p.teamId);
       if (teamFilter && teamFilter !== 'all') return p.teamId === teamFilter;
@@ -1229,10 +2040,11 @@ function goalieStatForTie(stat) {
   return ['svpct', 'gaa', 'gpG', 'sa', 'sv', 'ga', 'w', 'l', 'otl', 'so'].includes(stat);
 }
 
-export function getSkaterStats(save, { sortBy = 'pts', teamFilter = 'all', includeZeroGP = true } = {}) {
+export function getSkaterStats(save, { sortBy = 'pts', teamFilter = 'all', includeZeroGP = true, scope = 'season' } = {}) {
   const metaMap = buildRosterMetaLookup(save);
-  const userSet = new Set(save?.userTeamIds || []);
-  const rows = Object.values(save?.playerStats || {})
+  const userSet = new Set(franchiseTrackedUserIds(save));
+  const statsMap = resolveStatsSourceMap(save, scope);
+  const rows = Object.values(statsMap)
     .filter(p => p.role !== 'G')
     .filter(p => includeZeroGP || (Number(p.gp) || 0) > 0)
     .filter(p => {
@@ -1257,10 +2069,11 @@ export function getSkaterStats(save, { sortBy = 'pts', teamFilter = 'all', inclu
   return rows;
 }
 
-export function getGoalieStats(save, { sortBy = 'svpct', teamFilter = 'all', includeZeroGP = true } = {}) {
+export function getGoalieStats(save, { sortBy = 'svpct', teamFilter = 'all', includeZeroGP = true, scope = 'season' } = {}) {
   const metaMap = buildRosterMetaLookup(save);
-  const userSet = new Set(save?.userTeamIds || []);
-  const rows = Object.values(save?.playerStats || {})
+  const userSet = new Set(franchiseTrackedUserIds(save));
+  const statsMap = resolveStatsSourceMap(save, scope);
+  const rows = Object.values(statsMap)
     .filter(p => p.role === 'G')
     .filter(p => includeZeroGP || (Number(p.gpG) || 0) > 0)
     .filter(p => {
@@ -1300,23 +2113,33 @@ function seriesScoreText(save, series, perspectiveHigh = true) {
 export function buildMatchupInput(save, game) {
   const g = typeof game === 'string' ? getGame(save, game) : game;
   if (!g) throw new Error('Unknown game');
+  const sNum = Math.max(1, Math.floor(Number(save.seasonNumber) || 1));
+  const isFranchise = Boolean(save.isFranchise);
   let banner;
-  const meta = { season: save.name, saveSlug: save.slug, kind: save.kind, day: g.day };
+  const meta = {
+    season: save.name,
+    saveSlug: save.slug,
+    kind: save.kind,
+    isFranchise,
+    seasonNumber: sNum,
+    day: g.day
+  };
   if (save.kind === 'playoffs' && g.seriesId) {
     const series = getSeries(save, g.seriesId);
     const roundName = save.playoffs.rounds[g.round]?.name || 'Playoffs';
+    const prefix = isFranchise ? `Season ${sNum} • ` : '';
     banner = save.playoffs.seriesLength === 1
-      ? `${roundName} • Single Game`
-      : `${roundName} • Game ${g.seriesGame} • ${series ? seriesScoreText(save, series) : ''}`.trim();
+      ? `${prefix}${roundName} • Single Game`
+      : `${prefix}${roundName} • Game ${g.seriesGame} • ${series ? seriesScoreText(save, series) : ''}`.trim();
     meta.seriesId = g.seriesId;
     meta.round = g.round;
     meta.seriesGame = g.seriesGame;
   } else {
-    banner = `Season Day ${g.day}`;
+    banner = isFranchise ? `Season ${sNum} • Day ${g.day}` : `Season Day ${g.day}`;
   }
   meta.seriesBanner = banner;
   return {
-    gameId: `${save.slug}--${g.id}`,
+    gameId: `${save.slug}--s${sNum}--${g.id}`,
     meta,
     rules: { ...save.rules, overtime: save.kind === 'playoffs' ? true : save.rules.overtime },
     away: clone(save.teams[g.away]),
@@ -1334,6 +2157,11 @@ export function summarizeSave(save) {
   const day = getCurrentDay(save);
   const next = getNextUserGame(save) || scheduledSorted(save)[0] || null;
   const vs = (g) => `${teamLabel(save, g.away)} @ ${teamLabel(save, g.home)}`;
+  const isFranchise = Boolean(save.isFranchise);
+  const sNum = Math.max(1, Math.floor(Number(save.seasonNumber) || 1));
+  const priorTitles = Array.isArray(save.franchiseHistory) ? save.franchiseHistory.length : 0;
+  const hasFantasyDraft = Boolean(save.fantasyDraft);
+
   if (save.kind === 'playoffs') {
     const po = save.playoffs;
     const champion = po ? po.champion : null;
@@ -1341,29 +2169,50 @@ export function summarizeSave(save) {
     const doneSeries = po ? po.rounds.reduce((s, r) => s + r.series.filter(x => x.status === 'final').length, 0) : 0;
     const activeRound = po ? po.rounds.find(r => r.series.some(s => s.status === 'active')) : null;
     let nextGameText = '';
-    if (champion) nextGameText = `Champion: ${teamLabel(save, champion, 'name')}`;
-    else if (next) {
+    if (champion) {
+      nextGameText = isFranchise
+        ? `Season ${sNum} Champion: ${teamLabel(save, champion, 'name')} — Ready for Season ${sNum + 1}`
+        : `Champion: ${teamLabel(save, champion, 'name')}`;
+    } else if (next) {
       const series = getSeries(save, next.seriesId);
       nextGameText = `${po.rounds[next.round]?.name || 'Playoffs'} G${next.seriesGame}: ${vs(next)}${series && po.seriesLength > 1 ? ` (${seriesScoreText(save, series)})` : ''}`;
     }
+    const label = isFranchise
+      ? (champion
+        ? `Season ${sNum} • Champion ${teamLabel(save, champion)}`
+        : `Season ${sNum} Playoffs • ${activeRound ? activeRound.name : 'In progress'}`)
+      : (champion
+        ? `Playoffs • Champion ${teamLabel(save, champion)}`
+        : `Playoffs • ${activeRound ? activeRound.name : 'In progress'}`);
     return {
-      label: champion ? `Playoffs • Champion ${teamLabel(save, champion)}` : `Playoffs • ${activeRound ? activeRound.name : 'In progress'}`,
+      label,
       progress: totalSeries ? Number((doneSeries / totalSeries).toFixed(3)) : 0,
       nextGameText,
       champion: champion || null,
       day,
       totalDays: totalDays(save),
-      gamesPlayed: finals
+      gamesPlayed: finals,
+      isFranchise,
+      seasonNumber: sNum,
+      championshipsCount: priorTitles + (champion ? 1 : 0),
+      hasFantasyDraft
     };
   }
   const td = totalDays(save);
+  const label = isFranchise
+    ? (day === null ? `Season ${sNum} • Regular Season Complete` : `Season ${sNum} • Day ${day}/${td}`)
+    : (day === null ? 'Season • Complete' : `Season • Day ${day}/${td}`);
   return {
-    label: day === null ? 'Season • Complete' : `Season • Day ${day}/${td}`,
+    label,
     progress: total ? Number((finals / total).toFixed(3)) : 0,
-    nextGameText: next ? `Day ${next.day}: ${vs(next)}` : 'Regular season complete',
+    nextGameText: next ? `Day ${next.day}: ${vs(next)}` : 'Regular season complete — Ready for Playoffs',
     champion: null,
     day,
     totalDays: td,
-    gamesPlayed: finals
+    gamesPlayed: finals,
+    isFranchise,
+    seasonNumber: sNum,
+    championshipsCount: priorTitles,
+    hasFantasyDraft
   };
 }

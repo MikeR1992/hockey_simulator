@@ -23,7 +23,8 @@ import {
   LEAGUE_DIVISIONS,
   DEFAULT_ENABLED_DIVISIONS,
   normalizeEnabledDivisions,
-  getTeamIdsForDivisions
+  getTeamIdsForDivisions,
+  normalizeTeamSpec
 } from '../mehl_bridge.js';
 
 const GAME_LENGTHS = {
@@ -113,6 +114,7 @@ class PlayHub {
     this.devices = new Map(); // key -> device
     this.deviceOrder = [];
     this.save = null;
+    this.fantasyDraft = null;
     this.match = null; // { kind, gameId, saveSlug, config }
     this.pendingFull = new Set();
     this.lastSnapAt = 0;
@@ -140,15 +142,23 @@ class PlayHub {
       schedDay: 1,
       schedTeam: 'all',
       statsSection: 'leaders',
+      statsScope: 'season',
       statsSkaterSort: 'pts',
       statsGoalieSort: 'svpct',
       statsTeam: 'all',
+      rosterTeamFilter: 'all',
+      draftFilter: 'all',
+      draftSearch: '',
+      draftBoardTab: 'picks',
+      draftAutoCpu: true,
+      draftInspectTeam: '',
+      draftView: null,
       saves: [],
       confirm: null,
       paused: false,
       matchActive: false,
       showHelp: false,
-      seasonSetup: { name: '', gamesPerTeam: this.settings.gamesPerTeam, divisions: [...initDivs], userTeams: [] },
+      seasonSetup: { name: '', gamesPerTeam: this.settings.gamesPerTeam, divisions: [...initDivs], userTeams: [], fantasyDraft: false },
       playoffSetup: { name: '', teams: this.settings.playoffTeams, seriesLength: this.settings.seriesLength, divisions: [...initDivs], userTeams: [] }
     };
     this.teamList = [...initPool, ...api.TEAM_ORDER];
@@ -442,7 +452,7 @@ class PlayHub {
     const nextIdx = curIdx + (dir < 0 ? -1 : 1);
     if (nextIdx < 0 || nextIdx >= stops.length) {
       if ((dir < 0 && !allowed.includes('left')) || (dir > 0 && !allowed.includes('right'))) {
-        this._toast('🔒 Season mode: you can only control your human-selected team(s)', 'warn');
+        this._toast('🔒 Franchise mode: you can only control your human-selected team(s)', 'warn');
       }
       if (dev.side !== curSide) {
         dev.side = curSide;
@@ -636,17 +646,36 @@ class PlayHub {
     };
   }
 
-  _resolveTeamForSelect(teamKey) {
+  _resolveLeagueTeamObj(teamKey) {
     const base = this.api.getTeamObj(teamKey) || { name: teamKey, players: [], palette: { hex: '#38bdf8' } };
-    const saved = this.save && this.save.teams && this.save.teams[teamKey];
-    if (!saved || !Array.isArray(saved.players)) return base;
-    const players = (base.players || []).map((bp, i) => {
-      const sp = saved.players[i];
-      if (!sp) return bp;
-      const ovr = Number.isFinite(sp.overall) ? sp.overall : (Number.isFinite(sp.rating) ? sp.rating : bp.overall);
-      return { ...bp, name: sp.name || bp.name, overall: ovr };
-    });
-    return { ...base, name: saved.name || base.name, players };
+    const saved = this.save && (
+      (this.save.teams && this.save.teams[teamKey]) ||
+      (this.save.franchiseTeams && this.save.franchiseTeams[teamKey])
+    );
+    if (!saved) return base;
+    try {
+      const norm = normalizeTeamSpec(saved, teamKey);
+      const rawPlayers = Array.isArray(saved.players) ? saved.players : [];
+      const players = (norm.players || []).map((np, i) => ({
+        ...np,
+        draftPick: (rawPlayers[i] && rawPlayers[i].draftPick) || null
+      }));
+      return {
+        ...base,
+        ...norm,
+        palette: norm.palette || base.palette,
+        players
+      };
+    } catch (_) {
+      return base;
+    }
+  }
+
+  _resolveTeamForSelect(teamKey) {
+    if (this.model && this.model.ts && this.model.ts.mode === 'league') {
+      return this._resolveLeagueTeamObj(teamKey);
+    }
+    return this.api.getTeamObj(teamKey) || { name: teamKey, players: [], palette: { hex: '#38bdf8' } };
   }
 
   _skatersFor(side) {
@@ -1323,14 +1352,22 @@ class PlayHub {
       case 'quitMatch': this._endMatch(true); break;
       case 'toggleHelp': m.showHelp = !m.showHelp; break;
       case 'setting': this._changeSetting(arg); break;
-      // ---- league ----
+      // ---- league / franchise / fantasy draft ----
       case 'newSeason': {
         const activeDivs = normalizeEnabledDivisions(this.settings.enabledDivisions);
         const allowedTeams = new Set(getTeamIdsForDivisions(activeDivs));
         m.seasonSetup.divisions = [...activeDivs];
         m.seasonSetup.userTeams = (m.seasonSetup.userTeams || []).filter(t => allowedTeams.has(t));
-        m.seasonSetup.name = m.seasonSetup.name || `Season ${new Date().getFullYear()}`;
+        if (!m.seasonSetup.name || /^Season \d{4}$/.test(m.seasonSetup.name)) {
+          m.seasonSetup.name = `Franchise ${new Date().getFullYear()}`;
+        }
         this._go('seasonSetup');
+        break;
+      }
+      case 'toggleFantasyDraftOpt': {
+        if (arg === 'draft') m.seasonSetup.fantasyDraft = true;
+        else if (arg === 'default') m.seasonSetup.fantasyDraft = false;
+        else m.seasonSetup.fantasyDraft = !m.seasonSetup.fantasyDraft;
         break;
       }
       case 'newPlayoffs': {
@@ -1377,7 +1414,55 @@ class PlayHub {
         setup[field] = Number(val);
         break;
       }
-      case 'createSeason': await this._createSeason(); break;
+      case 'createSeason':
+        if (m.seasonSetup.fantasyDraft) this._startFantasyDraft();
+        else await this._createSeason();
+        break;
+      case 'rerollDraftOrder':
+        if (this.fantasyDraft && this.fantasyDraft.picks.length === 0) {
+          League.rerollFantasyDraftOrder(this.fantasyDraft);
+          this._refreshDraftView();
+          this._toast('🎲 Re-rolled Snake Fantasy Draft lottery order!', 'ok');
+        }
+        break;
+      case 'draftToggleAutoCpu':
+        m.draftAutoCpu = !m.draftAutoCpu;
+        this._refreshDraftView();
+        break;
+      case 'draftFilter':
+        m.draftFilter = ['all', 'skaters', 'C', 'F', 'D', 'G'].includes(arg) ? arg : 'all';
+        this._refreshDraftView();
+        break;
+      case 'draftClearSearch':
+        m.draftSearch = '';
+        this._refreshDraftView();
+        break;
+      case 'draftBoardTab':
+        m.draftBoardTab = ['picks', 'teams', 'order'].includes(arg) ? arg : 'picks';
+        this._refreshDraftView();
+        break;
+      case 'draftInspectTeam':
+        m.draftInspectTeam = arg || '';
+        this._refreshDraftView();
+        break;
+      case 'draftStepCpu':
+        this._draftStepCpu();
+        break;
+      case 'draftSimToUser':
+        this._draftSimToUser();
+        break;
+      case 'draftAutoPickOne':
+        this._draftAutoPickOne();
+        break;
+      case 'draftPick':
+        this._draftMakeHumanPick(arg);
+        break;
+      case 'draftSimAll':
+        this._draftSimAll();
+        break;
+      case 'finishFantasyDraft':
+        await this._finishFantasyDraft();
+        break;
       case 'createPlayoffs': await this._createPlayoffs(); break;
       case 'savesList': await this._refreshSaves(); this._go('saves'); break;
       case 'loadSave': await this._loadSave(arg); break;
@@ -1397,10 +1482,11 @@ class PlayHub {
       case 'simAll': await this._simAll(); break;
       case 'abortSim': if (this._simAbort) this._simAbort.abort(); break;
       case 'toPlayoffs': await this._seasonToPlayoffs(); break;
+      case 'nextSeason': await this._nextFranchiseSeason(); break;
       case 'saveAs': await this._duplicateSave(this.save && this.save.slug); break;
       case 'leagueHub': this._openLeagueHub(); break;
       case 'leagueTab': {
-        m.leagueTab = ['overview', 'schedule', 'stats'].includes(arg) ? arg : 'overview';
+        m.leagueTab = ['overview', 'schedule', 'stats', 'rosters'].includes(arg) ? arg : 'overview';
         if (m.leagueTab === 'schedule' && m.schedScope === 'day' && this.save) {
           const curDay = League.getCurrentDay(this.save) || 1;
           if (!m.schedDay || m.schedDay < 1) m.schedDay = curDay;
@@ -1445,6 +1531,11 @@ class PlayHub {
         this._refreshLeagueView();
         break;
       }
+      case 'statsScope': {
+        m.statsScope = arg === 'career' ? 'career' : 'season';
+        this._refreshLeagueView();
+        break;
+      }
       case 'statsSort': {
         const [grp, col] = String(arg || '').split('|');
         if (grp === 'goalie' && col) {
@@ -1459,6 +1550,11 @@ class PlayHub {
       }
       case 'statsTeam': {
         m.statsTeam = arg || 'all';
+        this._refreshLeagueView();
+        break;
+      }
+      case 'rosterTeam': {
+        m.rosterTeamFilter = arg || 'all';
         this._refreshLeagueView();
         break;
       }
@@ -1771,11 +1867,11 @@ class PlayHub {
   }
 
   // ==========================================================================
-  // League (Season / Playoffs)
+  // Franchise, Multi-Season Progression & Snake Fantasy Draft
   // ==========================================================================
   async _createSeason() {
     const s = this.model.seasonSetup;
-    const name = (this._readInput('phSeasonName') || s.name || 'Season').trim();
+    const name = (this._readInput('phSeasonName') || s.name || 'Franchise').trim();
     const divs = normalizeEnabledDivisions(s.divisions || this.settings.enabledDivisions);
     const teamIds = getTeamIdsForDivisions(divs);
     const userTeamIds = (s.userTeams || []).filter(k => teamIds.includes(k));
@@ -1785,14 +1881,359 @@ class PlayHub {
       divisions: divs,
       gamesPerTeam: s.gamesPerTeam,
       userTeamIds,
-      restoredBucklandRohan10: true
+      isFranchise: true,
+      seasonNumber: 1
     });
     save._restoredBucklandRohan10 = true;
     save.slug = await this.store.uniqueSlug(name);
     await this.store.save(save);
     this.save = save;
-    this._toast(`Created ${name} (${teamIds.length} teams)`, 'ok');
+    this._toast(`Created Franchise "${name}" • Season 1 (${teamIds.length} teams)`, 'ok');
     this._openLeagueHub();
+  }
+
+  _startFantasyDraft() {
+    const s = this.model.seasonSetup;
+    const typedName = (this._readInput('phSeasonName') || s.name || `Franchise ${new Date().getFullYear()}`).trim();
+    s.name = typedName;
+    const divs = normalizeEnabledDivisions(s.divisions || this.settings.enabledDivisions);
+    const teamIds = getTeamIdsForDivisions(divs);
+    const userTeamIds = (s.userTeams || []).filter(k => teamIds.includes(k));
+    this.fantasyDraft = League.createFantasyDraftState({
+      teamIds,
+      userTeamIds,
+      seed: Date.now()
+    });
+    this.fantasyDraft.franchiseName = typedName;
+    this.fantasyDraft.divisions = [...divs];
+    this.fantasyDraft.gamesPerTeam = s.gamesPerTeam || this.settings.gamesPerTeam || 16;
+    this.model.draftFilter = 'all';
+    this.model.draftSearch = '';
+    this.model.draftBoardTab = 'picks';
+    this.model.draftInspectTeam = userTeamIds[0] || this.fantasyDraft.draftOrder[0] || '';
+    this._refreshDraftView();
+    this._go('fantasyDraft');
+    this._toast(`🐍 Snake Fantasy Draft ready (${teamIds.length} teams • ${this.fantasyDraft.totalPicks} picks)`, 'ok');
+  }
+
+  _draftStepCpu() {
+    const d = this.fantasyDraft;
+    if (!d || d.complete) return;
+    const slot = League.getDraftCurrentSlot(d);
+    if (!slot) return;
+    if (slot.isHuman) {
+      this._toast('It is your pick! Select a player from the pool (or click Auto-Pick Best).', 'local');
+      return;
+    }
+    League.stepCpuFantasyDraftPick(d);
+    this._refreshDraftView();
+  }
+
+  _draftSimToUser() {
+    const d = this.fantasyDraft;
+    if (!d || d.complete) return;
+    const slot = League.getDraftCurrentSlot(d);
+    if (slot && slot.isHuman) {
+      this._toast('🟢 You are on the clock right now!', 'local');
+      return;
+    }
+    const picks = League.autoAdvanceFantasyDraft(d, { maxSteps: 2000 });
+    this._refreshDraftView();
+    if (d.complete) {
+      this._toast(`🎉 Fantasy Draft complete (${picks.length} CPU picks simulated)!`, 'ok');
+    } else {
+      const nowSlot = League.getDraftCurrentSlot(d);
+      if (nowSlot) {
+        this._toast(`🟢 On the clock: ${this._draftTeamName(d, nowSlot.teamId)} (Round ${nowSlot.round}, Pick #${nowSlot.pickNumber})`, 'ok');
+      }
+    }
+  }
+
+  _draftAutoPickOne() {
+    const d = this.fantasyDraft;
+    if (!d || d.complete) return;
+    const slot = League.getDraftCurrentSlot(d);
+    if (!slot) return;
+    const best = League.chooseCpuFantasyPick(d, slot.teamId);
+    if (!best) return;
+    const rec = League.makeFantasyDraftPick(d, best.poolId, slot.isHuman ? 'human' : 'cpu');
+    this._toast(`🐍 R${rec.round} #${rec.pickNumber}: ${this._draftTeamShort(d, rec.teamId)} drafted ${rec.name} (${rec.naturalRole}, ${rec.overall} OVR)`, 'ok');
+    if (this.model.draftAutoCpu && d.userTeamIds.length > 0 && !d.complete) {
+      League.autoAdvanceFantasyDraft(d, { maxSteps: 2000 });
+    }
+    this._refreshDraftView();
+  }
+
+  _draftMakeHumanPick(poolId) {
+    const d = this.fantasyDraft;
+    if (!d || d.complete || !poolId) return;
+    const slot = League.getDraftCurrentSlot(d);
+    if (!slot) return;
+    if (!slot.isHuman) {
+      this._toast('A CPU team is on the clock — click "Sim to My Pick" or "Next CPU Pick".', 'warn');
+      return;
+    }
+    try {
+      const rec = League.makeFantasyDraftPick(d, poolId, 'human');
+      this._toast(`🐍 R${rec.round} #${rec.pickNumber}: ${this._draftTeamShort(d, rec.teamId)} drafted ${rec.name} (${rec.naturalRole}, ${rec.overall} OVR)!`, 'ok');
+      if (this.model.draftAutoCpu && !d.complete) {
+        League.autoAdvanceFantasyDraft(d, { maxSteps: 2000 });
+      }
+      this._refreshDraftView();
+    } catch (err) {
+      this._toast(err.message || 'Could not draft that player', 'warn');
+    }
+  }
+
+  _draftSimAll() {
+    const d = this.fantasyDraft;
+    if (!d || d.complete) return;
+    let count = 0;
+    while (!d.complete && count < 2000) {
+      const slot = League.getDraftCurrentSlot(d);
+      if (!slot) break;
+      const best = League.chooseCpuFantasyPick(d, slot.teamId);
+      if (!best) break;
+      League.makeFantasyDraftPick(d, best.poolId, 'cpu');
+      count++;
+    }
+    this._refreshDraftView();
+    this._toast(`⚡ Simulated ${count} remaining pick${count === 1 ? '' : 's'} — Fantasy Draft complete!`, 'ok');
+  }
+
+  async _finishFantasyDraft() {
+    const d = this.fantasyDraft;
+    if (!d || !d.complete) {
+      this._toast('Finish all 4 snake rounds before starting Season 1.', 'warn');
+      return;
+    }
+    const s = this.model.seasonSetup;
+    const name = (d.franchiseName || s.name || `Franchise ${new Date().getFullYear()}`).trim();
+    const draftedTeams = League.finalizeFantasyDraftTeams(d);
+    const save = League.createSeasonSave({
+      name,
+      teamIds: d.teamIds,
+      divisions: d.divisions || s.divisions || this.settings.enabledDivisions,
+      gamesPerTeam: d.gamesPerTeam || s.gamesPerTeam || 16,
+      userTeamIds: d.userTeamIds,
+      teams: draftedTeams,
+      isFranchise: true,
+      seasonNumber: 1,
+      fantasyDraft: {
+        completedAt: new Date().toISOString(),
+        rounds: d.rounds,
+        draftOrder: [...d.draftOrder],
+        picks: d.picks.map(p => ({ ...p }))
+      }
+    });
+    save._restoredBucklandRohan10 = true;
+    save.slug = await this.store.uniqueSlug(name);
+    await this.store.save(save);
+    this.save = save;
+    this.fantasyDraft = null;
+    this.model.draftView = null;
+    this._toast(`🎉 Fantasy Draft complete! "${name}" • Season 1 is underway.`, 'ok');
+    this._openLeagueHub();
+  }
+
+  _draftTeamShort(d, tid) {
+    const t = (d && d.baseTeams && d.baseTeams[tid]) || this.api.getTeamObj(tid);
+    return (t && (t.short || t.name)) || String(tid || '').toUpperCase();
+  }
+
+  _draftTeamName(d, tid) {
+    const t = (d && d.baseTeams && d.baseTeams[tid]) || this.api.getTeamObj(tid);
+    return (t && t.name) || tid;
+  }
+
+  _refreshDraftView() {
+    const d = this.fantasyDraft;
+    if (!d) { this.model.draftView = null; return; }
+    const m = this.model;
+    const userSet = new Set(d.userTeamIds || []);
+    const curSlotRaw = League.getDraftCurrentSlot(d);
+
+    const summarizeTeamRoster = tid => {
+      const picked = d.rosters[tid] || [];
+      const skaters = picked.filter(x => !x.isGoalie);
+      const goalies = picked.filter(x => x.isGoalie);
+      let playersView;
+      if (skaters.length === 3 && goalies.length === 1) {
+        const assigned = League.assignDraftedTeamLineup(picked);
+        playersView = assigned.players.map(sp => ({
+          name: sp.name,
+          role: sp.role,
+          naturalRole: sp.draftPick?.naturalRole || sp.role,
+          num: sp.num,
+          overall: sp.overall || sp.rating || 80,
+          round: sp.draftPick?.round || null,
+          pickNumber: sp.draftPick?.pickNumber || null
+        }));
+      } else {
+        playersView = picked.map(e => ({
+          name: e.name,
+          role: e.naturalRole,
+          naturalRole: e.naturalRole,
+          num: e.num,
+          overall: e.overall,
+          round: e.draftRound || null,
+          pickNumber: e.draftPickNumber || null
+        }));
+      }
+      const avgOvr = picked.length
+        ? Math.round((picked.reduce((sum, x) => sum + (Number(x.overall) || 80), 0) / picked.length) * 10) / 10
+        : 0;
+      return {
+        teamId: tid,
+        short: this._draftTeamShort(d, tid),
+        name: this._draftTeamName(d, tid),
+        isHuman: userSet.has(tid),
+        lotterySlot: d.draftOrder.indexOf(tid) + 1,
+        count: picked.length,
+        skatersCount: skaters.length,
+        goalieCount: goalies.length,
+        needsGoalieOnly: skaters.length >= 3 && goalies.length === 0,
+        needsSkatersOnly: goalies.length >= 1 && skaters.length < 3,
+        avgOvr,
+        players: playersView
+      };
+    };
+
+    let currentSlot = null;
+    if (curSlotRaw) {
+      const tr = summarizeTeamRoster(curSlotRaw.teamId);
+      currentSlot = {
+        ...curSlotRaw,
+        teamShort: tr.short,
+        teamName: tr.name,
+        rosterCount: tr.count,
+        skatersCount: tr.skatersCount,
+        goalieCount: tr.goalieCount,
+        needsGoalieOnly: tr.needsGoalieOnly,
+        needsSkatersOnly: tr.needsSkatersOnly
+      };
+    }
+
+    let nextHumanSlot = null;
+    if (!d.complete) {
+      for (let idx = d.currentPickIndex; idx < d.pickSlots.length; idx++) {
+        const sl = d.pickSlots[idx];
+        if (sl.isHuman) {
+          nextHumanSlot = {
+            ...sl,
+            picksAway: idx - d.currentPickIndex,
+            teamShort: this._draftTeamShort(d, sl.teamId),
+            teamName: this._draftTeamName(d, sl.teamId)
+          };
+          break;
+        }
+      }
+    }
+
+    // Snake ticker strip around current pick
+    const stripStart = Math.max(0, d.currentPickIndex - 3);
+    const stripEnd = Math.min(d.totalPicks, stripStart + 12);
+    const pickByIndex = new Map(d.picks.map(p => [p.pickIndex, p]));
+    const snakeStrip = d.pickSlots.slice(stripStart, stripEnd).map(sl => {
+      const done = pickByIndex.get(sl.pickIndex);
+      return {
+        pickNumber: sl.pickNumber,
+        round: sl.round,
+        slotInRound: sl.slotInRound,
+        direction: sl.direction,
+        teamId: sl.teamId,
+        teamShort: this._draftTeamShort(d, sl.teamId),
+        isHuman: sl.isHuman,
+        isCurrent: !d.complete && sl.pickIndex === d.currentPickIndex,
+        isDone: Boolean(done),
+        pickedName: done ? done.name : '',
+        pickedRole: done ? done.naturalRole : '',
+        pickedOvr: done ? done.overall : null
+      };
+    });
+
+    // Available eligible pool for current team (or remaining undrafted)
+    const activeTeamForPool = currentSlot ? currentSlot.teamId : null;
+    const allEligible = activeTeamForPool
+      ? League.getDraftEligiblePool(d, activeTeamForPool, { filter: 'all', search: '' })
+      : d.pool.filter(p => !d.draftedIds.has(p.poolId));
+    const eligibleCounts = {
+      all: allEligible.length,
+      skaters: allEligible.filter(p => !p.isGoalie).length,
+      C: allEligible.filter(p => p.naturalRole === 'C').length,
+      F: allEligible.filter(p => p.naturalRole === 'F').length,
+      D: allEligible.filter(p => p.naturalRole === 'D').length,
+      G: allEligible.filter(p => p.isGoalie).length
+    };
+    const filteredPool = activeTeamForPool
+      ? League.getDraftEligiblePool(d, activeTeamForPool, { filter: m.draftFilter || 'all', search: m.draftSearch || '' })
+      : [];
+    const poolRows = filteredPool.slice(0, 160).map(p => ({
+      poolId: p.poolId,
+      player_id: p.player_id,
+      name: p.name,
+      naturalRole: p.naturalRole,
+      isGoalie: p.isGoalie,
+      overall: p.overall,
+      num: p.num,
+      origTeamId: p.origTeamId,
+      origTeamShort: p.origTeamShort,
+      origTeamName: p.origTeamName,
+      race: (p.spec && p.spec.race) || '',
+      style: (p.spec && p.spec.style) || ''
+    }));
+
+    // Auto-select inspect team sensibly
+    let inspectId = m.draftInspectTeam;
+    if (!inspectId || !d.baseTeams[inspectId]) {
+      inspectId = (currentSlot && currentSlot.isHuman ? currentSlot.teamId : null) ||
+        d.userTeamIds[0] ||
+        (currentSlot && currentSlot.teamId) ||
+        d.draftOrder[0];
+    } else if (currentSlot && currentSlot.isHuman && d.userTeamIds.length > 1 && userSet.has(inspectId)) {
+      // Follow active human team automatically in multi-human drafts
+      inspectId = currentSlot.teamId;
+    }
+    m.draftInspectTeam = inspectId;
+
+    const teamsSummary = d.draftOrder.map(tid => summarizeTeamRoster(tid));
+    const inspectTeam = teamsSummary.find(t => t.teamId === inspectId) || teamsSummary[0] || null;
+
+    this.model.draftView = {
+      franchiseName: d.franchiseName || 'New Franchise',
+      rounds: d.rounds,
+      totalTeams: d.teamIds.length,
+      totalPicks: d.totalPicks,
+      picksMade: d.picks.length,
+      complete: d.complete,
+      canReroll: d.picks.length === 0,
+      hasHumanTeams: d.userTeamIds.length > 0,
+      userTeamIds: [...d.userTeamIds],
+      currentSlot,
+      nextHumanSlot,
+      snakeStrip,
+      eligibleCounts,
+      poolTotalMatched: filteredPool.length,
+      poolRows,
+      inspectTeam,
+      teamsSummary,
+      recentPicks: d.picks.slice(-30).reverse().map(p => ({
+        pickNumber: p.pickNumber,
+        round: p.round,
+        slotInRound: p.slotInRound,
+        teamId: p.teamId,
+        teamShort: this._draftTeamShort(d, p.teamId),
+        teamName: this._draftTeamName(d, p.teamId),
+        isHuman: userSet.has(p.teamId),
+        name: p.name,
+        naturalRole: p.naturalRole,
+        overall: p.overall,
+        origTeamId: p.origTeamId,
+        origTeamShort: p.origTeamShort,
+        pickedBy: p.pickedBy
+      }))
+    };
+    this.dirty = true;
   }
 
   async _createPlayoffs() {
@@ -1828,13 +2269,44 @@ class PlayHub {
 
   async _seasonToPlayoffs() {
     if (!this.save || this.save.kind !== 'season') return;
-    const name = `${this.save.name} Playoffs`;
-    const po = League.seasonToPlayoffs(this.save, { teamsCount: Math.min(this.settings.playoffTeams || 8, Object.keys(this.save.teams).length), seriesLength: this.settings.seriesLength || 7, name });
-    po._restoredBucklandRohan10 = true;
-    po.slug = await this.store.uniqueSlug(name);
-    await this.store.save(po);
-    this.save = po;
-    this._toast('Playoffs created from final standings', 'ok');
+    const sNum = Math.max(1, Math.floor(Number(this.save.seasonNumber) || 1));
+    League.advanceFranchiseToPlayoffs(this.save, {
+      teamsCount: Math.min(this.settings.playoffTeams || 8, Object.keys(this.save.teams).length),
+      seriesLength: this.settings.seriesLength || 7
+    });
+    await this.store.save(this.save);
+    this.model.leagueTab = 'overview';
+    this.model.schedScope = 'upcoming';
+    this._toast(`🏆 Season ${sNum} Playoffs bracket set!`, 'ok');
+    this._openLeagueHub();
+  }
+
+  async _nextFranchiseSeason() {
+    if (!this.save || this.save.kind !== 'playoffs' || !League.isComplete(this.save)) return;
+    let recoveredTeams = null;
+    if ((!this.save.franchiseTeams || Object.keys(this.save.franchiseTeams).length < 2) && this.save.sourceSeasonSlug) {
+      try {
+        const src = await this.store.load(this.save.sourceSeasonSlug);
+        if (src && src.teams) {
+          recoveredTeams = src.teams;
+          if ((!Array.isArray(this.save.franchiseUserTeamIds) || !this.save.franchiseUserTeamIds.length) && Array.isArray(src.userTeamIds)) {
+            this.save.franchiseUserTeamIds = [...src.userTeamIds];
+          }
+          if (!this.save.gamesPerTeam && src.gamesPerTeam) {
+            this.save.gamesPerTeam = src.gamesPerTeam;
+          }
+        }
+      } catch (_) { /* ignore missing source season */ }
+    }
+    League.advanceFranchiseToNextSeason(this.save, {
+      gamesPerTeam: this.save.gamesPerTeam || this.settings.gamesPerTeam || 16,
+      recoveredTeams
+    });
+    await this.store.save(this.save);
+    this.model.leagueTab = 'overview';
+    this.model.schedScope = 'upcoming';
+    this.model.schedDay = 1;
+    this._toast(`🏒 Welcome to Season ${this.save.seasonNumber}! All Franchise rosters & history carried forward.`, 'ok');
     this._openLeagueHub();
   }
 
@@ -1845,6 +2317,7 @@ class PlayHub {
 
   async _maybeRestoreRequestedGames(save) {
     if (!save || save._restoredBucklandRohan10 || !Array.isArray(save.schedule)) return false;
+    if ((Number(save.seasonNumber) || 1) > 1 || save.fantasyDraft) return false;
     const userTeams = Array.isArray(save.userTeamIds) ? save.userTeamIds : [];
     if (!userTeams.includes('buckland')) return false;
     const isBukVsRoh = g =>
@@ -1905,11 +2378,11 @@ class PlayHub {
   }
 
   _teamShort(id) {
-    const t = (this.save && this.save.teams[id]) || this.api.getTeamObj(id);
+    const t = (this.save && ((this.save.teams && this.save.teams[id]) || (this.save.franchiseTeams && this.save.franchiseTeams[id]))) || this.api.getTeamObj(id);
     return (t && (t.short || t.name)) || id;
   }
   _teamName(id) {
-    const t = (this.save && this.save.teams[id]) || this.api.getTeamObj(id);
+    const t = (this.save && ((this.save.teams && this.save.teams[id]) || (this.save.franchiseTeams && this.save.franchiseTeams[id]))) || this.api.getTeamObj(id);
     return (t && t.name) || id;
   }
 
@@ -1920,13 +2393,24 @@ class PlayHub {
     const day = League.getCurrentDay(s);
     const totalDays = s.schedule.reduce((mx, g) => Math.max(mx, g.day || 0), 0);
     const userSet = new Set(s.userTeamIds || []);
+    const allFranchiseUserSet = new Set(
+      (Array.isArray(s.franchiseUserTeamIds) && s.franchiseUserTeamIds.length)
+        ? s.franchiseUserTeamIds
+        : (s.userTeamIds || [])
+    );
+    const fullTeamsMap = (s.franchiseTeams && Object.keys(s.franchiseTeams).length)
+      ? s.franchiseTeams
+      : (s.teams || {});
 
     // Reset team filters if they belong to a different save's teams
     if (m.schedTeam && m.schedTeam !== 'all' && m.schedTeam !== 'user' && !(s.teams && s.teams[m.schedTeam])) {
       m.schedTeam = 'all';
     }
-    if (m.statsTeam && m.statsTeam !== 'all' && m.statsTeam !== 'user' && !(s.teams && s.teams[m.statsTeam])) {
+    if (m.statsTeam && m.statsTeam !== 'all' && m.statsTeam !== 'user' && !fullTeamsMap[m.statsTeam]) {
       m.statsTeam = 'all';
+    }
+    if (m.rosterTeamFilter && m.rosterTeamFilter !== 'all' && m.rosterTeamFilter !== 'user' && !fullTeamsMap[m.rosterTeamFilter]) {
+      m.rosterTeamFilter = 'all';
     }
     if (totalDays > 0) {
       if (!m.schedDay || m.schedDay < 1 || m.schedDay > totalDays) {
@@ -1980,6 +2464,12 @@ class PlayHub {
 
     const finals = s.schedule.filter(g => g.status === 'final');
     const nextUser = League.getNextUserGame(s);
+    const statsScope = m.statsScope === 'career' ? 'career' : 'season';
+    const hasCareerHistory = Boolean(
+      (Array.isArray(s.franchiseHistory) && s.franchiseHistory.length > 0) ||
+      Object.keys(s.careerRegularStats || {}).length > 0 ||
+      Object.keys(s.careerPlayoffStats || {}).length > 0
+    );
 
     const mapLeader = (r, stat) => ({
       playerId: r.player_id,
@@ -1999,7 +2489,7 @@ class PlayHub {
     });
     const lead = (stat, n = 5, opts = {}) => League.getLeaders(s, stat, n, opts).map(r => mapLeader(r, stat));
     const statsTeam = m.statsTeam || 'all';
-    const leadFiltered = (stat, n = 8, extra = {}) => lead(stat, n, { ...extra, teamFilter: statsTeam });
+    const leadFiltered = (stat, n = 8, extra = {}) => lead(stat, n, { ...extra, teamFilter: statsTeam, scope: statsScope });
 
     // Schedule filtering & grouping by day
     const schedScope = m.schedScope || 'upcoming';
@@ -2037,6 +2527,49 @@ class PlayHub {
       }))
       .sort((a, b) => (Number(b.isUser) - Number(a.isUser)) || a.name.localeCompare(b.name));
 
+    const allTeamOrder = (Array.isArray(s.franchiseTeamOrder) && s.franchiseTeamOrder.length)
+      ? s.franchiseTeamOrder.slice()
+      : Object.keys(fullTeamsMap);
+    const allTeamOptions = allTeamOrder
+      .map(id => ({
+        id,
+        short: this._teamShort(id),
+        name: this._teamName(id),
+        isUser: allFranchiseUserSet.has(id)
+      }))
+      .sort((a, b) => (Number(b.isUser) - Number(a.isUser)) || a.name.localeCompare(b.name));
+
+    // Build Franchise Rosters list
+    const rosterFilter = m.rosterTeamFilter || 'all';
+    const franchiseRosters = allTeamOptions
+      .filter(t => {
+        if (rosterFilter === 'user') return t.isUser;
+        if (rosterFilter !== 'all') return t.id === rosterFilter;
+        return true;
+      })
+      .map(t => {
+        const norm = this._resolveLeagueTeamObj(t.id);
+        const plist = (norm.players || []).map(p => ({
+          name: p.name,
+          num: p.num,
+          role: p.role,
+          overall: Number.isFinite(p.overall) ? p.overall : (Number.isFinite(p.rating) ? p.rating : 80),
+          draftPick: p.draftPick || null
+        }));
+        const avgOvr = plist.length
+          ? Math.round((plist.reduce((sum, p) => sum + p.overall, 0) / plist.length) * 10) / 10
+          : 80;
+        return {
+          teamId: t.id,
+          name: t.name,
+          short: t.short,
+          isUser: t.isUser,
+          inActiveBracket: Boolean(s.teams && s.teams[t.id]),
+          avgOvr,
+          players: plist
+        };
+      });
+
     const poStatusRaw = League.getUserPlayoffStatus(s);
     const activeRoundIdx = League.getActivePlayoffRoundIndex(s);
     const activeRoundName = (activeRoundIdx != null && s.playoffs && s.playoffs.rounds[activeRoundIdx])
@@ -2060,8 +2593,17 @@ class PlayHub {
       for (const r of standings) recordByTeam[r.teamId] = `${r.w}-${r.l}-${r.otl} (${r.ptsPctStr})`;
     }
 
+    const includeZeroInStats = statsScope === 'career'
+      ? (!hasCareerHistory && finals.length === 0)
+      : (finals.length === 0);
+
     const view = {
       kind: s.kind,
+      isFranchise: Boolean(s.isFranchise),
+      seasonNumber: Math.max(1, Math.floor(Number(s.seasonNumber) || 1)),
+      hasFantasyDraft: Boolean(s.fantasyDraft),
+      statsScope,
+      hasCareerHistory,
       name: s.name,
       slug: s.slug,
       summary: League.summarizeSave(s),
@@ -2070,7 +2612,12 @@ class PlayHub {
       totalGames: s.schedule.length,
       finalsCount: finals.length,
       userTeamIds: s.userTeamIds || [],
+      allUserTeamIds: Array.from(allFranchiseUserSet),
       teamOptions,
+      allTeamOptions,
+      franchiseRosters,
+      franchiseHistory: (s.franchiseHistory || []).slice().reverse(),
+      currentRegSummary: s.currentRegSummary || null,
       recordByTeam,
       playoffStatus,
       dayGames: day != null ? League.getNextDayGames(s).map(gameView) : [],
@@ -2101,12 +2648,14 @@ class PlayHub {
       skaterStats: League.getSkaterStats(s, {
         sortBy: m.statsSkaterSort || 'pts',
         teamFilter: statsTeam,
-        includeZeroGP: finals.length === 0
-      }).slice(0, 200),
+        includeZeroGP: includeZeroInStats,
+        scope: statsScope
+      }).slice(0, 220),
       goalieStats: League.getGoalieStats(s, {
         sortBy: m.statsGoalieSort || 'svpct',
         teamFilter: statsTeam,
-        includeZeroGP: finals.length === 0
+        includeZeroGP: includeZeroInStats,
+        scope: statsScope
       }),
       standings,
       bracket: s.kind === 'playoffs' && s.playoffs ? s.playoffs.rounds.map(r => ({
@@ -2338,7 +2887,13 @@ class PlayHub {
     root.addEventListener('input', e => {
       if (e.target.id === 'phSeasonName') this.model.seasonSetup.name = e.target.value;
       else if (e.target.id === 'phPlayoffName') this.model.playoffSetup.name = e.target.value;
-      else if (e.target.id === 'phPlayerName' || e.target.id === 'phTsPlayerName') {
+      else if (e.target.id === 'phDraftSearch') {
+        if (this.mode !== 'guest') {
+          this.model.draftSearch = e.target.value;
+          this._refreshDraftView();
+          if (this.visible) this._renderIfDirty();
+        }
+      } else if (e.target.id === 'phPlayerName' || e.target.id === 'phTsPlayerName') {
         this._setLocalPlayerName(e.target.value);
         const siblingId = e.target.id === 'phPlayerName' ? 'phTsPlayerName' : 'phPlayerName';
         const sib = this.root.querySelector('#' + siblingId);
@@ -2358,6 +2913,14 @@ class PlayHub {
         });
       } else if (e.target.id === 'phStatsTeamSelect') {
         this._dispatch('statsTeam', e.target.value, null).then(() => {
+          if (this.visible) this._renderIfDirty();
+        });
+      } else if (e.target.id === 'phRosterTeamSelect') {
+        this._dispatch('rosterTeam', e.target.value, null).then(() => {
+          if (this.visible) this._renderIfDirty();
+        });
+      } else if (e.target.id === 'phDraftInspectSelect') {
+        this._dispatch('draftInspectTeam', e.target.value, null).then(() => {
           if (this.visible) this._renderIfDirty();
         });
       } else if (e.target.id === 'phSchedDaySelect') {
@@ -2655,6 +3218,7 @@ class PlayHub {
       case 'home': return this._renderHome(m);
       case 'teamselect': return this._renderTeamSelect(m);
       case 'seasonSetup': return this._renderSeasonSetup(m);
+      case 'fantasyDraft': return this._renderFantasyDraft(m);
       case 'playoffSetup': return this._renderPlayoffSetup(m);
       case 'saves': return this._renderSaves(m);
       case 'league': return this._renderLeague(m);
@@ -2699,9 +3263,9 @@ class PlayHub {
       <div class="ph-home">
         <div class="ph-home-grid">
           ${this._btn('<span class="ph-big">Exhibition</span><span class="ph-desc">Quick game — pick teams & sides</span>', 'exhibition', '', 'ph-tile ph-tile-ex')}
-          ${this._btn('<span class="ph-big">New Season</span><span class="ph-desc">Full schedule, standings & stats</span>', 'newSeason', '', 'ph-tile ph-tile-season')}
-          ${this._btn('<span class="ph-big">New Playoffs</span><span class="ph-desc">Bracket of best-of series</span>', 'newPlayoffs', '', 'ph-tile ph-tile-po')}
-          ${this._btn('<span class="ph-big">Load Save</span><span class="ph-desc">Continue, copy or manage versions</span>', 'savesList', '', 'ph-tile ph-tile-load')}
+          ${this._btn('<span class="ph-big">New Franchise</span><span class="ph-desc">Multi-season league, playoffs &amp; Fantasy Draft</span>', 'newSeason', '', 'ph-tile ph-tile-season')}
+          ${this._btn('<span class="ph-big">New Playoffs</span><span class="ph-desc">Standalone bracket of best-of series</span>', 'newPlayoffs', '', 'ph-tile ph-tile-po')}
+          ${this._btn('<span class="ph-big">Load Save</span><span class="ph-desc">Continue Franchise, playoffs or manage backups</span>', 'savesList', '', 'ph-tile ph-tile-load')}
         </div>
         <div class="ph-divbar">
           <div class="ph-divbar-head">
@@ -2766,7 +3330,7 @@ class PlayHub {
           }).join('')}
           ${goalie ? `<li class="ph-goalie"><b>#${esc(goalie.num)}</b> <span class="ph-pname">${esc(goalie.name)}</span> <span class="ph-povr">${esc(fmtRating(goalie.overall))}</span> <em>G • AI</em></li>` : ''}
         </ul>
-        <div class="ph-chips">${devs.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${Array.isArray(m.ts && m.ts.allowedSides) && !m.ts.allowedSides.includes(side) ? '🤖 CPU Team (Season locked)' : 'CPU controlled'}</div>`}</div>
+        <div class="ph-chips">${devs.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${Array.isArray(m.ts && m.ts.allowedSides) && !m.ts.allowedSides.includes(side) ? '🤖 CPU Team (Franchise locked)' : 'CPU controlled'}</div>`}</div>
       </div>`;
   }
 
@@ -2791,14 +3355,14 @@ class PlayHub {
     const slotBadge = d.slotCode && d.slotCode !== d.label ? ` <span class="ph-slot-badge">${esc(d.slotCode)}</span>` : '';
     const ownerSuffix = (!slotBadge && d.ownerName && String(d.ownerName).toLowerCase() !== String(d.label).toLowerCase()) ? ` ${esc(d.ownerName)}` : '';
     return `<div class="ph-chip ${d.ready ? 'ph-ready' : ''} ${d.connected === false ? 'ph-chip-off' : ''}" style="--c:${d.color}">
-        <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|-1" title="${canLeft ? 'Move left' : 'CPU team locked in Season mode'}" ${canLeft ? '' : 'disabled style="opacity:0.25;cursor:not-allowed"'}>◀</button>
+        <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|-1" title="${canLeft ? 'Move left' : 'CPU team locked in Franchise mode'}" ${canLeft ? '' : 'disabled style="opacity:0.25;cursor:not-allowed"'}>◀</button>
         <div class="ph-chip-body">
           <div><b>${esc(d.label)}</b>${slotBadge}${ownerSuffix} ${d.ready ? '✔' : ''}</div>
           <div class="ph-chip-sub">${d.kind === 'keyboard' ? '⌨️' : '🎮'} ${esc(lockTxt)}</div>
           ${showDevTagInput ? `<input class="ph-chip-taginput" data-act="setName" data-dev-tag="${esc(d.key)}" maxlength="14" value="${esc(d.customTag || '')}" placeholder="Tag for ${esc(d.slotCode || d.label)}…"/>` : ''}
           ${d.side ? `<button class="ph-chip-lock" data-act="chipLock" data-arg="${esc(d.key)}">🔒 Toggle player (X)</button>` : ''}
         </div>
-        <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|1" title="${canRight ? 'Move right' : 'CPU team locked in Season mode'}" ${canRight ? '' : 'disabled style="opacity:0.25;cursor:not-allowed"'}>▶</button>
+        <button class="ph-chip-arrow" data-act="chipMove" data-arg="${esc(d.key)}|1" title="${canRight ? 'Move right' : 'CPU team locked in Franchise mode'}" ${canRight ? '' : 'disabled style="opacity:0.25;cursor:not-allowed"'}>▶</button>
       </div>`;
   }
 
@@ -2819,7 +3383,7 @@ class PlayHub {
           ${this._renderTeamPanel(m, 'left')}
           <div class="ph-ts-center">
             <div class="ph-venue">${isSpectateOnly ? '👁 SPECTATING MATCHUP' : 'SPECTATE'}</div>
-            <div class="ph-chips">${unassigned.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${this._chipAllowedSides.length === 2 ? 'Move a controller left or right to pick a team' : (this._chipAllowedSides.length === 1 ? 'Only your human-selected Season team can be controlled' : 'CPU vs CPU live broadcast — spectating only')}</div>`}</div>
+            <div class="ph-chips">${unassigned.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${this._chipAllowedSides.length === 2 ? 'Move a controller left or right to pick a team' : (this._chipAllowedSides.length === 1 ? 'Only your human-selected Franchise team can be controlled' : 'CPU vs CPU live broadcast — spectating only')}</div>`}</div>
             ${isSpectateOnly ? '' : `<label class="ph-ts-namebox" for="phTsPlayerName">
               <span>🏷️ Your On-Ice Name <small>(replaces P1)</small></span>
               <input id="phTsPlayerName" data-act="setName" maxlength="14" value="${esc(editName)}" placeholder="Enter your name…"/>
@@ -2864,17 +3428,256 @@ class PlayHub {
     const s = m.seasonSetup;
     const divs = normalizeEnabledDivisions(s.divisions || (m.settings || this.settings).enabledDivisions);
     const pool = getTeamIdsForDivisions(divs);
+    const isDraft = Boolean(s.fantasyDraft);
+    const totalPlayers = pool.length * 4;
     return `
       <div class="ph-setup">
-        <h2>New Season</h2>
-        <label class="ph-field">Save name <input id="phSeasonName" value="${esc(s.name)}" ${this.mode === 'guest' ? 'disabled' : ''}/></label>
-        <div class="ph-field">Divisions to include in this Season (${pool.length} total teams)
+        <h2>New Franchise <span class="ph-sub">Multi-season league, playoffs &amp; championship history</span></h2>
+        <label class="ph-field">Franchise name <input id="phSeasonName" value="${esc(s.name)}" ${this.mode === 'guest' ? 'disabled' : ''}/></label>
+        <div class="ph-field">Divisions to include in this Franchise (${pool.length} teams • ${totalPlayers} players)
           ${this._renderDivisionChecks(divs, 'toggleSetupDiv', 'season', 'setSetupDivPreset')}
         </div>
-        <div class="ph-field">Games per team <div class="ph-opts">${this._optRow('season', 'gamesPerTeam', [8, 16, 24, 32, 48], s.gamesPerTeam)}</div></div>
-        <div class="ph-field">Teams controlled by players (all ${pool.length} teams in the checked division${divs.length === 1 ? '' : 's'} play; others are simulated)</div>
+        <div class="ph-field">Roster Mode
+          <div class="ph-draftmode-row">
+            <button type="button" class="ph-draftmode-card ${!isDraft ? 'ph-on' : ''}" data-nav data-act="toggleFantasyDraftOpt" data-arg="default">
+              <div class="ph-dm-head"><span class="ph-box">${!isDraft ? '✓' : ''}</span> <b>🏒 Default Team Rosters</b></div>
+              <div class="ph-dm-desc">Jump straight into Season 1 with each franchise’s authentic default lineup.</div>
+            </button>
+            <button type="button" class="ph-draftmode-card ${isDraft ? 'ph-on' : ''}" data-nav data-act="toggleFantasyDraftOpt" data-arg="draft">
+              <div class="ph-dm-head"><span class="ph-box">${isDraft ? '✓' : ''}</span> <b>🐍 Snake Fantasy Draft</b></div>
+              <div class="ph-dm-desc">All ${pool.length} active teams draft all ${totalPlayers} players (3 Skaters + 1 Goalie each) in a fair 4-round snake draft (1→${pool.length}, ${pool.length}→1, 1→${pool.length}, ${pool.length}→1).</div>
+            </button>
+          </div>
+        </div>
+        <div class="ph-field">Regular season games per team <div class="ph-opts">${this._optRow('season', 'gamesPerTeam', [8, 16, 24, 32, 48], s.gamesPerTeam)}</div></div>
+        <div class="ph-field">Teams controlled by players (all ${pool.length} teams in the checked division${divs.length === 1 ? '' : 's'} compete across seasons; others are CPU-controlled)</div>
         ${this._renderTeamGrid(m, 'season', s.userTeams || [], divs)}
-        <div class="ph-row">${this._btn('Create Season ▸', 'createSeason', '', 'ph-primary')}${this._btn('Back', 'back')}</div>
+        <div class="ph-row">
+          ${this._btn(isDraft ? '🐍 Enter Snake Fantasy Draft ▸' : 'Start Franchise • Season 1 ▸', 'createSeason', '', 'ph-primary')}
+          ${this._btn('Back', 'back')}
+        </div>
+      </div>`;
+  }
+
+  _renderFantasyDraft(m) {
+    const dv = m.draftView;
+    if (!dv) {
+      return `<div class="ph-setup"><p class="ph-note">No active Fantasy Draft — return to New Franchise setup to start one.</p><div class="ph-row">${this._btn('Back', 'back')}</div></div>`;
+    }
+    const slot = dv.currentSlot;
+    const filter = m.draftFilter || 'all';
+    const boardTab = ['picks', 'teams', 'order'].includes(m.draftBoardTab) ? m.draftBoardTab : 'picks';
+    const counts = dv.eligibleCounts || { all: 0, skaters: 0, C: 0, F: 0, D: 0, G: 0 };
+
+    const snakeHtml = (dv.snakeStrip || []).map(st => `
+      <div class="ph-snake-cell ${st.isCurrent ? 'ph-snake-cur' : ''} ${st.isDone ? 'ph-snake-done' : ''} ${st.isHuman ? 'ph-snake-human' : ''}">
+        <div class="ph-snake-top">
+          <span>R${st.round} #${st.pickNumber}</span>
+          <em>${st.direction === 'forward' ? '→' : '←'}</em>
+        </div>
+        <div class="ph-snake-team">
+          <img src="${this._crest(st.teamId)}" alt=""/>
+          <b>${esc(st.teamShort)}</b>
+          ${st.isHuman ? '<i title="Human team">🎮</i>' : ''}
+        </div>
+        <div class="ph-snake-pick">${st.isDone ? `${esc(st.pickedName)} <small>(${esc(st.pickedRole)} ${st.pickedOvr})</small>` : (st.isCurrent ? '<b>ON CLOCK</b>' : '—')}</div>
+      </div>`).join('');
+
+    let clockBanner = '';
+    if (dv.complete) {
+      clockBanner = `
+        <div class="ph-draft-banner ph-draft-done">
+          <div class="ph-db-main">
+            <strong>🎉 Snake Fantasy Draft Complete!</strong>
+            <span>All ${dv.totalTeams} teams drafted 3 Skaters + 1 Goalie (${dv.totalPicks} total picks). Review the rosters below or launch Season 1!</span>
+          </div>
+          <div class="ph-row ph-wrap">
+            ${this._btn('🏒 Start Franchise • Season 1 ▸', 'finishFantasyDraft', '', 'ph-primary')}
+            ${this._btn('Back to Setup', 'back')}
+          </div>
+        </div>`;
+    } else if (slot) {
+      const needHint = slot.needsGoalieOnly
+        ? 'Needs 1 Goalie (G) to complete roster'
+        : (slot.needsSkatersOnly
+            ? `Goalie locked in — needs ${3 - slot.skatersCount} more Skater${3 - slot.skatersCount === 1 ? '' : 's'}`
+            : `Roster: ${slot.skatersCount}/3 Skaters • ${slot.goalieCount}/1 Goalie`);
+      const nextHumanHint = (!slot.isHuman && dv.nextHumanSlot)
+        ? ` • Your next pick: <b>${esc(dv.nextHumanSlot.teamShort)}</b> at R${dv.nextHumanSlot.round} #${dv.nextHumanSlot.pickNumber} (${dv.nextHumanSlot.picksAway} pick${dv.nextHumanSlot.picksAway === 1 ? '' : 's'} away)`
+        : '';
+      clockBanner = `
+        <div class="ph-draft-banner ${slot.isHuman ? 'ph-draft-userclock' : 'ph-draft-cpuclock'}">
+          <div class="ph-db-who">
+            <img class="ph-db-crest" src="${this._crest(slot.teamId)}" alt=""/>
+            <div>
+              <div class="ph-db-tag">${slot.isHuman ? '🟢 YOUR PICK — ON THE CLOCK' : '🤖 CPU TEAM ON THE CLOCK'} • Round ${slot.round} of ${dv.rounds} (${slot.direction === 'forward' ? `1 → ${dv.totalTeams}` : `${dv.totalTeams} → 1`}) • Pick #${slot.pickNumber} of ${dv.totalPicks}</div>
+              <div class="ph-db-team">${esc(slot.teamName)} <span class="ph-sub">(${needHint})${nextHumanHint}</span></div>
+            </div>
+          </div>
+          <div class="ph-row ph-wrap">
+            ${dv.canReroll ? this._btn('🎲 Re-roll Lottery Order', 'rerollDraftOrder', '', 'ph-sm') : ''}
+            ${!slot.isHuman && dv.hasHumanTeams ? this._btn(dv.picksMade === 0 ? '▶ Start Draft (Sim to My Pick) ▸' : '⏭ Sim to My Next Pick ▸', 'draftSimToUser', '', 'ph-primary ph-sm') : ''}
+            ${!slot.isHuman ? this._btn('▶ Next CPU Pick', 'draftStepCpu', '', 'ph-sm') : ''}
+            ${slot.isHuman ? this._btn('🤖 Auto-Pick Best for Me', 'draftAutoPickOne', '', 'ph-sm') : ''}
+            ${this._btn(`Auto-sim CPU: ${m.draftAutoCpu ? 'On' : 'Off'}`, 'draftToggleAutoCpu', '', `ph-sm ${m.draftAutoCpu ? 'ph-on' : ''}`)}
+            ${this._btn('⚡ Sim Rest of Draft', 'draftSimAll', '', 'ph-sm')}
+            ${this._btn('Cancel', 'back', '', 'ph-sm')}
+          </div>
+        </div>`;
+    }
+
+    // Left panel: Available Player Pool (or Full Drafted Team Rankings when complete)
+    let leftPanel = '';
+    if (dv.complete) {
+      const rankedTeams = (dv.teamsSummary || []).slice().sort((a, b) => (b.avgOvr - a.avgOvr) || (a.lotterySlot - b.lotterySlot));
+      leftPanel = `
+        <div class="ph-draft-pool">
+          <div class="ph-col-head">
+            <h3>🏆 Final Fantasy Drafted Rosters (${rankedTeams.length} Teams)</h3>
+          </div>
+          <div class="ph-roster-cards">
+            ${rankedTeams.map((t, idx) => `
+              <div class="ph-rcard ${t.isHuman ? 'ph-rcard-user' : ''}">
+                <div class="ph-rcard-head">
+                  <span class="ph-lrank">${idx + 1}</span>
+                  <img src="${this._crest(t.teamId)}" alt=""/>
+                  <div class="ph-rcard-title">
+                    <b>${esc(t.name)}</b> ${t.isHuman ? '<span class="ph-badge ph-badge-live">🎮 Human</span>' : ''}
+                    <div class="ph-sub">Lottery #${t.lotterySlot} • Avg OVR <b>${t.avgOvr.toFixed(1)}</b></div>
+                  </div>
+                </div>
+                <ul class="ph-rcard-list">
+                  ${t.players.map(p => `<li>
+                    <span class="ph-rpos ph-rpos-${esc(p.role)}">${esc(p.role)}</span>
+                    <b>#${esc(p.num)} ${esc(p.name)}</b>
+                    <span class="ph-rovr">${esc(p.overall)}</span>
+                    ${p.round ? `<em class="ph-rpick">R${p.round} #${p.pickNumber}</em>` : ''}
+                  </li>`).join('')}
+                </ul>
+              </div>`).join('')}
+          </div>
+        </div>`;
+    } else {
+      const canHumanPick = Boolean(slot && slot.isHuman);
+      leftPanel = `
+        <div class="ph-draft-pool">
+          <div class="ph-filterbar">
+            <div class="ph-filtergroup">
+              ${this._btn(`All Eligible (${counts.all})`, 'draftFilter', 'all', `ph-sm ${filter === 'all' ? 'ph-on' : ''}`)}
+              ${this._btn(`Skaters (${counts.skaters})`, 'draftFilter', 'skaters', `ph-sm ${filter === 'skaters' ? 'ph-on' : ''}`)}
+              ${this._btn(`C (${counts.C})`, 'draftFilter', 'C', `ph-sm ${filter === 'C' ? 'ph-on' : ''}`)}
+              ${this._btn(`F (${counts.F})`, 'draftFilter', 'F', `ph-sm ${filter === 'F' ? 'ph-on' : ''}`)}
+              ${this._btn(`D (${counts.D})`, 'draftFilter', 'D', `ph-sm ${filter === 'D' ? 'ph-on' : ''}`)}
+              ${this._btn(`Goalies (${counts.G})`, 'draftFilter', 'G', `ph-sm ${filter === 'G' ? 'ph-on' : ''}`)}
+            </div>
+            <div class="ph-filtergroup">
+              <input id="phDraftSearch" class="ph-draft-search" type="text" value="${esc(m.draftSearch || '')}" placeholder="Search player, race, style or team…" ${this.mode === 'guest' ? 'disabled' : ''}/>
+              ${m.draftSearch ? this._btn('✕', 'draftClearSearch', '', 'ph-xs') : ''}
+            </div>
+          </div>
+          <div class="ph-table-wrap ph-draft-tablewrap">
+            <table class="ph-table ph-statstable ph-draft-table">
+              <thead>
+                <tr><th>#</th><th>Player</th><th>Pos</th><th>OVR</th><th>Orig Team</th><th>Style / Build</th><th></th></tr>
+              </thead>
+              <tbody>
+                ${(dv.poolRows && dv.poolRows.length) ? dv.poolRows.map((p, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><b>#${esc(p.num)} ${esc(p.name)}</b></td>
+                    <td><span class="ph-rpos ph-rpos-${esc(p.naturalRole)}">${esc(p.naturalRole)}</span></td>
+                    <td class="ph-col-hi"><b>${esc(p.overall)}</b></td>
+                    <td class="ph-td-team"><img src="${this._crest(p.origTeamId)}" alt=""/> <span>${esc(p.origTeamShort)}</span></td>
+                    <td><span class="ph-sub">${esc([p.race, p.style].filter(Boolean).join(' • ') || (p.isGoalie ? 'Goaltender' : 'Two-way'))}</span></td>
+                    <td>${canHumanPick
+                      ? this._btn('Draft ▸', 'draftPick', p.poolId, 'ph-primary ph-xs')
+                      : '<span class="ph-sub">CPU turn</span>'}</td>
+                  </tr>`).join('') : `<tr><td colspan="7"><p class="ph-note">No eligible players match this position/search filter for ${esc(slot ? slot.teamShort : 'this team')}.</p></td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    // Right panel: Inspected Team Roster Card + Tabs (Recent Picks / All Teams / Lottery Order)
+    const insp = dv.inspectTeam;
+    const teamSelectOpts = (dv.teamsSummary || []).map(t =>
+      `<option value="${esc(t.teamId)}" ${insp && insp.teamId === t.teamId ? 'selected' : ''}>${t.isHuman ? '🎮 ' : ''}#${t.lotterySlot} ${esc(t.name)} (${t.count}/4)</option>`
+    ).join('');
+
+    const inspectCard = insp ? `
+      <div class="ph-rcard ph-rcard-inspect ${insp.isHuman ? 'ph-rcard-user' : ''}">
+        <div class="ph-rcard-head">
+          <img src="${this._crest(insp.teamId)}" alt=""/>
+          <div class="ph-rcard-title">
+            <select id="phDraftInspectSelect" class="ph-select" data-nav ${this.mode === 'guest' ? 'disabled' : ''}>${teamSelectOpts}</select>
+            <div class="ph-sub">Lottery Slot #${insp.lotterySlot} • ${insp.skatersCount}/3 Skaters • ${insp.goalieCount}/1 Goalie${insp.count ? ` • Avg <b>${insp.avgOvr.toFixed(1)} OVR</b>` : ''}</div>
+          </div>
+        </div>
+        <ul class="ph-rcard-list">
+          ${insp.players.length ? insp.players.map(p => `<li>
+            <span class="ph-rpos ph-rpos-${esc(p.role)}">${esc(p.role)}</span>
+            <b>#${esc(p.num)} ${esc(p.name)}</b>
+            <span class="ph-rovr">${esc(p.overall)}</span>
+            ${p.round ? `<em class="ph-rpick">R${p.round} #${p.pickNumber}</em>` : ''}
+          </li>`).join('') : '<li class="ph-sub">No picks made yet</li>'}
+        </ul>
+      </div>` : '';
+
+    let boardBody = '';
+    if (boardTab === 'picks') {
+      boardBody = (dv.recentPicks && dv.recentPicks.length)
+        ? `<div class="ph-draft-feed">${dv.recentPicks.map(p => `
+            <div class="ph-dfeed-row ${p.isHuman ? 'ph-dfeed-user' : ''}">
+              <span class="ph-dfeed-num">R${p.round} #${p.pickNumber}</span>
+              <img src="${this._crest(p.teamId)}" alt=""/>
+              <b>${esc(p.teamShort)}</b>
+              <span class="ph-rpos ph-rpos-${esc(p.naturalRole)}">${esc(p.naturalRole)}</span>
+              <span class="ph-dfeed-player">${esc(p.name)}</span>
+              <b class="ph-rovr">${esc(p.overall)}</b>
+            </div>`).join('')}</div>`
+        : '<p class="ph-note">No picks made yet — re-roll the lottery order or start the snake draft!</p>';
+    } else if (boardTab === 'teams') {
+      boardBody = `<div class="ph-draft-feed">${(dv.teamsSummary || []).map(t => `
+        <div class="ph-dfeed-team ${t.isHuman ? 'ph-dfeed-user' : ''}" data-act="draftInspectTeam" data-arg="${esc(t.teamId)}">
+          <div class="ph-dft-top">
+            <span class="ph-dfeed-num">#${t.lotterySlot}</span>
+            <img src="${this._crest(t.teamId)}" alt=""/>
+            <b>${esc(t.name)}</b>
+            <span class="ph-sub">${t.count}/4${t.count ? ` • ${t.avgOvr.toFixed(1)} OVR` : ''}</span>
+          </div>
+          <div class="ph-dft-names">${t.players.map(p => `<span><b>${esc(p.role)}</b> ${esc(p.name)} (${p.overall})</span>`).join(' • ') || '<em>Waiting to pick…</em>'}</div>
+        </div>`).join('')}</div>`;
+    } else {
+      boardBody = `<div class="ph-draft-feed">${(dv.teamsSummary || []).map(t => `
+        <div class="ph-dfeed-row ${t.isHuman ? 'ph-dfeed-user' : ''}">
+          <span class="ph-dfeed-num">Slot #${t.lotterySlot}</span>
+          <img src="${this._crest(t.teamId)}" alt=""/>
+          <b>${esc(t.name)}</b>
+          ${t.isHuman ? '<span class="ph-badge ph-badge-live">🎮 Human</span>' : '<span class="ph-sub">CPU</span>'}
+          <span class="ph-sub" style="margin-left:auto">Picks: #${t.lotterySlot}, #${2 * dv.totalTeams + 1 - t.lotterySlot}, #${2 * dv.totalTeams + t.lotterySlot}, #${4 * dv.totalTeams + 1 - t.lotterySlot}</span>
+        </div>`).join('')}</div>`;
+    }
+
+    return `
+      <div class="ph-draft">
+        <div class="ph-draft-head">
+          <h2>🐍 ${esc(dv.franchiseName)} — Snake Fantasy Draft <span class="ph-sub">${dv.picksMade}/${dv.totalPicks} Picks • 4 Rounds (3 Skaters + 1 Goalie)</span></h2>
+        </div>
+        <div class="ph-snake-strip">${snakeHtml}</div>
+        ${clockBanner}
+        <div class="ph-draft-grid">
+          ${leftPanel}
+          <div class="ph-draft-side">
+            ${inspectCard}
+            <div class="ph-tabs ph-tabs-sm">
+              ${this._btn(`📋 Picks (${dv.picksMade})`, 'draftBoardTab', 'picks', `ph-tab ${boardTab === 'picks' ? 'ph-tab-on' : ''}`)}
+              ${this._btn(`🏒 Teams (${dv.totalTeams})`, 'draftBoardTab', 'teams', `ph-tab ${boardTab === 'teams' ? 'ph-tab-on' : ''}`)}
+              ${this._btn('🎲 Snake Order', 'draftBoardTab', 'order', `ph-tab ${boardTab === 'order' ? 'ph-tab-on' : ''}`)}
+            </div>
+            ${boardBody}
+          </div>
+        </div>
       </div>`;
   }
 
@@ -2899,16 +3702,28 @@ class PlayHub {
 
   _renderSaves(m) {
     const saves = m.saves || [];
+    const fmtType = s => {
+      const sum = s.summary || {};
+      const badges = [];
+      if (sum.isFranchise || s.kind === 'season') {
+        badges.push(`Franchise (S${sum.seasonNumber || 1})`);
+      } else {
+        badges.push('Playoffs');
+      }
+      if (sum.hasFantasyDraft) badges.push('🐍 Draft');
+      if (sum.championshipsCount > 0) badges.push(`🏆×${sum.championshipsCount}`);
+      return badges.join(' • ');
+    };
     return `
       <div class="ph-saves">
         <h2>Saves <span class="ph-sub">(${m.backend === 'server' ? 'saved persistently on this PC — survives game updates' : 'saved in this browser — survives updates'})</span></h2>
-        ${saves.length ? `<table class="ph-table"><thead><tr><th>Name</th><th>Type</th><th>Progress</th><th>Updated</th><th></th></tr></thead><tbody>
+        ${saves.length ? `<table class="ph-table"><thead><tr><th>Name</th><th>Mode</th><th>Progress</th><th>Updated</th><th></th></tr></thead><tbody>
           ${saves.map(s => `<tr>
-            <td><b>${esc(s.name)}</b></td><td>${esc(s.kind === 'playoffs' ? 'Playoffs' : 'Season')}</td>
+            <td><b>${esc(s.name)}</b></td><td>${esc(fmtType(s))}</td>
             <td>${esc((s.summary && (s.summary.label || '')) || '')}</td>
             <td>${s.updatedAt ? esc(new Date(s.updatedAt).toLocaleString()) : ''}</td>
             <td class="ph-actions">${this._btn('Load', 'loadSave', s.slug, 'ph-primary ph-sm')}${this._btn('Copy', 'dupSave', s.slug, 'ph-sm')}${this.mode !== 'guest' ? this._btn('Export', 'exportSave', s.slug, 'ph-sm') : ''}${this._btn(m.confirm === `del:${s.slug}` ? 'Confirm delete' : 'Delete', 'delSave', s.slug, 'ph-sm ph-danger')}</td>
-          </tr>`).join('')}</tbody></table>` : '<p class="ph-note">No saves yet — start a New Season or New Playoffs.</p>'}
+          </tr>`).join('')}</tbody></table>` : '<p class="ph-note">No saves yet — start a New Franchise or New Playoffs.</p>'}
         <div class="ph-row">${this.mode !== 'guest' ? this._btn('Import .json', 'importSave') : ''}${this._btn('Back', 'back')}</div>
       </div>`;
   }
@@ -3000,20 +3815,27 @@ class PlayHub {
 
   _renderLeagueStats(m, L) {
     const sec = m.statsSection || 'leaders';
+    const scope = L.statsScope === 'career' ? 'career' : 'season';
     const selTeam = m.statsTeam || 'all';
-    const hasUsers = (L.userTeamIds || []).length > 0;
-    const teamOpts = (L.teamOptions || []).map(t =>
+    const optsSource = (scope === 'career' && Array.isArray(L.allTeamOptions) && L.allTeamOptions.length)
+      ? L.allTeamOptions
+      : (L.teamOptions || []);
+    const hasUsers = ((scope === 'career' ? L.allUserTeamIds : L.userTeamIds) || []).length > 0;
+    const teamOpts = optsSource.map(t =>
       `<option value="${esc(t.id)}" ${selTeam === t.id ? 'selected' : ''}>${t.isUser ? '🎮 ' : ''}${esc(t.name)} (${esc(t.short)})</option>`
     ).join('');
     const selectedTeamObj = selTeam !== 'all' && selTeam !== 'user'
-      ? (L.teamOptions || []).find(t => t.id === selTeam)
+      ? optsSource.find(t => t.id === selTeam)
       : null;
+    const scopeLabel = scope === 'career'
+      ? 'All-Time Franchise Career (Regular Season + Playoffs)'
+      : (L.kind === 'playoffs' ? `Season ${L.seasonNumber || 1} Playoffs` : `Season ${L.seasonNumber || 1} Regular Season`);
 
     let bodyHtml = '';
     if (sec === 'leaders') {
       const FL = L.fullLeaders || {};
       bodyHtml = `
-        <h3 class="ph-sec-heading">⛸ Skater League Leaders</h3>
+        <h3 class="ph-sec-heading">⛸ Skater Leaders — ${esc(scopeLabel)}</h3>
         <div class="ph-leaders-grid">
           ${this._renderLeaderCard('Points', FL.pts, 'PTS')}
           ${this._renderLeaderCard('Goals', FL.g, 'G')}
@@ -3022,7 +3844,7 @@ class PlayHub {
           ${this._renderLeaderCard('Hits', FL.hits, 'HIT')}
           ${this._renderLeaderCard('Takeaways', FL.takeaways, 'TK')}
         </div>
-        <h3 class="ph-sec-heading">🥅 Goalie League Leaders</h3>
+        <h3 class="ph-sec-heading">🥅 Goalie Leaders — ${esc(scopeLabel)}</h3>
         <div class="ph-leaders-grid ph-leaders-grid-4">
           ${this._renderLeaderCard('Save Percentage', FL.svpct, 'SV%')}
           ${this._renderLeaderCard('Goals Against Avg', FL.gaa, 'GAA')}
@@ -3126,13 +3948,18 @@ class PlayHub {
             ${this._btn('⛸ All Skaters', 'statsSection', 'skaters', `ph-sm ${sec === 'skaters' ? 'ph-on' : ''}`)}
             ${this._btn('🥅 All Goalies', 'statsSection', 'goalies', `ph-sm ${sec === 'goalies' ? 'ph-on' : ''}`)}
           </div>
+          ${L.isFranchise ? `<div class="ph-filtergroup">
+            <span class="ph-flabel">Scope:</span>
+            ${this._btn(L.kind === 'playoffs' ? `S${L.seasonNumber} Playoffs` : `Season ${L.seasonNumber}`, 'statsScope', 'season', `ph-sm ${scope === 'season' ? 'ph-on' : ''}`)}
+            ${this._btn('🏛 All-Time Career', 'statsScope', 'career', `ph-sm ${scope === 'career' ? 'ph-on' : ''}`)}
+          </div>` : ''}
           <div class="ph-filtergroup">
             <span class="ph-flabel">Team:</span>
             ${this._btn('All Teams', 'statsTeam', 'all', `ph-sm ${selTeam === 'all' ? 'ph-on' : ''}`)}
             ${hasUsers ? this._btn('🎮 My Team', 'statsTeam', 'user', `ph-sm ${selTeam === 'user' ? 'ph-on' : ''}`) : ''}
             ${selectedTeamObj ? `<img class="ph-filter-crest" src="${this._crest(selectedTeamObj.id)}" alt=""/>` : ''}
             <select id="phStatsTeamSelect" class="ph-select" data-nav ${this.mode === 'guest' ? 'disabled' : ''}>
-              <option value="all" ${selTeam === 'all' ? 'selected' : ''}>All Teams (${(L.teamOptions || []).length})</option>
+              <option value="all" ${selTeam === 'all' ? 'selected' : ''}>All Teams (${optsSource.length})</option>
               ${hasUsers ? `<option value="user" ${selTeam === 'user' ? 'selected' : ''}>🎮 My Team(s)</option>` : ''}
               ${teamOpts}
             </select>
@@ -3142,12 +3969,91 @@ class PlayHub {
       </div>`;
   }
 
+  _renderLeagueRosters(m, L) {
+    const history = L.franchiseHistory || [];
+    const curReg = L.kind === 'playoffs' ? L.currentRegSummary : null;
+    const selTeam = m.rosterTeamFilter || 'all';
+    const allTeams = L.allTeamOptions || L.teamOptions || [];
+    const hasUsers = (L.allUserTeamIds || L.userTeamIds || []).length > 0;
+    const teamOpts = allTeams.map(t =>
+      `<option value="${esc(t.id)}" ${selTeam === t.id ? 'selected' : ''}>${t.isUser ? '🎮 ' : ''}${esc(t.name)} (${esc(t.short)})</option>`
+    ).join('');
+
+    const historyHtml = history.length ? `
+      <h3 class="ph-sec-heading">🏆 Franchise Championship &amp; Award History</h3>
+      <div class="ph-table-wrap">
+        <table class="ph-table ph-history-table">
+          <thead>
+            <tr>
+              <th>Season</th>
+              <th>🏆 Champion</th>
+              <th>Runner-Up</th>
+              <th>#1 Reg Season</th>
+              <th>Scoring Leader</th>
+              <th>Playoff MVP</th>
+              <th>Top Goalie</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${history.map(h => `<tr>
+              <td><b>Season ${h.seasonNumber}</b></td>
+              <td class="ph-td-team">${h.championTeamId ? `<img src="${this._crest(h.championTeamId)}" alt=""/>` : ''} <b>${esc(h.championName || '—')}</b>${h.finalSeriesScore ? ` <small class="ph-sub">(${esc(h.finalSeriesScore)})</small>` : ''}</td>
+              <td class="ph-td-team">${h.runnerUpTeamId ? `<img src="${this._crest(h.runnerUpTeamId)}" alt=""/>` : ''} <span>${esc(h.runnerUpName || '—')}</span></td>
+              <td>${h.regWinnerName ? `<b>${esc(h.regWinnerShort || h.regWinnerName)}</b> <small class="ph-sub">${esc(h.regWinnerRecord || '')}</small>` : '—'}</td>
+              <td>${h.ptsLeader ? `<b>${esc(h.ptsLeader.name)}</b> <small class="ph-sub">(${esc(h.ptsLeader.teamShort)} • ${esc(h.ptsLeader.statLine)})</small>` : '—'}</td>
+              <td>${h.playoffMvp ? `<b>${esc(h.playoffMvp.name)}</b> <small class="ph-sub">(${esc(h.playoffMvp.teamShort)} • ${esc(h.playoffMvp.statLine)})</small>` : '—'}</td>
+              <td>${h.goalieLeader ? `<b>${esc(h.goalieLeader.name)}</b> <small class="ph-sub">(${esc(h.goalieLeader.teamShort)} • ${esc(h.goalieLeader.statLine)})</small>` : '—'}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>` : `<div class="ph-history-empty">🏆 Crown a Playoff Champion to enshrine Season ${L.seasonNumber || 1} in your Franchise Hall of Champions!${curReg && curReg.regWinnerName ? ` <em>(Season ${curReg.seasonNumber} #1 Seed: <b>${esc(curReg.regWinnerName)}</b> ${esc(curReg.regWinnerRecord || '')})</em>` : ''}</div>`;
+
+    const rosters = L.franchiseRosters || [];
+    return `
+      <div class="ph-subpanel">
+        ${historyHtml}
+        <div class="ph-filterbar" style="margin-top:12px">
+          <div class="ph-filtergroup">
+            <span class="ph-flabel">👥 Active Franchise Rosters${L.hasFantasyDraft ? ' (🐍 Snake Fantasy Drafted)' : ''}:</span>
+            ${this._btn(`All Teams (${allTeams.length})`, 'rosterTeam', 'all', `ph-sm ${selTeam === 'all' ? 'ph-on' : ''}`)}
+            ${hasUsers ? this._btn('🎮 My Team(s)', 'rosterTeam', 'user', `ph-sm ${selTeam === 'user' ? 'ph-on' : ''}`) : ''}
+            <select id="phRosterTeamSelect" class="ph-select" data-nav ${this.mode === 'guest' ? 'disabled' : ''}>
+              <option value="all" ${selTeam === 'all' ? 'selected' : ''}>All Teams (${allTeams.length})</option>
+              ${hasUsers ? `<option value="user" ${selTeam === 'user' ? 'selected' : ''}>🎮 My Team(s)</option>` : ''}
+              ${teamOpts}
+            </select>
+          </div>
+        </div>
+        <div class="ph-roster-cards">
+          ${rosters.map(t => `
+            <div class="ph-rcard ${t.isUser ? 'ph-rcard-user' : ''}">
+              <div class="ph-rcard-head">
+                <img src="${this._crest(t.teamId)}" alt=""/>
+                <div class="ph-rcard-title">
+                  <b>${esc(t.name)}</b> ${t.isUser ? '<span class="ph-badge ph-badge-live">🎮 Human</span>' : ''}
+                  <div class="ph-sub">${esc(t.short)} • Avg OVR <b>${t.avgOvr.toFixed(1)}</b></div>
+                </div>
+              </div>
+              <ul class="ph-rcard-list">
+                ${t.players.map(p => `<li>
+                  <span class="ph-rpos ph-rpos-${esc(p.role)}">${esc(p.role)}</span>
+                  <b>#${esc(p.num)} ${esc(p.name)}</b>
+                  <span class="ph-rovr">${esc(p.overall)}</span>
+                  ${p.draftPick ? `<em class="ph-rpick" title="Snake Fantasy Draft Round ${p.draftPick.round}, Pick #${p.draftPick.pickNumber}">🐍 R${p.draftPick.round} #${p.draftPick.pickNumber}</em>` : ''}
+                </li>`).join('')}
+              </ul>
+            </div>`).join('')}
+        </div>
+      </div>`;
+  }
+
   _renderLeague(m) {
     const L = m.league;
     if (!L) return '<p>No league loaded.</p>';
-    const tab = ['overview', 'schedule', 'stats'].includes(m.leagueTab) ? m.leagueTab : 'overview';
+    const tab = ['overview', 'schedule', 'stats', 'rosters'].includes(m.leagueTab) ? m.leagueTab : 'overview';
     const recMap = L.recordByTeam || {};
     const playedLabel = pb => (pb === 'human' ? 'played' : (pb === 'spectated' ? '👁 watched' : 'sim'));
+    const sNum = L.seasonNumber || 1;
 
     const gameRow = (g, detailed = false) => {
       const awayRec = detailed && recMap[g.away] ? `<small class="ph-grec">${esc(recMap[g.away])}</small>` : '';
@@ -3163,8 +4069,8 @@ class PlayHub {
             : `${this._btn('👁 Spectate', 'spectateGame', g.id, 'ph-sm ph-spectate')}${this._btn('Sim', 'simGame', g.id, 'ph-sm')}${setBtn}`);
       let setForm = '';
       if (detailed && g.status !== 'final' && m.editGameId === g.id && this.mode !== 'guest') {
-        const awaySk = this._resolveTeamForSelect(g.away).players || [];
-        const homeSk = this._resolveTeamForSelect(g.home).players || [];
+        const awaySk = this._resolveLeagueTeamObj(g.away).players || [];
+        const homeSk = this._resolveLeagueTeamObj(g.home).players || [];
         const skOpts = [...awaySk, ...homeSk]
           .filter(p => p && p.role !== 'G')
           .map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`)
@@ -3219,8 +4125,8 @@ class PlayHub {
 
     const quickLeaders = `
       <div class="ph-leaders-head">
-        <h3>🏆 League Leaders</h3>
-        ${this._btn('📊 Full Stats & Leaders ▸', 'leagueTab', 'stats', 'ph-sm')}
+        <h3>🏆 ${L.kind === 'playoffs' ? `Season ${sNum} Playoff Leaders` : `Season ${sNum} League Leaders`}</h3>
+        ${this._btn('📊 Full Stats & Career Leaders ▸', 'leagueTab', 'stats', 'ph-sm')}
       </div>
       <div class="ph-leaders-grid ph-leaders-grid-4">
         ${this._renderLeaderCard('Points', L.leaders.pts, 'PTS')}
@@ -3239,7 +4145,7 @@ class PlayHub {
     const elimBanner = showElimBanner ? `
       <div class="ph-elim-banner">
         <div>
-          <strong>👀 Following Remaining Playoffs:</strong> ${elimTeamsHtml} ${(poStatus.eliminatedTeams || []).every(x => x.missed) ? 'did not qualify for the bracket' : 'has been eliminated'} — you can still <b>👁 Spectate</b> any playoff game live, simulate day-by-day, or advance round-by-round to crown a champion!
+          <strong>👀 Following Remaining Playoffs:</strong> ${elimTeamsHtml} ${(poStatus.eliminatedTeams || []).every(x => x.missed) ? 'did not qualify for the bracket' : 'has been eliminated'} — you can still <b>👁 Spectate</b> any playoff game live, simulate day-by-day, or crown a champion and launch <b>Season ${sNum + 1}</b>!
         </div>
       </div>` : '';
 
@@ -3258,16 +4164,27 @@ class PlayHub {
         <div class="ph-col ph-col-wide">${standings}${bracket}${quickLeaders}</div>
       </div>`;
 
+    const historyCount = (L.franchiseHistory || []).length;
+    const rostersTabLabel = historyCount > 0
+      ? `👥 Rosters & History (🏆×${historyCount})`
+      : (L.hasFantasyDraft ? '👥 Drafted Rosters & History' : '👥 Rosters & History');
+
+    let tabBody = overviewBody;
+    if (tab === 'schedule') tabBody = this._renderLeagueSchedule(m, L, gameRow);
+    else if (tab === 'stats') tabBody = this._renderLeagueStats(m, L);
+    else if (tab === 'rosters') tabBody = this._renderLeagueRosters(m, L);
+
     return `
       <div class="ph-league">
         <div class="ph-league-head">
-          <h2>${esc(L.name)} <span class="ph-sub">${esc((L.summary && L.summary.label) || (L.kind === 'playoffs' ? 'Playoffs' : 'Season'))}</span></h2>
+          <h2>${esc(L.name)} <span class="ph-sub">${esc((L.summary && L.summary.label) || (L.kind === 'playoffs' ? 'Playoffs' : `Season ${sNum}`))}${L.hasFantasyDraft ? ' • 🐍 Fantasy Draft' : ''}</span></h2>
           <div class="ph-row ph-wrap">
             ${L.complete ? '' : this._btn('Sim day', 'simDay')}
             ${!L.complete && L.nextUserGame ? this._btn('Sim to my next game', 'simToUser') : ''}
             ${!L.complete && L.kind === 'playoffs' ? this._btn(`Sim ${esc((poStatus && poStatus.activeRoundName) || 'round')}`, 'simRound') : ''}
             ${L.complete ? '' : this._btn(L.kind === 'playoffs' ? 'Sim rest of playoffs' : 'Sim rest of season', 'simAll')}
-            ${L.kind === 'season' && L.complete ? this._btn('🏆 Start Playoffs from standings', 'toPlayoffs', '', 'ph-primary') : ''}
+            ${L.kind === 'season' && L.complete ? this._btn(`🏆 Start Season ${sNum} Playoffs ▸`, 'toPlayoffs', '', 'ph-primary') : ''}
+            ${L.kind === 'playoffs' && L.complete ? this._btn(`🏒 Start Season ${sNum + 1} ▸`, 'nextSeason', '', 'ph-primary') : ''}
             ${this._btn('Save a copy', 'saveAs')}
             ${this._btn('Main menu', 'nav', 'home')}
           </div>
@@ -3276,10 +4193,14 @@ class PlayHub {
           ${this._btn('🏠 Overview', 'leagueTab', 'overview', `ph-tab ${tab === 'overview' ? 'ph-tab-on' : ''}`)}
           ${this._btn(`📅 Schedule (${L.finalsCount || 0}/${L.totalGames || 0})`, 'leagueTab', 'schedule', `ph-tab ${tab === 'schedule' ? 'ph-tab-on' : ''}`)}
           ${this._btn('📊 Statistics & Leaders', 'leagueTab', 'stats', `ph-tab ${tab === 'stats' ? 'ph-tab-on' : ''}`)}
+          ${this._btn(rostersTabLabel, 'leagueTab', 'rosters', `ph-tab ${tab === 'rosters' ? 'ph-tab-on' : ''}`)}
         </div>
-        ${L.champion ? `<div class="ph-champ">${L.championId ? `<img class="ph-champ-crest" src="${this._crest(L.championId)}" alt=""/> ` : ''}🏆 ${esc(L.champion)} are champions!</div>` : ''}
+        ${L.champion ? `<div class="ph-champ">
+          <div>${L.championId ? `<img class="ph-champ-crest" src="${this._crest(L.championId)}" alt=""/> ` : ''}🏆 ${esc(L.champion)} are ${L.isFranchise ? `Season ${sNum} ` : ''}Champions!</div>
+          ${this._btn(`🏒 Advance Franchise to Season ${sNum + 1} ▸`, 'nextSeason', '', 'ph-primary ph-sm')}
+        </div>` : ''}
         ${elimBanner}
-        ${tab === 'schedule' ? this._renderLeagueSchedule(m, L, gameRow) : (tab === 'stats' ? this._renderLeagueStats(m, L) : overviewBody)}
+        ${tabBody}
       </div>`;
   }
 
@@ -3308,7 +4229,7 @@ class PlayHub {
           ${this._btn(`Pre-game show: ${onOff(s.pregame)}`, 'setting', 'pregame')}
           ${this._btn(`Goal replays: ${onOff(s.replays)}`, 'setting', 'replays')}
           ${this._btn(`Cutscenes: ${onOff(s.cutscenes)}`, 'setting', 'cutscenes')}
-          ${this._btn(`Playoff teams from season: ${s.playoffTeams}`, 'setting', `playoffTeams|${s.playoffTeams === 8 ? 4 : s.playoffTeams === 4 ? 16 : 8}`)}
+          ${this._btn(`Playoff teams in Franchise: ${s.playoffTeams}`, 'setting', `playoffTeams|${s.playoffTeams === 8 ? 4 : s.playoffTeams === 4 ? 16 : 8}`)}
           ${this._btn(`Playoff series: best of ${s.seriesLength}`, 'setting', `seriesLength|${s.seriesLength === 7 ? 5 : s.seriesLength === 5 ? 3 : s.seriesLength === 3 ? 1 : 7}`)}
         </div>
         <p class="ph-note"><b>Craziness:</b> 0 = Regular penalties only • 1 = +10-minute Majors &amp; breaking apart / House-of-Healing comeback • 2 = +Big Ben glass crash &amp; The RingDudes fan invasion.</p>
