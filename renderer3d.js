@@ -4688,7 +4688,7 @@ export class HockeyRenderer3D {
       const fwdSin = Math.sin(effectiveFacing);
       const fwdVel = p.vx * fwdCos + p.vy * fwdSin;
       const latVel = -p.vx * fwdSin + p.vy * fwdCos;
-      const isBackwardSkating = fwdVel < -2.6;
+      const isBackwardSkating = Boolean(p.isBackskating) || fwdVel < -2.6;
 
       const rawAccel = simDt > 1e-4 ? clamp((speed - (actor.prevSpeed || 0)) / simDt, -55, 55) : 0;
       actor.prevSpeed = speed;
@@ -4758,7 +4758,7 @@ export class HockeyRenderer3D {
           : ((isStumbling || isCheckerOffBalance)
               ? lerp(-0.31 - 0.14 * strideRatio, stumblePitch, clamp(stEnv + obEnv * 0.75, 0, 1))
               : (isBackwardSkating
-                  ? (-0.24 - 0.08 * strideRatio)
+                  ? (-0.27 - 0.08 * strideRatio)
                   : (-0.31 - 0.14 * strideRatio - accelLean * 0.35 - (hasPuck ? 0.04 : 0) - slapCharge * 0.12 + followArc * 0.10)));
 
         const computeLegPose = (ph, sideSign) => {
@@ -4775,8 +4775,8 @@ export class HockeyRenderer3D {
 
           if (isBackwardSkating) {
             // Backward C-cut surfing (defensemen maintaining gap control!)
-            legZ = lerp(0.62, 0.78, strideRatio) + s * 0.28 * strideRatio;
-            kneeZ = lerp(-0.84, -1.06, strideRatio) + pushAmt * 0.42 - recoverAmt * 0.20;
+            legZ = lerp(0.64, 0.80, strideRatio) + s * 0.28 * strideRatio;
+            kneeZ = lerp(-0.88, -1.10, strideRatio) + pushAmt * 0.42 - recoverAmt * 0.20;
           } else {
             // Forward V-stride: front glide loads deep over toe, rear push extends hip & straightens knee cleanly!
             legZ += Math.max(0, s) * 0.14 * strideRatio - pushAmt * 1.08;
@@ -4795,8 +4795,8 @@ export class HockeyRenderer3D {
             }
           }
 
-          // Outward V-stride lateral push-off (around +X: +rotX -> -Z Left, -rotX -> +Z Right => -sideSign * outwardAngle)
-          const vFlare = 0.09 + (0.36 * Math.max(pushAmt, pushDrive * 0.82)) + stopDig * 0.14;
+          // Outward V-stride / C-cut lateral push-off (around +X: +rotX -> -Z Left, -rotX -> +Z Right => -sideSign * outwardAngle)
+          const vFlare = 0.09 + (p.isBackskating ? 0.045 : 0) + (0.36 * Math.max(pushAmt, pushDrive * 0.82)) + stopDig * 0.14;
           let legX = -sideSign * vFlare;
 
           // High-speed turn crossovers: outside skate tucks across inside knee during forward recovery!
@@ -5007,6 +5007,19 @@ export class HockeyRenderer3D {
             1.65 + (0.55 + 0.38 * Math.cos(animSec * 19.0)) * balAmt,
             (1.62 + 0.35 * balAmt) * handSign
           );
+        } else if (p.isBackskating) {
+          // Backskating Gap-Control Stance: active extended defensive stick sweeping the lane in front of the rusher!
+          const activeGapStick = clamp((20.0 - puckDist) / 10.0, 0, 0.72);
+          const gapSweep = Math.sin(animSec * 5.4 + (Number(p.num) || 0) * 1.3) * (0.28 + 0.42 * activeGapStick);
+          wantHeelX = lerp(4.40, 5.42, activeGapStick);
+          wantHeelY = 0.10;
+          wantHeelZ = lerp(1.32 * handSign, 0.28 * handSign + gapSweep, activeGapStick);
+          wantTopX = lerp(1.64, 1.88, activeGapStick);
+          wantTopY = hipY + lerp(0.88, 0.80, activeGapStick);
+          wantTopZ = lerp(-0.72, -0.48, activeGapStick) * handSign;
+          gripDist = 1.42;
+          twoHandWeight = 1.0 - activeGapStick * 0.85;
+          bladeOnIceFrac = 1.0;
         } else {
           // Off-Puck Skating: Two-handed active stick-on-ice ready stance; blends to one-handed top-hand carry ONLY on open-ice sprints far from puck!
           const sprintOneHand = (speed > 31.0 && puckDist > 34.0 && !isBackwardSkating)

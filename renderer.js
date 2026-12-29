@@ -275,8 +275,9 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
     const fy = Math.sin(p.facing || 0);
     const hipX = p.x + fx * (drawR * 0.28) + (-fy) * (drawR * 0.72 * handSign);
     const hipY = p.y + fy * (drawR * 0.28) + fx * (drawR * 0.72 * handSign);
-    const bladeX = p.x + fx * (drawR + 1.55) + (-fy) * (2.25 * handSign * handleSide);
-    const bladeY = p.y + fy * (drawR + 1.55) + fx * (2.25 * handSign * handleSide);
+    const stickFwd = drawR + (p.isBackskating ? 2.15 : 1.55);
+    const bladeX = p.x + fx * stickFwd + (-fy) * (2.25 * handSign * handleSide);
+    const bladeY = p.y + fy * stickFwd + fx * (2.25 * handSign * handleSide);
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 0.75;
     ctx.beginPath();

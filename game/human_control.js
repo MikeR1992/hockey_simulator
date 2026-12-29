@@ -17,7 +17,7 @@
 // ============================================================================
 
 import { BTN, EMPTY_INTENT } from './input.js';
-import { executeShot, executePass, isPlayerUnavailable, getOpponentGoalX, getEffectiveSkill, clamp } from '../ai.js';
+import { executeShot, executePass, isPlayerUnavailable, getOpponentGoalX, getEffectiveSkill, clamp, isDefenderBackskating } from '../ai.js';
 import { assignPuckTo, ensurePlayerGameStats } from '../physics.js';
 
 export const SLOT_COLORS = ['#38bdf8', '#f87171', '#4ade80', '#facc15', '#c084fc', '#fb923c', '#f472b6', '#2dd4bf'];
@@ -811,18 +811,23 @@ export class HumanControlDirector {
       }
       case 'poke': {
         if (s.pokeCooldown > 0) return;
-        s.pokeCooldown = 0.75;
-        p.pokeLungeTimer = 0.3;
-        if ((p.checkCooldown || 0) > 0.25) p.checkCooldown = 0;
-        // small stick-reach lunge toward the puck
+        const pBack = isDefenderBackskating(p);
+        s.pokeCooldown = pBack ? 0.56 : 0.75;
+        p.pokeLungeTimer = pBack ? 0.34 : 0.3;
+        if ((p.checkCooldown || 0) > (pBack ? 0.16 : 0.25)) p.checkCooldown = 0;
+        // Controlled stick-reach lunge toward the puck (more compact while backskating so defender keeps gap!)
         const dx = puck.x - p.x;
         const dy = puck.y - p.y;
         const d = Math.hypot(dx, dy) || 1;
-        if (d < 12) { p.vx += (dx / d) * 4.5; p.vy += (dy / d) * 4.5; }
+        const lungeReach = pBack ? 13.5 : 12;
+        const lungeVel = pBack ? 3.2 : 4.5;
+        if (d < lungeReach) { p.vx += (dx / d) * lungeVel; p.vy += (dy / d) * lungeVel; }
         return;
       }
       case 'check': {
         if ((p.hitCooldown || 0) > 0 || (p.checkOffBalanceTimer || 0) > 0.18) return;
+        const pBack = isDefenderBackskating(p);
+        if (pBack) p._backskateGraceTimer = 0.48;
         const hasDir = Math.hypot(a.dx || 0, a.dy || 0) > 0.2;
         let ux = Math.cos(p.facing || 0);
         let uy = Math.sin(p.facing || 0);
@@ -831,7 +836,7 @@ export class HumanControlDirector {
           ux = a.dx / dm;
           uy = a.dy / dm;
         }
-        // Prefer an opponent (or invading RingDude) aligned within a tighter forward aim cone
+        // Prefer an opponent (or invading RingDude) aligned within forward aim cone (wider when square & backskating!)
         let target = null;
         let bestScore = -Infinity;
         const ringInvaders = (state.ringDudes && Array.isArray(state.ringDudes.invaders))
@@ -845,11 +850,13 @@ export class HumanControlDirector {
           const oy = (o.y + (o.vy || 0) * 0.05) - p.y;
           const d = Math.hypot(ox, oy);
           const isWindingUp = Boolean((o.slapWindupTimer || 0) > 0 || o.humanSlapCharging);
-          if (d > ((hasDir ? 9.8 : 8.4) + (isWindingUp ? 1.0 : 0)) || d < 0.01) continue;
+          const maxRange = (hasDir ? 9.8 : 8.4) + (isWindingUp ? 1.0 : 0) + (pBack ? 1.15 : 0);
+          if (d > maxRange || d < 0.01) continue;
           const carrierBonus = ((puck.owner === o || (o.recentPuckTimer || 0) > 0) ? 5.5 : (o.isRingDude ? 3.5 : 0)) + (isWindingUp ? 2.5 : 0);
           if (hasDir) {
             const dot = (ox * ux + oy * uy) / d;
-            if (dot < (o.isRingDude || isWindingUp ? 0.70 : 0.80)) continue;
+            const minDot = (o.isRingDude || isWindingUp ? 0.70 : 0.80) - (pBack ? 0.14 : 0);
+            if (dot < minDot) continue;
             const sc = dot * 13 - d + carrierBonus;
             if (sc > bestScore) { bestScore = sc; target = o; }
           } else {
@@ -864,8 +871,9 @@ export class HumanControlDirector {
           const tx = dx / d;
           const ty = dy / d;
           if (hasDir) {
-            const bx = ux * 0.72 + tx * 0.28;
-            const by = uy * 0.72 + ty * 0.28;
+            const targetWeight = pBack ? 0.42 : 0.28;
+            const bx = ux * (1 - targetWeight) + tx * targetWeight;
+            const by = uy * (1 - targetWeight) + ty * targetWeight;
             const bm = Math.hypot(bx, by) || 1;
             ux = bx / bm;
             uy = by / bm;
@@ -890,9 +898,9 @@ export class HumanControlDirector {
         p.checkAnimStyle = chosen;
         p.checkSide = ((p._checkSideFlip = -(p._checkSideFlip || (Math.random() < 0.5 ? 1 : -1))) > 0) ? 1 : -1;
 
-        p.hitCooldown = 1.15;
-        p.checkIntentTimer = 0.34;
-        p.checkLungeTimer = 0.23;
+        p.hitCooldown = pBack ? 1.0 : 1.15;
+        p.checkIntentTimer = pBack ? 0.38 : 0.34;
+        p.checkLungeTimer = pBack ? 0.25 : 0.23;
         p.checkLanded = false;
         p.checkDirX = ux;
         p.checkDirY = uy;
@@ -901,7 +909,7 @@ export class HumanControlDirector {
         p.hitAnimTimer = 0.48;
 
         const spdAlong = p.vx * ux + p.vy * uy;
-        const launchSpd = Math.max(spdAlong + 8.5, 23.5);
+        const launchSpd = Math.max(spdAlong + (pBack ? 9.5 : 8.5), pBack ? 24.8 : 23.5);
         p.vx = ux * launchSpd + (p.vx - ux * spdAlong) * 0.35;
         p.vy = uy * launchSpd + (p.vy - uy * spdAlong) * 0.35;
         p.facing = Math.atan2(uy, ux);
@@ -910,15 +918,16 @@ export class HumanControlDirector {
       }
       case 'lift': {
         if (s.liftCooldown > 0) return;
-        s.liftCooldown = 1.0;
+        const pBack = isDefenderBackskating(p);
+        s.liftCooldown = pBack ? 0.82 : 1.0;
         const carrier = puck.owner;
         if (!carrier || carrier.team === p.team || carrier.isGoalie) return;
         const d = Math.hypot(carrier.x - p.x, carrier.y - p.y);
-        if (d > carrier.r + p.r + 2.4) return; // must be tight on the hands/stick
+        if (d > carrier.r + p.r + (pBack ? 3.1 : 2.4)) return; // square backskating defender reaches hands/stick easier
         const chk = getEffectiveSkill(p, 'checking', 82);
         const ctl = getEffectiveSkill(carrier, 'puckControl', 84);
         const prot = carrier.humanCtrl && carrier.humanCtrl.protecting ? 0.6 : 1.0;
-        const chance = clamp(0.34 + (chk - ctl) * 0.006, 0.12, 0.58) * prot;
+        const chance = clamp(0.34 + (pBack ? 0.10 : 0) + (chk - ctl) * 0.006, 0.12, pBack ? 0.68 : 0.58) * prot;
         p.hitAnimTimer = Math.max(p.hitAnimTimer || 0, 0.22);
         if (Math.random() < chance) {
           carrier.pickupCooldown = 0.6;

@@ -1522,6 +1522,85 @@ export function getOwnGoalX(side) {
   return isLeftSide(side) ? RINK.GOAL_LEFT_X : RINK.GOAL_RIGHT_X;
 }
 
+export function isDefenderBackskating(p) {
+  return Boolean(p && (p.isBackskating || (p._backskateGraceTimer || 0) > 0));
+}
+
+/**
+ * Evaluates whether a defender (`role === 'D'`) should be skating backward:
+ *   1. Live play, defending (neither the defender nor a teammate has puck possession)
+ *   2. Defender is on their own half of the ice (`x < 100` for left, `x > 100` for right, with hysteresis)
+ *   3. Defender is closer to their own net than the attacking opponent (`defDistToOwnNet < oppDistToOwnNet`)
+ */
+export function evaluateDefenderBackskate(p, state) {
+  if (!p || !state || p.isGoalie || p.role !== 'D' || state.phase !== 'play') {
+    return { active: false, refOpp: null };
+  }
+  if (
+    isPlayerUnavailable(p) ||
+    (p.knockdownTimer || 0) > 0 ||
+    (p.slapWindupTimer || 0) > 0 ||
+    (p.dazedTimer || 0) > 1.2
+  ) {
+    return { active: false, refOpp: null };
+  }
+  const puck = state.puck;
+  if (!puck) return { active: false, refOpp: null };
+  const owner = puck.owner;
+  // Never backskate when carrying the puck or when own team has possession
+  if (owner && (owner === p || owner.team === p.team)) {
+    return { active: false, refOpp: null };
+  }
+
+  const leftTeam = isLeftSide(p.team);
+  const wasBack = Boolean(p.isBackskating);
+  const onOwnHalf = leftTeam
+    ? p.x <= (wasBack ? 101.2 : 99.2)
+    : p.x >= (wasBack ? 98.8 : 100.8);
+  if (!onOwnHalf) {
+    return { active: false, refOpp: null };
+  }
+
+  const ownGoalX = getOwnGoalX(p.team);
+  let refOpp = null;
+  if (owner && owner.team !== p.team && !owner.isGoalie && !isPlayerUnavailable(owner)) {
+    refOpp = owner;
+  } else if (Array.isArray(state.players)) {
+    let bestScore = Infinity;
+    for (const o of state.players) {
+      if (!o || o.isGoalie || o.team === p.team || isPlayerUnavailable(o) || (o.knockdownTimer || 0) > 0) continue;
+      const sc = Math.hypot(o.x - puck.x, o.y - puck.y) + Math.hypot(o.x - ownGoalX, o.y - 50) * 0.15;
+      if (sc < bestScore) {
+        bestScore = sc;
+        refOpp = o;
+      }
+    }
+  }
+  if (!refOpp) {
+    return { active: false, refOpp: null };
+  }
+
+  const defDist = Math.hypot(p.x - ownGoalX, p.y - 50);
+  const oppDist = Math.hypot(refOpp.x - ownGoalX, refOpp.y - 50);
+
+  // On an uncontested dump-in sitting behind the defender near their own end boards, pivot forward to retrieve it cleanly
+  if (!owner) {
+    const puckDistToOwnNet = Math.hypot(puck.x - ownGoalX, puck.y - 50);
+    const defToPuck = Math.hypot(p.x - puck.x, p.y - puck.y);
+    const oppToPuck = Math.hypot(refOpp.x - puck.x, refOpp.y - puck.y);
+    if (puckDistToOwnNet < defDist - 7.0 && defToPuck < oppToPuck - 6.0) {
+      return { active: false, refOpp: null };
+    }
+  }
+
+  const closerToOwnNet = defDist < oppDist + (wasBack ? 1.15 : -0.75);
+  if (!closerToOwnNet) {
+    return { active: false, refOpp: null };
+  }
+
+  return { active: true, refOpp };
+}
+
 /**
  * Evaluates raw scoring danger (0–100) of an ice coordinate (x, y) based on
  * BOTH distance and shooting angle to the net. Locations way off to the side
@@ -3034,22 +3113,25 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
       for (const d of activeOpponents) {
         const dd = Math.hypot(d.x - owner.x, d.y - owner.y);
+        const dBack = isDefenderBackskating(d);
         if (dd < nearestDef) {
           nearestDef = dd;
           closestDefObj = d;
         }
-        if (dd < 9.2) defendersPressuring++;
+        if (dd < (dBack ? 9.8 : 9.2)) defendersPressuring++;
         const fwdToDef = (d.x - owner.x) * attackDir;
         if (fwdToDef > 1.0) {
           minAheadDefDist = Math.min(minAheadDefDist, dd);
         }
-        if (fwdToDef > 0.5 && pointToSegmentDist(d.x, d.y, owner.x, owner.y, oppGoalX, 50) < 4.5) {
+        if (fwdToDef > 0.5 && pointToSegmentDist(d.x, d.y, owner.x, owner.y, oppGoalX, 50) < (dBack ? 4.65 : 4.5)) {
           shotLaneBlocked = true;
         }
         const laneDist = pointToSegmentDist(d.x, d.y, owner.x, owner.y, netDriveTargetX, netDriveTargetY);
+        const blockLaneR = dBack ? 5.45 : 5.0;
+        const blockLatR = dBack ? 5.30 : 4.8;
         if (
-          (fwdToDef > 1.0 && fwdToDef < Math.min(18, Math.max(7, forwardGoalDist)) && laneDist < 5.0) ||
-          (fwdToDef > 0.6 && fwdToDef < 11.0 && Math.abs(d.y - owner.y) < 4.8)
+          (fwdToDef > 1.0 && fwdToDef < Math.min(18, Math.max(7, forwardGoalDist)) && laneDist < blockLaneR) ||
+          (fwdToDef > 0.6 && fwdToDef < (dBack ? 11.5 : 11.0) && Math.abs(d.y - owner.y) < blockLatR)
         ) {
           defenderBlockingDrive = true;
           if (!blockingDefObj || dd < Math.hypot(blockingDefObj.x - owner.x, blockingDefObj.y - owner.y)) {
@@ -3059,7 +3141,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         // Only defenders actually IN FRONT (closer to opponent's goal line than carrier) count as goal-side!
         // A chasing defender behind or on the carrier's hip never cancels a breakaway or path to the net!
         const isGoalSideX = fwdToDef > 1.8 && (attackDir === 1 ? d.x < oppGoalX + 2 : d.x > oppGoalX - 2);
-        if (isGoalSideX && (Math.abs(d.y - 50) < 34 || Math.abs(d.y - owner.y) < 13.0)) {
+        if (isGoalSideX && (Math.abs(d.y - 50) < 34 || Math.abs(d.y - owner.y) < (dBack ? 13.6 : 13.0))) {
           defendersGoalSide++;
         }
       }
@@ -3819,12 +3901,13 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
               tm => tm.id !== defender.id && (isLeftSide(team) ? tm.x < defender.x - 3.5 : tm.x > defender.x + 3.5)
             ).length;
             const isLastManBack = deeperTeammates === 0;
+            const dBackskating = isDefenderBackskating(defender);
             const protectAgainstRushBreakaway =
               !ownerWindingUp && defender.role === 'D' && isLastManBack && ownerDistToOurNet > 34 && carrierClosingOnOurNet && !heatedRival;
 
             const chkSkill = (defender.skills && defender.skills.checking) || defender.ratings.defense || 80;
-            const checkDist = (isBrawler ? 21.0 : 17.5) + (heatedRival ? 4.5 : 0);
-            const minSpd = (isBrawler ? 10.5 : 13.5) - (heatedRival ? 3.5 : 0);
+            const checkDist = (isBrawler ? 21.0 : 17.5) + (heatedRival ? 4.5 : 0) + (dBackskating ? 1.2 : 0);
+            const minSpd = (isBrawler ? 10.5 : 13.5) - (heatedRival ? 3.5 : 0) - (dBackskating ? 1.5 : 0);
             const minDef = (isBrawler ? 70 : 74) - (heatedRival ? 8 : 0);
             const inCheckWindow =
               !protectAgainstRushBreakaway &&
@@ -3841,7 +3924,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
                     ? `Lining up grudge check on rival ${owner.name}!`
                     : `Stepping up to check ${owner.name}`);
             } else if (protectAgainstRushBreakaway) {
-              // Last-man-back defenseman surfs backward maintaining gap between carrier and own goal to prevent breakaways!
+              // Last-man-back defenseman surfs backward maintaining active stick gap between carrier and own goal!
               const surfGap = clamp(ownerDistToOurNet * 0.14, 6.2, 10.5);
               defender.targetX = clamp(owner.x + Math.cos(angToOwnNet) * surfGap, 18, 182);
               defender.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * surfGap, 50, 0.20), 16, 84);

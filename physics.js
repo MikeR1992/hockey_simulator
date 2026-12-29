@@ -30,7 +30,9 @@ import {
   selectHealingDestination,
   pickEmergencyVillagerSpec,
   resolveCrazinessLevel,
-  RING_DUDES_ROSTER
+  RING_DUDES_ROSTER,
+  evaluateDefenderBackskate,
+  isDefenderBackskating
 } from './ai.js';
 import { triggerQuoteEvent, stepAmbientQuotes } from './quotes.js';
 
@@ -4150,6 +4152,14 @@ export function assignPuckTo(player, state, onLog = null) {
   player.holdTimer = 0;
   player.heldSaveType = null;
   player.slapWindupTimer = 0;
+  player.isBackskating = false;
+  if (Array.isArray(state.players)) {
+    for (const tm of state.players) {
+      if (tm && tm.team === player.team && tm.isBackskating) {
+        tm.isBackskating = false;
+      }
+    }
+  }
   const iqAbility = clamp((player.ratings.iq || 80) / 100, 0.25, 1.0);
   player.thinkTimer = lerp(0.36, 0.11, iqAbility);
 
@@ -5642,6 +5652,16 @@ export function stepSimulation(state, dt, callbacks) {
       if ((p.backcheckPressure || 0) > 0) {
         p.backcheckPressure = Math.max(0, p.backcheckPressure - dt * 4.5);
       }
+      if ((p._frontGapDrag || 0) > 0) {
+        p._frontGapDrag = Math.max(0, p._frontGapDrag - dt * 5.0);
+      }
+    }
+    const preBs = evaluateDefenderBackskate(p, state);
+    p.isBackskating = Boolean(preBs.active && !((p.checkLungeTimer || 0) > 0));
+    if (preBs.active) {
+      p._backskateGraceTimer = 0.42;
+    } else if ((p._backskateGraceTimer || 0) > 0) {
+      p._backskateGraceTimer = Math.max(0, p._backskateGraceTimer - dt);
     }
   }
 
@@ -5657,12 +5677,14 @@ export function stepSimulation(state, dt, callbacks) {
 
   for (const p of state.players) {
     if (isPlayerShatteredOnIce(p)) {
+      p.isBackskating = false;
       p.vx = 0;
       p.vy = 0;
       continue;
     }
     // Keep Penalty Box & Wizard-Lightning skaters locked to their designated penalty coordinates!
     if (p.penaltyState === 'box' && p.penaltyClock > 0) {
+      p.isBackskating = false;
       p.x = isLeftSide(p.team) ? 94.0 : 106.0;
       p.y = -3.8;
       p.vx = 0;
@@ -5671,6 +5693,7 @@ export function stepSimulation(state, dt, callbacks) {
       continue;
     }
     if (p.penaltyState === 'lightning' && p.penaltyClock > 0) {
+      p.isBackskating = false;
       p.x = p.freezeX ?? p.x;
       p.y = p.freezeY ?? p.y;
       p.vx = 0;
@@ -5679,6 +5702,7 @@ export function stepSimulation(state, dt, callbacks) {
     }
 
     if (p.knockdownTimer > 0) {
+      p.isBackskating = false;
       const slideDrag = Math.pow(0.18, dt);
       p.vx *= slideDrag;
       p.vy *= slideDrag;
@@ -5885,6 +5909,13 @@ export function stepSimulation(state, dt, callbacks) {
         p.vy = lerp(p.vy, dvy, clamp(dt * 14.5 * stanceAccelMult, 0, 1));
       }
     } else {
+      const bs = evaluateDefenderBackskate(p, state);
+      const inCheckLunge = (p.checkLungeTimer || 0) > 0;
+      p.isBackskating = Boolean(bs.active && !inCheckLunge);
+      if (bs.active) {
+        p._backskateGraceTimer = 0.42;
+      }
+
       const windupGlide = p.slapWindupTimer > 0 ? 0.78 : (state.puck.owner === p ? 0.96 : 1.0);
       const spdSkill = getEffectiveSkill(p, 'speed', p.ratings.skating || 84);
       const spdNorm = spdSkill <= 99
@@ -5894,8 +5925,9 @@ export function stepSimulation(state, dt, callbacks) {
       const dazedDrag = (p.dazedTimer || 0) > 0 ? 0.86 : 1.0;
       const dazedTurnMult = (p.dazedTimer || 0) > 0 ? 0.82 : 1.0;
       const bp = state.puck.owner === p ? clamp(p.backcheckPressure || 0, 0, 1) : 0;
-      const backcheckSpeedMult = 1.0 - bp * 0.14;
-      const backcheckAccelMult = 1.0 - bp * 0.10;
+      const fg = state.puck.owner === p ? clamp(p._frontGapDrag || 0, 0, 1) : 0;
+      const backcheckSpeedMult = (1.0 - bp * 0.14) * (1.0 - fg * 0.10);
+      const backcheckAccelMult = (1.0 - bp * 0.10) * (1.0 - fg * 0.12);
       const offBalFrac = (p.checkOffBalanceTimer || 0) > 0 ? clamp(p.checkOffBalanceTimer / 0.52, 0.25, 1.0) : 0;
       const stumbleFrac = (p.stumbleTimer || 0) > 0 ? clamp(p.stumbleTimer / (p.stumbleTotal || 0.65), 0.25, 1.0) : 0;
       const balanceSpeedMult = (1.0 - offBalFrac * 0.28) * (1.0 - stumbleFrac * 0.42);
@@ -5903,8 +5935,10 @@ export function stepSimulation(state, dt, callbacks) {
       const balanceTurnMult = (1.0 - offBalFrac * 0.35) * (1.0 - stumbleFrac * 0.45) * dazedTurnMult;
       const humanSpd = p.humanCtrl ? (p.humanSpeedMult || 1.0) : 1.0;
       const humanAcc = p.humanCtrl ? (p.humanAccelMult || 1.0) : 1.0;
-      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * dazedDrag * backcheckSpeedMult * balanceSpeedMult * humanSpd;
-      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * dazedDrag * backcheckAccelMult * balanceAccelMult * humanAcc;
+      const backskateSpeedMult = p.isBackskating ? 0.88 : 1.0;
+      const backskateAccelMult = p.isBackskating ? 1.05 : 1.0;
+      const maxSpeed = lerp(33.6, 40.8, spdNorm) * windupGlide * rattledDrag * dazedDrag * backcheckSpeedMult * balanceSpeedMult * humanSpd * backskateSpeedMult;
+      const baseAccel = lerp(5.9, 7.5, spdNorm) * (p.style === 'elusive' ? 1.12 : 1.0) * rattledDrag * dazedDrag * backcheckAccelMult * balanceAccelMult * humanAcc * backskateAccelMult;
       const arriveFactor = dist < 4.2 ? clamp(dist / 4.2, 0.22, 1) : 1;
       const desiredVx = dist > 0.1 ? (dx / dist) * maxSpeed * arriveFactor : 0;
       const desiredVy = dist > 0.1 ? (dy / dist) * maxSpeed * arriveFactor : 0;
@@ -5919,12 +5953,31 @@ export function stepSimulation(state, dt, callbacks) {
       p.vx = lerp(p.vx, desiredVx, clamp(dt * accel, 0, 1));
       p.vy = lerp(p.vy, desiredVy, clamp(dt * accel, 0, 1));
 
-      if (p.slapWindupTimer <= 0 && Math.hypot(p.vx, p.vy) > 2.0) {
-        const velAngle = Math.atan2(p.vy, p.vx);
-        let diff = velAngle - p.facing;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        p.facing += diff * clamp(dt * 11.5 * balanceTurnMult, 0, 1);
+      if (p.slapWindupTimer <= 0 && !inCheckLunge) {
+        if (p.isBackskating) {
+          // Keep chest & stick square up-ice toward the attacking opponent / puck while C-cutting backward!
+          const focusX = bs.refOpp ? (bs.refOpp.x * 0.78 + state.puck.x * 0.22) : state.puck.x;
+          const focusY = bs.refOpp ? (bs.refOpp.y * 0.78 + state.puck.y * 0.22) : state.puck.y;
+          const upIceAngle = isLeftSide(p.team) ? 0 : Math.PI;
+          let wantFacing = Math.atan2(focusY - p.y, focusX - p.x);
+          let coneDiff = wantFacing - upIceAngle;
+          while (coneDiff > Math.PI) coneDiff -= Math.PI * 2;
+          while (coneDiff < -Math.PI) coneDiff += Math.PI * 2;
+          const maxCone = Math.PI * 0.48;
+          if (Math.abs(coneDiff) > maxCone) {
+            wantFacing = upIceAngle + Math.sign(coneDiff) * maxCone;
+          }
+          let diff = wantFacing - p.facing;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          p.facing += diff * clamp(dt * 12.5 * balanceTurnMult, 0, 1);
+        } else if (Math.hypot(p.vx, p.vy) > 2.0) {
+          const velAngle = Math.atan2(p.vy, p.vx);
+          let diff = velAngle - p.facing;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          p.facing += diff * clamp(dt * 11.5 * balanceTurnMult, 0, 1);
+        }
       }
 
       // Anti-stall failsafe near goal cages
@@ -6122,6 +6175,7 @@ export function stepSimulation(state, dt, callbacks) {
     const carStr = getEffectiveSkill(carrier, 'strength', 84);
     const carrierResist = getCheckResistance(carrier);
     let maxBackcheckPressure = 0;
+    let maxFrontGapDrag = 0;
 
     for (const def of defenders) {
       const dx = carrier.x - def.x;
@@ -6135,9 +6189,10 @@ export function stepSimulation(state, dt, callbacks) {
       const isAggro = defStyle === 'aggressive';
       const defChk = getEffectiveSkill(def, 'checking', def.ratings.defense || 82);
       const defStr = getEffectiveSkill(def, 'strength', 82);
+      const defBackskating = isDefenderBackskating(def);
       const hIntent = Boolean(def.humanCtrl) && (def.checkIntentTimer || 0) > 0;
       const carrierWindingUp = Boolean((carrier.slapWindupTimer || 0) > 0 || carrier.humanSlapCharging);
-      const checkReachPad = (hIntent ? 0.95 : 0.85) + (carrierWindingUp ? 0.32 : 0);
+      const checkReachPad = (hIntent ? 0.95 : 0.85) + (carrierWindingUp ? 0.32 : 0) + (defBackskating ? 0.30 : 0);
 
       // 1. BODY CONTACT & SKATING-INTO-DEFENDER TURNOVER CHECK
       if (d <= carrier.r + def.r + checkReachPad && d > 0.01) {
@@ -6146,6 +6201,7 @@ export function stepSimulation(state, dt, callbacks) {
         const defSpeed = Math.hypot(def.vx, def.vy);
         const alignCos = defSpeed > 1 ? (def.vx * nx + def.vy * ny) / defSpeed : 0;
         const closingSpeed = (def.vx - carrier.vx) * nx + (def.vy - carrier.vy) * ny;
+        const carrierIntoDef = -(carrier.vx * nx + carrier.vy * ny);
         const minHitSpd = carrierWindingUp
           ? 14.0
           : (isGrinder ? 19.5 : (isAggro ? 21.0 : 22.5)) - (heatedRivalry ? 2.5 : 0);
@@ -6156,19 +6212,34 @@ export function stepSimulation(state, dt, callbacks) {
           ? 0.62
           : ((isGrinder || isAggro || heatedRivalry) ? 0.78 : 0.84);
 
+        const aiStandardCheck =
+          defSpeed >= minHitSpd &&
+          alignCos >= minAlign &&
+          (closingSpeed >= minClosing || (defSpeed >= minHitSpd + 3.0 && closingSpeed >= minClosing * 0.62));
+        const aiBackskateStepUpCheck =
+          defBackskating &&
+          ((defSpeed >= Math.max(11.5, minHitSpd - 6.5) &&
+            alignCos >= Math.max(0.54, minAlign - 0.24) &&
+            (closingSpeed >= minClosing - 6.5 || defSpeed >= minHitSpd - 2.0)) ||
+           (closingSpeed >= Math.max(14.0, minClosing - 8.5) &&
+            carrierIntoDef >= 17.5 &&
+            (defSpeed < 10.5 || alignCos >= -0.35)));
+
         const canDeliverCheck = hIntent
           ? (((def.hitCooldown || 0) <= 0 || (def.checkLungeTimer || 0) > 0) &&
-             defSpeed >= (carrierWindingUp ? 8.0 : 10.5) &&
-             alignCos >= (carrierWindingUp ? 0.44 : 0.52) &&
-             (closingSpeed >= (carrierWindingUp ? 6.5 : 8.5) || defSpeed >= (carrierWindingUp ? 13.0 : 16.5)))
+             defSpeed >= (defBackskating ? 6.0 : (carrierWindingUp ? 8.0 : 10.5)) &&
+             alignCos >= (defBackskating ? 0.24 : (carrierWindingUp ? 0.44 : 0.52)) &&
+             (closingSpeed >= (defBackskating ? 5.5 : (carrierWindingUp ? 6.5 : 8.5)) ||
+              defSpeed >= (defBackskating ? 13.0 : (carrierWindingUp ? 13.0 : 16.5)) ||
+              (defBackskating && carrierIntoDef >= 11.5)))
           : (!def.humanCtrl &&
              (def.hitCooldown || 0) <= 0 &&
-             defSpeed >= minHitSpd &&
-             alignCos >= minAlign &&
-             (closingSpeed >= minClosing || (defSpeed >= minHitSpd + 3.0 && closingSpeed >= minClosing * 0.62)));
+             (aiStandardCheck || aiBackskateStepUpCheck));
 
         if (canDeliverCheck) {
-          def.hitCooldown = hIntent ? 1.38 : (isGrinder ? 11.5 : (isAggro ? 13.5 : 16.5)) * (heatedRivalry ? 0.78 : 1.0);
+          def.hitCooldown = hIntent
+            ? (defBackskating ? 1.18 : 1.38)
+            : (isGrinder ? 11.5 : (isAggro ? 13.5 : 16.5)) * (heatedRivalry ? 0.78 : 1.0) * (defBackskating ? 0.86 : 1.0);
           assignCheckVisual(def, carrier, nx, ny);
 
           const defMass = (def.build && def.build.mass) || 1.0;
@@ -6176,19 +6247,22 @@ export function stepSimulation(state, dt, callbacks) {
           const massDelta = (defMass - carrierMass) * 0.08;
           const brawlerBonus = (isGrinder ? 0.06 : (isAggro ? 0.04 : 0.0)) + (heatedRivalry ? 0.05 : 0.0);
 
-          const impactSpd = Math.max(closingSpeed, defSpeed * 0.82);
-          const contactQuality = clamp((impactSpd - 14) / 24, 0, 1) * clamp((alignCos - 0.48) / 0.48, 0.25, 1);
+          const impactSpd = Math.max(closingSpeed, defSpeed * 0.82, defBackskating ? carrierIntoDef * 0.92 : 0);
+          const effAlign = defBackskating ? Math.max(alignCos, 0.82) : alignCos;
+          const contactQuality = clamp((impactSpd - 14) / 24, 0, 1) * clamp((effAlign - 0.48) / 0.48, 0.25, 1);
           const checkerPower = defChk * 0.58 + defStr * 0.42;
           const resistEdge = (checkerPower - carrierResist) * 0.015;
           // Winding up for a slapshot raises both hands high on the stick with zero balance/bracing — highly vulnerable to checks!
           const windupVuln = carrierWindingUp ? 0.42 : 0;
+          const backskateHitBonus = defBackskating ? 0.12 : 0;
+          const offBalScale = defBackskating ? 0.74 : 1.0;
           const protectMult = (!carrierWindingUp && carrier.humanCtrl && carrier.humanCtrl.protecting) ? 0.66 : 1.0;
 
           // Separating a carrier requires lining up solid contact and overcoming their Puck Poise/Balance + Strength:
           const disruptProb = clamp(
-            0.31 + contactQuality * 0.22 + resistEdge + massDelta + brawlerBonus * 0.7 + windupVuln,
+            0.31 + contactQuality * 0.22 + resistEdge + massDelta + brawlerBonus * 0.7 + windupVuln + backskateHitBonus,
             0.12,
-            carrierWindingUp ? 0.92 : 0.70
+            carrierWindingUp ? 0.92 : (defBackskating ? 0.80 : 0.70)
           ) * protectMult;
 
           if (Math.random() < disruptProb) {
@@ -6202,9 +6276,9 @@ export function stepSimulation(state, dt, callbacks) {
             const kdAttack = defStr * 0.50 + defChk * 0.50;
             const kdResist = carrierResist * 0.62 + carStr * 0.38;
             const knockdownShare = clamp(
-              0.11 + contactQuality * 0.20 + (kdAttack - kdResist) * 0.017 + massDelta * 0.80 + brawlerBonus * 0.5 + (wasWindingUpCheck ? 0.34 : 0),
+              0.11 + contactQuality * 0.20 + (kdAttack - kdResist) * 0.017 + massDelta * 0.80 + brawlerBonus * 0.5 + (wasWindingUpCheck ? 0.34 : 0) + (defBackskating ? 0.07 : 0),
               0.04,
-              wasWindingUpCheck ? 0.72 : 0.46
+              wasWindingUpCheck ? 0.72 : (defBackskating ? 0.54 : 0.46)
             );
             const isHeavyKnockdown = Math.random() < knockdownShare;
 
@@ -6217,14 +6291,14 @@ export function stepSimulation(state, dt, callbacks) {
               );
               if (
                 closingSpeed >= 27.5 &&
-                alignCos >= 0.78 &&
+                effAlign >= 0.78 &&
                 (state.cleanShatterCount || 0) < 1 &&
                 (state.shatterCooldown || 0) <= 0 &&
                 (state.crazyEventCooldown || 0) <= 0 &&
                 !victim.isEmergencyVillager &&
                 Math.random() < shatterChance
               ) {
-                putCheckerOffBalance(def, 0.56, 0.38);
+                putCheckerOffBalance(def, 0.56 * offBalScale, 0.38);
                 if (triggerCleanShatterHit(def, victim, nx, ny, Math.max(closingSpeed, 36), state, onLog)) {
                   carrier = null;
                   break;
@@ -6247,7 +6321,7 @@ export function stepSimulation(state, dt, callbacks) {
               victim.aiTag = 'FLATTENED!';
               victim.aiDetail = `Checked hard onto the ice by ${def.name}!`;
 
-              putCheckerOffBalance(def, 0.56, 0.36);
+              putCheckerOffBalance(def, 0.56 * offBalScale, 0.36);
               def.aiTag = 'BIG HIT!';
               def.aiDetail = `Delivered heavy body check on ${victim.name}!`;
 
@@ -6287,7 +6361,7 @@ export function stepSimulation(state, dt, callbacks) {
               victim.aiTag = 'JOLTED!';
               victim.aiDetail = `Jarred off the puck by ${def.name}'s check!`;
 
-              putCheckerOffBalance(def, 0.46, 0.46);
+              putCheckerOffBalance(def, 0.46 * offBalScale, 0.46);
               def.aiTag = 'BODY CHECK!';
               def.aiDetail = `Separated ${victim.name} from the puck!`;
 
@@ -6337,21 +6411,24 @@ export function stepSimulation(state, dt, callbacks) {
             carrier.vx += nx * 7.5;
             carrier.vy += ny * 7.5;
             carrier.trafficCheckCooldown = Math.max(carrier.trafficCheckCooldown || 0, 0.65);
-            putCheckerOffBalance(def, 0.52, 0.42);
+            putCheckerOffBalance(def, 0.52 * offBalScale, 0.42);
             def.checkCooldown = 0.85;
           }
         }
 
-        // Skating directly forward into a stationary/set defender (not one who just bounced off-balance from a shrugged check):
-        if (carrier && d <= carrier.r + def.r + 0.35 && !((def.checkOffBalanceTimer || 0) > 0)) {
+        // Skating directly forward or cutting tightly around a set/backskating defender:
+        const trafficPad = defBackskating ? 0.92 : 0.35;
+        if (carrier && d <= carrier.r + def.r + trafficPad && !((def.checkOffBalanceTimer || 0) > 0)) {
           const toDefX = -nx;
           const toDefY = -ny;
           const carrierSpd = Math.hypot(carrier.vx, carrier.vy);
           const carrierIntoDefSpeed = carrier.vx * toDefX + carrier.vy * toDefY;
           const intoDefCos = carrierSpd > 1 ? carrierIntoDefSpeed / carrierSpd : 0;
-          if (carrierSpd > 7.6 && intoDefCos >= 0.60 && (carrier.trafficCheckCooldown || 0) <= 0) {
-            carrier.trafficCheckCooldown = 0.72;
-            // Deflect carrier laterally off the defender into open ice so they never continuously push straight through!
+          const minTrafficSpd = defBackskating ? 6.0 : 7.6;
+          const minIntoCos = defBackskating ? 0.40 : 0.60;
+          if (carrierSpd > minTrafficSpd && intoDefCos >= minIntoCos && (carrier.trafficCheckCooldown || 0) <= 0) {
+            carrier.trafficCheckCooldown = defBackskating ? 0.58 : 0.72;
+            // Deflect carrier laterally off the defender into open ice so they cannot slip past or push straight through!
             const candSignA = 1;
             const candSignB = -1;
             const yA = carrier.y + toDefX * candSignA * 10;
@@ -6362,14 +6439,19 @@ export function stepSimulation(state, dt, callbacks) {
             const latSign = Math.abs(marginA - marginB) > 6 ? (marginA >= marginB ? 1 : -1) : velPref;
             const tx = -toDefY * latSign;
             const ty = toDefX * latSign;
-            carrier.vx = tx * 17.5 - toDefX * 6.0;
-            carrier.vy = ty * 17.5 - toDefY * 6.0;
+            const pushBack = defBackskating ? 8.6 : 6.0;
+            const latPush = defBackskating ? 15.8 : 17.5;
+            carrier.vx = tx * latPush - toDefX * pushBack;
+            carrier.vy = ty * latPush - toDefY * pushBack;
             if (state.sfx) state.sfx.bump();
 
             const losePuckProb = clamp(
-              0.44 + Math.max(0, intoDefCos - 0.60) * 0.50 + ((defChk + defStr) * 0.5 - (carPck + carStr) * 0.5) * 0.006,
-              0.24,
-              0.72
+              0.44 +
+                (defBackskating ? 0.14 : 0) +
+                Math.max(0, intoDefCos - minIntoCos) * 0.50 +
+                ((defChk + defStr) * 0.5 - (carPck + carStr) * 0.5) * 0.006,
+              defBackskating ? 0.34 : 0.24,
+              defBackskating ? 0.82 : 0.72
             );
             if (Math.random() < losePuckProb) {
               const lostBy = carrier;
@@ -6381,7 +6463,7 @@ export function stepSimulation(state, dt, callbacks) {
               ensurePlayerGameStats(lostBy).turnovers++;
               if (state.sfx) state.sfx.stickTap();
 
-              if (Math.random() < 0.52) {
+              if (Math.random() < (defBackskating ? 0.60 : 0.52)) {
                 assignPuckTo(def, state, onLog);
                 def.aiTag = 'TRAFFIC STEAL!';
                 def.aiDetail = `Took puck as ${lostBy.name} skated into traffic!`;
@@ -6405,7 +6487,7 @@ export function stepSimulation(state, dt, callbacks) {
 
       if (!carrier || state.phase !== 'play') break;
 
-      // 2. TRUE STICK-TO-PUCK POKE-CHECK vs. BACKCHECK / OVERTAKING HARASSMENT
+      // 2. TRUE STICK-TO-PUCK POKE-CHECK vs. BACKCHECK / FRONT-GAP HARASSMENT
       const defAbility = clamp(defChk / 100, 0.25, 1.35);
       const defReachScale = (def.build && def.build.reachScale) || 1.0;
       const relDx = def.x - carrier.x;
@@ -6414,14 +6496,12 @@ export function stepSimulation(state, dt, callbacks) {
       const fwdProj = relDx * cFx + relDy * cFy;
       const defToPuckDist = Math.hypot(def.x - estPuckX, def.y - estPuckY);
       const bodyBlockDist = pointToSegmentDist(carrier.x, carrier.y, def.x, def.y, estPuckX, estPuckY);
-      // Actual physical stick reach from defender's center to the PUCK itself (~6.4–7.1 ft)
+      // Actual physical stick reach from defender's center to the PUCK itself (~6.4–7.1 ft; +1.15 ft when square & backskating!)
       const pokeLunge = def.humanCtrl && (def.pokeLungeTimer || 0) > 0 ? 2.1 : 0;
-      const maxPuckPokeReach = (5.25 + 1.55 * defAbility) * defReachScale + pokeLunge;
+      const backskatePokeBonus = defBackskating ? (def.humanCtrl ? 1.25 : 0.72) : 0;
+      const maxPuckPokeReach = (5.25 + 1.55 * defAbility) * defReachScale + pokeLunge + backskatePokeBonus;
 
-      // A. Backcheck & Overtaking Disruption:
-      // When a defender trails or overtakes from behind (`fwdProj < 1.6`), they are too far behind the puck
-      // (and blocked by the carrier's body) to cleanly steal it — instead they ride the hip, lift the stick,
-      // slow the carrier down, disrupt shot power/accuracy, and (only when truly overtaking shoulder-to-shoulder) can jar a forward bobble!
+      // A1. Backcheck & Overtaking Disruption (trailing / hip-riding):
       if (fwdProj < 1.6 && d <= carrier.r + def.r + 3.2) {
         const prox = clamp(1 - (d - (carrier.r + def.r)) / 3.2, 0.12, 1.0);
         const overtakeFactor = fwdProj >= -2.4 ? 1.16 : 0.76;
@@ -6434,28 +6514,44 @@ export function stepSimulation(state, dt, callbacks) {
         if (bpHere > maxBackcheckPressure) maxBackcheckPressure = bpHere;
       }
 
+      // A2. Active Front-Gap Disruption from a Backskating Defender:
+      // Slows the rusher's skating/cut speed across a wide 4.0-ft front gap so attackers cannot easily skate around them!
+      if (defBackskating && fwdProj >= -0.4 && d <= carrier.r + def.r + 4.0) {
+        const gapProx = clamp(1 - (d - (carrier.r + def.r)) / 4.0, 0.15, 1.0);
+        const gapSkill = clamp(
+          0.88 + ((defChk * 0.60 + defStr * 0.40) - (carPck * 0.60 + carStr * 0.40)) * 0.008,
+          0.52,
+          1.32
+        );
+        const fgHere = clamp(gapProx * 0.85 * gapSkill, 0, 1.0);
+        if (fgHere > maxFrontGapDrag) maxFrontGapDrag = fgHere;
+      }
+
       const canPhysicallyReachPuck =
         defToPuckDist <= maxPuckPokeReach &&
-        fwdProj >= -0.55 &&
-        !(fwdProj < 0.85 && bodyBlockDist < carrier.r * 0.62);
+        fwdProj >= (defBackskating ? -0.95 : -0.55) &&
+        !(fwdProj < (defBackskating ? 0.55 : 0.85) && bodyBlockDist < carrier.r * (defBackskating ? 0.46 : 0.62));
 
       if (canPhysicallyReachPuck && def.checkCooldown <= 0) {
         // Defender is genuinely in front of or alongside the puck with an unobstructed stick lane!
-        def.checkCooldown = 1.35;
+        def.checkCooldown = defBackskating ? (def.humanCtrl ? 1.02 : 1.18) : 1.35;
 
         const windupFactor = carrier.slapWindupTimer > 0 ? 1.35 : 1.0;
         const elusiveFactor = carrierStyle === 'elusive' ? 0.82 : 1.0;
-        const angleQuality = fwdProj >= 1.25 ? 1.0 : 0.62; // Side-angle pokes are harder than head-on gap pokes
+        const angleQuality = defBackskating
+          ? (fwdProj >= 0.95 ? 1.08 : 0.78)
+          : (fwdProj >= 1.25 ? 1.0 : 0.62); // Square backskating stance makes gap & angled pokes significantly sharper!
         const stickDistFactor = clamp(1.14 - (defToPuckDist / Math.max(maxPuckPokeReach, 1)) * 0.36, 0.72, 1.12);
 
         const atkPoise = carPck * 0.65 + (carrier.ratings.iq || 82) * 0.35;
         const protectFactor = carrier.humanCtrl && carrier.humanCtrl.protecting ? 0.55 : 1.0;
         const activeHumanPoke = Boolean(def.humanCtrl && (def.pokeLungeTimer || 0) > 0);
+        const backStealBonus = defBackskating ? (activeHumanPoke ? 0.12 : 0.06) : 0;
         const stealChance =
           clamp(
-            0.17 + (activeHumanPoke ? 0.24 : 0) + (defChk - atkPoise) * 0.006,
-            activeHumanPoke ? 0.26 : 0.04,
-            activeHumanPoke ? 0.64 : 0.56
+            0.17 + backStealBonus + (activeHumanPoke ? 0.24 : 0) + (defChk - atkPoise) * 0.006,
+            activeHumanPoke ? (defBackskating ? 0.34 : 0.26) : (defBackskating ? 0.07 : 0.04),
+            activeHumanPoke ? (defBackskating ? 0.74 : 0.64) : (defBackskating ? 0.60 : 0.56)
           ) *
           angleQuality *
           stickDistFactor *
@@ -6473,8 +6569,11 @@ export function stepSimulation(state, dt, callbacks) {
           ensurePlayerGameStats(def).takeaways++;
           ensurePlayerGameStats(strippedCarrier).turnovers++;
           if (state.sfx) state.sfx.stickTap();
-          // Clean stick-to-stick takeaway only when defender is genuinely in front of the carrier (`fwdProj >= 1.2`)
-          if (fwdProj >= 1.2 && Math.random() < (activeHumanPoke ? 0.72 : 0.64)) {
+          // Clean stick-to-stick takeaway only when defender is genuinely in front of the carrier (`fwdProj >= 1.2` or `0.9` backskating)
+          if (
+            fwdProj >= (defBackskating ? 0.90 : 1.2) &&
+            Math.random() < (activeHumanPoke ? (defBackskating ? 0.80 : 0.72) : (defBackskating ? 0.70 : 0.64))
+          ) {
             assignPuckTo(def, state, onLog);
             def.aiTag = 'STEAL!';
             def.aiDetail = `Poke-checked puck cleanly from ${strippedCarrier.name}!`;
@@ -6567,6 +6666,8 @@ export function stepSimulation(state, dt, callbacks) {
     if (carrier) {
       const bpRate = maxBackcheckPressure > (carrier.backcheckPressure || 0) ? 11.5 : 3.4;
       carrier.backcheckPressure = lerp(carrier.backcheckPressure || 0, maxBackcheckPressure, clamp(dt * bpRate, 0, 1));
+      const fgRate = maxFrontGapDrag > (carrier._frontGapDrag || 0) ? 12.0 : 4.0;
+      carrier._frontGapDrag = lerp(carrier._frontGapDrag || 0, maxFrontGapDrag, clamp(dt * fgRate, 0, 1));
     }
 
     // 3. SUSTAINED CLOSE-CONTACT 1-ON-1 PUCK BATTLE / TIE-UP RESOLUTION:
@@ -6579,14 +6680,16 @@ export function stepSimulation(state, dt, callbacks) {
         const dd = Math.hypot(carrier.x - def.x, carrier.y - def.y);
         const defFwdProj = (def.x - carrier.x) * cFx + (def.y - carrier.y) * cFy;
         const defPuckD = Math.hypot(def.x - estPuckX, def.y - estPuckY);
-        if (defFwdProj >= -0.65 && defPuckD <= 7.8 && dd < minDefD) {
+        const dBack = isDefenderBackskating(def);
+        if (defFwdProj >= (dBack ? -0.85 : -0.65) && defPuckD <= (dBack ? 8.35 : 7.8) && dd < minDefD) {
           minDefD = dd;
           closestDef = def;
         }
       }
-      if (closestDef && minDefD <= carrier.r + closestDef.r + 1.65) {
+      const closeDefBack = isDefenderBackskating(closestDef);
+      if (closestDef && minDefD <= carrier.r + closestDef.r + (closeDefBack ? 1.88 : 1.65)) {
         carrier.closeContactTimer = (carrier.closeContactTimer || 0) + dt;
-        if (carrier.closeContactTimer >= 0.85) {
+        if (carrier.closeContactTimer >= (closeDefBack ? 0.77 : 0.85)) {
           carrier.closeContactTimer = 0;
           const defChk = getEffectiveSkill(closestDef, 'checking', closestDef.ratings.defense || 82);
           const defStr = getEffectiveSkill(closestDef, 'strength', 82);
@@ -6594,7 +6697,11 @@ export function stepSimulation(state, dt, callbacks) {
           const defScore = defChk * 0.55 + defStr * 0.45;
           const atkScore = carPck * 0.48 + carStr * 0.34 + carSpd * 0.18;
           const protectMult = carrier.humanCtrl && carrier.humanCtrl.protecting ? 0.62 : 1.0;
-          const stripProb = clamp(0.50 + (defScore - atkScore) * 0.008, 0.25, 0.78) * protectMult;
+          const stripProb = clamp(
+            0.50 + (closeDefBack ? 0.10 : 0) + (defScore - atkScore) * 0.008,
+            closeDefBack ? 0.32 : 0.25,
+            closeDefBack ? 0.84 : 0.78
+          ) * protectMult;
 
           const awayDx = carrier.x - closestDef.x;
           const awayDy = carrier.y - closestDef.y;
@@ -6622,7 +6729,7 @@ export function stepSimulation(state, dt, callbacks) {
             ensurePlayerGameStats(lostBy).turnovers++;
             if (state.sfx) state.sfx.stickTap();
 
-            if (closeDefFwdProj >= 1.0 && Math.random() < 0.50) {
+            if (closeDefFwdProj >= (closeDefBack ? 0.80 : 1.0) && Math.random() < (closeDefBack ? 0.58 : 0.50)) {
               assignPuckTo(closestDef, state, onLog);
               closestDef.vx = -sx * 16.5 - ux * 6.5;
               closestDef.vy = -sy * 16.5 - uy * 6.5;
@@ -6649,8 +6756,9 @@ export function stepSimulation(state, dt, callbacks) {
             if (state.sfx) state.sfx.bump();
           } else {
             // Skilled/strong carrier spins off the defender cleanly into open space!
-            const spinVx = sx * 21.5 + ux * 7.5;
-            const spinVy = sy * 21.5 + uy * 7.5;
+            const spinMult = closeDefBack ? 0.88 : 1.0;
+            const spinVx = (sx * 21.5 + ux * 7.5) * spinMult;
+            const spinVy = (sy * 21.5 + uy * 7.5) * spinMult;
             carrier.vx = spinVx;
             carrier.vy = spinVy;
             carrier.facing = Math.atan2(spinVy, spinVx);
@@ -6680,8 +6788,9 @@ export function stepSimulation(state, dt, callbacks) {
       if (!hitter.humanCtrl || hitter.isGoalie || isPlayerUnavailable(hitter) || hitter.knockdownTimer > 0) continue;
       if ((hitter.checkIntentTimer || 0) <= 0) continue;
       if ((hitter.hitCooldown || 0) > 0 && !((hitter.checkLungeTimer || 0) > 0)) continue;
+      const hBack = isDefenderBackskating(hitter);
       const hSpd = Math.hypot(hitter.vx, hitter.vy);
-      if (hSpd < 11.5) continue;
+      if (hSpd < (hBack ? 7.0 : 11.5)) continue;
 
       for (const target of state.players) {
         if (target.team === hitter.team || target.isGoalie || isPlayerUnavailable(target) || target.knockdownTimer > 0) continue;
@@ -6689,14 +6798,14 @@ export function stepSimulation(state, dt, callbacks) {
         const dx = target.x - hitter.x;
         const dy = target.y - hitter.y;
         const d = Math.hypot(dx, dy);
-        if (d > target.r + hitter.r + 0.90 || d < 0.01) continue;
+        if (d > target.r + hitter.r + (hBack ? 1.18 : 0.90) || d < 0.01) continue;
         const nx = dx / d;
         const ny = dy / d;
-        const alignCos = (hitter.vx * nx + hitter.vy * ny) / hSpd;
+        const alignCos = hSpd > 0.5 ? (hitter.vx * nx + hitter.vy * ny) / hSpd : 0;
         const closing = (hitter.vx - target.vx) * nx + (hitter.vy - target.vy) * ny;
-        if (alignCos < 0.56 || (closing < 9.5 && hSpd < 17.5)) continue;
+        if (alignCos < (hBack ? 0.30 : 0.56) || (closing < (hBack ? 6.5 : 9.5) && hSpd < (hBack ? 14.0 : 17.5))) continue;
 
-        hitter.hitCooldown = 1.35;
+        hitter.hitCooldown = hBack ? 1.18 : 1.35;
         hitter.checkLanded = true;
         assignCheckVisual(hitter, target, nx, ny);
         const hStr = getEffectiveSkill(hitter, 'strength', 82);
@@ -6708,20 +6817,22 @@ export function stepSimulation(state, dt, callbacks) {
         const massDelta = (hMass - tMass) * 0.08;
 
         const impactSpd = Math.max(closing, hSpd * 0.82);
-        const contactQ = clamp((impactSpd - 14) / 24, 0, 1) * clamp((alignCos - 0.48) / 0.48, 0.25, 1);
+        const effAlign = hBack ? Math.max(alignCos, 0.82) : alignCos;
+        const contactQ = clamp((impactSpd - 14) / 24, 0, 1) * clamp((effAlign - 0.48) / 0.48, 0.25, 1);
         const disruptProb = clamp(
-          0.38 + contactQ * 0.24 + ((hChk * 0.58 + hStr * 0.42) - tResist) * 0.011 + massDelta,
+          0.38 + (hBack ? 0.11 : 0) + contactQ * 0.24 + ((hChk * 0.58 + hStr * 0.42) - tResist) * 0.011 + massDelta,
           0.16,
-          0.74
+          hBack ? 0.82 : 0.74
         );
         const disrupted = Math.random() < disruptProb;
         const kdShare = clamp(
-          0.14 + contactQ * 0.22 + ((hStr * 0.52 + hChk * 0.48) - (tStr * 0.52 + tResist * 0.48)) * 0.013 + massDelta * 0.85,
+          0.14 + (hBack ? 0.07 : 0) + contactQ * 0.22 + ((hStr * 0.52 + hChk * 0.48) - (tStr * 0.52 + tResist * 0.48)) * 0.013 + massDelta * 0.85,
           0.06,
-          0.46
+          hBack ? 0.54 : 0.46
         );
         const heavy = disrupted && Math.random() < kdShare;
         const nearBoards = target.y < 14 || target.y > 86 || target.x < 18 || target.x > 182;
+        const hOffBalScale = hBack ? 0.74 : 1.0;
 
         if (heavy) {
           addPlayerFeudHeat(state, hitter, target, 20, { kind: 'big_hit' });
@@ -6730,7 +6841,7 @@ export function stepSimulation(state, dt, callbacks) {
           target.vx = nx * 23 + hitter.vx * 0.28;
           target.vy = ny * 23 + hitter.vy * 0.28;
           target.aiTag = 'FLATTENED!';
-          putCheckerOffBalance(hitter, 0.54, 0.38);
+          putCheckerOffBalance(hitter, 0.54 * hOffBalScale, 0.38);
           onLog(`${hitter.name} finishes a heavy body check on ${target.name}!`, hitter.team);
         } else if (disrupted) {
           addPlayerFeudHeat(state, hitter, target, 11, { kind: 'body_bump' });
@@ -6739,14 +6850,14 @@ export function stepSimulation(state, dt, callbacks) {
           target.vx = nx * 17 + hitter.vx * 0.24;
           target.vy = ny * 17 + hitter.vy * 0.24;
           target.aiTag = 'JOLTED!';
-          putCheckerOffBalance(hitter, 0.46, 0.46);
+          putCheckerOffBalance(hitter, 0.46 * hOffBalScale, 0.46);
           onLog(`${hitter.name} jolts ${target.name} off stride with a body check!`, hitter.team);
         } else {
           addPlayerFeudHeat(state, hitter, target, 7, { kind: 'body_bump' });
           assignStumbleVisual(target, nx, ny, 0.24);
           target.vx += nx * 7.5;
           target.vy += ny * 7.5;
-          putCheckerOffBalance(hitter, 0.52, 0.42);
+          putCheckerOffBalance(hitter, 0.52 * hOffBalScale, 0.42);
         }
 
         if (state.stats && state.stats.hits) state.stats.hits[hitter.team] = (state.stats.hits[hitter.team] || 0) + 1;
@@ -6837,18 +6948,37 @@ export function stepSimulation(state, dt, callbacks) {
         const bFixed = b.isGoalie || b.penaltyState === 'lightning';
 
         if (!aFixed && !bFixed) {
-          const overlap = (minD - d) * 0.52;
-          a.x -= nx * overlap;
-          a.y -= ny * overlap;
-          b.x += nx * overlap;
-          b.y += ny * overlap;
-          // Damp inward normal relative velocity so skaters glide past each other rather than pushing!
+          const oppPair = a.team !== b.team;
+          const aBack = oppPair && isDefenderBackskating(a) && !(a.knockdownTimer > 0);
+          const bBack = oppPair && isDefenderBackskating(b) && !(b.knockdownTimer > 0);
+          let aShare = 0.52;
+          let bShare = 0.52;
+          let aVelDamp = 0.45;
+          let bVelDamp = 0.45;
+          if (aBack && !bBack) {
+            // Backskating defender holds firm ground so attackers cannot bull-rush through or push past their shoulder
+            aShare = 0.24;
+            bShare = 0.80;
+            aVelDamp = 0.22;
+            bVelDamp = 0.68;
+          } else if (bBack && !aBack) {
+            aShare = 0.80;
+            bShare = 0.24;
+            aVelDamp = 0.68;
+            bVelDamp = 0.22;
+          }
+          const rawOverlap = minD - d;
+          a.x -= nx * rawOverlap * aShare;
+          a.y -= ny * rawOverlap * aShare;
+          b.x += nx * rawOverlap * bShare;
+          b.y += ny * rawOverlap * bShare;
+          // Damp inward normal relative velocity so skaters glide past or bounce back rather than pushing through!
           const rvn = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
           if (rvn < 0) {
-            a.vx += nx * rvn * 0.45;
-            a.vy += ny * rvn * 0.45;
-            b.vx -= nx * rvn * 0.45;
-            b.vy -= ny * rvn * 0.45;
+            a.vx += nx * rvn * aVelDamp;
+            a.vy += ny * rvn * aVelDamp;
+            b.vx -= nx * rvn * bVelDamp;
+            b.vy -= ny * rvn * bVelDamp;
           }
         } else if (aFixed && !bFixed) {
           const overlap = minD - d + 0.08;
