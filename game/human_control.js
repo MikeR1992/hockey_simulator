@@ -316,8 +316,15 @@ export class HumanControlDirector {
           color: s.color,
           locked: Boolean(s.lockId),
           dekeSide: prev.dekeSide || 0,
+          dekeCommitSide: prev.dekeCommitSide || 0,
+          dekeCommitTimer: prev.dekeCommitTimer || 0,
+          recentDekeSide: prev.recentDekeSide || 0,
+          recentDekeTimer: prev.recentDekeTimer || 0,
+          isToeDrag: Boolean(prev.isToeDrag),
+          toeDragTimer: prev.toeDragTimer || 0,
           protecting: Boolean(prev.protecting),
           aimSide: prev.aimSide || 0,
+          explicitAimSide: prev.explicitAimSide || 0,
           passCharge: prev.passCharge || 0
         };
       }
@@ -356,6 +363,9 @@ export class HumanControlDirector {
       s.switchCooldown = Math.max(0, (s.switchCooldown || 0) - rawDt);
       s.liftCooldown = Math.max(0, (s.liftCooldown || 0) - rawDt);
       s.pokeCooldown = Math.max(0, (s.pokeCooldown || 0) - rawDt);
+      s.jukeCooldown = Math.max(0, (s.jukeCooldown || 0) - rawDt);
+      s.dekeFlipWindow = Math.max(0, (s.dekeFlipWindow || 0) - rawDt);
+      s.aTapWindow = Math.max(0, (s.aTapWindow || 0) - rawDt);
       for (const a of s.actions) a.ttl -= rawDt;
       s.actions = s.actions.filter(a => a.ttl > 0);
 
@@ -432,9 +442,39 @@ export class HumanControlDirector {
       }
 
       if (hasPuck) {
-        if (p.humanCtrl && Math.abs(cur.rx) > 0.35 && Math.abs(cur.rx) > Math.abs(cur.ry) * 0.78) {
-          p.humanCtrl.recentDekeSide = clamp(cur.rx, -1, 1);
-          p.humanCtrl.recentDekeTimer = 0.62;
+        const rawDekeIn = (Math.abs(cur.rx) > 0.35 && Math.abs(cur.rx) > Math.abs(cur.ry) * 0.78) ? clamp(cur.rx, -1, 1) : 0;
+        const dekeSign = rawDekeIn === 0 ? 0 : Math.sign(rawDekeIn);
+        if (p.humanCtrl && dekeSign !== 0) {
+          p.humanCtrl.recentDekeSide = rawDekeIn;
+          p.humanCtrl.recentDekeTimer = 0.72;
+          if (dekeSign !== (s.lastDekeSign || 0)) {
+            const isOppositeFlip =
+              (s.prevActiveDekeSign || 0) !== 0 &&
+              s.prevActiveDekeSign !== dekeSign &&
+              (s.dekeFlipWindow || 0) > 0;
+            p.humanCtrl.dekeCommitSide = dekeSign;
+            p.humanCtrl.dekeCommitTimer = isOppositeFlip ? 0.42 : 0.36;
+            p.humanCtrl.isToeDrag = isOppositeFlip;
+            p.humanCtrl.toeDragTimer = isOppositeFlip ? 0.42 : 0;
+            if (isOppositeFlip || (s.jukeCooldown || 0) <= 0) {
+              this._queue(s, 'dekeJuke', { side: dekeSign, toeDrag: isOppositeFlip });
+              s.jukeCooldown = 0.24;
+            }
+            s.dekeFlipWindow = 0.55;
+            s.prevActiveDekeSign = dekeSign;
+          }
+        }
+        s.lastDekeSign = dekeSign;
+
+        if (pressed(BTN.Y)) {
+          this._queue(s, 'spin');
+        } else if (pressed(BTN.A)) {
+          if ((s.aTapWindow || 0) > 0) {
+            this._queue(s, 'spin');
+            s.aTapWindow = 0;
+          } else {
+            s.aTapWindow = 0.34;
+          }
         }
         let shotQueued = false;
         // --- OFFENSE (carrying): Right-Stick Skill-Stick + Button shortcuts ---
@@ -654,15 +694,38 @@ export class HumanControlDirector {
       const protecting = hasPuck && !s.slapCharging && down(i, BTN.A);
       p.humanCtrl.protecting = protecting;
       const liveDeke = hasPuck && Math.abs(i.rx) > 0.35 && Math.abs(i.rx) > Math.abs(i.ry) * 0.78 ? clamp(i.rx, -1, 1) : 0;
-      p.humanCtrl.dekeSide = liveDeke;
-      if (liveDeke !== 0) {
-        p.humanCtrl.recentDekeSide = liveDeke;
-        p.humanCtrl.recentDekeTimer = 0.62;
-      } else if (!hasPuck) {
+      if (!hasPuck) {
+        p.humanCtrl.dekeSide = 0;
         p.humanCtrl.recentDekeTimer = 0;
         p.humanCtrl.recentDekeSide = 0;
-      } else if ((p.humanCtrl.recentDekeTimer || 0) > 0) {
-        p.humanCtrl.recentDekeTimer = Math.max(0, p.humanCtrl.recentDekeTimer - dt);
+        p.humanCtrl.dekeCommitTimer = 0;
+        p.humanCtrl.dekeCommitSide = 0;
+        p.humanCtrl.toeDragTimer = 0;
+        p.humanCtrl.isToeDrag = false;
+      } else {
+        if ((p.humanCtrl.toeDragTimer || 0) > 0) {
+          p.humanCtrl.toeDragTimer = Math.max(0, p.humanCtrl.toeDragTimer - dt);
+          p.humanCtrl.isToeDrag = p.humanCtrl.toeDragTimer > 0;
+        }
+        if (liveDeke !== 0) {
+          p.humanCtrl.recentDekeSide = liveDeke;
+          p.humanCtrl.recentDekeTimer = 0.72;
+          p.humanCtrl.dekeCommitSide = Math.sign(liveDeke);
+          p.humanCtrl.dekeCommitTimer = Math.max(p.humanCtrl.dekeCommitTimer || 0, 0.24);
+        } else {
+          if ((p.humanCtrl.recentDekeTimer || 0) > 0) {
+            p.humanCtrl.recentDekeTimer = Math.max(0, p.humanCtrl.recentDekeTimer - dt);
+          }
+          if ((p.humanCtrl.dekeCommitTimer || 0) > 0) {
+            p.humanCtrl.dekeCommitTimer = Math.max(0, p.humanCtrl.dekeCommitTimer - dt);
+            if (p.humanCtrl.dekeCommitTimer <= 0) {
+              p.humanCtrl.dekeCommitSide = 0;
+            }
+          }
+        }
+        p.humanCtrl.dekeSide = liveDeke !== 0
+          ? liveDeke
+          : ((p.humanCtrl.dekeCommitTimer || 0) > 0 ? (p.humanCtrl.dekeCommitSide || 0) * 0.94 : 0);
       }
       const [, rwy] = this._stickToWorld(s, i.rx, i.ry);
       p.humanCtrl.explicitAimSide = Math.abs(i.rx) > 0.42 && Math.abs(rwy) > 0.36 ? (rwy < 0 ? -1 : 1) : 0;
@@ -946,6 +1009,50 @@ export class HumanControlDirector {
         }
         return;
       }
+      case 'dekeJuke': {
+        if (!hasPuck) return;
+        const pck = getEffectiveSkill(p, 'puckControl', 84);
+        const spd = getEffectiveSkill(p, 'speed', 84);
+        const skillMult = clamp(0.75 + ((pck * 0.65 + spd * 0.35) - 70) / 55, 0.68, 1.35);
+        const fx = Math.cos(p.facing || 0);
+        const fy = Math.sin(p.facing || 0);
+        // Right-hand lateral normal in 2D rink coordinates: (-fy, fx)
+        const side = a.side >= 0 ? 1 : -1;
+        const jukeVel = (a.toeDrag ? 6.4 : 5.0) * skillMult;
+        p.vx += (-fy) * side * jukeVel + fx * 1.4;
+        p.vy += fx * side * jukeVel + fy * 1.4;
+        p.dekePulse = a.toeDrag ? 1.0 : 0.90;
+        if (a.toeDrag) {
+          p.finesseMove = 'toe_drag';
+          p.finesseTotal = 0.38;
+          p.finesseTimer = 0.38;
+          p.finesseDir = side;
+        }
+        if (state.sfx) state.sfx.stickTap();
+        return;
+      }
+      case 'spin': {
+        if (!hasPuck || (p.finesseCooldown || 0) > 0) return;
+        const pck = getEffectiveSkill(p, 'puckControl', 84);
+        const skillMult = clamp(0.80 + (pck - 72) / 60, 0.72, 1.30);
+        const spinDir = (p.humanCtrl && (p.humanCtrl.dekeCommitSide || p.humanCtrl.recentDekeSide))
+          ? Math.sign(p.humanCtrl.dekeCommitSide || p.humanCtrl.recentDekeSide)
+          : ((p.vy || 0) >= 0 ? 1 : -1);
+        p.finesseMove = 'spin_o_rama';
+        p.finesseTotal = 0.50;
+        p.finesseTimer = 0.50;
+        p.finesseDir = spinDir || 1;
+        p.finesseCooldown = 1.30;
+        p.dekePulse = 1.0;
+        const curSpd = Math.hypot(p.vx || 0, p.vy || 0);
+        if (curSpd > 3.0) {
+          const boost = 1.0 + 0.14 * skillMult;
+          p.vx *= boost;
+          p.vy *= boost;
+        }
+        if (state.sfx) state.sfx.stickTap();
+        return;
+      }
       default:
     }
   }
@@ -953,9 +1060,16 @@ export class HumanControlDirector {
   _shotVariant(p) {
     const goalX = getOpponentGoalX(p.team);
     const dist = Math.hypot(goalX - p.x, 50 - p.y);
-    if (p.humanCtrl && dist < 25) {
-      if (p.humanCtrl.dekeSide !== 0 || (p.humanCtrl.recentDekeTimer || 0) > 0) return 'deke';
-      if (Math.abs(p.vy || 0) > 8.8) return 'across';
+    if (p.humanCtrl && dist < 34) {
+      if (
+        p.humanCtrl.dekeSide !== 0 ||
+        p.humanCtrl.dekeCommitSide !== 0 ||
+        (p.humanCtrl.recentDekeTimer || 0) > 0 ||
+        (p.finesseTimer || 0) > 0
+      ) {
+        return 'deke';
+      }
+      if (Math.abs(p.vy || 0) > 9.5) return 'across';
     }
     return null;
   }

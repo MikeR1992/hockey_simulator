@@ -2073,53 +2073,73 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const accAbility = clamp((accSkill - 45) / 54, 0.05, 1.45);
   const pwrAbility = clamp(pwrSkill / 100, 0.34, 1.22);
 
-  // Decide shot elevation & corner intent BEFORE picking Y so top-corner snipes tuck tight inside the post!
+  // Compute live cross-crease angular rate around the goal so skating across the net makes saves harder & unlocks five-hole / against-the-grain looks!
+  const relGoalX = goalX - shooter.x;
+  const relGoalY = 50 - shooter.y;
+  const rawDistSq = Math.max(25, relGoalX * relGoalX + relGoalY * relGoalY);
+  const signedCrossAngleRate = (relGoalX * (shooter.vy || 0) - relGoalY * (shooter.vx || 0)) / rawDistSq;
+  const crossAngleRate = Math.abs(signedCrossAngleRate);
+  const activeDekePower = Math.max(
+    shooter.dekePulse || 0,
+    (shooter.finesseTimer || 0) > 0 ? 0.92 : 0,
+    shooter.humanCtrl
+      ? Math.max(
+          Math.abs(shooter.humanCtrl.dekeSide || 0),
+          Math.abs(shooter.humanCtrl.dekeCommitSide || 0),
+          (shooter.humanCtrl.recentDekeTimer || 0) > 0 ? 0.85 : 0
+        )
+      : 0
+  );
+
+  // Decide shot elevation & corner/five-hole intent BEFORE picking Y so top-corner snipes & five-hole darts both shine!
   const isSharpShooter = style === 'sniper' || accSkill >= 88;
   const zRoll = Math.random();
   let pickingTopCorner = false;
   let baseAimZ;
   if (shotVariant === 'deke') {
-    if (zRoll < 0.34) {
-      baseAimZ = 0.22 + Math.random() * 0.42; // Silky five-hole / low pad slip
-    } else if (zRoll < 0.72) {
+    if (zRoll < 0.42) {
+      baseAimZ = 0.16 + Math.random() * 0.36; // Silky five-hole / low pad slip
+    } else if (zRoll < 0.78) {
       pickingTopCorner = true;
-      baseAimZ = 2.65 + Math.random() * 1.05; // Roofed over sprawling pad!
+      baseAimZ = 2.65 + Math.random() * 1.02; // Roofed over sprawling pad!
     } else {
-      baseAimZ = 1.35 + Math.random() * 1.15;
+      baseAimZ = 1.30 + Math.random() * 1.10;
     }
-  } else if (shotVariant === 'across') {
-    if (zRoll < 0.52) {
+  } else if (shotVariant === 'across' || crossAngleRate > 0.45) {
+    if (zRoll < 0.32) {
+      baseAimZ = 0.16 + Math.random() * 0.40; // Low five-hole / sliding pad gap across the grain!
+    } else if (zRoll < 0.74) {
       pickingTopCorner = true;
-      baseAimZ = 2.75 + Math.random() * 0.98;
+      baseAimZ = 2.72 + Math.random() * 0.92;
     } else {
-      baseAimZ = 1.35 + Math.random() * 1.25;
+      baseAimZ = 1.30 + Math.random() * 1.15;
     }
   } else if (isSharpShooter) {
-    if (zRoll < 0.62) {
+    if (zRoll < 0.50) {
       pickingTopCorner = true;
-      baseAimZ = 2.74 + Math.random() * 0.78; // 2.74..3.52 ft — hunting bar-down & upper-90 without spraying high!
-    } else if (zRoll < 0.86) {
-      baseAimZ = 1.75 + Math.random() * 0.95;
+      baseAimZ = 2.74 + Math.random() * 0.78; // 2.74..3.52 ft — hunting bar-down & upper-90!
+    } else if (zRoll < 0.72) {
+      baseAimZ = 1.72 + Math.random() * 0.92;
     } else {
-      baseAimZ = 0.24 + Math.random() * 0.65;
+      baseAimZ = 0.16 + Math.random() * 0.46; // Crisp ice-skimming five-hole / low-blocker dart!
     }
   } else if (isSlapshot) {
-    if (zRoll < 0.44) {
+    if (zRoll < 0.38) {
       pickingTopCorner = true;
       baseAimZ = 2.65 + Math.random() * 0.86;
-    } else if (zRoll < 0.78) {
-      baseAimZ = 1.45 + Math.random() * 1.15;
+    } else if (zRoll < 0.68) {
+      baseAimZ = 1.42 + Math.random() * 1.12;
     } else {
-      baseAimZ = 0.28 + Math.random() * 0.85;
+      baseAimZ = 0.18 + Math.random() * 0.50; // Heavy low slapper hunting five-hole / pad rebounds!
     }
   } else {
-    if (zRoll < 0.48) {
+    if (zRoll < 0.40) {
       pickingTopCorner = true;
       baseAimZ = 2.70 + Math.random() * 0.82;
-    } else if (zRoll < 0.80) {
-      baseAimZ = 1.60 + Math.random() * 1.05;
+    } else if (zRoll < 0.68) {
+      baseAimZ = 1.55 + Math.random() * 1.00;
     } else {
-      baseAimZ = 0.24 + Math.random() * 0.68;
+      baseAimZ = 0.16 + Math.random() * 0.46;
     }
   }
 
@@ -2155,33 +2175,56 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const startY = useBlade ? puck.y : shooter.y;
   const goalieX = oppGoalie ? oppGoalie.x : goalX;
   const goalieY = oppGoalie ? oppGoalie.y : 50;
-  // Project the goalie's body center from the puck's true release position onto the goal line so angled circle shots pick the truly open corner!
+  // Project the goalie's arrival-time body center from the puck's true release position onto the goal line so cross-slot & angled shots pick the truly open corner!
   const dGoalX = Math.max(2.0, Math.abs(goalX - startX));
   const dGoalieX = clamp(Math.abs(goalieX - startX), 1.0, dGoalX);
+  const estGoalieArriveY = goalieY + clamp((oppGoalie ? (oppGoalie.vy || 0) : 0) * 0.068, -1.25, 1.25);
   const projectedGoalieOnLineY = clamp(
-    startY + (goalieY - startY) * (dGoalX / dGoalieX),
+    startY + (estGoalieArriveY - startY) * (dGoalX / dGoalieX),
     RINK.GOAL_Y_MIN - 2.0,
     RINK.GOAL_Y_MAX + 2.0
   );
   const topSpace = projectedGoalieOnLineY - RINK.GOAL_Y_MIN;
   const botSpace = RINK.GOAL_Y_MAX - projectedGoalieOnLineY;
   const postInset = isBreakawayShot
-    ? lerp(2.46, 1.86, clamp(accNorm, 0, 1)) + (shotVariant === 'across' ? 0.40 : 0)
-    : (pickingTopCorner ? (isSharpShooter ? 1.75 : 2.10) : (style === 'sniper' ? 1.95 : 2.38));
-  const huntingFiveHole =
-    shotVariant === 'deke' &&
-    !pickingTopCorner &&
-    baseAimZ < 0.68 &&
-    oppGoalie &&
-    Math.abs(oppGoalie.vy || 0) > 9.0 &&
-    Math.random() < 0.30;
+    ? lerp(2.42, 1.82, clamp(accNorm, 0, 1)) + (shotVariant === 'across' ? 0.35 : 0)
+    : (pickingTopCorner ? (isSharpShooter ? 1.72 : 2.08) : (style === 'sniper' ? 1.92 : 2.34));
+
+  const goalieMovingLat = oppGoalie ? Math.abs(oppGoalie.vy || 0) : 0;
+  const goalieCenteredInFrame =
+    projectedGoalieOnLineY > RINK.GOAL_Y_MIN + 1.85 &&
+    projectedGoalieOnLineY < RINK.GOAL_Y_MAX - 1.85;
+  const fiveHoleChance = (!pickingTopCorner && baseAimZ < 0.64 && goalieCenteredInFrame)
+    ? clamp(
+        0.28 +
+        (goalieMovingLat > 4.2 ? 0.24 : 0) +
+        (crossAngleRate > 0.36 ? 0.18 : 0) +
+        (activeDekePower > 0.30 ? 0.22 : 0) +
+        (shotVariant === 'deke' ? 0.16 : 0),
+        0.24,
+        0.82
+      )
+    : 0;
+  const huntingFiveHole = fiveHoleChance > 0 && Math.random() < fiveHoleChance;
+
+  // Against-the-grain corner choice ONLY when goalie is centered and sliding rapidly with the shooter (never shoot back into a lagging goalie!)
+  const shootingAgainstGrain =
+    !huntingFiveHole &&
+    Math.abs(topSpace - botSpace) < 1.65 &&
+    goalieMovingLat > 5.5 &&
+    crossAngleRate > 0.44 &&
+    Math.random() < 0.65;
+  const grainPostY = (oppGoalie && (oppGoalie.vy || 0) > 0) ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
+
   let aimY = huntingFiveHole
-    ? clamp(projectedGoalieOnLineY, RINK.GOAL_Y_MIN + 2.0, RINK.GOAL_Y_MAX - 2.0)
-    : (topSpace > botSpace ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset);
+    ? clamp(projectedGoalieOnLineY, RINK.GOAL_Y_MIN + 1.9, RINK.GOAL_Y_MAX - 1.9)
+    : (shootingAgainstGrain
+        ? grainPostY
+        : (topSpace > botSpace ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset));
   if (shooter.humanCtrl) {
     if (shooter.humanCtrl.explicitAimSide) {
       aimY = shooter.humanCtrl.explicitAimSide < 0 ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
-    } else if (shooter.humanCtrl.aimSide && Math.abs(topSpace - botSpace) < 1.35) {
+    } else if (!huntingFiveHole && shooter.humanCtrl.aimSide && Math.abs(topSpace - botSpace) < 1.35) {
       aimY = shooter.humanCtrl.aimSide < 0 ? RINK.GOAL_Y_MIN + postInset : RINK.GOAL_Y_MAX - postInset;
     }
   }
@@ -2189,20 +2232,22 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const shooterSpd = Math.hypot(shooter.vx, shooter.vy);
   const distFactor = clamp(0.44 + Math.pow(rawDist / 38, 1.32) * 0.80, 0.52, 1.45);
   const pressureMult = nearestDef < 7.0 ? 1.28 : (nearestDef < 11.5 ? 1.10 : 1.0);
-  const rushMult = (shooterSpd > 30 && !isBreakawayShot) ? 1.07 : 1.0;
+  const rushMult = (shooterSpd > 34.5 && !isBreakawayShot) ? 1.07 : 1.0;
   const slapMult = isSlapshot ? 1.16 : 1.0;
   const styleAcc = style === 'sniper' ? 0.84 : (style === 'aggressive' ? 1.06 : 1.0);
   const forehandAcc = isOnForehandFlank(shooter.x, shooter.y, shooter.team, hand) ? 0.93 : 1.0;
-  const variantAcc = shotVariant === 'deke'
-    ? 0.72
-    : (shotVariant === 'across' ? 0.78 : (isBreakawayShot ? 0.82 : 1.0));
+  const variantAcc = huntingFiveHole
+    ? 0.62
+    : (shotVariant === 'deke'
+        ? 0.72
+        : (shotVariant === 'across' ? 0.78 : (isBreakawayShot ? 0.82 : 1.0)));
 
   const backPress = clamp(shooter.backcheckPressure || 0, 0, 1);
   const backcheckAccMult = 1.0 + backPress * 0.58;
   const backcheckPwrMult = 1.0 - backPress * 0.19;
 
   // Triangular error distribution (`random() - random()`) clusters shots tightly around aim target according to skill!
-  const baseSpreadY = Math.max(1.15, lerp(5.4, 2.15, accNorm));
+  const baseSpreadY = Math.max(1.10, lerp(5.2, 2.05, accNorm));
   const maxErrorY = baseSpreadY * distFactor * pressureMult * rushMult * slapMult * styleAcc * forehandAcc * variantAcc * backcheckAccMult;
   aimY += (Math.random() - Math.random()) * maxErrorY;
 
@@ -2210,19 +2255,22 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const dy = aimY - startY;
   const angle = Math.atan2(dy, dx);
   const powerBoost = style === 'aggressive' ? 1.04 : 1.0;
-  const variantSpd = shotVariant === 'deke' ? 0.85 : (shotVariant === 'across' ? 0.92 : 1.0);
-  const shotSpeed = (isSlapshot ? 143.0 : 110.0) * pwrAbility * powerBoost * variantSpd * backcheckPwrMult;
+  const variantSpd = shotVariant === 'deke' ? 0.88 : (shotVariant === 'across' ? 0.95 : 1.0);
+  // Considerably faster physical shot speeds (+36%!) so wristers zip and slapshots rocket!
+  const shotSpeed = (isSlapshot ? 194.0 : 150.0) * pwrAbility * powerBoost * variantSpd * backcheckPwrMult;
 
-  const baseSpreadZ = Math.max(0.13, lerp(0.80, 0.25, accNorm));
+  const baseSpreadZ = Math.max(0.12, lerp(0.76, 0.23, accNorm));
   const maxErrorZ = baseSpreadZ * clamp(0.46 + distFactor * 0.58, 0.54, 1.26) * pressureMult * (isSlapshot ? 1.14 : 1.0) * (1.0 + backPress * 0.50);
-  const aimZ = Math.max(0.10, baseAimZ + (Math.random() - Math.random()) * maxErrorZ);
+  const aimZ = huntingFiveHole
+    ? clamp(baseAimZ + (Math.random() - Math.random()) * maxErrorZ * 0.55, 0.08, 0.62)
+    : Math.max(0.10, baseAimZ + (Math.random() - Math.random()) * maxErrorZ);
 
   // Exact analytical flight time accounting for exponential air drag (`drag = 0.58^dt`, k = -ln(0.58) ≈ 0.5447)
   // paired with aerodynamic shot gravity (14.0 ft/s²) so rising top-corner shots hit the net at exact `aimZ`!
   const distToLine = Math.max(6, Math.hypot(dx, dy));
   const dragK = 0.5447;
-  const dragArg = clamp(1 - (dragK * distToLine) / Math.max(shotSpeed, 45), 0.22, 0.96);
-  const estFlightT = clamp(-Math.log(dragArg) / dragK, 0.06, 1.25);
+  const dragArg = clamp(1 - (dragK * distToLine) / Math.max(shotSpeed, 45), 0.22, 0.98);
+  const estFlightT = clamp(-Math.log(dragArg) / dragK, 0.04, 1.25);
   const launchZ = 0.20;
   const SHOT_GRAVITY_Z = 14.0;
   const launchVz = (aimZ - launchZ) / estFlightT + 0.5 * SHOT_GRAVITY_Z * estFlightT;
@@ -2246,13 +2294,16 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   const pckNorm = clamp((pckSkill - 64) / 34, 0, 1.20);
   const spdNorm = clamp((spdSkill - 64) / 34, 0, 1.20);
   const shooterSkillNorm = clamp(((accSkill * 0.58 + pwrSkill * 0.42) - 64) / 34, 0, 1.25);
+  const crossStressBonus = clamp(crossAngleRate * 0.22, 0, 0.30) + activeDekePower * 0.16;
   let rawDekeQ = 0;
   if (shotVariant === 'deke') {
-    rawDekeQ = clamp(0.06 + 0.36 * pckNorm + (isBreakawayShot ? 0.03 : 0), 0.06, 0.50);
+    rawDekeQ = clamp(0.10 + 0.38 * pckNorm + (isBreakawayShot ? 0.04 : 0) + crossStressBonus * 0.45, 0.08, 0.62);
   } else if (shotVariant === 'across') {
-    rawDekeQ = clamp(0.04 + 0.24 * ((pckNorm + spdNorm) * 0.5) + (isBreakawayShot ? 0.02 : 0), 0.04, 0.34);
+    rawDekeQ = clamp(0.08 + 0.28 * ((pckNorm + spdNorm) * 0.5) + crossStressBonus * 0.65, 0.06, 0.54);
   } else if (isBreakawayShot) {
-    rawDekeQ = clamp(0.05 + 0.28 * shooterSkillNorm, 0.04, 0.38);
+    rawDekeQ = clamp(0.06 + 0.28 * shooterSkillNorm + crossStressBonus * 0.50, 0.05, 0.48);
+  } else if (crossStressBonus > 0.04) {
+    rawDekeQ = clamp(crossStressBonus * (0.55 + 0.45 * pckNorm), 0, 0.44);
   }
 
   puck.owner = null;
@@ -2266,6 +2317,8 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.aimY = aimY;
   puck.aimZ = aimZ;
   puck.aimTopCorner = pickingTopCorner;
+  puck.aimFiveHole = Boolean(huntingFiveHole);
+  puck.crossAngleRate = crossAngleRate;
   puck.shotOriginX = puck.x;
   puck.shotOriginY = puck.y;
   puck.shotOriginDist = Math.hypot(goalX - puck.x, 50 - puck.y);
@@ -2277,11 +2330,12 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.isBreakawayShot = isBreakawayShot;
   puck.shooterSkillNorm = shooterSkillNorm;
   puck.shotVariant = shotVariant || (isBreakawayShot ? 'snipe' : null);
-  puck.dekeQuality = rawDekeQ * (1.0 - backPress * 0.60);
+  puck.dekeQuality = rawDekeQ * (1.0 - backPress * 0.55);
   puck.shotTeam = shooter.team;
   puck.sogCountedForShot = false;
   puck.missedWideLogged = false;
   puck.beatGoalieId = null;
+  puck.leakyTrickle = false;
   puck.lastTouchTeam = shooter.team;
   puck.passTargetId = null;
   puck.lastPasserId = shooter.id;
@@ -2293,17 +2347,17 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   shooter.slapFollowTimer = isSlapshot ? 0.42 : 0.24;
   shooter.pickupCooldown = 0.45;
   shooter.breakawayPlan = null;
-  const mph = Math.round(shotSpeed * 0.72);
+  const mph = Math.round(shotSpeed * 0.54);
   shooter.aiTag = isSlapshot
     ? 'SLAPSHOT!'
     : (shotVariant === 'deke'
         ? 'DEKE!'
         : (shotVariant === 'across'
             ? 'ACROSS CREASE!'
-            : (pickingTopCorner ? 'TOP CORNER!' : (style === 'sniper' ? 'SNIPE!' : 'SHOOT!'))));
+            : (huntingFiveHole ? 'FIVE-HOLE!' : (pickingTopCorner ? 'TOP CORNER!' : (style === 'sniper' ? 'SNIPE!' : 'SHOOT!')))));
   shooter.aiDetail = isSlapshot
     ? `Unleashes ${mph} mph slapshot!`
-    : `Fires ${hand}-hand ${pickingTopCorner ? 'top-shelf ' : ''}${shotVariant || 'shot'} (${mph} mph)`;
+    : `Fires ${hand}-hand ${huntingFiveHole ? 'five-hole ' : (pickingTopCorner ? 'top-shelf ' : '')}${shotVariant || 'shot'} (${mph} mph)`;
 
   if (state.sfx) state.sfx.shot(shotSpeed, Boolean(isSlapshot));
 
@@ -2315,18 +2369,18 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
   puck.shotIsWrap = Boolean(isWrapShot);
   shooter.recentWrapTimer = 0;
   if (isSlapshot) {
-    onLog(`BOOM! ${shooter.name} winds up and blasts a ${mph} mph slapshot${pickingTopCorner ? ' upstairs' : ''} from ${distFt} ft!`, shooter.team, true);
+    onLog(`BOOM! ${shooter.name} winds up and blasts a ${mph} mph slapshot${pickingTopCorner ? ' upstairs' : (huntingFiveHole ? ' low' : '')} from ${distFt} ft!`, shooter.team, true);
   } else if (shotVariant === 'deke') {
-    onLog(`${shooter.name} fakes out the goalie and ${pickingTopCorner ? 'roofs' : 'tucks'} a breakaway deke (${mph} mph)!`, shooter.team, true);
+    onLog(`${shooter.name} fakes out the goalie and ${pickingTopCorner ? 'roofs' : (huntingFiveHole ? 'slips five-hole' : 'tucks')} a breakaway deke (${mph} mph)!`, shooter.team, true);
   } else if (shotVariant === 'across') {
-    onLog(`${shooter.name} cuts across the crease and snaps a ${pickingTopCorner ? 'high ' : ''}lateral finish (${mph} mph)!`, shooter.team, true);
+    onLog(`${shooter.name} cuts across the crease and snaps a ${pickingTopCorner ? 'high ' : (huntingFiveHole ? 'five-hole ' : '')}lateral finish (${mph} mph)!`, shooter.team, true);
   } else if (isWrapShot) {
     shooter.aiTag = 'WRAPAROUND!';
     onLog(`${shooter.name} curls out from behind the net and tucks a wraparound shot (${mph} mph)!`, shooter.team, true);
   } else {
     const shotType = isOneTimerShot
       ? (pickingTopCorner ? 'rising one-timer' : 'one-timer')
-      : (pickingTopCorner ? 'top-corner wrist shot' : 'wrist shot');
+      : (pickingTopCorner ? 'top-corner wrist shot' : (huntingFiveHole ? 'low five-hole snap shot' : 'wrist shot'));
     onLog(`${shooter.name} fires a ${shotType} (${mph} mph) from ${distFt} ft!`, shooter.team);
   }
 }
@@ -2354,7 +2408,7 @@ export function executePenaltyKillClear(clearer, state, onLog) {
   const dy = bestCornerY - clearer.y;
   const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.08;
   const pwrSkill = getEffectiveSkill(clearer, 'shotPower', clearer.ratings.shooting || 84);
-  const clearSpeed = lerp(90.0, 128.0, clamp((pwrSkill - 45) / 80, 0, 1));
+  const clearSpeed = lerp(108.0, 152.0, clamp((pwrSkill - 45) / 80, 0, 1));
 
   const puck = state.puck;
   puck.owner = null;
@@ -2363,7 +2417,7 @@ export function executePenaltyKillClear(clearer, state, onLog) {
   puck.z = 0.25;
   puck.vx = Math.cos(angle) * clearSpeed;
   puck.vy = Math.sin(angle) * clearSpeed;
-  puck.vz = 6.2; // High glass/lob clear over defenders' sticks!
+  puck.vz = 6.4; // High glass/lob clear over defenders' sticks!
   puck.isShot = false;
   puck.isSlapshot = false;
   puck.shotTeam = null;
@@ -2396,8 +2450,8 @@ export function executePass(passer, option, state, onLog) {
   const pckSkill = getEffectiveSkill(passer, 'puckControl', passer.ratings.passing || 84);
   const passAbility = clamp(pckSkill / 100, 0.30, 1.32);
   const backPress = clamp(passer.backcheckPressure || 0, 0, 1);
-  const basePassSpeed = 98.0 * passAbility * (1.0 - backPress * 0.12);
-  // Quick click (passCharge = 0) keeps exact current pass speed; ~1s hold (passCharge = 1) fires a 1.90x bullet pass!
+  const basePassSpeed = 113.0 * passAbility * (1.0 - backPress * 0.12);
+  // Quick click (passCharge = 0) keeps crisp baseline pass speed; ~1s hold (passCharge = 1) fires a 1.90x bullet pass!
   const chargeSpeedMult = 1.0 + 0.90 * Math.pow(passCharge, 1.08);
   const passSpeed = basePassSpeed * chargeSpeedMult;
   const flightTime = dist / passSpeed;
@@ -2780,6 +2834,7 @@ export function updateGoalieAI(g, state, onWhistle) {
     const refRating = (g.skills && g.skills.reflexes) || g.ratings.reflexes || 80;
     const athRating = (g.skills && g.skills.athleticism) || g.ratings.reflexes || 80;
     const posAbility = clamp(0.36 + (posRating - 62) / 56, 0.34, 0.96);
+    const athAbility = clamp(0.36 + (athRating - 62) / 56, 0.34, 0.96);
     // Athletic, speed-based goalies with weaker positioning challenge aggressively & occasionally drift slightly off square angles
     const posInconsistency = clamp((84 - posRating) / 38, 0, 0.32);
     g.posDriftPhase = (g.posDriftPhase ?? ((g.num || 1) * 1.73)) + 0.032;
@@ -2791,32 +2846,50 @@ export function updateGoalieAI(g, state, onWhistle) {
       : 0;
 
     const puckGoalDist = Math.hypot(puck.x - homeX, puck.y - 50);
-    // Realistic breakaway deke/fake bite: when an attacker is in alone (<32 ft) pulling a lateral deke or crease cut,
+    const carrier = puck.owner;
+    const trackVx = carrier ? (carrier.vx || 0) : (puck.vx || 0);
+    const trackVy = carrier ? (carrier.vy || 0) : (puck.vy || 0);
+    // Angular velocity around the goal center: skating or passing across the royal road forces athletic T-pushes & lateral lag!
+    const signedAngRate = ((puck.x - homeX) * trackVy - (puck.y - 50) * trackVx) / Math.max(36, puckGoalDist * puckGoalDist);
+    const absAngRate = Math.abs(signedAngRate);
+    g.lateralAngleStress = puckGoalDist < 54 ? clamp(absAngRate / 1.10, 0, 1.30) : 0;
+    const lateralLagY = (!puck.isShot && puckGoalDist < 42 && absAngRate > 0.28)
+      ? -Math.sign(trackVy || signedAngRate) *
+        clamp((absAngRate - 0.26) * 0.68, 0, 0.82) *
+        lerp(0.92, 0.34, posAbility * 0.52 + athAbility * 0.48)
+      : 0;
+
+    // Realistic breakaway & rush deke/fake bite: when an attacker (<34 ft) pulls a wide deke, toe-drag, or crease cut,
     // the goalie respects the initial fake and backs slightly deeper into the crease rather than telepathically mirroring carrier.y!
     let dekeBiteY = 0;
     let breakawayRetreat = 0;
-    const carrier = puck.owner;
-    if (carrier && carrier.team !== g.team && !carrier.isGoalie && puckGoalDist < 32) {
+    if (carrier && carrier.team !== g.team && !carrier.isGoalie && puckGoalDist < 34) {
       const cPck = getEffectiveSkill(carrier, 'puckControl', carrier.ratings.passing || 84);
       const cSpd = getEffectiveSkill(carrier, 'speed', carrier.ratings.skating || 84);
-      const skillEdge = clamp(((cPck * 0.65 + cSpd * 0.35) - (posRating * 0.58 + refRating * 0.42) + 4) / 30, 0.04, 1.00);
+      const skillEdge = clamp(((cPck * 0.65 + cSpd * 0.35) - (posRating * 0.58 + refRating * 0.42) + 4) / 30, 0.06, 1.05);
       const aiPlan = carrier.breakawayPlan;
       if (aiPlan && aiPlan.cutTriggered) {
         const crossPastCenter = Math.max(0, (carrier.y - 50) * (-aiPlan.startSide));
-        const biteFade = clamp(1.0 - crossPastCenter / 3.5, 0.08, 1.0);
-        dekeBiteY = aiPlan.startSide * 0.24 * skillEdge * biteFade;
-        breakawayRetreat = 0.20 * skillEdge;
+        const biteFade = clamp(1.0 - crossPastCenter / 3.8, 0.10, 1.0);
+        dekeBiteY = aiPlan.startSide * 0.44 * skillEdge * biteFade;
+        breakawayRetreat = 0.24 * skillEdge;
       } else if (carrier.humanCtrl) {
-        const hDeke = carrier.humanCtrl.dekeSide || ((carrier.humanCtrl.recentDekeTimer || 0) > 0 ? (carrier.humanCtrl.recentDekeSide || 0) : 0);
+        const hDeke =
+          carrier.humanCtrl.dekeCommitSide ||
+          carrier.humanCtrl.dekeSide ||
+          ((carrier.humanCtrl.recentDekeTimer || 0) > 0 ? (carrier.humanCtrl.recentDekeSide || 0) : 0);
         const crossPastCenter = Math.abs(carrier.vy || 0) > 4.0 ? Math.max(0, (carrier.y - 50) * Math.sign(carrier.vy)) : 0;
-        const biteFade = clamp(1.0 - crossPastCenter / 3.5, 0.08, 1.0);
+        const biteFade = clamp(1.0 - crossPastCenter / 3.8, 0.10, 1.0);
         if (hDeke !== 0) {
-          dekeBiteY = -Math.sign(hDeke) * 0.24 * skillEdge * biteFade;
-          breakawayRetreat = 0.20 * skillEdge;
+          dekeBiteY = -Math.sign(hDeke) * 0.52 * skillEdge * biteFade;
+          breakawayRetreat = 0.24 * skillEdge;
         } else if (Math.abs(carrier.vy || 0) > 8.8) {
-          dekeBiteY = -Math.sign(carrier.vy) * 0.16 * skillEdge * biteFade;
-          breakawayRetreat = 0.14 * skillEdge;
+          dekeBiteY = -Math.sign(carrier.vy) * 0.28 * skillEdge * biteFade;
+          breakawayRetreat = 0.16 * skillEdge;
         }
+      } else if ((carrier.finesseTimer || 0) > 0 && carrier.finesseDir) {
+        dekeBiteY = -carrier.finesseDir * 0.40 * skillEdge;
+        breakawayRetreat = 0.18 * skillEdge;
       }
     }
 
@@ -2829,7 +2902,7 @@ export function updateGoalieAI(g, state, onWhistle) {
     const closeSquareBlend = aloneCarrier ? clamp((24.0 - puckGoalDist) / 14.0, 0, 1) * (0.45 + 0.45 * posAbility) : 0;
     g.targetX = homeX + Math.cos(clampedAngle) * creaseDepth;
     g.targetY = clamp(
-      lerp(arcY, bisectorY, closeSquareBlend) + wanderY + dekeBiteY,
+      lerp(arcY, bisectorY, closeSquareBlend) + wanderY + dekeBiteY + lateralLagY,
       RINK.GOAL_Y_MIN + 1.25,
       RINK.GOAL_Y_MAX - 1.25
     );
@@ -3648,6 +3721,36 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           owner.evadeDirY = bestCand.dirY;
           owner.evadeMode = bestCand.mode;
           owner.evadeLockTimer = 0.82;
+
+          // High-skill AI finesse repertoire (Toe-Drag, Wide Deke, or Spin-o-Rama) when cutting around pressure!
+          const pckSkillHere = getEffectiveSkill(owner, 'puckControl', owner.ratings.passing || 84);
+          if ((owner.finesseCooldown || 0) <= 0 && nearestDef < 14.5 && pckSkillHere >= 80) {
+            const roll = Math.random();
+            const isFinesseStar = pckSkillHere >= 88 || ownerStyle === 'elusive' || ownerStyle === 'playmaker' || ownerStyle === 'sniper';
+            const spinSign = bestCand.dirY * attackDir >= 0 ? 1 : -1;
+            if (isFinesseStar && nearestDef < 10.2 && ownerSpeedNow > 16 && roll < 0.20) {
+              owner.finesseMove = 'spin_o_rama';
+              owner.finesseTotal = 0.50;
+              owner.finesseTimer = 0.50;
+              owner.finesseDir = spinSign;
+              owner.finesseCooldown = 2.4;
+              owner.dekePulse = 0.95;
+            } else if (roll < (isFinesseStar ? 0.68 : 0.44)) {
+              owner.finesseMove = 'toe_drag';
+              owner.finesseTotal = 0.44;
+              owner.finesseTimer = 0.44;
+              owner.finesseDir = spinSign;
+              owner.finesseCooldown = 1.45;
+              owner.dekePulse = 0.88;
+            } else {
+              owner.finesseMove = 'wide_deke';
+              owner.finesseTotal = 0.40;
+              owner.finesseTimer = 0.40;
+              owner.finesseDir = spinSign;
+              owner.finesseCooldown = 1.25;
+              owner.dekePulse = 0.80;
+            }
+          }
         }
 
         const escapeDirY = owner.evadeDirY;
@@ -3659,8 +3762,12 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           carryDetail = 'Curling away from defender into open space';
         } else {
           safeX = clamp(owner.x + attackDir * 7.8, 22, 178);
-          carryTag = 'LATERAL CUT';
-          carryDetail = 'Cutting laterally around defender at full stride';
+          carryTag = (owner.finesseTimer || 0) > 0
+            ? (owner.finesseMove === 'spin_o_rama' ? 'SPIN-O-RAMA!' : (owner.finesseMove === 'toe_drag' ? 'TOE-DRAG!' : 'WIDE DEKE!'))
+            : 'LATERAL CUT';
+          carryDetail = (owner.finesseTimer || 0) > 0
+            ? `Pulling ${owner.finesseMove.replace(/_/g, '-')} finesse move around defender!`
+            : 'Cutting laterally around defender at full stride';
         }
         // Only space against teammates & frozen lightning statues so live opponent repulsion
         // never pushes the committed evasion target backward onto the carrier's own skates!
@@ -4398,10 +4505,15 @@ export function updateAllSkaterStickSides(state, dt) {
   for (const p of state.players) {
     if (p.isGoalie) continue;
     const handSign = p.hand === 'L' ? -1 : 1;
+    if ((p.finesseCooldown || 0) > 0) p.finesseCooldown = Math.max(0, p.finesseCooldown - dt);
+    if ((p.finesseTimer || 0) > 0) p.finesseTimer = Math.max(0, p.finesseTimer - dt);
+    if ((p.dekePulse || 0) > 0) p.dekePulse = Math.max(0, p.dekePulse - dt * 1.65);
 
     if (carrier !== p || isPlayerUnavailable(p) || p.knockdownTimer > 0) {
       p.isShieldingPuck = false;
-      p.puckHandleSide = lerp(p.puckHandleSide ?? 1.0, 1.0, clamp(dt * 7.5, 0, 1));
+      p.finesseTimer = 0;
+      p.puckHandleSide = lerp(p.puckHandleSide ?? 1.0, 1.0, clamp(dt * 8.5, 0, 1));
+      p.puckHandleFwd = lerp(p.puckHandleFwd ?? 0.0, 0.0, clamp(dt * 10.0, 0, 1));
       continue;
     }
 
@@ -4409,6 +4521,7 @@ export function updateAllSkaterStickSides(state, dt) {
     if (p.slapWindupTimer > 0) {
       p.isShieldingPuck = false;
       p.puckHandleSide = lerp(p.puckHandleSide ?? 1.0, 1.0, clamp(dt * 14.0, 0, 1));
+      p.puckHandleFwd = lerp(p.puckHandleFwd ?? 0.0, -0.35, clamp(dt * 14.0, 0, 1));
       continue;
     }
 
@@ -4419,13 +4532,13 @@ export function updateAllSkaterStickSides(state, dt) {
     const ry = fx;
 
     const fwdDist = 3.55 * reachScale;
-    const latDist = 2.45 * reachScale * handSign;
+    const latDist = 2.55 * reachScale * handSign;
 
     // Candidate 2D puck pocket positions on Forehand (+1) vs Backhand (-1)
     const fhX = p.x + fx * fwdDist + rx * latDist;
     const fhY = p.y + fy * fwdDist + ry * latDist;
-    const bhX = p.x + fx * fwdDist - rx * latDist * 0.92;
-    const bhY = p.y + fy * fwdDist - ry * latDist * 0.92;
+    const bhX = p.x + fx * fwdDist - rx * latDist * 0.95;
+    const bhY = p.y + fy * fwdDist - ry * latDist * 0.95;
 
     let closestDef = null;
     let closestDist = 999;
@@ -4439,57 +4552,98 @@ export function updateAllSkaterStickSides(state, dt) {
     }
 
     let targetSide = 1.0;
+    let targetFwd = 0.0;
     let shielding = false;
     const spd = Math.hypot(p.vx || 0, p.vy || 0);
+    const pckSkill = getEffectiveSkill(p, 'puckControl', (p.ratings && p.ratings.passing) || 84);
+    const skillAmp = lerp(0.88, 1.32, clamp((pckSkill - 62) / 36, 0, 1));
 
-    // 1. Strategic Puck Protection: keep puck on the side farthest from an approaching checker (or boards!)
+    // 1. Strategic Puck Protection: keep puck wide on the side farthest from an approaching checker!
     if (closestDef && closestDist < 17.5) {
       const defLeadX = closestDef.x + (closestDef.vx || 0) * 0.14;
       const defLeadY = closestDef.y + (closestDef.vy || 0) * 0.14;
       const dFore = Math.hypot(defLeadX - fhX, defLeadY - fhY);
       const dBack = Math.hypot(defLeadX - bhX, defLeadY - bhY);
+      const shieldExt = (p.humanCtrl && p.humanCtrl.protecting) ? 1.58 : 1.26;
       if (dBack - dFore > 0.75) {
-        // Defender threatening Forehand -> pull puck across body onto Backhand to shield it!
-        targetSide = -1.0;
+        targetSide = -shieldExt;
+        targetFwd = -0.22;
         shielding = true;
       } else if (dFore - dBack > 0.75) {
-        // Defender threatening Backhand -> hold puck wide on Forehand away from checker!
-        targetSide = 1.0;
+        targetSide = shieldExt;
+        targetFwd = -0.22;
         shielding = true;
       }
     }
 
-    // 2. Breakaway Deke / Cut-Across or Open-Ice Stickhandling Weave (Forehand <-> Backhand)
-    const humanDeke = p.humanCtrl ? (p.humanCtrl.dekeSide || 0) : 0;
+    // 2. Active Human Deke, Finesse Skill Move (Toe-Drag / Wide Deke / Spin-o-Rama), or Live Stickhandling Weave
+    const hc = p.humanCtrl;
+    const humanDeke = hc ? (hc.dekeSide || hc.dekeCommitSide || 0) : 0;
+    const inFinesse = (p.finesseTimer || 0) > 0;
+    const finProg = inFinesse ? clamp(1 - p.finesseTimer / Math.max(0.2, p.finesseTotal || 0.45), 0, 1) : 0;
+
     if (humanDeke !== 0) {
-      // Controller RS left/right: sweep puck & stick visibly wide to the skater's left (-1) or right (+1)
-      targetSide = humanDeke * handSign * 1.55;
+      // Sweeping wide lateral deke (with toe-drag curl back toward skates as it crosses midline!)
+      const sweepSign = Math.sign(humanDeke) * handSign;
+      const mag = Math.max(0.75, Math.abs(humanDeke));
+      targetSide = sweepSign * 1.78 * mag;
+      const midCross = 1.0 - clamp(Math.abs(p.puckHandleSide ?? 0) / 1.15, 0, 1);
+      if (hc && hc.isToeDrag) {
+        const tdProg = clamp(1 - (hc.toeDragTimer ?? 0.42) / 0.42, 0, 1);
+        targetFwd = tdProg < 0.72
+          ? -0.82 * Math.sin(clamp(tdProg / 0.72, 0, 1) * Math.PI * 0.78 + 0.35)
+          : lerp(-0.42, 0.36, (tdProg - 0.72) / 0.28);
+      } else {
+        targetFwd = -0.42 * midCross + 0.36;
+      }
+      shielding = false;
+      p.dekePulse = Math.max(p.dekePulse || 0, 0.90);
+    } else if (inFinesse) {
+      const fDir = (p.finesseDir || 1) * handSign;
+      if (p.finesseMove === 'toe_drag') {
+        // Pull puck in tight to the skates on the forehand toe, then snap wide across body!
+        targetSide = finProg < 0.38 ? fDir * 1.15 : -fDir * 1.72;
+        targetFwd = finProg < 0.55 ? -0.78 * Math.sin(finProg / 0.55 * Math.PI) : 0.42;
+      } else if (p.finesseMove === 'spin_o_rama') {
+        // Tuck puck firmly on the blade pocket close to center of rotation during 360 spin!
+        targetSide = 0.85;
+        targetFwd = -0.48;
+      } else {
+        targetSide = fDir * 1.70;
+        targetFwd = 0.44 * Math.sin(finProg * Math.PI);
+      }
       shielding = false;
     } else if (!shielding) {
       if (p.breakawayPlan && (p.breakawayPlan.type === 'deke' || p.breakawayPlan.type === 'across')) {
-        const dekeWave = Math.sin(clock * 8.2 + (p.num || 7));
-        targetSide = dekeWave >= 0 ? 1.0 : -1.0;
-      } else if (spd > 6.5) {
-        const pckSkill = getEffectiveSkill(p, 'puckControl', (p.ratings && p.ratings.passing) || 84);
-        const handleFreq = lerp(4.4, 6.2, clamp((pckSkill - 60) / 38, 0, 1));
+        const dekeWave = Math.sin(clock * 10.5 + (p.num || 7));
+        targetSide = (dekeWave >= 0 ? 1.52 : -1.48) * clamp(skillAmp, 0.95, 1.22);
+        targetFwd = Math.cos(clock * 10.5 + (p.num || 7)) * 0.38;
+      } else if (spd > 5.0) {
+        const handleFreq = lerp(5.8, 8.6, clamp((pckSkill - 60) / 38, 0, 1));
         const wave = Math.sin(clock * handleFreq + (p.num || 3) * 1.9);
-        // Natural hockey stickhandling cradle: ~62% forehand, ~38% quick backhand touch across body
-        targetSide = wave > -0.24 ? 1.0 : -0.92;
+        // Expressive fluid stickhandling cradle so sticks & pucks actively dance across the ice!
+        targetSide = lerp(-1.08, 1.24, (wave + 1) * 0.5) * skillAmp;
+        targetFwd = Math.cos(clock * handleFreq * 0.5 + (p.num || 3)) * 0.28;
       } else {
-        targetSide = 1.0;
+        const idleWave = Math.sin(clock * 4.2 + (p.num || 3));
+        targetSide = idleWave > -0.35 ? 1.05 : -0.75;
+        targetFwd = 0.0;
       }
     }
 
     // Keep blade/puck off glass collision if skating flush along side boards
     const testY = targetSide > 0 ? fhY : bhY;
-    if (humanDeke === 0 && (testY < 3.2 || testY > RINK.H - 3.2)) {
+    if (humanDeke === 0 && !inFinesse && (testY < 3.4 || testY > RINK.H - 3.4)) {
       targetSide = -targetSide;
     }
 
     p.isShieldingPuck = shielding;
-    const slewRate = humanDeke !== 0 ? 22.0 : (shielding ? 11.5 : 8.8);
-    const maxSide = humanDeke !== 0 ? 1.55 : 1.0;
+    const isExpressiveMove = humanDeke !== 0 || inFinesse || Boolean(p.breakawayPlan);
+    const slewRate = isExpressiveMove ? 26.0 : (shielding ? 14.5 : 13.5);
+    const maxSide = isExpressiveMove ? 1.82 : (shielding ? 1.60 : 1.42);
+    const fwdSlew = (hc && hc.isToeDrag) || inFinesse ? 28.0 : 18.0;
     p.puckHandleSide = clamp(lerp(p.puckHandleSide ?? 1.0, targetSide, clamp(dt * slewRate, 0, 1)), -maxSide, maxSide);
+    p.puckHandleFwd = clamp(lerp(p.puckHandleFwd ?? 0.0, targetFwd, clamp(dt * fwdSlew, 0, 1)), -0.85, 0.85);
   }
 }
 

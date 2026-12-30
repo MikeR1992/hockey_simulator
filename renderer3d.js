@@ -1666,51 +1666,51 @@ const GOALIE_STANCE_BY_ID = {
 const GOALIE_STANCE_PROFILES = {
   low_athletic: {
     style: 'low_athletic',
-    drop: 0.74,
-    hipPitch: -0.34,
-    headUp: 0.28,
-    thighPitch: 0.98,
-    thighRoll: 0.36,
-    kneeBend: -1.34,
-    kneeFlare: 0.20,
-    gloveZ: 0.76,
-    gloveX: 0.30,
-    gloveY: 0.16,
-    blockerZ: 0.56,
-    blockerX: -0.24,
-    blockerY: -0.14
+    drop: 0.92,
+    hipPitch: -0.40,
+    headUp: 0.34,
+    thighPitch: 1.12,
+    thighRoll: 0.44,
+    kneeBend: -1.48,
+    kneeFlare: 0.26,
+    gloveZ: 0.84,
+    gloveX: 0.32,
+    gloveY: 0.18,
+    blockerZ: 0.62,
+    blockerX: -0.26,
+    blockerY: -0.15
   },
   hybrid_balanced: {
     style: 'hybrid_balanced',
-    drop: 0.58,
-    hipPitch: -0.28,
-    headUp: 0.22,
-    thighPitch: 0.86,
-    thighRoll: 0.30,
-    kneeBend: -1.20,
-    kneeFlare: 0.16,
-    gloveZ: 0.64,
-    gloveX: 0.24,
-    gloveY: 0.13,
-    blockerZ: 0.48,
-    blockerX: -0.19,
-    blockerY: -0.11
+    drop: 0.78,
+    hipPitch: -0.34,
+    headUp: 0.28,
+    thighPitch: 1.00,
+    thighRoll: 0.38,
+    kneeBend: -1.36,
+    kneeFlare: 0.22,
+    gloveZ: 0.74,
+    gloveX: 0.26,
+    gloveY: 0.15,
+    blockerZ: 0.54,
+    blockerX: -0.21,
+    blockerY: -0.12
   },
   tall_positional: {
     style: 'tall_positional',
-    drop: 0.45,
-    hipPitch: -0.22,
-    headUp: 0.18,
-    thighPitch: 0.74,
-    thighRoll: 0.24,
-    kneeBend: -1.04,
-    kneeFlare: 0.13,
-    gloveZ: 0.54,
-    gloveX: 0.18,
-    gloveY: 0.10,
-    blockerZ: 0.40,
-    blockerX: -0.15,
-    blockerY: -0.08
+    drop: 0.64,
+    hipPitch: -0.28,
+    headUp: 0.24,
+    thighPitch: 0.88,
+    thighRoll: 0.32,
+    kneeBend: -1.22,
+    kneeFlare: 0.18,
+    gloveZ: 0.64,
+    gloveX: 0.20,
+    gloveY: 0.12,
+    blockerZ: 0.46,
+    blockerX: -0.17,
+    blockerY: -0.09
   }
 };
 
@@ -2208,36 +2208,44 @@ function applyTeamStyleAndNormalize(modelRoot, player, crestTexture = null) {
           kneePiv.add(strap);
         }
 
-        // Extend & offset the flat-face leg pad outward (+X) away from the shin and seamlessly up OVER the knee (+0.85 above KneePivot)!
+        // Extend & offset the modern NHL flat-face leg pad outward (+X) and up well ABOVE the knee over the lower thigh!
         const shinPad = kneePiv.getObjectByName(`LegPad${side}`);
         if (shinPad) {
-          shinPad.scale.set(0.56, 1.24, 1.02);
-          shinPad.position.set(0.63, -0.43, 0);
+          shinPad.scale.set(0.64, 1.48, 1.15);
+          shinPad.position.set(0.67, -0.22, 0);
           shinPad.rotation.z = -0.035;
         }
         const padStripe = kneePiv.getObjectByName(`LegPadStripe${side}`);
         if (padStripe) {
-          padStripe.scale.set(0.56, 1.24, 0.92);
-          padStripe.position.set(0.645, -0.43, sideSign * 0.44);
+          padStripe.scale.set(0.64, 1.48, 1.04);
+          padStripe.position.set(0.685, -0.22, sideSign * 0.49);
           padStripe.rotation.z = -0.035;
         }
         const padBoot = kneePiv.getObjectByName(`LegPadBoot${side}`);
         if (padBoot) {
-          padBoot.scale.set(0.88, 0.95, 1.02);
-          padBoot.position.set(0.76, -1.50, 0);
+          padBoot.scale.set(0.98, 1.04, 1.15);
+          padBoot.position.set(0.80, -1.52, 0);
           padBoot.rotation.z = 0.15;
         }
         const kneeBlk = kneePiv.getObjectByName(`KneeBlock${side}`);
         if (kneeBlk) {
-          kneeBlk.position.set(0.24, 0.06, -sideSign * 0.20);
-          kneeBlk.scale.set(1.12, 1.18, 1.05);
+          kneeBlk.position.set(0.26, 0.10, -sideSign * 0.22);
+          kneeBlk.scale.set(1.20, 1.28, 1.12);
         }
 
+        // Modern NHL curved thigh-rise top flare extending high over the lower thigh to seal the five-hole in butterfly
+        const thighRise = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 1.13), padSolidMainMat);
+        thighRise.name = `LegPadThighRise${side}`;
+        thighRise.position.set(0.64, 1.16, 0);
+        thighRise.rotation.z = 0.08;
+        thighRise.castShadow = true;
+        kneePiv.add(thighRise);
+
         // Continuous raised vertical outer roll from boot break all the way up past the knee to top of thigh-rise
-        const outerRoll = new THREE.Mesh(new THREE.BoxGeometry(0.46, 2.54, 0.15), padSolidMainMat);
+        const outerRoll = new THREE.Mesh(new THREE.BoxGeometry(0.52, 2.96, 0.17), padSolidMainMat);
         outerRoll.name = `LegPadOuterRoll${side}`;
-        outerRoll.position.set(0.64, -0.43, sideSign * 0.51);
-        outerRoll.rotation.z = -0.035;
+        outerRoll.position.set(0.68, -0.14, sideSign * 0.57);
+        outerRoll.rotation.z = -0.03;
         outerRoll.castShadow = true;
         kneePiv.add(outerRoll);
       }
@@ -3972,14 +3980,17 @@ export class HockeyRenderer3D {
       actor.root.rotation.y = -effectiveFacing;
     }
 
-    // Banking into high-speed turns
+    // Banking into high-speed turns & sharp punch-turn / Mohawk edge carves
     let angDiff = effectiveFacing - actor.prevFacing;
     while (angDiff > Math.PI) angDiff -= Math.PI * 2;
     while (angDiff < -Math.PI) angDiff += Math.PI * 2;
     actor.prevFacing = effectiveFacing;
     const angVel = simDt > 1e-4 ? angDiff / simDt : 0;
-    const targetBank = (p.isGoalie || p.knockdownTimer > 0 || inSinBin || isZapped || state.isLockerRoomShot) ? 0 : clamp(-angVel * (speed / 38) * 0.14, -0.28, 0.28);
-    actor.smoothBank = lerp(actor.smoothBank, targetBank, clamp(dt * 10, 0, 1));
+    const punchBoost = (p.punchTurnTimer || 0) > 0 ? (0.14 * (p.punchTurnDir || 0) * clamp((p.punchTurnTimer || 0) / 0.24, 0, 1)) : 0;
+    const targetBank = (p.isGoalie || p.knockdownTimer > 0 || inSinBin || isZapped || state.isLockerRoomShot)
+      ? 0
+      : clamp(-angVel * (speed / 36) * 0.19 - punchBoost, -0.44, 0.44);
+    actor.smoothBank = lerp(actor.smoothBank, targetBank, clamp(dt * 14, 0, 1));
 
     if (actor.mixer && simDt > 0 && !isZapped && !inSinBin) {
       actor.mixer.update(simDt * clamp(speed / 28, 0.35, 1.6));
@@ -4065,35 +4076,65 @@ export class HockeyRenderer3D {
       const slideAmt = clamp((absLatVel - 2.0) / 9.5, 0, 1);
       const autoLateralButterfly =
         !state.isLockerRoomShot && !goalieConceded && state.phase !== 'goal' &&
-        !activeSave && !p.postHugMode && absLatVel > 6.4 && puckDist < 72;
+        !activeSave && !p.postHugMode && absLatVel > 7.2 && puckDist < 68;
 
-      // Goalies coil slightly deeper into their signature crouch as the puck enters scoring range
-      const threatLoad = (!state.isLockerRoomShot && !goalieConceded && state.phase !== 'goal')
-        ? clamp((62 - puckDist) / 42, 0, 1) * 0.12
+      // Goalies coil deeper into their athletic crouch as the puck enters scoring range & drive T-push / C-cut crease shuffles!
+      const threatFrac = (!state.isLockerRoomShot && !goalieConceded && state.phase !== 'goal')
+        ? clamp((66 - puckDist) / 44, 0, 1)
         : 0;
-      const crouchSway = Math.sin(performance.now() * 0.0055) * 0.020 + clamp(speed / 24, 0, 1) * 0.04;
+      const threatLoad = threatFrac * 0.16;
+      const crouchSway = Math.sin(performance.now() * 0.0062) * (0.022 + threatFrac * 0.016) + clamp(speed / 22, 0, 1) * 0.045;
 
-      let wantDrop = prof.drop + threatLoad + crouchSway;
-      let wantHipPitch = prof.hipPitch - threatLoad * 0.20;
+      const inAthleticShuffle =
+        !state.isLockerRoomShot && !goalieConceded && state.phase !== 'goal' &&
+        !activeSave && !autoLateralButterfly && !p.postHugMode && absLatVel > 0.75;
+      if (inAthleticShuffle) {
+        actor.goalieShufflePhase = (actor.goalieShufflePhase || 0) + simDt * (6.2 + absLatVel * 1.05);
+      }
+      const shufAmt = inAthleticShuffle ? clamp((absLatVel - 0.75) / 5.4, 0, 1) : 0;
+      const shufWave = Math.sin(actor.goalieShufflePhase || 0);
+      const pushPulse = Math.max(0, shufWave) * shufAmt;
+      const handPoiseWave = Math.sin(animSec * 6.8 + (Number(p.num) || 1)) * 0.032 * threatFrac;
+
+      let wantDrop = prof.drop + threatLoad + crouchSway + (shufAmt > 0 ? Math.cos((actor.goalieShufflePhase || 0) * 2) * 0.045 * shufAmt : 0);
+      let wantHipPitch = prof.hipPitch - threatLoad * 0.24;
       let wantSprawl = 0;
-      let wantYaw = 0;
-      let wantThighPitchL = prof.thighPitch + threatLoad * 0.22;
-      let wantThighPitchR = prof.thighPitch + threatLoad * 0.22;
+      let wantYaw = inAthleticShuffle ? clamp(-lateralVel * 0.018, -0.10, 0.10) : 0;
+      let wantThighPitchL = prof.thighPitch + threatLoad * 0.24;
+      let wantThighPitchR = prof.thighPitch + threatLoad * 0.24;
       let wantThighRollL = prof.thighRoll;
       let wantThighRollR = -prof.thighRoll;
-      let wantKneeBendL = prof.kneeBend - threatLoad * 0.28;
-      let wantKneeBendR = prof.kneeBend - threatLoad * 0.28;
+      let wantKneeBendL = prof.kneeBend - threatLoad * 0.30;
+      let wantKneeBendR = prof.kneeBend - threatLoad * 0.30;
       let wantKneeFlareL = -prof.kneeFlare;
       let wantKneeFlareR = prof.kneeFlare;
-      let wantGlove = prof.gloveZ + threatLoad * 0.16;
-      let wantGloveX = prof.gloveX;
+      let wantGlove = prof.gloveZ + threatLoad * 0.18 + shufAmt * 0.08 + handPoiseWave;
+      let wantGloveX = prof.gloveX + threatFrac * 0.04;
       let wantGloveY = prof.gloveY;
-      let wantBlocker = prof.blockerZ + threatLoad * 0.12;
-      let wantBlockerX = prof.blockerX;
+      let wantBlocker = prof.blockerZ + threatLoad * 0.14 + shufAmt * 0.06 - handPoiseWave;
+      let wantBlockerX = prof.blockerX - threatFrac * 0.03;
       let wantBlockerY = prof.blockerY;
       let stickSlamChop = 0;
       let isAsymSlide = false;
       let slideLeadRight = lateralVel >= 0;
+
+      if (shufAmt > 0) {
+        if (lateralVel >= 0) {
+          // Shuffling Right (+Z Blocker side): Left inside edge drives T-push extension while Right leg leads & loads!
+          wantThighRollL += 0.24 * pushPulse;
+          wantKneeBendL += 0.28 * pushPulse;
+          wantThighPitchL -= 0.15 * pushPulse;
+          wantThighRollR -= 0.12 * shufAmt * (1 - 0.4 * pushPulse);
+          wantKneeBendR -= 0.10 * shufAmt;
+        } else {
+          // Shuffling Left (-Z Glove side): Right inside edge drives T-push extension while Left leg leads & loads!
+          wantThighRollR -= 0.24 * pushPulse;
+          wantKneeBendR += 0.28 * pushPulse;
+          wantThighPitchR -= 0.15 * pushPulse;
+          wantThighRollL += 0.12 * shufAmt * (1 - 0.4 * pushPulse);
+          wantKneeBendL -= 0.10 * shufAmt;
+        }
+      }
 
       if (state.isLockerRoomShot && p.lockerPose) {
         wantGloveX = 0;
@@ -4451,7 +4492,11 @@ export class HockeyRenderer3D {
       actor.saveBlockerY = lerp(actor.saveBlockerY ?? prof.blockerY, wantBlockerY, blend);
 
       const gHScale = ((p.build && p.build.heightFt) || 6.0) / 6.0;
-      actor.VisualMount.rotation.x = actor.saveSprawl;
+      const wantGoalieLean = (!activeSave && !goalieConceded && !state.isLockerRoomShot)
+        ? clamp(-lateralVel * 0.015, -0.13, 0.13)
+        : 0;
+      actor.goalieLatLean = lerp(actor.goalieLatLean || 0, wantGoalieLean, clamp(dt * 14, 0, 1));
+      actor.VisualMount.rotation.x = actor.saveSprawl + actor.goalieLatLean;
       actor.VisualMount.rotation.y = actor.saveYaw;
       actor.VisualMount.rotation.z = 0;
       actor.VisualMount.position.y = Math.abs(actor.saveSprawl) * 0.58 * gHScale;
@@ -4462,7 +4507,7 @@ export class HockeyRenderer3D {
       }
       // Keep crouched goalie's mask up and eyes square to the shooter!
       if (n.head && !goalieConceded && !state.isLockerRoomShot && !(p.knockdownTimer > 0) && !isZapped) {
-        const headsUpPitch = clamp(-actor.hipPitch * 0.82, 0.04, 0.34);
+        const headsUpPitch = clamp(-actor.hipPitch * 0.82, 0.06, 0.38);
         n.head.rotation.z = lerp(n.head.rotation.z || 0, headsUpPitch, clamp(dt * 12, 0, 1));
       }
       if (n.padL) {
@@ -4516,11 +4561,12 @@ export class HockeyRenderer3D {
         let minRelY = Infinity;
         const sampleLeg = (kneeNode, sideSign) => {
           const pts = [
-            [1.18, -1.66, 0],
-            [0.64, -1.70, 0],
-            [0.64, -1.70, sideSign * 0.56],
-            [0.64, -0.45, -sideSign * 0.56],
-            [0.24, 0.06, -sideSign * 0.56]
+            [1.26, -1.72, 0],
+            [0.68, -1.74, 0],
+            [0.68, -1.74, sideSign * 0.64],
+            [0.68, -0.22, -sideSign * 0.64],
+            [0.64, 1.12, -sideSign * 0.62],
+            [0.26, 0.10, -sideSign * 0.62]
           ];
           for (let i = 0; i < pts.length; i++) {
             const pt = pts[i];
@@ -4658,10 +4704,16 @@ export class HockeyRenderer3D {
       const effPitch = hasBrawlPose ? -brawlPitch : clamp(actor.knockdownTilt + extraPitch, -1.44, 1.44);
       const totalRoll = hasBrawlPose ? (actor.smoothBank + effRoll) : clamp(actor.smoothBank + effRoll, -1.44, 1.44);
 
+      // 360° Spin-o-Rama visual yaw synced 1-to-1 with physical 3D puck blade orbit!
+      const isSpinning = !isKnockedDown && p.finesseMove === 'spin_o_rama' && (p.finesseTimer || 0) > 0;
+      const spinProg = isSpinning ? clamp(1 - (p.finesseTimer || 0) / Math.max(0.2, p.finesseTotal || 0.50), 0, 1) : 0;
+      const spinFaceDelta = isSpinning ? (p.finesseDir || 1) * (spinProg * spinProg * (3 - 2 * spinProg)) * Math.PI * 2 : 0;
+      const visualFacing = effectiveFacing + spinFaceDelta;
+
       // Apply horizontal spin yaw on actor.root (pure world +Y vertical axis) and pivot VisualMount around
       // the skater's waist so knocked-down spins never precess into the ice or orbit around the skate blades!
       if (!inSinBin && !isZapped && !hasBrawlPose && !state.isLockerRoomShot) {
-        actor.root.rotation.y = -effectiveFacing + (actor.mountYaw || 0);
+        actor.root.rotation.y = -visualFacing + (actor.mountYaw || 0);
       }
       actor.VisualMount.rotation.x = totalRoll;
       actor.VisualMount.rotation.y = 0;
@@ -4683,12 +4735,14 @@ export class HockeyRenderer3D {
         actor.VisualMount.position.set(0, 0, 0);
       }
 
-      // Local forward & lateral velocity in skater's facing frame
-      const fwdCos = Math.cos(effectiveFacing);
-      const fwdSin = Math.sin(effectiveFacing);
-      const fwdVel = p.vx * fwdCos + p.vy * fwdSin;
-      const latVel = -p.vx * fwdSin + p.vy * fwdCos;
-      const isBackwardSkating = Boolean(p.isBackskating) || fwdVel < -2.6;
+      // Local forward & lateral velocity in skater's visual facing frame
+      const fwdCos = Math.cos(visualFacing);
+      const fwdSin = Math.sin(visualFacing);
+      const skateFwdCos = Math.cos(effectiveFacing);
+      const skateFwdSin = Math.sin(effectiveFacing);
+      const fwdVel = p.vx * skateFwdCos + p.vy * skateFwdSin;
+      const latVel = -p.vx * skateFwdSin + p.vy * skateFwdCos;
+      const isBackwardSkating = Boolean(p.isBackskating) || (!isSpinning && fwdVel < -2.6);
 
       const rawAccel = simDt > 1e-4 ? clamp((speed - (actor.prevSpeed || 0)) / simDt, -55, 55) : 0;
       actor.prevSpeed = speed;
@@ -4704,12 +4758,12 @@ export class HockeyRenderer3D {
       actor.prevHasPuck = hasPuck;
 
       const chopCadence = (isStumbling || isCheckerOffBalance) ? 1.45 : 1.0;
-      const strideRatio = isKnockedDown ? 0 : clamp((speed / 35) + (isStumbling ? 0.35 * stEnv : 0), 0, 1);
+      const strideRatio = isKnockedDown ? 0 : clamp((speed / 38) + (isStumbling ? 0.35 * stEnv : 0), 0, 1);
       if (p.isRingDude && p.bootsNeverStop && !isKnockedDown) {
         actor.stridePhase += (simDt > 0 ? simDt : dt * 0.5) * 16.5;
       } else if ((speed > 1.0 || isStumbling) && !isKnockedDown && !(p.slapWindupTimer > 0)) {
         const dirSign = isBackwardSkating ? -0.85 : 1.0;
-        actor.stridePhase += simDt * (4.6 + strideRatio * 8.2) * cadenceMult * chopCadence * dirSign;
+        actor.stridePhase += simDt * (4.8 + strideRatio * 8.8) * cadenceMult * chopCadence * dirSign;
       }
 
       const handSign = p.hand === 'L' ? -1 : 1;
@@ -4717,9 +4771,28 @@ export class HockeyRenderer3D {
         state.isLockerRoomShot || p.celebRole || p.cutsceneEmote || isKnockedDown || p.introSalute
       );
       const wantHandleSide = hasPuck ? (p.puckHandleSide ?? 1.0) : 1.0;
-      actor.smoothHandleSide = lerp(actor.smoothHandleSide ?? 1.0, wantHandleSide, clamp(dt * 13.5, 0, 1));
-      const hs = actor.smoothHandleSide; // +1 = Forehand on handSign side, -1 = Backhand across body
+      const wantHandleFwd = hasPuck ? (p.puckHandleFwd ?? 0.0) : 0.0;
+      actor.smoothHandleSide = lerp(actor.smoothHandleSide ?? 1.0, wantHandleSide, clamp(dt * 22.0, 0, 1));
+      actor.smoothHandleFwd = lerp(actor.smoothHandleFwd ?? 0.0, wantHandleFwd, clamp(dt * 20.0, 0, 1));
+      const hs = actor.smoothHandleSide; // +1 = Forehand on handSign side, -1 = Backhand across body, up to ±1.82 on wide dekes
       const backhandFrac = clamp((1.0 - hs) * 0.5, 0, 1);
+      const localLatReach = hs * handSign; // + = Skater Right (+Z), - = Skater Left (-Z)
+
+      const humanDeke = p.humanCtrl ? (p.humanCtrl.dekeSide || 0) : 0;
+      const isFinesseDeke = hasPuck && (p.finesseTimer || 0) > 0 && p.finesseMove !== 'spin_o_rama';
+      const isToeDragPose = Boolean(
+        hasPuck &&
+        ((p.humanCtrl && p.humanCtrl.isToeDrag && Math.abs(humanDeke) > 0.15) ||
+          (p.finesseMove === 'toe_drag' && (p.finesseTimer || 0) > 0))
+      );
+      const dekeVisualSide = Math.abs(humanDeke) > 0.08
+        ? humanDeke
+        : (hasPuck && Math.abs(localLatReach) > 1.08
+            ? clamp((localLatReach - Math.sign(localLatReach) * 0.45) / 1.35, -1.15, 1.15)
+            : 0);
+      const dekeAmt = hasPuck
+        ? clamp(Math.max(Math.abs(humanDeke), isFinesseDeke ? 0.95 : 0, (Math.abs(hs) - 1.02) * 1.25), 0, 1.20)
+        : 0;
 
       const isWindingSlap = p.slapWindupTimer > 0 && hasPuck;
       const slapCharge = isWindingSlap
@@ -4753,13 +4826,15 @@ export class HockeyRenderer3D {
           ? (stStyle === 'chest_recoil' ? 0.24 * stEnv : -0.48 * stEnv)
           : (isCheckerOffBalance ? -0.44 * obEnv : 0);
 
+        const punchCrouch = (p.punchTurnTimer || 0) > 0 ? 0.08 * clamp((p.punchTurnTimer || 0) / 0.24, 0, 1) : 0;
+        const dekeCrouch = dekeAmt * 0.09 + (isSpinning ? 0.12 : 0);
         const baseHipPitch = isCheckingLunge
           ? checkHipPitch
           : ((isStumbling || isCheckerOffBalance)
               ? lerp(-0.31 - 0.14 * strideRatio, stumblePitch, clamp(stEnv + obEnv * 0.75, 0, 1))
               : (isBackwardSkating
                   ? (-0.27 - 0.08 * strideRatio)
-                  : (-0.31 - 0.14 * strideRatio - accelLean * 0.35 - (hasPuck ? 0.04 : 0) - slapCharge * 0.12 + followArc * 0.10)));
+                  : (-0.31 - 0.14 * strideRatio - accelLean * 0.35 - (hasPuck ? 0.05 : 0) - dekeCrouch - punchCrouch - slapCharge * 0.12 + followArc * 0.10)));
 
         const computeLegPose = (ph, sideSign) => {
           // sideSign: -1 for Left leg (-Z), +1 for Right leg (+Z)
@@ -4770,8 +4845,8 @@ export class HockeyRenderer3D {
           const recoverAmt = Math.max(0, c) * clamp(0.65 - 0.35 * s, 0, 1) * strideRatio;
 
           // Bent-knee athletic base stance (even stationary) + full hip/knee drive & extension on push-off!
-          let legZ = lerp(0.58, 0.86, strideRatio) + stopDig * 0.18;
-          let kneeZ = lerp(-0.80, -1.10, strideRatio) - stopDig * 0.24;
+          let legZ = lerp(0.58, 0.86, strideRatio) + stopDig * 0.18 + (dekeAmt * 0.10);
+          let kneeZ = lerp(-0.80, -1.10, strideRatio) - stopDig * 0.24 - (dekeAmt * 0.14);
 
           if (isBackwardSkating) {
             // Backward C-cut surfing (defensemen maintaining gap control!)
@@ -4796,7 +4871,7 @@ export class HockeyRenderer3D {
           }
 
           // Outward V-stride / C-cut lateral push-off (around +X: +rotX -> -Z Left, -rotX -> +Z Right => -sideSign * outwardAngle)
-          const vFlare = 0.09 + (p.isBackskating ? 0.045 : 0) + (0.36 * Math.max(pushAmt, pushDrive * 0.82)) + stopDig * 0.14;
+          const vFlare = 0.09 + (p.isBackskating ? 0.045 : 0) + (0.36 * Math.max(pushAmt, pushDrive * 0.82)) + stopDig * 0.14 + dekeAmt * 0.07;
           let legX = -sideSign * vFlare;
 
           // High-speed turn crossovers: outside skate tucks across inside knee during forward recovery!
@@ -4839,13 +4914,19 @@ export class HockeyRenderer3D {
         const checkHipDrop = isCheckingLunge
           ? (chkStyle === 'hip_check' ? 0.34 : (chkStyle === 'cross_shove' ? 0.10 : 0.18)) * chkArc
           : 0;
+        const finesseHipDrop = dekeAmt * 0.11 + (isSpinning ? 0.15 : 0) + punchCrouch * 0.8;
         const plantedHipY = clamp(
-          Math.max(poseL.reachY, poseR.reachY) - (isWindingSlap ? 0.08 : 0) - checkHipDrop,
-          isCheckingLunge ? 1.96 : 2.15,
+          Math.max(poseL.reachY, poseR.reachY) - (isWindingSlap ? 0.08 : 0) - checkHipDrop - finesseHipDrop,
+          isCheckingLunge ? 1.96 : 2.04,
           actor.baseHipY
         );
         const stopHipYaw = stopDig * clamp(latVel / 14, -0.32, 0.32);
-        const stickTwistY = lerp(-0.18, 0.26, backhandFrac) * handSign;
+        const stickTwistY = hasPuck
+          ? clamp(-localLatReach * 0.24 - dekeVisualSide * 0.14, -0.46, 0.46)
+          : (lerp(-0.18, 0.26, backhandFrac) * handSign);
+        const dekeShoulderRoll = (hasPuck && !isWindingSlap && !isCheckingLunge)
+          ? clamp(-dekeVisualSide * 0.22, -0.26, 0.26)
+          : 0;
         let checkHipYaw = 0.36;
         if (chkStyle === 'hip_check') checkHipYaw = 1.22 * chkSide * chkArc;
         else if (chkStyle === 'shoulder_drive') checkHipYaw = 0.62 * chkSide * chkArc;
@@ -4859,17 +4940,17 @@ export class HockeyRenderer3D {
 
         if (n.hip) {
           n.hip.position.y = plantedHipY;
-          n.hip.rotation.set(0, hipYaw, baseHipPitch);
+          n.hip.rotation.set(dekeShoulderRoll, hipYaw, baseHipPitch);
         }
 
         // Heads-up counter-pitch so crouched skaters scan up-ice while preserving puck-tracking head yaw!
         if (n.head) {
-          n.head.rotation.z = clamp(-baseHipPitch * 0.74, 0.14, 0.42);
+          n.head.rotation.z = clamp(-baseHipPitch * 0.74, 0.14, 0.44);
         }
 
         // 2. CLOSED-CHAIN TWO-HANDED STICK KINEMATICS & 2-BONE ANALYTICAL ARM IK
         const puckDist = Math.hypot(state.puck.x - p.x, state.puck.y - p.y);
-        const weavePhase = (this._simTime || 0) * 11.5 + (Number(p.num) || 0) * 1.7;
+        const weavePhase = (this._simTime || 0) * 12.8 + (Number(p.num) || 0) * 1.7;
         const hipY = n.hip ? n.hip.position.y : 2.78;
 
         let wantHeelX = 4.22;
@@ -4908,31 +4989,38 @@ export class HockeyRenderer3D {
           twoHandWeight = 1.0;
           bladeOnIceFrac = clamp(1.0 - followArc * 1.35, 0, 1);
         } else if (hasPuck) {
-          // Live Two-Handed Puck-Handling: blade cups the 3D puck on the ice across Forehand <-> Center <-> Backhand!
+          // Live Expressive 2D Puck-Handling: wide lateral dekes, close-in toe-drags, rhythmic dribbling & full 360° spins!
           const dxP = state.puck.x - p.x;
           const dyP = state.puck.y - p.y;
-          const humanDeke = p.humanCtrl ? (p.humanCtrl.dekeSide || 0) : 0;
-          const dekeAmt = Math.abs(humanDeke);
-          const latLim = dekeAmt > 0.1 ? 3.35 : 1.95;
-          const puckFwd = clamp(dxP * fwdCos + dyP * fwdSin, 3.05, 4.65);
+          const latLim = 4.35;
+          const puckFwd = clamp(dxP * fwdCos + dyP * fwdSin, 2.20, 4.95);
           const puckLat = clamp(-dxP * fwdSin + dyP * fwdCos, -latLim, latLim);
-          const dribbleZ = Math.sin(weavePhase) * (0.16 + 0.10 * strideRatio) * (1 - dekeAmt * 0.7);
-          const dribbleX = Math.cos(weavePhase * 0.5) * 0.10;
+          const dribbleSuppress = clamp(dekeAmt * 0.80, 0, 0.88);
+          const dribbleZ = Math.sin(weavePhase) * (0.28 + 0.14 * strideRatio) * (1 - dribbleSuppress);
+          const dribbleX = Math.cos(weavePhase * 0.5) * 0.14 * (1 - dribbleSuppress * 0.6);
 
-          wantHeelX = clamp(puckFwd - 0.32 + dribbleX + dekeAmt * 0.28 - 0.58 * passCharge, 2.55, 4.75);
+          wantHeelX = clamp(puckFwd - (isToeDragPose ? 0.18 : 0.28) + dribbleX - 0.56 * passCharge, 2.10, 4.95);
           wantHeelY = 0.10;
-          wantHeelZ = clamp(puckLat + dribbleZ + (0.24 + 0.34 * passCharge) * hs * handSign + humanDeke * 0.65, -latLim, latLim);
+          wantHeelZ = clamp(
+            puckLat + dribbleZ + (0.20 + 0.32 * passCharge) * Math.sign(localLatReach || handSign) + humanDeke * 0.35,
+            -latLim,
+            latLim
+          );
 
-          wantTopX = 1.64 + 0.14 * backhandFrac + dekeAmt * 0.22 - 0.18 * passCharge;
-          wantTopY = hipY + 0.92 - dekeAmt * 0.08 + 0.06 * passCharge;
-          wantTopZ = lerp(-0.74, 0.24, backhandFrac) * handSign + humanDeke * 0.78;
-          gripDist = 1.46 + dekeAmt * 0.12 + 0.10 * passCharge;
+          wantTopX = clamp(
+            1.62 + (isToeDragPose ? -0.24 : 0.24 * clamp(dekeAmt, 0, 1)) + actor.smoothHandleFwd * 0.22 - 0.18 * passCharge,
+            1.18,
+            2.15
+          );
+          wantTopY = hipY + 0.90 - clamp(dekeAmt, 0, 1) * 0.14 - (isToeDragPose ? 0.08 : 0) + 0.06 * passCharge;
+          wantTopZ = clamp(
+            lerp(-0.82, 0.48, backhandFrac) * handSign + localLatReach * 0.48 + humanDeke * 0.52,
+            -1.78,
+            1.78
+          );
+          gripDist = 1.46 + clamp(dekeAmt, 0, 1) * 0.20 + 0.10 * passCharge;
           twoHandWeight = 1.0;
           bladeOnIceFrac = 1.0;
-          if (n.torso && dekeAmt > 0.1) {
-            n.torso.rotation.x -= humanDeke * 0.16;
-            n.torso.rotation.y -= humanDeke * 0.18;
-          }
         } else if (isPokeChecking) {
           // Aggressive one-handed defensive poke-check lunging stick blade out along the ice!
           wantTopX = 1.98;
@@ -5127,10 +5215,11 @@ export class HockeyRenderer3D {
           // Orient StickBladePivot so the blade glides parallel to the ice surface cupping the puck!
           if (n.stickBladePiv) {
             if (bladeOnIceFrac > 0.05) {
-              // On Forehand (hs = +1), blade angles inward across body (-handSign); on Backhand (hs = -1), angles back toward center (+handSign)
-              const bladeInwardZ = lerp(-0.48, 0.44, backhandFrac) * handSign;
-              const bladeDirRoot = new THREE.Vector3(0.88, 0, bladeInwardZ).normalize();
-              const cupRoll = hasPuck ? (-0.14 * hs * handSign) : 0;
+              // On Forehand (hs > 0), blade angles inward across body (-handSign); on Backhand (hs < 0), angles back toward center (+handSign); toe-drags hook steeper!
+              const hookScale = isToeDragPose ? 1.42 : (1.0 + clamp(dekeAmt, 0, 1) * 0.25);
+              const bladeInwardZ = clamp(-localLatReach * 0.52 * hookScale, -0.92, 0.92);
+              const bladeDirRoot = new THREE.Vector3(isToeDragPose ? 0.72 : 0.86, 0, bladeInwardZ).normalize();
+              const cupRoll = hasPuck ? clamp(-0.18 * localLatReach * (isToeDragPose ? 1.35 : 1.0), -0.34, 0.34) : 0;
               const bladeUpRoot = new THREE.Vector3(cupRoll, 1.0, 0).normalize();
 
               const invStickInRoot = n.hip.quaternion.clone().multiply(n.stick.quaternion).invert();

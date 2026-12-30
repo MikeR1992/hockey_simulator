@@ -38,27 +38,29 @@ const PAD_BUTTON_BITS = [
 export const EMPTY_INTENT = Object.freeze({ mx: 0, my: 0, rx: 0, ry: 0, lt: 0, rt: 0, btn: 0 });
 
 export const KEYBOARD_HELP = [
-  ['WASD / Arrows', 'Skate (menus: navigate)'],
+  ['WASD / Arrows', 'Skate & carve fast punch-turns (menus: navigate)'],
   ['Shift', 'Hustle'],
-  ['Q / E', 'Backhand / forehand deke'],
+  ['Q / E', 'Wide left / right deke & lateral juke (alternate Q↔E for toe-drag)'],
+  ['R / Z', 'Spin-o-Rama 360° finesse move (with puck)'],
   ['Space', 'Shoot (tap wrist, hold slapshot) • D: poke check'],
   ['F', 'Pass (tap normal, hold ~1s for hard fast pass) • D: switch player'],
   ['V', 'Wrist shot • D: body check'],
-  ['C', 'Protect puck • D: stick lift'],
+  ['C', 'Protect puck (double-tap: Spin-o-Rama) • D: stick lift'],
   ['Enter / Esc', 'Confirm / Back • Pause'],
   ['Tab', 'Menus: toggle locked player (X)']
 ];
 
 export const PAD_HELP = [
-  ['LS', 'Skate (Up = toward the net you are attacking)'],
+  ['LS', 'Skate & carve fast punch-turns (Up = toward attacking net)'],
   ['L3 / hold LT', 'Hustle'],
   ['RS ↑ (push forward)', 'Wrist / snap shot (or one-timer off-puck)'],
   ['RS ↓ then ↑ (pull back → forward)', 'Slapshot windup & fire (release to center to fake)'],
-  ['RS ← / →', 'Wide left / right deke'],
+  ['RS ← / →', 'Wide deke & lateral juke (flick left↔right for toe-drag)'],
+  ['Y', 'Spin-o-Rama 360° finesse move (with puck)'],
   ['RS (no puck)', 'Directional body check toward opponent'],
   ['RS (faceoff)', 'Flick on puck drop to win draw (↓ back, ←/→/↑ push)'],
   ['RT', 'Pass (tap normal, hold ~1s for hard fast pass) • D: switch player'],
-  ['A', 'With puck: protect • Teammate has puck: call for pass • D: stick lift'],
+  ['A', 'With puck: protect (double-tap: Spin-o-Rama) • Teammate has puck: call for pass • D: stick lift'],
   ['RB (defense)', 'Poke check (with puck: RB + RS ↑ shoots it up ice; RB alone does nothing)'],
   ['B (defense)', 'Switch player'],
   ['Start', 'Pause menu'],
@@ -137,6 +139,7 @@ export class InputManager {
     if (k('KeyF')) btn |= BTN.RT;
     if (k('KeyV')) btn |= BTN.X;
     if (k('KeyC')) btn |= BTN.A;
+    if (k('KeyR') || k('KeyZ')) btn |= BTN.Y;
     if (k('Enter') || k('NumpadEnter')) btn |= BTN.A | BTN.START;
     if (k('Escape') || k('Backspace')) btn |= BTN.B | BTN.BACK;
     if (k('Tab')) btn |= BTN.X;
