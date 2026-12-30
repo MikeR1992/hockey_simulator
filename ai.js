@@ -2150,17 +2150,19 @@ export function executeShot(shooter, state, onLog, isSlapshot = false, shotVaria
     : 1.0 + clamp((accSkill - 99) / 51, 0, 0.46);
 
   const puck = state.puck;
-  const useBlade = isBreakawayShot && puck.owner === shooter && Number.isFinite(puck.x) && Number.isFinite(puck.y);
+  const useBlade = puck.owner === shooter && Number.isFinite(puck.x) && Number.isFinite(puck.y);
   const startX = useBlade ? puck.x : shooter.x;
   const startY = useBlade ? puck.y : shooter.y;
   const goalieX = oppGoalie ? oppGoalie.x : goalX;
   const goalieY = oppGoalie ? oppGoalie.y : 50;
-  // Breakaways: project the goalie's body center from the puck's true release position onto the goal line!
+  // Project the goalie's body center from the puck's true release position onto the goal line so angled circle shots pick the truly open corner!
   const dGoalX = Math.max(2.0, Math.abs(goalX - startX));
   const dGoalieX = clamp(Math.abs(goalieX - startX), 1.0, dGoalX);
-  const projectedGoalieOnLineY = useBlade
-    ? clamp(startY + (goalieY - startY) * (dGoalX / dGoalieX), RINK.GOAL_Y_MIN - 2.0, RINK.GOAL_Y_MAX + 2.0)
-    : goalieY;
+  const projectedGoalieOnLineY = clamp(
+    startY + (goalieY - startY) * (dGoalX / dGoalieX),
+    RINK.GOAL_Y_MIN - 2.0,
+    RINK.GOAL_Y_MAX + 2.0
+  );
   const topSpace = projectedGoalieOnLineY - RINK.GOAL_Y_MIN;
   const botSpace = RINK.GOAL_Y_MAX - projectedGoalieOnLineY;
   const postInset = isBreakawayShot
@@ -2546,12 +2548,16 @@ function findBestOpenOffensiveSpot(candidates, self, carrier, teammates, opponen
 
 /**
  * Pairs active defenders to active attackers.
- * When `priorityCarrier` is closing in on the defended net, the closest standing skater
- * (even a Forward if the Defenseman is caught out of position!) immediately locks onto
- * the puck carrier to stop the high-danger scoring chance, while teammates rotate!
+ * When `priorityCarrier` is closing in on the defended net, prioritizes a GOAL-SIDE skater
+ * (even a Forward who rotated back!) over a beaten teammate chasing from behind, and weights
+ * `role === 'D'` toward deeper threats rather than stay-at-home opponent defenders up-ice.
  */
 function assignManToManDefense(defenders, attackers, priorityCarrier = null, state = null) {
   if (!defenders.length || !attackers.length) return [];
+
+  const defTeam = defenders[0].team;
+  const ownGoalX = getOwnGoalX(defTeam);
+  const attackDir = getAttackDir(defTeam); // +1 if defending left goal (x=11), -1 if defending right goal (x=189)
 
   let remDef = [...defenders];
   let remAtk = [...attackers];
@@ -2560,13 +2566,36 @@ function assignManToManDefense(defenders, attackers, priorityCarrier = null, sta
   if (priorityCarrier && remAtk.some(a => a.id === priorityCarrier.id)) {
     const standingDefs = remDef.filter(d => !(d.knockdownTimer > 0));
     const pool = standingDefs.length > 0 ? standingDefs : remDef;
+    const carrierDistToOwnNet = Math.hypot(priorityCarrier.x - ownGoalX, priorityCarrier.y - 50);
+    const carrierDeepInOppZone = carrierDistToOwnNet > 112;
+    const hasNonDefOption = pool.some(s => s.role !== 'D');
+    const angToOwnNet = Math.atan2(50 - priorityCarrier.y, ownGoalX - priorityCarrier.x);
+    const interceptX = priorityCarrier.x + Math.cos(angToOwnNet) * 7.5;
+    const interceptY = priorityCarrier.y + Math.sin(angToOwnNet) * 7.5;
+
     let closestDef = pool[0];
-    let bestD = Infinity;
+    let bestCost = Infinity;
     for (const d of pool) {
-      const feudBonus = state ? Math.min(10, getPairFeud(state, d, priorityCarrier).heat * 0.16) : 0;
-      const dist = Math.hypot(d.x - priorityCarrier.x, d.y - priorityCarrier.y) - feudBonus;
-      if (dist < bestD) {
-        bestD = dist;
+      const feudBonus = state ? Math.min(8, getPairFeud(state, d, priorityCarrier).heat * 0.14) : 0;
+      // Positive signedGoalSide means `d` is between `priorityCarrier` and `ownGoalX` (goal-side!)
+      const signedGoalSide = (priorityCarrier.x - d.x) * attackDir;
+      const distToIntercept = Math.hypot(d.x - interceptX, d.y - interceptY);
+      const deeperTeammates = pool.filter(
+        tm => tm.id !== d.id && (d.x - tm.x) * attackDir > 3.5
+      ).length;
+      const isLastBackD = d.role === 'D' && deeperTeammates === 0;
+      // Deep in the opponent's zone (>112 ft from ownGoalX), let Forwards forecheck the breakout carrier
+      // while the last-man-back Defenseman holds the neutral/blue-line hinge!
+      const forecheckHoldback = (carrierDeepInOppZone && isLastBackD && hasNonDefOption) ? 46.0 : 0;
+      // Once the carrier leaves their deep zone, strongly penalize beaten chasers behind the carrier
+      // so whichever skater (D or back-positioned Forward) is goal-side immediately steps up on the rush!
+      const behindPenalty = (!carrierDeepInOppZone && signedGoalSide < -2.5)
+        ? 21.0 + Math.min(28.0, (-signedGoalSide - 2.5) * 0.85)
+        : (carrierDeepInOppZone && signedGoalSide < -22.0 ? 8.0 : 0);
+      const dRoleBonus = (!carrierDeepInOppZone && d.role === 'D' && signedGoalSide >= -2.5) ? 3.5 : 0;
+      const cost = distToIntercept + behindPenalty + forecheckHoldback - dRoleBonus - feudBonus;
+      if (cost < bestCost) {
+        bestCost = cost;
         closestDef = d;
       }
     }
@@ -2607,7 +2636,7 @@ function assignManToManDefense(defenders, attackers, priorityCarrier = null, sta
   permute(indices);
 
   let bestPerm = perms[0];
-  let bestCost = Infinity;
+  let bestPermCost = Infinity;
   for (const perm of perms) {
     let cost = 0;
     for (let i = 0; i < remDef.length; i++) {
@@ -2615,12 +2644,15 @@ function assignManToManDefense(defenders, attackers, priorityCarrier = null, sta
       const atk = remAtk[perm[i]] || remAtk[0];
       if (def && atk) {
         const fHeat = state ? getPairFeud(state, def, atk).heat : 0;
-        const feudPull = fHeat >= 20 ? Math.min(26, fHeat * 0.42) : 0;
-        cost += Math.hypot(def.x - atk.x, def.y - atk.y) - feudPull;
+        const feudPull = fHeat >= 20 ? Math.min(20, fHeat * 0.34) : 0;
+        const atkDistToOwnGoal = Math.hypot(atk.x - ownGoalX, atk.y - 50);
+        // Defensemen naturally prefer covering the deepest threat closest to our own net rather than an opponent's stay-at-home D
+        const roleDepthBias = def.role === 'D' ? atkDistToOwnGoal * 0.34 : atkDistToOwnGoal * 0.08;
+        cost += Math.hypot(def.x - atk.x, def.y - atk.y) + roleDepthBias - feudPull;
       }
     }
-    if (cost < bestCost) {
-      bestCost = cost;
+    if (cost < bestPermCost) {
+      bestPermCost = cost;
       bestPerm = perm;
     }
   }
@@ -2893,6 +2925,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         s.breakawayPlan = null;
         s.breakawayAnnounced = false;
         s._breakawayVoiceCalled = false;
+        s._possMaxGoalDist = 0;
         s.carrierStallTimer = 0;
         s._stallAnchorX = undefined;
         s._stallAnchorY = undefined;
@@ -2902,6 +2935,9 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         s.qbWalkTimer = 0;
         s.qbWalkSide = 0;
         s.closeContactTimer = 0;
+      } else {
+        const curGDist = Math.hypot(oppGoalX - s.x, 50 - s.y);
+        s._possMaxGoalDist = Math.max(s._possMaxGoalDist || 0, curGDist);
       }
       s.routeTimer = (s.routeTimer || 0) - dt;
       if (s.routeTimer <= 0) {
@@ -2912,7 +2948,9 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
         const st = s.style || 'balanced';
         const r = Math.random();
-        if (st === 'playmaker') {
+        if (s.role === 'D') {
+          s.maneuverMode = st === 'sniper' ? 'flank_snipe' : 'drive';
+        } else if (st === 'playmaker') {
           s.maneuverMode = r < 0.24 ? 'behind_net' : 'drive';
         } else if (st === 'elusive') {
           s.maneuverMode = r < 0.20 ? 'behind_net' : 'drive';
@@ -2991,44 +3029,90 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       if (pointPlayer && !pointPlayer.humanCtrl && !(pointPlayer.knockdownTimer > 0) && pointPlayer !== weakSideWing) {
         const pStyle = pointPlayer.style || 'balanced';
         const pHand = pointPlayer.hand || 'R';
+        const isDefRole = pointPlayer.role === 'D';
         const isOffQB = isOffensiveMindedDefenseman(pointPlayer);
+        const onPowerPlay = activeOpponents.length < skaters.length;
+        const minOppToCarrier = activeOpponents.reduce(
+          (best, o) => Math.min(best, Math.hypot(o.x - owner.x, o.y - owner.y)),
+          999
+        );
+        const carrierContested = minOppToCarrier < 12.0;
+        const maxOppReleaseDepth = activeOpponents.reduce(
+          (mx, o) => Math.max(mx, (oppGoalX - o.x) * attackDir),
+          0
+        );
+        const maxCherryPickerDepth = activeOpponents.reduce(
+          (mx, o) => ((owner.x - o.x) * attackDir > 8 ? Math.max(mx, (oppGoalX - o.x) * attackDir) : mx),
+          0
+        );
+        const forwardCoveringHigh = offPuck.some(
+          tm => tm.id !== pointPlayer.id && (oppGoalX - tm.x) * attackDir >= 49
+        );
+
         if (!inOffZone) {
           // Strong-side wall breakout outlet in own zone; responsible trailing safety hinge through neutral zone!
           const baseSupportY = inOwnDefZoneForRoutes
-            ? (carrierTop ? 17 : 83)
-            : (50 + (carrierTop ? 13 : -13));
-          const baseY = clamp(baseSupportY + (pointPlayer.routeBiasY || 0) * 0.45, 13, 87);
-          const rushLead = inOwnDefZoneForRoutes ? 15 : (isOffQB ? -4 : -9);
-          const pointX = clamp(owner.x + attackDir * (rushLead + (pointPlayer.routeBiasX || 0) * 0.4), 26, 174);
+            ? (carrierTop ? 18 : 82)
+            : (50 + (carrierTop ? 11 : -11));
+          const baseY = clamp(baseSupportY + (pointPlayer.routeBiasY || 0) * 0.40, 14, 86);
+          const rushLead = inOwnDefZoneForRoutes
+            ? (isDefRole ? 5 : 14)
+            : (isDefRole ? (isOffQB ? -14 : -19) : -9);
+          let pointX = clamp(owner.x + attackDir * (rushLead + (pointPlayer.routeBiasX || 0) * 0.35), 24, 176);
+          // Defenseman stays goal-side of any cherry-picking opponent forward leaking behind the rush!
+          if (isDefRole && !onPowerPlay && !forwardCoveringHigh && !inOwnDefZoneForRoutes && maxCherryPickerDepth > 68) {
+            const safeGuardX = oppGoalX - attackDir * clamp(maxCherryPickerDepth + 8, 74, 148);
+            pointX = isLeftSide(team) ? Math.min(pointX, safeGuardX) : Math.max(pointX, safeGuardX);
+          }
           const spaced = adjustTargetForOpenIce(pointX, baseY, pointPlayer, skaters, iceObstacles, 14, 24);
           pointPlayer.targetX = spaced.x;
           pointPlayer.targetY = spaced.y;
           pointPlayer.aiTag = inOwnDefZoneForRoutes ? 'WALL BREAKOUT' : 'HIGH SUPPORT';
           pointPlayer.aiDetail = inOwnDefZoneForRoutes
-            ? 'Supporting breakout up the side wall'
-            : 'Trailing rush as safety hinge & outlet';
+            ? 'Supporting breakout from goal-side hinge'
+            : 'Trailing rush as safety defenseman & outlet';
         } else {
           const favoredPointY = (pHand === 'L')
-            ? (attackDir === 1 ? 58 : 42)
-            : (attackDir === 1 ? 42 : 58);
-          const onPowerPlay = activeOpponents.length < skaters.length;
-          const highThreatOpponent = activeOpponents.some(
-            d => (oppGoalX - d.x) * attackDir > 42
-          );
+            ? (attackDir === 1 ? 57 : 43)
+            : (attackDir === 1 ? 43 : 57);
+          const oppSide = isLeftSide(team) ? 'right' : 'left';
+          const myScore = (state.score && state.score[team]) || 0;
+          const oppScore = (state.score && state.score[oppSide]) || 0;
+          const trailingLatePush = (state.period || 1) >= 3 && (state.clock || 999) < 360 && myScore < oppScore;
+
+          const highThreatOpponent = maxOppReleaseDepth > 35;
           const lowDefendersCount = activeOpponents.filter(
-            d => (oppGoalX - d.x) * attackDir < 26
+            d => (oppGoalX - d.x) * attackDir < 25
           ).length;
+
+          // Only pinch below the point when on a power play, trailing late with clean possession,
+          // or when a forward is covering high / all opponents are pinned deep & carrier isn't about to turn it over!
           const canPinchCreep =
             onPowerPlay ||
-            (!highThreatOpponent && isOffQB && (carrierBehindNet || lowDefendersCount >= 2)) ||
-            (!highThreatOpponent && pStyle === 'aggressive' && carrierBehindNet);
-          const qbDepth = isOffQB ? 42 : 47;
-          const safetyDepth = isOffQB ? 47 : 51;
+            (trailingLatePush && !carrierContested && maxOppReleaseDepth < 43) ||
+            (!carrierContested &&
+              maxOppReleaseDepth < 33 &&
+              (forwardCoveringHigh || (isOffQB && carrierBehindNet && lowDefendersCount >= 2)));
+
+          // Offensive blue line is 64 ft from oppGoalX; keep D disciplined near the point to shut down counter-breakaways!
+          const baseQbDepth = (carrierContested || highThreatOpponent)
+            ? (isOffQB ? 54 : 58)
+            : (isOffQB ? 48 : 53);
+          const baseSafetyDepth = (carrierContested || highThreatOpponent)
+            ? (isOffQB ? 59 : 63)
+            : (isOffQB ? 54 : 59);
+          const relevantHighOppDepth = maxOppReleaseDepth <= 78 ? maxOppReleaseDepth : 0;
+          const guardDepth = (!onPowerPlay && !forwardCoveringHigh && relevantHighOppDepth > 36)
+            ? clamp(relevantHighOppDepth + 8, 50, 64)
+            : 0;
+          const qbDepth = Math.max(baseQbDepth, guardDepth);
+          const safetyDepth = Math.max(baseSafetyDepth, guardDepth > 0 ? Math.min(66, guardDepth + 3) : 0);
+
           const candidates = [
             {
               x: oppGoalX - attackDir * qbDepth,
               y: favoredPointY,
-              priority: isOffQB ? 19 : (pStyle === 'sniper' ? 17 : 15),
+              priority: (!highThreatOpponent && !carrierContested && isOffQB) ? 19 : (pStyle === 'sniper' ? 17 : 15),
               tag: isOffQB ? 'QB BLUE LINE' : 'BLUE LINE',
               detail: isOffQB
                 ? `Quarterbacking offensive blue line in ${pHand}-shot lane`
@@ -3036,19 +3120,21 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             },
             {
               x: oppGoalX - attackDir * safetyDepth,
-              y: carrierTop ? 62 : 38,
-              priority: highThreatOpponent ? 20 : (isOffQB ? 15 : 18),
+              y: lerp(50, carrierTop ? 60 : 40, 0.55),
+              priority: (highThreatOpponent || carrierContested) ? 23 : (isOffQB ? 16 : 19),
               tag: 'POINT SAFETY',
-              detail: 'Holding high point for reset & breakaway prevention'
-            },
-            {
-              x: oppGoalX - attackDir * (isOffQB ? 29 : 33),
-              y: 50 + (carrierTop ? 10 : -10),
-              priority: canPinchCreep ? 18 : 7,
-              tag: 'PINCH IN!',
-              detail: 'Diving into open pocket to apply offensive pressure'
+              detail: 'Staying back at center-point hinge to prevent breakaways'
             }
           ];
+          if (canPinchCreep) {
+            candidates.push({
+              x: oppGoalX - attackDir * (isOffQB ? 35 : 39),
+              y: 50 + (carrierTop ? 10 : -10),
+              priority: onPowerPlay ? 19 : 17,
+              tag: 'PINCH IN!',
+              detail: 'Calculated pinch into open high circle with safety cover'
+            });
+          }
           const chosen = findBestOpenOffensiveSpot(candidates, pointPlayer, owner, skaters, activeOpponents);
           const spaced = adjustTargetForOpenIce(chosen.x, chosen.y, pointPlayer, skaters, iceObstacles, 13, 23);
           pointPlayer.targetX = spaced.x;
@@ -3127,20 +3213,26 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           shotLaneBlocked = true;
         }
         const laneDist = pointToSegmentDist(d.x, d.y, owner.x, owner.y, netDriveTargetX, netDriveTargetY);
-        const blockLaneR = dBack ? 5.45 : 5.0;
-        const blockLatR = dBack ? 5.30 : 4.8;
+        const blockLaneR = dBack ? 5.85 : 5.0;
+        const blockLatR = dBack ? 5.65 : 4.8;
+        const blockLookahead = dBack ? 22.0 : 18.0;
         if (
-          (fwdToDef > 1.0 && fwdToDef < Math.min(18, Math.max(7, forwardGoalDist)) && laneDist < blockLaneR) ||
-          (fwdToDef > 0.6 && fwdToDef < (dBack ? 11.5 : 11.0) && Math.abs(d.y - owner.y) < blockLatR)
+          (fwdToDef > 1.0 && fwdToDef < Math.min(blockLookahead, Math.max(7, forwardGoalDist)) && laneDist < blockLaneR) ||
+          (fwdToDef > 0.6 && fwdToDef < (dBack ? 13.5 : 11.0) && Math.abs(d.y - owner.y) < blockLatR)
         ) {
           defenderBlockingDrive = true;
           if (!blockingDefObj || dd < Math.hypot(blockingDefObj.x - owner.x, blockingDefObj.y - owner.y)) {
             blockingDefObj = d;
           }
         }
-        // Only defenders actually IN FRONT (closer to opponent's goal line than carrier) count as goal-side!
-        // A chasing defender behind or on the carrier's hip never cancels a breakaway or path to the net!
-        const isGoalSideX = fwdToDef > 1.8 && (attackDir === 1 ? d.x < oppGoalX + 2 : d.x > oppGoalX - 2);
+        // Only defenders actually IN FRONT (closer to opponent's goal / crease than carrier) count as goal-side!
+        // A chasing defender behind the carrier never cancels a breakaway or path to the net, whereas an inside
+        // defender closer to (oppGoalX, 50) than a wide wing carrier IS goal-side protecting the net!
+        const defDistToGoal = Math.hypot(oppGoalX - d.x, 50 - d.y);
+        const radialGoalSide = distToGoal - defDistToGoal;
+        const isGoalSideX =
+          (fwdToDef > 1.8 || (radialGoalSide > 2.2 && fwdToDef > -3.5)) &&
+          (attackDir === 1 ? d.x < oppGoalX + 2 : d.x > oppGoalX - 2);
         if (isGoalSideX && (Math.abs(d.y - 50) < 34 || Math.abs(d.y - owner.y) < (dBack ? 13.6 : 13.0))) {
           defendersGoalSide++;
         }
@@ -3214,29 +3306,67 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
       if (!onBreakaway) {
         owner.breakawayPlan = null;
-        owner.breakawayAnnounced = false;
+        if (forwardGoalDist > 70) {
+          owner.breakawayAnnounced = false;
+        }
       } else {
         if (!owner.breakawayPlan) {
           owner.breakawayPlan = chooseBreakawayPlan(owner, oppGoalie, oppGoalX, attackDir);
         }
-        if (!owner.breakawayAnnounced && distToGoal < 56 && distToGoal > 24 && ownerSpeedNow > 14 && onLog) {
+        const brokeInFromHigh = (owner._possMaxGoalDist || distToGoal) >= 47;
+        if (
+          !owner.breakawayAnnounced &&
+          brokeInFromHigh &&
+          distToGoal < 56 &&
+          distToGoal > 24 &&
+          ownerSpeedNow > 15 &&
+          Math.abs(owner.y - 50) < 28 &&
+          nearestDef > 9.5 &&
+          minAheadDefDist > 14.0 &&
+          onLog
+        ) {
           owner.breakawayAnnounced = true;
           onLog(`${owner.name} has a breakaway in alone on goal!`, owner.team, true);
         }
       }
 
-      const holdDecay = (onBreakaway || (hasClearPathToNet && closerToNetThanTeammates))
+      const isOffQBOwner = owner.role === 'D' && isOffensiveMindedDefenseman(owner);
+      const ownerCanDiveAsD =
+        owner.role !== 'D' ||
+        onBreakaway ||
+        activeOpponents.length < skaters.length ||
+        (isOffQBOwner &&
+          hasClearPathToNet &&
+          nearestDef > 20.5 &&
+          (offPuck.some(tm => (oppGoalX - tm.x) * attackDir >= 48) ||
+            !activeOpponents.some(d => (oppGoalX - d.x) * attackDir > 35)));
+      const dHoldingPointHigh = owner.role === 'D' && inOffZone && !carrierBehindNet && !ownerCanDiveAsD;
+      const dBreakoutMover = owner.role === 'D' && !inOffZone && !onBreakaway;
+      const dStayBackCarry = dHoldingPointHigh || dBreakoutMover;
+
+      const holdDecay = (!dStayBackCarry && (onBreakaway || (hasClearPathToNet && closerToNetThanTeammates)))
         ? 0
-        : Math.round(clamp((owner.holdTimer - 1.15) * 9, 0, 14));
+        : (dHoldingPointHigh
+            ? Math.round(clamp((owner.holdTimer - 0.50) * 18, 0, 28))
+            : (dBreakoutMover
+                ? Math.round(clamp((owner.holdTimer - 0.45) * 16, 0, 24))
+                : Math.round(clamp((owner.holdTimer - 1.15) * 9, 0, 14))));
       // Do not penalize carryScore for defenders chasing behind the carrier when the forward path to the net is open!
-      const frontPressurePen = hasClearPathToNet
+      const frontPressurePen = (hasClearPathToNet && !dStayBackCarry)
         ? 0
         : (minAheadDefDist > 15 ? 8 : -(15 - minAheadDefDist) * 1.45);
+      const carryBase = onBreakaway
+        ? 80
+        : (dStayBackCarry
+            ? (defenderBlockingDrive ? 45 : 53)
+            : (hasClearPathToNet
+                ? (closerToNetThanTeammates ? 72 : 66)
+                : (carrierBehindNet ? 55 : (defenderBlockingDrive ? 46 : 54))));
       const carryScore = clamp(
         Math.round(
-          (onBreakaway ? 80 : (hasClearPathToNet ? (closerToNetThanTeammates ? 72 : 66) : (carrierBehindNet ? 55 : (defenderBlockingDrive ? 46 : 54))))
+          carryBase
           + frontPressurePen
-          + (distToGoal > 58 ? 7 : 0)
+          + (distToGoal > 58 && !dStayBackCarry ? 7 : 0)
           - holdDecay
           - (carrierStalled ? 26 : 0)
         ),
@@ -3347,31 +3477,33 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           : { x: bx, y: by };
         owner.targetX = safeBreak.x;
         owner.targetY = safeBreak.y;
-      } else if (owner.role === 'D' && inOffZone && !carrierBehindNet && forwardGoalDist > 24 && !wantsPossessionProtect) {
+      } else if (owner.role === 'D' && inOffZone && !carrierBehindNet && forwardGoalDist > 22 && !wantsPossessionProtect) {
         const isOffQB = isOffensiveMindedDefenseman(owner);
+        const onPowerPlay = activeOpponents.length < skaters.length;
         const highThreatOpponent = activeOpponents.some(
-          d => (oppGoalX - d.x) * attackDir > 43
+          d => (oppGoalX - d.x) * attackDir > 35
         );
         const teammateCoveringHigh = offPuck.some(
-          tm => (oppGoalX - tm.x) * attackDir >= 38
+          tm => (oppGoalX - tm.x) * attackDir >= 48
         );
         const canDiveIn =
-          isOffQB &&
-          hasClearPathToNet &&
-          nearestDef > 15.5 &&
-          (!highThreatOpponent || teammateCoveringHigh);
+          onPowerPlay ||
+          (isOffQB &&
+            hasClearPathToNet &&
+            nearestDef > 20.5 &&
+            (teammateCoveringHigh || !highThreatOpponent));
 
         if (canDiveIn) {
-          const diveX = oppGoalX - attackDir * 24.5;
-          const diveY = clamp(lerp(owner.y, 50, 0.58), 32, 68);
+          const diveX = oppGoalX - attackDir * 28.5;
+          const diveY = clamp(lerp(owner.y, 50, 0.55), 30, 70);
           const spaced = adjustTargetForOpenIce(diveX, diveY, owner, skaters, iceObstacles, 14, 21);
           owner.targetX = spaced.x;
           owner.targetY = spaced.y;
           carryTag = 'QB DIVE IN!';
-          carryDetail = 'Offensive D diving into open circle to create danger!';
+          carryDetail = 'Offensive D stepping into open high circle with safety cover!';
         } else {
-          // Walk the blue line laterally with committed hysteresis so D never twitches at y = 50!
-          const walkDepth = isOffQB ? 39.5 : 44.5;
+          // Walk the blue line laterally inside effective point-shot range while staying back to prevent breakaways!
+          const walkDepth = isOffQB ? 44.0 : 47.5;
           const qbX = oppGoalX - attackDir * walkDepth;
           const reachedWalkEnd =
             (owner.qbWalkSide < 0 && owner.y < 31) ||
@@ -3399,17 +3531,34 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           carryTag = isOffQB ? 'QB WALK LINE' : 'HOLD POINT';
           carryDetail = isOffQB
             ? 'Walking the blue line to create space & look for screens/lanes'
-            : 'Controlling the point & staying ready for defensive transition';
+            : 'Controlling the point & staying back for defensive transition';
         }
       } else if (hasClearPathToNet && !wantsPossessionProtect) {
-        // Clear lane to the net — forwards take full advantage and drive hard!
-        const clearTargetX = oppGoalX - attackDir * 15.2;
-        const clearTargetY = clamp(lerp(owner.y, 50, 0.74), 40, 60);
-        const spaced = adjustTargetForOpenIce(clearTargetX, clearTargetY, owner, skaters, iceObstacles, 13, 20);
-        owner.targetX = spaced.x;
-        owner.targetY = spaced.y;
-        carryTag = 'DRIVE NET!';
-        carryDetail = 'Clear lane to the goal — driving straight to the net!';
+        const dShouldPullUpHigh =
+          owner.role === 'D' &&
+          !onBreakaway &&
+          forwardGoalDist < 74 &&
+          activeOpponents.length >= skaters.length &&
+          !offPuck.some(tm => (oppGoalX - tm.x) * attackDir >= 48);
+        if (dShouldPullUpHigh) {
+          const pullDepth = isOffensiveMindedDefenseman(owner) ? 44.0 : 48.0;
+          const pullX = oppGoalX - attackDir * pullDepth;
+          const pullY = clamp(lerp(owner.y, 50, 0.35), 24, 76);
+          const spaced = adjustTargetForOpenIce(pullX, pullY, owner, skaters, iceObstacles, 13, 20);
+          owner.targetX = spaced.x;
+          owner.targetY = spaced.y;
+          carryTag = 'GAIN BLUE LINE';
+          carryDetail = 'Carrying across blue line & pulling up at point to prevent counter-breakaway';
+        } else {
+          // Clear lane to the net — forwards (and D on genuine breakaways / covered rushes) drive hard!
+          const clearTargetX = oppGoalX - attackDir * 15.2;
+          const clearTargetY = clamp(lerp(owner.y, 50, 0.74), 40, 60);
+          const spaced = adjustTargetForOpenIce(clearTargetX, clearTargetY, owner, skaters, iceObstacles, 13, 20);
+          owner.targetX = spaced.x;
+          owner.targetY = spaced.y;
+          carryTag = 'DRIVE NET!';
+          carryDetail = 'Clear lane to the goal — driving straight to the net!';
+        }
       } else if (wantsBehindNet) {
         if (!owner.behindNetExitSide) {
           // Pick whichever post has MORE open space away from opposing defenders and LOCK it for the whole visit!
@@ -3464,8 +3613,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             for (const mode of modes) {
               const candX = mode === 'curl'
                 ? clamp(owner.x - attackDir * 11.5, 24, 176)
-                : clamp(owner.x + attackDir * 13.5, 22, 178);
-              const candY = clamp(owner.y + dirY * 18.5, 13.5, 86.5);
+                : clamp(owner.x + attackDir * 7.8, 22, 178);
+              const candY = clamp(owner.y + dirY * 22.5, 13.5, 86.5);
               const stepDist = Math.hypot(candX - owner.x, candY - owner.y);
               if (stepDist < 7.0) continue;
 
@@ -3502,14 +3651,14 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         }
 
         const escapeDirY = owner.evadeDirY;
-        const lateralCutY = clamp(owner.y + escapeDirY * 18.5, 13.5, 86.5);
+        const lateralCutY = clamp(owner.y + escapeDirY * 22.5, 13.5, 86.5);
         let safeX;
         if (owner.evadeMode === 'curl') {
           safeX = clamp(owner.x - attackDir * 11.5, 24, 176);
           carryTag = 'CURL & PROTECT';
           carryDetail = 'Curling away from defender into open space';
         } else {
-          safeX = clamp(owner.x + attackDir * 13.5, 22, 178);
+          safeX = clamp(owner.x + attackDir * 7.8, 22, 178);
           carryTag = 'LATERAL CUT';
           carryDetail = 'Cutting laterally around defender at full stride';
         }
@@ -3616,7 +3765,9 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
         const angleCos = Math.abs(oppGoalX - owner.x) / Math.max(distToGoal, 1);
         const isHighDangerShot =
-          !carrierBehindNet && distToGoal < 29 && angleCos > 0.72 && shootScore >= 54;
+          !carrierBehindNet &&
+          ((distToGoal < 29 && angleCos > 0.70 && shootScore >= 53) ||
+            (!shotLaneBlocked && distToGoal < 35 && angleCos > 0.65 && shootScore >= 51 && effPass <= effShoot + 5));
         const isWraparoundFinish =
           !carrierBehindNet && (owner.recentWrapTimer || 0) > 0 && distToGoal <= 23 && shootScore >= 44;
 
@@ -3647,7 +3798,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           bestPass.target &&
           !bestPass.blocked &&
           !onBreakaway &&
-          !(hasClearPathToNet && closerToNetThanTeammates) &&
+          !(hasClearPathToNet && closerToNetThanTeammates && !(dStayBackCarry && !bestPass.isBackward)) &&
           backwardPassAllowed &&
           (effPass >= carryScore || carrierBehindNet || underHeavyPin || (defenderBlockingDrive && !bestPass.isBackward && bestPass.score >= passMinScore)) &&
           bestPass.score >= passMinScore &&
@@ -3740,18 +3891,37 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       const ownerInOurDefZone = isLeftSide(team) ? owner.x <= 78 : owner.x >= 122;
       const ownerDistToOurNet = Math.hypot(owner.x - ownGoalX, owner.y - 50);
       const closingVel = ((ownGoalX - owner.x) * owner.vx + (50 - owner.y) * owner.vy) / Math.max(ownerDistToOurNet, 1);
-      const isHighDangerCarrier = ownerDistToOurNet < 96 || (ownerDistToOurNet < 126 && closingVel > 7.5);
+      const standingTeamSkaters = skaters.filter(s => !(s.knockdownTimer > 0));
+      const goalSideSkatersCount = standingTeamSkaters.filter(
+        s => (owner.x - s.x) * attackDir >= -2.5
+      ).length;
+      const beatenSkatersCount = standingTeamSkaters.length - goalSideSkatersCount;
+      const isHighDangerCarrier =
+        ownerDistToOurNet < 110 ||
+        (ownerDistToOurNet < 142 && closingVel > 5.5) ||
+        (ownerDistToOurNet < 154 && (goalSideSkatersCount === 0 || beatenSkatersCount >= 2));
       const shorthandedPK = skaters.length < opponents.length && skaters.length <= 2;
 
       const carrierBehindOurNet = isLeftSide(team) ? owner.x < ownGoalX - 0.5 : owner.x > ownGoalX + 0.5;
       const ownerTop = resolveStableTopHalf(owner, 4.2);
       const ownerWindingUp = Boolean((owner.slapWindupTimer || 0) > 0 || owner.humanSlapCharging);
 
+      // Helper: goal-side intercept cost so a back-positioned skater in front of the carrier always takes priority over a beaten chaser behind!
+      const carrierInterceptCost = (s, feudWeight = 0.14) => {
+        const ang = Math.atan2(50 - owner.y, ownGoalX - owner.x);
+        const ix = owner.x + Math.cos(ang) * 7.0;
+        const iy = owner.y + Math.sin(ang) * 7.0;
+        const signedGS = (owner.x - s.x) * attackDir;
+        const behindPen = signedGS < -2.5 ? 20.0 + Math.min(26.0, (-signedGS - 2.5) * 0.85) : 0;
+        const feudB = Math.min(7.5, getPairFeud(state, s, owner).heat * feudWeight);
+        return Math.hypot(s.x - ix, s.y - iy) + behindPen - feudB;
+      };
+
       if (shorthandedPK) {
         // 2-on-3 Shorthanded Penalty Kill Box/Diamond:
-        // Closest active skater contains the puck carrier on goal-side; second skater guards royal-road slot!
+        // Goal-side closest active skater contains the puck carrier; second skater guards royal-road slot!
         const sortedByCarrier = [...skaters].sort(
-          (a, b) => Math.hypot(a.x - owner.x, a.y - owner.y) - Math.hypot(b.x - owner.x, b.y - owner.y)
+          (a, b) => carrierInterceptCost(a, 0) - carrierInterceptCost(b, 0)
         );
         const pkPresser = sortedByCarrier[0];
         const pkSlot = sortedByCarrier[1];
@@ -3799,16 +3969,13 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         (modePref === 'auto' && ownerInOurDefZone && state.activeDefenseScheme[team] === 'zone');
 
       if (useZone && skaters.length >= 2) {
-        // Closest skater (forward OR defenseman, weighted by feud heat!) pressures/defends the closing puck carrier!
-        const sortedByCarrier = [...skaters].sort((a, b) => {
-          const fA = getPairFeud(state, a, owner).heat >= 24 ? 6.0 : 0;
-          const fB = getPairFeud(state, b, owner).heat >= 24 ? 6.0 : 0;
-          return (Math.hypot(a.x - owner.x, a.y - owner.y) - fA) - (Math.hypot(b.x - owner.x, b.y - owner.y) - fB);
-        });
+        // Goal-side closest skater (forward OR defenseman!) pressures/defends the closing puck carrier!
+        const sortedByCarrier = [...skaters].sort((a, b) => carrierInterceptCost(a, 0.16) - carrierInterceptCost(b, 0.16));
         const presser = sortedByCarrier[0];
         const remaining = sortedByCarrier.slice(1);
         const lowAnchor = remaining.find(s => s.role === 'D' || s.style === 'grinder') || remaining[0];
         const highWing = remaining.find(s => s && s.id !== (lowAnchor && lowAnchor.id)) || remaining[1];
+        const presserBeaten = presser ? ((owner.x - presser.x) * attackDir < -3.0) : true;
 
         if (presser && !presser.humanCtrl && !(presser.knockdownTimer > 0)) {
           presser.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
@@ -3852,28 +4019,57 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
 
         if (lowAnchor && !lowAnchor.humanCtrl && !(lowAnchor.knockdownTimer > 0)) {
           lowAnchor.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
-          const seamY = ownerTop ? 60.5 : 39.5;
-          lowAnchor.targetX = ownGoalX + attackDir * 17.5;
-          lowAnchor.targetY = seamY;
-          lowAnchor.aiTag = 'ZONE LOW';
-          lowAnchor.aiDetail = 'Guarding backdoor & cross-crease seam (Zone)';
+          if (presserBeaten && ownerDistToOurNet < 44 && !carrierBehindOurNet) {
+            const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
+            lowAnchor.targetX = owner.x + Math.cos(angToOwnNet) * 5.0;
+            lowAnchor.targetY = owner.y + Math.sin(angToOwnNet) * 5.0;
+            lowAnchor.aiTag = 'STEP UP SLOT!';
+            lowAnchor.aiDetail = `Stepping up to stop uncontained ${owner.name} in the slot!`;
+          } else {
+            const seamY = ownerTop ? 60.5 : 39.5;
+            lowAnchor.targetX = ownGoalX + attackDir * 17.5;
+            lowAnchor.targetY = seamY;
+            lowAnchor.aiTag = 'ZONE LOW';
+            lowAnchor.aiDetail = 'Guarding backdoor & cross-crease seam (Zone)';
+          }
         }
 
         if (highWing && !highWing.humanCtrl && !(highWing.knockdownTimer > 0)) {
           highWing.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
-          const highY = ownerTop ? 36.5 : 63.5;
-          highWing.targetX = ownGoalX + attackDir * 30.0;
-          highWing.targetY = highY;
-          highWing.aiTag = 'ZONE HIGH';
-          highWing.aiDetail = 'Guarding high circle & point lane (Zone)';
+          if (presserBeaten && ownerDistToOurNet < 56 && !carrierBehindOurNet) {
+            const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
+            highWing.targetX = clamp(owner.x + Math.cos(angToOwnNet) * 6.5, 16, 184);
+            highWing.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * 6.5, 50, 0.25), 18, 82);
+            highWing.aiTag = 'COLLAPSE SLOT!';
+            highWing.aiDetail = `Collapsing onto ${owner.name} instead of floating high!`;
+          } else {
+            const highY = ownerTop ? 36.5 : 63.5;
+            highWing.targetX = ownGoalX + attackDir * 27.5;
+            highWing.targetY = highY;
+            highWing.aiTag = 'ZONE HIGH';
+            highWing.aiDetail = 'Guarding high slot & circle lane (Zone)';
+          }
         }
       } else {
-        // Man-to-Man Defense with Closest-Skater High-Danger Backcheck + Rivalry Targeting!
+        // Man-to-Man Defense with Goal-Side High-Danger Backcheck, Breakaway Collapse & Stay-at-Home D Awareness!
         const pairings = assignManToManDefense(
           skaters,
           opponents.length > 0 ? opponents : [owner],
-          isHighDangerCarrier ? owner : null,
+          owner,
           state
+        );
+        const primaryPair = pairings.find(pr => pr.attacker && pr.attacker.id === owner.id) || null;
+        const primaryDef = primaryPair ? primaryPair.defender : null;
+        const primaryGoalSide = Boolean(primaryDef && (owner.x - primaryDef.x) * attackDir >= -2.5);
+        const primaryDistToCarrier = primaryDef ? Math.hypot(primaryDef.x - owner.x, primaryDef.y - owner.y) : 999;
+        const carrierUncontainedRush =
+          ownerDistToOurNet < 142 &&
+          (!primaryGoalSide ||
+            goalSideSkatersCount === 0 ||
+            (primaryDistToCarrier > 17.0 && (closingVel > 7.0 || ownerDistToOurNet < 76)));
+        const deepestOppX = activeOpponents.reduce(
+          (bestX, o) => (isLeftSide(team) ? Math.min(bestX, o.x) : Math.max(bestX, o.x)),
+          owner.x
         );
 
         for (const { defender, attacker, emergencyBackcheck } of pairings) {
@@ -3896,17 +4092,25 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
             const defGoalSide = isLeftSide(team) ? defender.x < owner.x - 2 : defender.x > owner.x + 2;
             const carrierSpeed = Math.hypot(owner.vx, owner.vy);
-            const carrierClosingOnOurNet = (isLeftSide(team) ? -owner.vx : owner.vx) > 10.5;
+            const carrierClosingOnOurNet = (isLeftSide(team) ? -owner.vx : owner.vx) > 8.5;
             const deeperTeammates = skaters.filter(
               tm => tm.id !== defender.id && (isLeftSide(team) ? tm.x < defender.x - 3.5 : tm.x > defender.x + 3.5)
             ).length;
             const isLastManBack = deeperTeammates === 0;
             const dBackskating = isDefenderBackskating(defender);
+            // Last-man-back D (or emergency goal-side backchecker) NEVER lunges up-ice for open-ice grudge hits
+            // outside the defensive circles — stay goal-side in backwards-skating gap control!
+            const recklessGrudgeLunge =
+              feudHeat >= 44 && (dStyle === 'aggressive' || dStyle === 'grinder') && ownerDistToOurNet < 68;
             const protectAgainstRushBreakaway =
-              !ownerWindingUp && defender.role === 'D' && isLastManBack && ownerDistToOurNet > 34 && carrierClosingOnOurNet && !heatedRival;
+              !ownerWindingUp &&
+              !recklessGrudgeLunge &&
+              (defender.role === 'D' || emergencyBackcheck) &&
+              isLastManBack &&
+              ((ownerDistToOurNet > 68) || (ownerDistToOurNet > 34 && carrierClosingOnOurNet));
 
             const chkSkill = (defender.skills && defender.skills.checking) || defender.ratings.defense || 80;
-            const checkDist = (isBrawler ? 21.0 : 17.5) + (heatedRival ? 4.5 : 0) + (dBackskating ? 1.2 : 0);
+            const checkDist = (isBrawler ? 21.0 : 17.5) + (heatedRival && !isLastManBack ? 4.5 : 0) + (dBackskating ? 1.2 : 0);
             const minSpd = (isBrawler ? 10.5 : 13.5) - (heatedRival ? 3.5 : 0) - (dBackskating ? 1.5 : 0);
             const minDef = (isBrawler ? 70 : 74) - (heatedRival ? 8 : 0);
             const inCheckWindow =
@@ -3924,36 +4128,90 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
                     ? `Lining up grudge check on rival ${owner.name}!`
                     : `Stepping up to check ${owner.name}`);
             } else if (protectAgainstRushBreakaway) {
-              // Last-man-back defenseman surfs backward maintaining active stick gap between carrier and own goal!
-              const surfGap = clamp(ownerDistToOurNet * 0.14, 6.2, 10.5);
-              defender.targetX = clamp(owner.x + Math.cos(angToOwnNet) * surfGap, 18, 182);
-              defender.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * surfGap, 50, 0.20), 16, 84);
+              if (ownerDistToOurNet > 90) {
+                // Carrier is still in opponent/far-neutral ice: hold neutral-to-blue-line gap instead of over-committing!
+                const holdDepth = clamp(ownerDistToOurNet * 0.58, 48.0, 76.0);
+                defender.targetX = clamp(ownGoalX + attackDir * holdDepth, 18, 182);
+                defender.targetY = clamp(lerp(50, owner.y, 0.50), 24, 76);
+              } else {
+                // Carrier entering our half/blue line: surf backward maintaining active stick gap!
+                const surfGap = clamp(ownerDistToOurNet * 0.14, 6.2, 10.8);
+                defender.targetX = clamp(owner.x + Math.cos(angToOwnNet) * surfGap, 18, 182);
+                defender.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * surfGap, 50, 0.22), 16, 84);
+              }
               defender.aiTag = 'GAP CONTROL';
-              defender.aiDetail = `Surfing backward to deny ${owner.name} breakaway lane`;
+              defender.aiDetail = `Maintaining goal-side gap to deny ${owner.name} breakaway lane`;
             } else {
               const gap = heatedRival ? 3.4 : (dStyle === 'aggressive' ? 4.0 : 4.6);
               defender.targetX = owner.x + Math.cos(angToOwnNet) * gap;
               defender.targetY = owner.y + Math.sin(angToOwnNet) * gap;
               defender.aiTag = heatedRival
                 ? 'HOUND RIVAL!'
-                : (emergencyBackcheck && ownerDistToOurNet < 65 ? 'BACKCHECK!' : 'PRESSURE');
+                : (emergencyBackcheck && ownerDistToOurNet < 85 ? 'BACKCHECK!' : 'PRESSURE');
               defender.aiDetail = heatedRival
                 ? `Hounding rival ${owner.name} relentlessly!`
                 : (emergencyBackcheck
-                  ? `Closest skater picking up ${owner.name} on high-danger rush!`
+                  ? `Goal-side forward stepping up on ${owner.name} rush!`
                   : `Angling puck carrier ${owner.name} (Man)`);
             }
           } else if (attacker) {
             const anchorX = ownGoalX + attackDir * 15.5;
             const isDefRole = defender.role === 'D';
             const inTransitionIce = ownerDistToOurNet > 62;
-            const baseTightness = heatedRival
-              ? 0.86
-              : (isDefRole && inTransitionIce
-                  ? 0.54
-                  : (dStyle === 'aggressive' ? 0.78 : (dStyle === 'playmaker' ? 0.66 : 0.72)));
-            const rawX = lerp(anchorX, attacker.x, baseTightness);
-            const rawY = lerp(50, attacker.y, heatedRival ? 0.86 : (isDefRole && inTransitionIce ? 0.62 : 0.78));
+            const attackerDistToOurNet = Math.hypot(attacker.x - ownGoalX, attacker.y - 50);
+            const defGoalSideOfOwner = (owner.x - defender.x) * attackDir >= -4.0;
+            const attackerTrailingFarBack =
+              attackerDistToOurNet > ownerDistToOurNet + 15 ||
+              attackerDistToOurNet > 86;
+
+            // 1. Emergency Breakaway / Uncontained Rush Override:
+            // Never skate forward to mark an opponent's trailing/stay-at-home defender when the puck carrier is breaking in!
+            if (carrierUncontainedRush && attackerTrailingFarBack) {
+              const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
+              if (defGoalSideOfOwner) {
+                const cutGap = clamp(ownerDistToOurNet * 0.16, 5.0, 9.5);
+                defender.targetX = clamp(owner.x + Math.cos(angToOwnNet) * cutGap, 16, 184);
+                defender.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * cutGap, 50, 0.22), 16, 84);
+              } else {
+                // Chasing from behind: sprint straight back toward the goal-side slot intercept line!
+                const recoverDepth = clamp(ownerDistToOurNet * 0.55, 11.5, 28.0);
+                defender.targetX = clamp(ownGoalX + attackDir * recoverDepth, 16, 184);
+                defender.targetY = clamp(lerp(50, owner.y, 0.52), 20, 80);
+              }
+              defender.aiTag = 'STOP BREAKAWAY!';
+              defender.aiDetail = `Ignoring trailing ${attacker.name} to converge on breakaway carrier ${owner.name}!`;
+              continue;
+            }
+
+            // 2. Stay-at-Home Opponent Defender Cap:
+            // When the puck carrier is attacking in our half and `attacker` is hanging back in neutral/offensive ice
+            // (e.g. a stay-at-home D), never skate out of our defensive zone to face-guard them — hold high-slot help!
+            if (ownerDistToOurNet < 108 && attackerDistToOurNet > Math.max(76, ownerDistToOurNet + 22)) {
+              const helpDepth = clamp(ownerDistToOurNet * 0.68, 19.0, 42.0);
+              const helpX = ownGoalX + attackDir * helpDepth;
+              const helpY = clamp(lerp(50, lerp(owner.y, attacker.y, 0.35), 0.52), 24, 76);
+              const spacedHelp = adjustTargetForOpenIce(helpX, helpY, defender, skaters, lightningStatues, 11, 18);
+              defender.targetX = spacedHelp.x;
+              defender.targetY = spacedHelp.y;
+              defender.aiTag = 'SLOT HELP';
+              defender.aiDetail = `Holding defensive slot help on ${owner.name} instead of chasing stay-at-home ${attacker.name} up-ice`;
+              continue;
+            }
+
+            const baseTightness = (isDefRole && inTransitionIce)
+              ? (feudHeat >= 48 ? 0.68 : 0.48)
+              : (heatedRival
+                  ? 0.84
+                  : (dStyle === 'aggressive' ? 0.76 : (dStyle === 'playmaker' ? 0.65 : 0.70)));
+            let rawX = lerp(anchorX, attacker.x, baseTightness);
+            const rawY = lerp(50, attacker.y, (isDefRole && inTransitionIce) ? 0.58 : (heatedRival ? 0.84 : 0.76));
+            // Keep defenseman goal-side of the deepest active opponent in transition without over-retreating!
+            if (isDefRole && inTransitionIce) {
+              const maxDefHoldX = ownGoalX + attackDir * 78.0;
+              rawX = isLeftSide(team)
+                ? Math.min(rawX, maxDefHoldX, Math.max(24, deepestOppX - 10.5))
+                : Math.max(rawX, maxDefHoldX, Math.min(176, deepestOppX + 10.5));
+            }
             const spaced = adjustTargetForOpenIce(rawX, rawY, defender, skaters, lightningStatues, 12, 20);
             defender.targetX = spaced.x;
             defender.targetY = spaced.y;
@@ -3976,7 +4234,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
     else {
       const chaserLeadX = puck.x + puck.vx * 0.20;
       const chaserLeadY = puck.y + puck.vy * 0.20;
-      const puckInOffOrMid = isLeftSide(team) ? chaserLeadX > 88 : chaserLeadX < 112;
+      const puckInOffOrMid = isLeftSide(team) ? chaserLeadX > 82 : chaserLeadX < 118;
+      const puckGoalDepth = (oppGoalX - chaserLeadX) * attackDir; // < 64 = inside offensive blue line
       const minOppToLoose = activeOpponents.reduce(
         (best, o) => Math.min(best, Math.hypot(o.x - chaserLeadX, o.y - chaserLeadY)),
         999
@@ -3991,7 +4250,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         );
         const closest = sorted[0];
         const closestFwd = sorted.find(s => s.role !== 'D');
-        // Defenseman stays back on contested offensive/neutral loose pucks unless clearly beating opponents to pinch!
+        // Defenseman stays back on contested offensive/neutral loose pucks unless guaranteed to beat every opponent
+        // or covered high by a back-rotated forward — NEVER pinches into a losing 50/50 race just because forwards are deep!
         if (
           closest &&
           closest.role === 'D' &&
@@ -3999,9 +4259,22 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           puckInOffOrMid
         ) {
           const dDist = Math.hypot(closest.x - chaserLeadX, closest.y - chaserLeadY);
-          const fDist = Math.hypot(closestFwd.x - chaserLeadX, closestFwd.y - chaserLeadY);
-          const cleanPinchKeepIn = dDist < minOppToLoose - 3.5 && (isOffensiveMindedDefenseman(closest) || dDist < 16);
-          designatedChaser = (cleanPinchKeepIn || fDist - dDist > 16.0) ? closest : closestFwd;
+          const offPuckFwds = pool.filter(s => s.role !== 'D');
+          const hasHighCover = offPuckFwds.some(
+            f => (oppGoalX - f.x) * attackDir >= (oppGoalX - closest.x) * attackDir - 5.0
+          );
+          const onPowerPlay = activeOpponents.length < skaters.length;
+          const isOffD = isOffensiveMindedDefenseman(closest);
+          const deepInZone = puckGoalDepth < 43;
+          const reqMargin = deepInZone
+            ? 9.0
+            : (onPowerPlay ? 3.2 : (isOffD ? 5.0 : 6.8));
+          const maxPinchDist = deepInZone ? 14.0 : (isOffD ? 22.0 : 18.0);
+          const cleanPinchKeepIn =
+            (dDist < minOppToLoose - reqMargin && dDist < maxPinchDist) ||
+            (hasHighCover && dDist < minOppToLoose - 2.2 && dDist < 25.0) ||
+            (minOppToLoose > 34.0 && dDist < 21.0);
+          designatedChaser = cleanPinchKeepIn ? closest : closestFwd;
         } else {
           designatedChaser = closest;
         }
@@ -4075,6 +4348,10 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
       if (safetyD && !safetyD.humanCtrl) {
         // Drop back goal-side of BOTH the loose puck and any cherry-picking opponent to prevent breakaways!
         let safetyX = formX - attackDir * 38;
+        if (safetyD.role === 'D' && puckInOffOrMid && minOppToLoose < 20) {
+          const blueLineGuardX = oppGoalX - attackDir * 60;
+          safetyX = isLeftSide(team) ? Math.min(safetyX, blueLineGuardX) : Math.max(safetyX, blueLineGuardX);
+        }
         for (const opp of activeOpponents) {
           const guardX = opp.x - attackDir * 14;
           safetyX = isLeftSide(team) ? Math.min(safetyX, guardX) : Math.max(safetyX, guardX);
