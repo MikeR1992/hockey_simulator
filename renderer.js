@@ -196,7 +196,7 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
 
   // 5. Players
   for (const p of state.players) {
-    if (p.penaltyState === 'box' && p.penaltyClock > 0) continue;
+    if (p.practiceInactive || (p.penaltyState === 'box' && p.penaltyClock > 0)) continue;
     const isZapped = p.penaltyState === 'lightning' && p.penaltyClock > 0;
     const isSelected = p.id === state.selectedId;
     const hasPuck = puck.owner === p;
@@ -380,7 +380,7 @@ export function drawRinkAndPlayers(canvas, ctx, state) {
 function drawAIOverlay(ctx, state, scale) {
   const owner = state.puck.owner;
   for (const p of state.players) {
-    if (p.isGoalie || p === owner || (p.penaltyState && p.penaltyClock > 0)) continue;
+    if (p.practiceInactive || p.isGoalie || p === owner || (p.penaltyState && p.penaltyClock > 0)) continue;
     if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 4) continue;
     const pal = getPlayerJerseyPalette(p, state);
     ctx.save();

@@ -363,6 +363,13 @@ export function applyPenaltyFaceoffOverrides(state) {
 
   for (const p of state.players) {
     if (!p || p.isRingDude) continue;
+    if (p.practiceInactive) {
+      const benchOffX = isLeftSide(p.team) ? 75.0 : 125.0;
+      placeAt(p, benchOffX, -22.0, Math.PI * 0.5);
+      p.aiTag = 'OFF ICE';
+      p.aiDetail = 'Deactivated in Practice Mode';
+      continue;
+    }
     if (p.penaltyState === 'box' && p.penaltyClock > 0) {
       const boxX = isLeftSide(p.team) ? 94.0 : 106.0;
       placeAt(p, boxX, -3.8, Math.PI * 0.5);
@@ -3510,11 +3517,15 @@ function enforceDelayedPenaltyStoppage(state, onLog) {
 
 export function callMinorPenalty(offender, callName, state, onLog, victim = null, opts = null) {
   if (!offender || offender.isGoalie || isPlayerUnavailable(offender)) return false;
+  if (state && state.gameRules && state.gameRules.noPenalties) return false;
   if (!(opts && opts.bypassCooldown) && (state.penaltyCooldown || 0) > 0) return false;
   if (state.delayedPenalty) return false;
 
-  // Keep at most 1 unavailable skater per team so 3v3 stays at least 2 skaters per side
-  const teamAlreadyShort = state.players.some(p => p.team === offender.team && isPlayerUnavailable(p));
+  // Keep at most 1 penalized/shattered skater per team and never leave a team with 0 active skaters
+  const activeTeamSkaters = state.players.filter(p => p.team === offender.team && !p.isGoalie && !isPlayerUnavailable(p)).length;
+  const teamAlreadyShort = activeTeamSkaters <= 1 || state.players.some(
+    p => p.team === offender.team && (isPlayerPenalized(p) || isPlayerShatteredOnIce(p))
+  );
   if (teamAlreadyShort) return false;
 
   // Minor penalties build real animosity between the fouled skater and the offender!
@@ -3935,10 +3946,12 @@ function buildBrawlJustification(attacker, victim, state, originKind) {
  */
 export function triggerMajorBrawl(attacker, victim, originKind, state, onLog) {
   if (resolveCrazinessLevel(state) < 1) return false;
+  if (state && state.gameRules && state.gameRules.noPenalties) return false;
   if (!attacker || !victim || attacker.isGoalie || victim.isGoalie) return false;
   if (isPlayerUnavailable(attacker) || isPlayerUnavailable(victim)) return false;
   if (state.delayedPenalty) return false;
-  if (state.players.some(p => p.team === attacker.team && isPlayerUnavailable(p))) return false;
+  const activeAtkSkaters = state.players.filter(p => p.team === attacker.team && !p.isGoalie && !isPlayerUnavailable(p)).length;
+  if (activeAtkSkaters <= 1 || state.players.some(p => p.team === attacker.team && (isPlayerPenalized(p) || isPlayerShatteredOnIce(p)))) return false;
   const atkProfile = getPlayerAggressionProfile(attacker);
   if (!atkProfile || atkProfile.weight <= 0) return false;
 
@@ -4977,18 +4990,19 @@ export function stepSimulation(state, dt, callbacks) {
       leftActive.find(p => p.role === 'C') ||
       leftActive.find(p => p.role === 'F') ||
       leftActive[0] ||
-      state.players.find(p => !p.isRingDude && isLeftSide(p.team) && !p.isGoalie);
+      null;
     const rC =
       rightActive.find(p => p.isDrawTaker) ||
       rightActive.find(p => p.role === 'C') ||
       rightActive.find(p => p.role === 'F') ||
       rightActive[0] ||
-      state.players.find(p => !p.isRingDude && !isLeftSide(p.team) && !p.isGoalie);
+      null;
 
-    const hasHuman = state.players.some(p => p.humanCtrl);
+    const hasHuman = state.players.some(p => p.humanCtrl && !isPlayerUnavailable(p));
     const leftDrawHuman = Boolean(lC && lC.humanCtrl);
     const rightDrawHuman = Boolean(rC && rC.humanCtrl);
-    const anyDrawHuman = leftDrawHuman || rightDrawHuman;
+    const contestedDraw = Boolean(lC && rC);
+    const anyDrawHuman = contestedDraw && (leftDrawHuman || rightDrawHuman);
 
     if (hasHuman) {
       for (const pl of state.players) {
@@ -5017,6 +5031,14 @@ export function stepSimulation(state, dt, callbacks) {
       state.faceoffCallTarget = null;
       const dotName = (state.nextFaceoffDot && state.nextFaceoffDot.name) || 'Center Ice';
 
+      if (!lC && !rC) {
+        state.puck.vx = 0;
+        state.puck.vy = 0;
+        if (state.sfx) state.sfx.stickTap();
+        onLog(`Puck dropped at ${dotName}!`, null);
+        return;
+      }
+
       const sideSkill = c => {
         if (!c) return 80;
         const iq = (c.ratings && c.ratings.iq) || c.overall || 80;
@@ -5027,7 +5049,13 @@ export function stepSimulation(state, dt, callbacks) {
 
       let winTeam;
       let winFi = null;
-      if (anyDrawHuman || (fi && (fi.left || fi.right))) {
+      if (lC && !rC) {
+        winTeam = leftTeamKey;
+        winFi = fi && fi.left ? fi.left : null;
+      } else if (rC && !lC) {
+        winTeam = rightTeamKey;
+        winFi = fi && fi.right ? fi.right : null;
+      } else if (anyDrawHuman || (fi && (fi.left || fi.right))) {
         const evalSideErr = (isCenterHuman, center, input) => {
           const sk = sideSkill(center);
           if (input) {
@@ -5057,6 +5085,7 @@ export function stepSimulation(state, dt, callbacks) {
 
       const winActive = isLeftSide(winTeam) ? leftActive : rightActive;
       const winCenter = isLeftSide(winTeam) ? lC : rC;
+      const loseCenter = isLeftSide(winTeam) ? rC : lC;
       const mates = winActive.filter(p => p.id !== (winCenter && winCenter.id));
       const attackDir = getAttackDir(winTeam);
 
@@ -5139,6 +5168,25 @@ export function stepSimulation(state, dt, callbacks) {
         if (lC) lC.pickupCooldown = 0.38;
         if (rC) rC.pickupCooldown = 0.38;
         onLog(`${winCenter.name} wins the draw cleanly to ${calledMate.name} (${dotName})!`, winTeam);
+      } else if (!loseCenter && winCenter) {
+        // Uncontested practice faceoff (opposing team has 0 active skaters on ice)
+        const openMate = winD || winF || null;
+        if (!openMate) {
+          assignPuckTo(winCenter, state, onLog);
+          onLog(`${winCenter.name} takes the uncontested practice drop at ${dotName}!`, winTeam);
+        } else {
+          const target = Math.random() < 0.55 ? winD : (winF || winD);
+          const ang = Math.atan2(target.y - state.puck.y, target.x - state.puck.x) + (Math.random() - 0.5) * 0.08;
+          const spd = 50 + Math.random() * 10;
+          state.puck.vx = Math.cos(ang) * spd;
+          state.puck.vy = Math.sin(ang) * spd;
+          state.puck.lastTouchTeam = winTeam;
+          state.puck.passTargetId = target.id;
+          state.puck.lastPasserId = winCenter.id;
+          recordTeamTouch(state.puck, winCenter);
+          winCenter.pickupCooldown = 0.34;
+          onLog(`${winCenter.name} wins the uncontested practice draw to ${target.name} (${dotName})!`, winTeam);
+        }
       } else {
         const drawRoll = Math.random();
         if (drawRoll < 0.36 && winD && winCenter) {
@@ -5565,8 +5613,12 @@ export function stepSimulation(state, dt, callbacks) {
     }
   }
 
-  state.clock = Math.max(0, state.clock - dt * clockRate);
-  if (state.clock <= 0) {
+  if (state.gameRules && state.gameRules.freePracticeClock) {
+    state.practiceElapsed = (state.practiceElapsed || 0) + dt;
+  } else {
+    state.clock = Math.max(0, state.clock - dt * clockRate);
+  }
+  if (!(state.gameRules && state.gameRules.freePracticeClock) && state.clock <= 0) {
     // Enforce any pending delayed penalty at the period horn before intermission!
     if (state.delayedPenalty) {
       const dp = state.delayedPenalty;
@@ -5606,6 +5658,7 @@ export function stepSimulation(state, dt, callbacks) {
   updateRefereePosition(state, dt);
 
   for (const p of state.players) {
+    if (p.practiceInactive) continue;
     if (p.pickupCooldown > 0) p.pickupCooldown = Math.max(0, p.pickupCooldown - dt);
     if (p.checkCooldown > 0) p.checkCooldown = Math.max(0, p.checkCooldown - dt);
     if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - dt);
@@ -5679,6 +5732,14 @@ export function stepSimulation(state, dt, callbacks) {
   }
 
   for (const p of state.players) {
+    if (p.practiceInactive) {
+      p.isBackskating = false;
+      p.x = isLeftSide(p.team) ? 75.0 : 125.0;
+      p.y = -22.0;
+      p.vx = 0;
+      p.vy = 0;
+      continue;
+    }
     if (isPlayerShatteredOnIce(p)) {
       p.isBackskating = false;
       p.vx = 0;
@@ -6047,6 +6108,7 @@ export function stepSimulation(state, dt, callbacks) {
   const openBrawlRate = 0.0014 * simPaceScale * openTension.brawlTimeFactor * (0.22 + 0.95 * openTension.aggNorm);
   if (
     state.phase === 'play' &&
+    !(state.gameRules && state.gameRules.noPenalties) &&
     (state.majorBrawlCount || 0) < 1 &&
     (state.brawlCooldown || 0) <= 0 &&
     (state.crazyEventCooldown || 0) <= 0 &&
@@ -6981,10 +7043,10 @@ export function stepSimulation(state, dt, callbacks) {
   // Player-vs-Player Separation (prevent chest-pushing lockups & keep lightning statues immovable)
   for (let i = 0; i < state.players.length; i++) {
     const a = state.players[i];
-    if (a.penaltyState === 'box' || isPlayerShatteredOnIce(a)) continue;
+    if (a.practiceInactive || a.penaltyState === 'box' || isPlayerShatteredOnIce(a)) continue;
     for (let j = i + 1; j < state.players.length; j++) {
       const b = state.players[j];
-      if (b.penaltyState === 'box' || isPlayerShatteredOnIce(b)) continue;
+      if (b.practiceInactive || b.penaltyState === 'box' || isPlayerShatteredOnIce(b)) continue;
 
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -7063,7 +7125,7 @@ export function stepSimulation(state, dt, callbacks) {
     const bby = state.bigBen.landingY;
     const bbR = 4.2;
     for (const pl of state.players) {
-      if (pl.penaltyState === 'box' || isPlayerShatteredOnIce(pl)) continue;
+      if (pl.practiceInactive || pl.penaltyState === 'box' || isPlayerShatteredOnIce(pl)) continue;
       const dx = pl.x - bbx;
       const dy = pl.y - bby;
       const d = Math.hypot(dx, dy);
@@ -7323,7 +7385,7 @@ export function stepSimulation(state, dt, callbacks) {
   };
 
   const creditGoalieAndShooterForGoal = (scoringTeamKey) => {
-    const defGoalie = state.players.find(pl => pl.isGoalie && pl.team !== scoringTeamKey);
+    const defGoalie = state.players.find(pl => pl.isGoalie && pl.team !== scoringTeamKey && !isPlayerUnavailable(pl));
     if (!puck.sogCountedForShot) {
       state.stats.sog[scoringTeamKey]++;
       if (state.currentPeriodShots) state.currentPeriodShots[scoringTeamKey]++;
@@ -7441,22 +7503,30 @@ export function stepSimulation(state, dt, callbacks) {
       }
       puck.lastGoalElevation = puck.z || 0;
       const shooter = findAttackerForShot(scoringSide);
-      const defGoalie = state.players.find(pl => pl.isGoalie && pl.team !== scoringSide);
-      if (puck.leakyTrickle) {
+      const defGoalie = state.players.find(pl => pl.isGoalie && pl.team !== scoringSide && !isPlayerUnavailable(pl));
+      if (!defGoalie) {
+        puck.lastGoalType = 'empty_net';
+        onLog(
+          `GOAL!! ${shooter ? shooter.name : 'Shooter'} buries it into the empty net!`,
+          scoringSide,
+          true
+        );
+        puck.leakyTrickle = false;
+      } else if (puck.leakyTrickle) {
         puck.lastGoalType = 'leaky_trickle';
         onLog(
-          `TRICKLES IN!! ${shooter ? shooter.name : 'Shooter'} blasts it through ${defGoalie ? defGoalie.name : 'the goalie'} — got a piece, but it squeaks behind and crawls over the goal line!`,
+          `TRICKLES IN!! ${shooter ? shooter.name : 'Shooter'} blasts it through ${defGoalie.name} — got a piece, but it squeaks behind and crawls over the goal line!`,
           scoringSide,
           true
         );
         puck.leakyTrickle = false;
       } else if (
         usePhysicsShots &&
-        (puck.aimFiveHole || (pz < 0.76 && defGoalie && Math.abs(puck.y - defGoalie.y) < 1.25))
+        (puck.aimFiveHole || (pz < 0.76 && Math.abs(puck.y - defGoalie.y) < 1.25))
       ) {
         puck.lastGoalType = 'five_hole';
         onLog(
-          `FIVE-HOLE!! ${shooter ? shooter.name : 'Shooter'} slips it clean along the ice between ${defGoalie ? defGoalie.name + "'s" : 'the'} pads!`,
+          `FIVE-HOLE!! ${shooter ? shooter.name : 'Shooter'} slips it clean along the ice between ${defGoalie.name}'s pads!`,
           scoringSide,
           true
         );

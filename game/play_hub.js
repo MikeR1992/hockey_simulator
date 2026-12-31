@@ -159,7 +159,8 @@ class PlayHub {
       matchActive: false,
       showHelp: false,
       seasonSetup: { name: '', gamesPerTeam: this.settings.gamesPerTeam, divisions: [...initDivs], userTeams: [], fantasyDraft: false },
-      playoffSetup: { name: '', teams: this.settings.playoffTeams, seriesLength: this.settings.seriesLength, divisions: [...initDivs], userTeams: [] }
+      playoffSetup: { name: '', teams: this.settings.playoffTeams, seriesLength: this.settings.seriesLength, divisions: [...initDivs], userTeams: [] },
+      practiceSetup: { initialized: false, inactive: { left: [], right: [0, 1, 2] }, freeClock: true, noPenalties: true, craziness: 0 }
     };
     this.teamList = [...initPool, ...api.TEAM_ORDER];
     this._savedPresentation = null;
@@ -678,18 +679,38 @@ class PlayHub {
     return this.api.getTeamObj(teamKey) || { name: teamKey, players: [], palette: { hex: '#38bdf8' } };
   }
 
-  _skatersFor(side) {
+  _rosterFor(side) {
     const teamKey = side === 'left' ? this.model.ts.away : this.model.ts.home;
     const obj = this._resolveTeamForSelect(teamKey);
-    return (obj.players || [])
-      .map((p, idx) => ({
-        idx,
-        name: p.name,
-        role: p.role,
-        num: p.num,
-        overall: Number.isFinite(p.overall) ? p.overall : (Number.isFinite(p.rating) ? p.rating : 80)
-      }))
-      .filter(p => p.role !== 'G');
+    return (obj.players || []).map((p, idx) => ({
+      idx,
+      name: p.name,
+      role: p.role,
+      num: p.num,
+      isGoalie: p.role === 'G' || p.position === 'goalie',
+      overall: Number.isFinite(p.overall) ? p.overall : (Number.isFinite(p.rating) ? p.rating : 80)
+    }));
+  }
+
+  _isPracticeSelectOrMatch() {
+    const m = this.model;
+    return Boolean((m && m.ts && m.ts.mode === 'practice') || (this.match && this.match.kind === 'practice'));
+  }
+
+  _isPracticeIdxInactive(side, idx) {
+    if (!this._isPracticeSelectOrMatch()) return false;
+    const ps = this.model && this.model.practiceSetup;
+    const list = ps && ps.inactive && ps.inactive[side];
+    return Array.isArray(list) && list.includes(idx);
+  }
+
+  openPracticeMode() {
+    this.open();
+    this._dispatch('practice');
+  }
+
+  _skatersFor(side) {
+    return this._rosterFor(side).filter(p => !p.isGoalie);
   }
 
   _teamSelectSummary(side) {
@@ -830,6 +851,9 @@ class PlayHub {
         d.lockIdx = null;
       }
       if (!d.side) continue;
+      if (d.lockIdx != null && this._isPracticeIdxInactive(d.side, d.lockIdx)) {
+        d.lockIdx = null;
+      }
       const prefix = d.side === 'left' ? 'L' : 'R';
       const cam = d.owner === 'local' ? localCam : (d.camMode || 'game');
       slots.push({
@@ -1116,7 +1140,7 @@ class PlayHub {
   }
 
   _cycleLock(dev) {
-    const sk = this._skatersFor(dev.side);
+    const sk = this._skatersFor(dev.side).filter(s => !this._isPracticeIdxInactive(dev.side, s.idx));
     const taken = new Set(Array.from(this.devices.values()).filter(d => d !== dev && d.side === dev.side && d.lockIdx != null).map(d => d.lockIdx));
     const order = [null, ...sk.map(s => s.idx)];
     let i = order.indexOf(dev.lockIdx);
@@ -1124,7 +1148,7 @@ class PlayHub {
       i = (i + 1) % order.length;
       if (order[i] == null || !taken.has(order[i])) break;
     }
-    dev.lockIdx = order[i];
+    dev.lockIdx = order[i] ?? null;
     this._applySlots();
   }
 
@@ -1268,6 +1292,131 @@ class PlayHub {
         this._go('teamselect');
         break;
       }
+      case 'practice': {
+        const pool = getTeamIdsForDivisions(this.settings.enabledDivisions);
+        const validSet = new Set(this.teamList);
+        const away = validSet.has(m.ts.away) ? m.ts.away : (pool[0] || 'buckland');
+        const home = (validSet.has(m.ts.home) && m.ts.home !== away) ? m.ts.home : (pool.find(k => k !== away) || 'rivendell');
+        m.ts = { mode: 'practice', away, home, locked: false, allowedSides: ['left', 'right'], title: 'Practice Mode' };
+        // Auto-assign the first connected human controller to Away ('left') if nobody has picked a side yet,
+        // and default the opposing team to Goalie Only (all 3 skaters deactivated) out of the box!
+        const activeDevs = Array.from(this.devices.values()).filter(d => d && d.connected !== false);
+        const anySide = activeDevs.some(d => d.side);
+        if (!anySide && activeDevs.length > 0) {
+          const pref = activeDevs.find(d => d.kind !== 'keyboard') || activeDevs[0];
+          if (pref) pref.side = 'left';
+        }
+        if (!m.practiceSetup.initialized) {
+          const hasLeft = activeDevs.some(d => d.side === 'left');
+          const hasRight = activeDevs.some(d => d.side === 'right');
+          const oppSide = (!hasLeft && hasRight) ? 'left' : 'right';
+          const mySide = oppSide === 'right' ? 'left' : 'right';
+          const oppSkaters = this._rosterFor(oppSide).filter(p => !p.isGoalie).map(p => p.idx);
+          m.practiceSetup.inactive = { [mySide]: [], [oppSide]: oppSkaters };
+          m.practiceSetup.initialized = true;
+        }
+        this._applySlots();
+        this._go('teamselect');
+        break;
+      }
+      case 'togglePracticePlayer': {
+        const [side, idxS] = String(arg || '').split('|');
+        const idx = Number(idxS);
+        if ((side !== 'left' && side !== 'right') || !Number.isFinite(idx)) break;
+        const cur = Array.isArray(m.practiceSetup.inactive[side]) ? [...m.practiceSetup.inactive[side]] : [];
+        const pos = cur.indexOf(idx);
+        if (pos >= 0) cur.splice(pos, 1);
+        else cur.push(idx);
+        cur.sort((a, b) => a - b);
+        m.practiceSetup.inactive[side] = cur;
+        for (const d of this.devices.values()) {
+          if (d.side === side && d.lockIdx === idx && cur.includes(idx)) d.lockIdx = null;
+        }
+        this._applySlots();
+        if (this.match && this.match.kind === 'practice' && typeof this.api.applyPracticeActivation === 'function') {
+          this.api.applyPracticeActivation(m.practiceSetup.inactive);
+        }
+        break;
+      }
+      case 'setPracticePreset': {
+        const [side, preset] = String(arg || '').split('|');
+        if (side !== 'left' && side !== 'right') break;
+        const roster = this._rosterFor(side);
+        const skaters = roster.filter(p => !p.isGoalie);
+        let nextOff = [];
+        if (preset === 'goalieOnly') {
+          nextOff = skaters.map(p => p.idx);
+        } else if (preset === 'oneDef') {
+          const keep = skaters.find(p => p.role === 'D') || skaters[skaters.length - 1];
+          nextOff = skaters.filter(p => p !== keep).map(p => p.idx);
+        } else if (preset === 'twoSkaters') {
+          const drop = skaters.find(p => p.role === 'C') || skaters[0];
+          nextOff = drop ? [drop.idx] : [];
+        } else if (preset === 'emptyNet') {
+          nextOff = roster.map(p => p.idx);
+        } else {
+          // 'full'
+          nextOff = [];
+        }
+        m.practiceSetup.inactive[side] = nextOff;
+        for (const d of this.devices.values()) {
+          if (d.side === side && d.lockIdx != null && nextOff.includes(d.lockIdx)) d.lockIdx = null;
+        }
+        this._applySlots();
+        if (this.match && this.match.kind === 'practice' && typeof this.api.applyPracticeActivation === 'function') {
+          this.api.applyPracticeActivation(m.practiceSetup.inactive);
+        }
+        break;
+      }
+      case 'togglePracticeClock': {
+        m.practiceSetup.freeClock = !m.practiceSetup.freeClock;
+        if (this.match && this.match.kind === 'practice' && this.state && this.state.gameRules) {
+          this.state.gameRules.freePracticeClock = Boolean(m.practiceSetup.freeClock);
+          if (typeof this.api.syncPracticeHud === 'function') this.api.syncPracticeHud();
+        }
+        break;
+      }
+      case 'togglePracticePenalties': {
+        m.practiceSetup.noPenalties = !m.practiceSetup.noPenalties;
+        if (this.match && this.match.kind === 'practice' && this.state && this.state.gameRules) {
+          this.state.gameRules.noPenalties = Boolean(m.practiceSetup.noPenalties);
+        }
+        break;
+      }
+      case 'cyclePracticeCraziness': {
+        const cur = Number(m.practiceSetup.craziness) || 0;
+        const next = (cur + 1) % 3;
+        m.practiceSetup.craziness = next;
+        if (this.match && this.match.kind === 'practice' && this.state) {
+          this.state.craziness = next;
+          if (this.state.gameRules) this.state.gameRules.craziness = next;
+          if (next < 2) this.state.ringDudes = null;
+          if (typeof this.api.syncCrazinessUi === 'function') this.api.syncCrazinessUi(next);
+        }
+        break;
+      }
+      case 'practiceGivePuck': {
+        if (this.match && this.match.kind === 'practice' && typeof this.api.practiceGivePuck === 'function') {
+          const humanDev = Array.from(this.devices.values()).find(d => d && d.connected !== false && d.side);
+          this.api.practiceGivePuck(humanDev ? humanDev.side : 'left');
+          this._resume();
+        }
+        break;
+      }
+      case 'practiceFaceoff': {
+        if (this.match && this.match.kind === 'practice' && typeof this.api.practiceFaceoff === 'function') {
+          this.api.practiceFaceoff();
+          this._resume();
+        }
+        break;
+      }
+      case 'practiceResetScore': {
+        if (this.match && this.match.kind === 'practice' && typeof this.api.practiceResetScore === 'function') {
+          this.api.practiceResetScore();
+          this._resume();
+        }
+        break;
+      }
       case 'toggleDivMenu':
         m.divMenuOpen = !m.divMenuOpen;
         break;
@@ -1335,6 +1484,12 @@ class PlayHub {
       case 'swapTeams':
         if (m.ts.locked) break;
         [m.ts.away, m.ts.home] = [m.ts.home, m.ts.away];
+        if (m.ts.mode === 'practice') {
+          [m.practiceSetup.inactive.left, m.practiceSetup.inactive.right] = [
+            m.practiceSetup.inactive.right || [],
+            m.practiceSetup.inactive.left || []
+          ];
+        }
         for (const d of this.devices.values()) if (d.side) { d.side = d.side === 'left' ? 'right' : 'left'; d.lockIdx = null; }
         this._applySlots();
         break;
@@ -1602,7 +1757,7 @@ class PlayHub {
         break;
       }
       case 'continue': this._continueAfterGame(); break;
-      case 'rematch': if (this.match && this.match.kind === 'exhibition') this._startMatch(); break;
+      case 'rematch': if (this.match && (this.match.kind === 'exhibition' || this.match.kind === 'practice')) this._startMatch(); break;
       default:
     }
     this.dirty = true;
@@ -1698,9 +1853,30 @@ class PlayHub {
     const m = this.model;
     if (m.ts.midGame && this.match) {
       m.ts.midGame = false;
-      this._applySlots();
-      this._resume();
-      return;
+      if (this.match.kind === 'practice') {
+        const sameTeams = this.match.awayKey === m.ts.away && this.match.homeKey === m.ts.home;
+        if (sameTeams) {
+          const ps = m.practiceSetup || {};
+          if (typeof this.api.applyPracticeActivation === 'function' && ps.inactive) {
+            this.api.applyPracticeActivation(ps.inactive);
+          }
+          if (this.state && this.state.gameRules) {
+            this.state.gameRules.freePracticeClock = Boolean(ps.freeClock);
+            this.state.gameRules.noPenalties = Boolean(ps.noPenalties);
+            this.state.craziness = Number(ps.craziness) || 0;
+            this.state.gameRules.craziness = this.state.craziness;
+            if (typeof this.api.syncPracticeHud === 'function') this.api.syncPracticeHud();
+          }
+          this._applySlots();
+          this._resume();
+          return;
+        }
+        // User swapped or picked a new team mid-practice -> seamlessly relaunch Practice Mode with new teams!
+      } else {
+        this._applySlots();
+        this._resume();
+        return;
+      }
     }
     let config;
     let kind = 'exhibition';
@@ -1713,6 +1889,29 @@ class PlayHub {
       if (this.save.kind === 'playoffs') config.rules.overtime = true;
       kind = this.save.kind;
       gameId = game.id;
+    } else if (m.ts.mode === 'practice') {
+      kind = 'practice';
+      const ps = m.practiceSetup || { inactive: { left: [], right: [0, 1, 2] }, freeClock: true, noPenalties: true, craziness: 0 };
+      const baseRules = this._rulesFromSettings({ craziness: ps.craziness ?? 0 });
+      config = {
+        away: this.api.getTeamObj(m.ts.away),
+        home: this.api.getTeamObj(m.ts.home),
+        rules: {
+          ...baseRules,
+          freePracticeClock: Boolean(ps.freeClock),
+          noPenalties: Boolean(ps.noPenalties)
+        },
+        practice: {
+          enabled: true,
+          inactive: {
+            left: [...((ps.inactive && ps.inactive.left) || [])],
+            right: [...((ps.inactive && ps.inactive.right) || [])]
+          },
+          freeClock: Boolean(ps.freeClock),
+          noPenalties: Boolean(ps.noPenalties)
+        },
+        meta: { seriesBanner: 'Practice Mode' }
+      };
     } else {
       config = {
         away: this.api.getTeamObj(m.ts.away),
@@ -1724,7 +1923,15 @@ class PlayHub {
     const anyAssignedBeforeLaunch = Array.from(this.devices.values()).some(d => d.side);
     const isSpectated = Boolean(m.ts.spectateOnly || !anyAssignedBeforeLaunch);
     this.api.setHubContinueVisible(false);
-    this.match = { kind, gameId, saveSlug: this.save ? this.save.slug : null, config, spectated: isSpectated };
+    this.match = {
+      kind,
+      gameId,
+      awayKey: m.ts.away,
+      homeKey: m.ts.home,
+      saveSlug: this.save ? this.save.slug : null,
+      config,
+      spectated: isSpectated
+    };
     this._applyPresentationSettings();
     this._applySlots();
     this.encoder.reset();
@@ -1751,7 +1958,8 @@ class PlayHub {
     const { pregame, replay, cutscenes } = this.api;
     if (!this._savedPresentation) this._savedPresentation = { pregame: pregame.enabled, replay: replay.enabled, cutscenes: cutscenes.enabled };
     const online = this.isOnlineHost && this.guestCount > 0;
-    pregame.enabled = !online && this.settings.pregame;
+    const isPractice = Boolean(this.match && this.match.kind === 'practice');
+    pregame.enabled = !online && !isPractice && this.settings.pregame;
     // Replays & cutscenes are streamed to guests (host sends its render-state), so keep them online.
     replay.enabled = this.settings.replays;
     cutscenes.enabled = this.settings.cutscenes;
@@ -1818,7 +2026,10 @@ class PlayHub {
         this._toast('Could not record result: ' + e.message, 'warn');
       }
     }
-    this.api.setHubContinueVisible(true, match.kind === 'exhibition' ? 'Back to Play Menu' : 'Continue to League Hub ▸');
+    const continueLabel = match.kind === 'practice'
+      ? 'Back to Practice Setup'
+      : (match.kind === 'exhibition' ? 'Back to Play Menu' : 'Continue to League Hub ▸');
+    this.api.setHubContinueVisible(true, continueLabel);
     this.dirty = true;
   }
 
@@ -2852,9 +3063,11 @@ class PlayHub {
     const m = this.model;
     return {
       ...m,
+      matchKind: this.match ? this.match.kind : null,
       devices: this.deviceOrder.map(k => this.devices.get(k)).filter(Boolean).map(d => this._deviceView(d)),
       settings: this.settings,
       hostName: this.playerName,
+      tsRoster: { left: this._rosterFor('left'), right: this._rosterFor('right') },
       tsSkaters: { left: this._skatersFor('left'), right: this._skatersFor('right') },
       tsTeams: { left: this._teamSelectSummary('left'), right: this._teamSelectSummary('right') },
       backend: this.store.backend
@@ -3263,6 +3476,7 @@ class PlayHub {
       <div class="ph-home">
         <div class="ph-home-grid">
           ${this._btn('<span class="ph-big">Exhibition</span><span class="ph-desc">Quick game — pick teams & sides</span>', 'exhibition', '', 'ph-tile ph-tile-ex')}
+          ${this._btn('<span class="ph-big">Practice</span><span class="ph-desc">Passing &amp; shooting drills — activate or deactivate any player</span>', 'practice', '', 'ph-tile ph-tile-practice')}
           ${this._btn('<span class="ph-big">New Franchise</span><span class="ph-desc">Multi-season league, playoffs &amp; Fantasy Draft</span>', 'newSeason', '', 'ph-tile ph-tile-season')}
           ${this._btn('<span class="ph-big">New Playoffs</span><span class="ph-desc">Standalone bracket of best-of series</span>', 'newPlayoffs', '', 'ph-tile ph-tile-po')}
           ${this._btn('<span class="ph-big">Load Save</span><span class="ph-desc">Continue Franchise, playoffs or manage backups</span>', 'savesList', '', 'ph-tile ph-tile-load')}
@@ -3295,6 +3509,7 @@ class PlayHub {
     const lockMap = new Map(devs.filter(d => d.lockIdx != null).map(d => [d.lockIdx, d]));
     const goalie = tsInfo.goalie;
     const primaryColor = tsInfo.primaryColor || '#38bdf8';
+    const isPractice = Boolean(m.ts && m.ts.mode === 'practice');
     const fmtRating = v => {
       const n = Number(v);
       if (!Number.isFinite(n)) return '—';
@@ -3306,6 +3521,56 @@ class PlayHub {
       ['Defense', tsInfo.defense],
       ['Goaltending', tsInfo.goaltending]
     ];
+
+    let rosterHtml = '';
+    if (isPractice) {
+      const roster = (m.tsRoster && m.tsRoster[side]) || this._rosterFor(side);
+      const offArr = (m.practiceSetup && m.practiceSetup.inactive && m.practiceSetup.inactive[side]) || [];
+      const offSet = new Set(offArr);
+      const activeSkaters = roster.filter(p => !p.isGoalie && !offSet.has(p.idx)).length;
+      const goalieActive = roster.some(p => p.isGoalie && !offSet.has(p.idx));
+      const lineupSummary = activeSkaters === 0 && goalieActive
+        ? 'Goalie Only'
+        : (activeSkaters === 0 && !goalieActive
+            ? 'Empty Net (0 On Ice)'
+            : `${activeSkaters} Skater${activeSkaters === 1 ? '' : 's'}${goalieActive ? ' + Goalie' : ' (Empty Net)'}`);
+      rosterHtml = `
+        <div class="ph-prac-head">
+          <span>On Ice: ${esc(lineupSummary)}</span>
+          <small>Click player to toggle</small>
+        </div>
+        <div class="ph-roster">
+          ${roster.map(p => {
+            const isOff = offSet.has(p.idx);
+            const d = !p.isGoalie ? lockMap.get(p.idx) : null;
+            return `<button type="button" class="ph-prac-row ${isOff ? 'ph-prac-off' : ''}" data-nav data-act="togglePracticePlayer" data-arg="${side}|${p.idx}">
+              ${d && !isOff ? `<span class="ph-lockpill" style="background:${d.color}">${esc(d.label)}</span>` : ''}
+              <b>#${esc(p.num)}</b>
+              <span class="ph-pname">${esc(p.name)}</span>
+              <span class="ph-povr">${esc(fmtRating(p.overall))}</span>
+              <em>${esc(p.isGoalie ? 'G' : p.role)}</em>
+              <span class="ph-prac-badge">${isOff ? '✕ Off Ice' : '✓ Active'}</span>
+            </button>`;
+          }).join('')}
+        </div>
+        <div class="ph-prac-presets">
+          <button type="button" class="ph-prac-preset" data-nav data-act="setPracticePreset" data-arg="${side}|goalieOnly" title="Deactivate skaters, keep only Goalie">🥅 Goalie Only</button>
+          <button type="button" class="ph-prac-preset" data-nav data-act="setPracticePreset" data-arg="${side}|oneDef" title="1 Defender + Goalie">🛡 1 + G</button>
+          <button type="button" class="ph-prac-preset" data-nav data-act="setPracticePreset" data-arg="${side}|twoSkaters" title="2 Skaters + Goalie">⚔️ 2 + G</button>
+          <button type="button" class="ph-prac-preset" data-nav data-act="setPracticePreset" data-arg="${side}|full" title="Activate full team (3 Skaters + Goalie)">🏒 Full</button>
+          <button type="button" class="ph-prac-preset" data-nav data-act="setPracticePreset" data-arg="${side}|emptyNet" title="Deactivate all players including Goalie">⭕ Empty Net</button>
+        </div>`;
+    } else {
+      rosterHtml = `
+        <ul class="ph-roster">
+          ${skaters.map(s => {
+            const d = lockMap.get(s.idx);
+            return `<li>${d ? `<span class="ph-lockpill" style="background:${d.color}">${esc(d.label)}</span>` : ''}<b>#${esc(s.num)}</b> <span class="ph-pname">${esc(s.name)}</span> <span class="ph-povr">${esc(fmtRating(s.overall))}</span> <em>${esc(s.role)}</em></li>`;
+          }).join('')}
+          ${goalie ? `<li class="ph-goalie"><b>#${esc(goalie.num)}</b> <span class="ph-pname">${esc(goalie.name)}</span> <span class="ph-povr">${esc(fmtRating(goalie.overall))}</span> <em>G • AI</em></li>` : ''}
+        </ul>`;
+    }
+
     return `
       <div class="ph-team ph-team-${side}">
         <div class="ph-venue">${side === 'left' ? 'AWAY' : 'HOME'}</div>
@@ -3323,13 +3588,7 @@ class PlayHub {
               <b class="ph-skill-val">${esc(fmtRating(val))}</b>
             </div>`).join('')}
         </div>
-        <ul class="ph-roster">
-          ${skaters.map(s => {
-            const d = lockMap.get(s.idx);
-            return `<li>${d ? `<span class="ph-lockpill" style="background:${d.color}">${esc(d.label)}</span>` : ''}<b>#${esc(s.num)}</b> <span class="ph-pname">${esc(s.name)}</span> <span class="ph-povr">${esc(fmtRating(s.overall))}</span> <em>${esc(s.role)}</em></li>`;
-          }).join('')}
-          ${goalie ? `<li class="ph-goalie"><b>#${esc(goalie.num)}</b> <span class="ph-pname">${esc(goalie.name)}</span> <span class="ph-povr">${esc(fmtRating(goalie.overall))}</span> <em>G • AI</em></li>` : ''}
-        </ul>
+        ${rosterHtml}
         <div class="ph-chips">${devs.map(d => this._renderChip(d)).join('') || `<div class="ph-chip-empty">${Array.isArray(m.ts && m.ts.allowedSides) && !m.ts.allowedSides.includes(side) ? '🤖 CPU Team (Franchise locked)' : 'CPU controlled'}</div>`}</div>
       </div>`;
   }
@@ -3370,15 +3629,28 @@ class PlayHub {
     this._chipSk = m.tsSkaters || {};
     this._chipDevices = m.devices || [];
     this._chipAllowedSides = Array.isArray(m.ts && m.ts.allowedSides) ? m.ts.allowedSides : ['left', 'right'];
+    const isPractice = Boolean(m.ts && m.ts.mode === 'practice');
+    const ps = m.practiceSetup || { freeClock: true, noPenalties: true, craziness: 0 };
     const isSpectateOnly = Boolean((m.ts && m.ts.spectateOnly) || this._chipAllowedSides.length === 0);
     const unassigned = (m.devices || []).filter(d => !d.side);
     const editName = this._editablePlayerName();
     const startLabel = m.ts.midGame
-      ? (isSpectateOnly ? '▶ Back to Spectating' : '▶ Back to the game')
-      : (isSpectateOnly ? '👁 Start Spectating' : '🏒 Drop the Puck');
+      ? (isPractice ? '▶ Back to Practice' : (isSpectateOnly ? '▶ Back to Spectating' : '▶ Back to the game'))
+      : (isPractice ? '🏒 Start Practice' : (isSpectateOnly ? '👁 Start Spectating' : '🏒 Drop the Puck'));
+    const titleText = isPractice
+      ? (m.ts.midGame ? 'Practice Mode — Activate / Deactivate Players & Sides' : 'Practice Mode — Pick Teams & Activate / Deactivate Any Player')
+      : `${m.ts.title || 'Exhibition'}${m.ts.midGame ? ' — change sides / locked players' : ''}`;
+    const gameLenLbl = (GAME_LENGTHS[(m.settings || this.settings).gameLength] || GAME_LENGTHS.broadcast20).label;
+    const ruleButtons = isPractice
+      ? `${this._btn(ps.freeClock ? '⏱ Clock: ∞ Endless Free Practice' : `⏱ Clock: Timed (${esc(gameLenLbl)})`, 'togglePracticeClock')}
+         ${ps.freeClock ? '' : this._btn(`⏲ Period format: ${esc(gameLenLbl)}`, 'setting', 'gameLength')}
+         ${this._btn(`⚖️ Penalties: ${ps.noPenalties ? 'Off (Free Practice)' : 'On (7:00 Rules)'}`, 'togglePracticePenalties')}
+         ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[ps.craziness ?? 0])}`, 'cyclePracticeCraziness')}`
+      : `${this._btn(`⏱ ${esc(gameLenLbl)}`, 'setting', 'gameLength')}
+         ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}`;
     return `
       <div class="ph-ts">
-        <div class="ph-ts-title">${esc(m.ts.title || 'Exhibition')}${m.ts.midGame ? ' — change sides / locked players' : ''}</div>
+        <div class="ph-ts-title">${esc(titleText)}</div>
         <div class="ph-ts-grid">
           ${this._renderTeamPanel(m, 'left')}
           <div class="ph-ts-center">
@@ -3391,8 +3663,7 @@ class PlayHub {
             <div class="ph-ts-actions">
               ${this._btn(startLabel, 'startMatch', '', 'ph-primary')}
               ${m.ts.locked ? '' : this._btn('⇄ Swap teams', 'swapTeams')}
-              ${this._btn(`⏱ ${esc((GAME_LENGTHS[(m.settings || this.settings).gameLength] || GAME_LENGTHS.broadcast20).label)}`, 'setting', 'gameLength')}
-              ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}
+              ${ruleButtons}
               ${this._btn('Back', 'back')}
             </div>
           </div>
@@ -4249,19 +4520,28 @@ class PlayHub {
     const musicOn = Boolean(sfx && sfx.enabled && sfx.musicEnabled);
     const trackTitle = (sfx && typeof sfx.getCurrentMenuTrackTitle === 'function') ? sfx.getCurrentMenuTrackTitle() : 'Kingdoms on Ice';
     const isFs = Boolean(typeof document !== 'undefined' && document.fullscreenElement);
+    const isPractice = Boolean((m && m.matchKind === 'practice') || (this.match && this.match.kind === 'practice'));
+    const ps = (m && m.practiceSetup) || this.model.practiceSetup || { freeClock: true, noPenalties: true, craziness: 0 };
     return `
       <div class="ph-pause">
-        <h2>Paused</h2>
+        <h2>${isPractice ? 'Practice Paused' : 'Paused'}</h2>
         <div class="ph-col-narrow">
           ${this._btn('▶ Resume', 'resume', '', 'ph-primary')}
+          ${isPractice ? this._btn('👥 Activate / Deactivate Players &amp; Teams', 'changeControls') : ''}
+          ${isPractice ? this._btn('🎯 Give My Team the Puck', 'practiceGivePuck') : ''}
+          ${isPractice ? this._btn('🏒 Center Ice Faceoff', 'practiceFaceoff') : ''}
+          ${isPractice ? this._btn('🔄 Reset Score &amp; Shots (0–0)', 'practiceResetScore') : ''}
           ${this._btn(isFs ? '✕ Exit Full Screen' : '⛶ Full Screen', 'toggleFullscreen')}
           ${this._btn(`🖥 Screen: ${localImm ? 'Full Arena + Score Overlay' : 'Classic Panels'}`, 'toggleImmersive')}
           ${this._btn(`🎙 Commentary: ${esc(localBooth)}`, 'cycleBooth')}
           ${this._btn(`🎵 Menu Music: ${musicOn ? `On (${esc(trackTitle)})` : 'Off'}`, 'toggleMenuMusic')}
-          ${this._btn('🎮 Change sides / locked players', 'changeControls')}
+          ${isPractice ? '' : this._btn('🎮 Change sides / locked players', 'changeControls')}
           ${this._btn(`🎥 Camera: ${esc((m.settings || this.settings).camera)}`, 'setting', 'camera')}
-          ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}
-          ${this._btn('⏩ Sim to end of game', 'simToEnd')}
+          ${isPractice
+            ? `${this._btn(`⚖️ Penalties: ${ps.noPenalties ? 'Off' : 'On'}`, 'togglePracticePenalties')}
+               ${this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[ps.craziness ?? 0])}`, 'cyclePracticeCraziness')}`
+            : this._btn(`🤪 Craziness: ${esc(CRAZINESS_SHORT[(m.settings || this.settings).craziness ?? 2])}`, 'setting', 'craziness')}
+          ${isPractice && ps.freeClock ? '' : this._btn('⏩ Sim to end of game', 'simToEnd')}
           ${this._btn('✖ Quit to menu', 'quitMatch', '', 'ph-danger')}
         </div>
         <div class="ph-controls ph-controls-compact">

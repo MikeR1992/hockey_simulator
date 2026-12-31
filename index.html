@@ -33,7 +33,7 @@
     <!-- Play Hub: playable game (controllers, seasons, playoffs, LAN multiplayer) -->
     <button id="btnOpenPlayHub" class="play-hub-launch" type="button">
       <span class="phl-icon">🎮</span>
-      <span class="phl-text"><strong>PLAY</strong><em>Exhibition • Franchise • Fantasy Draft • Playoffs • Xbox controllers • Play with friends (Radmin/LAN)</em></span>
+      <span class="phl-text"><strong>PLAY</strong><em>Exhibition • Practice Mode • Franchise • Fantasy Draft • Playoffs • Xbox controllers • Play with friends (Radmin/LAN)</em></span>
       <span class="phl-go">▶</span>
     </button>
     <aside id="classicJoinHint" class="classic-join-hint">
@@ -123,8 +123,18 @@
         <button id="btnStartGameMode" class="btn-lg btn-success">Drop the Puck — Play 3-Period Game</button>
       </div>
 
-      <!-- Option 2: Test / Sandbox Mode + Graphics Settings -->
+      <!-- Option 2: Practice Mode + Test / Sandbox Mode + Graphics Settings -->
       <div style="display:flex; flex-direction:column; gap:16px">
+        <div class="menu-card">
+          <div style="display:flex; flex-direction:column; gap:10px">
+            <h2>Practice Mode <span class="menu-pill" style="background:rgba(20,184,166,0.18); border-color:rgba(45,212,191,0.45); color:#5eead4">Custom Lineups &amp; Drills</span></h2>
+            <p style="margin:0; color:#94a3b8; font-size:0.84rem; line-height:1.5">
+              Pick any two teams and activate or deactivate each individual player — skate 3-on-0 against just a goalie to practice passing and shooting, drill 3-on-1 or 2-on-1 rushes, or shoot on an empty net!
+            </p>
+          </div>
+          <button id="btnStartPracticeMode" class="btn-lg btn-success" style="background:linear-gradient(135deg,#0d9488,#0f766e)">Launch Practice Mode</button>
+        </div>
+
         <div class="menu-card" style="flex:1">
           <div style="display:flex; flex-direction:column; gap:10px">
             <h2>Test Mode <span class="menu-pill" style="background:rgba(16,185,129,0.18); border-color:rgba(52,211,153,0.45); color:#6ee7b7">AI &amp; Physics Lab</span></h2>
@@ -1146,10 +1156,143 @@
     }
 
     function updateRosterSubtitles() {
-      const leftNames = state.players.filter(p => p.team === 'left').map(p => p.name).join(' • ');
-      const rightNames = state.players.filter(p => p.team === 'right').map(p => p.name).join(' • ');
-      document.getElementById('rosterSubLeft').textContent = leftNames;
-      document.getElementById('rosterSubRight').textContent = rightNames;
+      const fmtList = side => {
+        const active = state.players.filter(p => p.team === side && !p.practiceInactive).map(p => p.name);
+        return active.length > 0 ? active.join(' • ') : '(Empty Net — No Active Players)';
+      };
+      document.getElementById('rosterSubLeft').textContent = fmtList('left');
+      document.getElementById('rosterSubRight').textContent = fmtList('right');
+    }
+
+    function applyPracticeActivation(inactiveMap = {}, silent = false) {
+      for (const side of ['left', 'right']) {
+        const offSet = new Set(Array.isArray(inactiveMap && inactiveMap[side]) ? inactiveMap[side].map(Number) : []);
+        const sidePlayers = state.players.filter(p => p.team === side && !p.isRingDude);
+        sidePlayers.forEach((p, idx) => {
+          const wasOff = Boolean(p.practiceInactive);
+          const nowOff = offSet.has(idx);
+          if (nowOff && !wasOff) {
+            // Release puck in-place on the ice BEFORE parking player off-ice!
+            if (state.puck && state.puck.owner === p) {
+              state.puck.x = Math.max(4, Math.min(RINK.W - 4, p.x));
+              state.puck.y = Math.max(4, Math.min(RINK.H - 4, p.y));
+              state.puck.z = 0;
+              state.puck.vx = 0;
+              state.puck.vy = 0;
+              state.puck.vz = 0;
+              state.puck.owner = null;
+            }
+            p.practiceInactive = true;
+            p.humanCtrl = null;
+            p.penaltyState = null;
+            p.penaltyClock = 0;
+            p.knockdownTimer = 0;
+            p.slapWindupTimer = 0;
+            p.x = isLeftSide(p.team) ? 75.0 : 125.0;
+            p.y = -22.0;
+            p.vx = 0;
+            p.vy = 0;
+          } else if (!nowOff && wasOff) {
+            p.practiceInactive = false;
+            p.vx = 0;
+            p.vy = 0;
+            p.facing = isLeftSide(p.team) ? 0 : Math.PI;
+            if (p.isGoalie) {
+              p.x = isLeftSide(p.team) ? 16.5 : 183.5;
+              p.y = 50.0;
+            } else {
+              p.x = isLeftSide(p.team) ? (72.0 + idx * 7.5) : (128.0 - idx * 7.5);
+              p.y = 9.0 + idx * 4.0;
+            }
+            p.targetX = p.x;
+            p.targetY = p.y;
+          } else {
+            p.practiceInactive = nowOff;
+          }
+        });
+      }
+      if (state.phase === 'faceoff') {
+        applyPenaltyFaceoffOverrides(state);
+      }
+      const sel = state.players.find(p => p.id === state.selectedId);
+      if (!sel || sel.practiceInactive) {
+        const firstActive = state.players.find(p => !p.practiceInactive) || state.players[0];
+        state.selectedId = firstActive ? firstActive.id : null;
+      }
+      updateRosterSubtitles();
+      if (!silent) {
+        renderRosterPills();
+        renderInspectorSliders();
+        updateUI(true);
+      }
+    }
+
+    function practiceGivePuck(preferredSide = 'left') {
+      cutscenes.cancel();
+      replay.reset();
+      const pickForSide = s => {
+        const human = state.players.find(p => p.team === s && !p.isGoalie && !isPlayerUnavailable(p) && p.humanCtrl);
+        if (human) return human;
+        return state.players.find(p => p.team === s && !p.isGoalie && !isPlayerUnavailable(p)) || null;
+      };
+      const carrier = pickForSide(preferredSide) || pickForSide(preferredSide === 'left' ? 'right' : 'left');
+      if (carrier) {
+        carrier.pickupCooldown = 0;
+        carrier.knockdownTimer = 0;
+        state.puck.owner = carrier;
+        state.puck.x = carrier.x;
+        state.puck.y = carrier.y;
+        state.puck.z = 0;
+        state.puck.vx = carrier.vx || 0;
+        state.puck.vy = carrier.vy || 0;
+        state.puck.vz = 0;
+        state.puck.isShot = false;
+        state.puck.isSlapshot = false;
+        state.puck.passTargetId = null;
+        state.puck.lastTouchTeam = carrier.team;
+        state.puck.assistTeam = carrier.team;
+        state.puck.assistChain = [carrier.id];
+        state.phase = 'play';
+        state.phaseTimer = 0;
+        onLog(`Practice drill: puck handed to ${carrier.name}!`, carrier.team, false);
+      } else {
+        Object.assign(state.puck, {
+          x: 100, y: 50, z: 0, vx: 0, vy: 0, vz: 0, owner: null, isShot: false, isSlapshot: false
+        });
+        state.phase = 'play';
+        state.phaseTimer = 0;
+      }
+      updateUI(true);
+    }
+
+    function practiceFaceoff() {
+      cutscenes.cancel();
+      replay.reset();
+      setupFaceoff(FACEOFF_DOTS.center);
+      updateUI(true);
+    }
+
+    function practiceResetScore() {
+      cutscenes.cancel();
+      replay.reset();
+      state.score = { left: 0, right: 0 };
+      state.stats = {
+        sog: { left: 0, right: 0 },
+        passes: { left: 0, right: 0 },
+        steals: { left: 0, right: 0 },
+        hits: { left: 0, right: 0 },
+        pim: { left: 0, right: 0 }
+      };
+      state.currentPeriodGoals = { left: 0, right: 0 };
+      state.currentPeriodShots = { left: 0, right: 0 };
+      state.practiceElapsed = 0;
+      for (const p of state.players) {
+        p.gameStats = null;
+        ensurePlayerGameStats(p);
+      }
+      setupFaceoff(FACEOFF_DOTS.center);
+      onLog('Practice scoreboard & shots reset to 0–0!', null, true);
+      updateUI(true);
     }
 
     function applySelectedRatingPreset(logChange = true) {
@@ -1205,6 +1348,7 @@
       state.pendingFinalAfterGoal = false;
       state.clockRate = clockRate;
       state.clock = initialClockSec;
+      state.practiceElapsed = 0;
       state.currentPeriodGoals = { left: 0, right: 0 };
       state.currentPeriodShots = { left: 0, right: 0 };
       state.periodHistory = [];
@@ -1246,9 +1390,12 @@
     }
 
     function onLog(text, side = null, isHighlight = false) {
-      const timePrefix = appMode === 'game'
-        ? `${getShortPeriodCode(state.period, state.gameRules.regulationPeriods)} ${formatClockMMSS(state.clock)}`
-        : formatClockMMSS(state.clock);
+      const isFreePrac = Boolean(state.isPracticeMode && state.gameRules && state.gameRules.freePracticeClock);
+      const timePrefix = isFreePrac
+        ? `PRAC ${formatClockMMSS(state.practiceElapsed || 0)}`
+        : (appMode === 'game'
+            ? `${getShortPeriodCode(state.period, state.gameRules.regulationPeriods)} ${formatClockMMSS(state.clock)}`
+            : formatClockMMSS(state.clock));
       let dotColor = '#94a3b8';
       if (side) {
         const tKey = isLeftSide(side) ? state.matchup.left : state.matchup.right;
@@ -1337,7 +1484,7 @@
       commentary.onGameFinal(state, resultSnap);
       updateUI(true);
 
-      if (!isFastSimming && cutscenes.enabled && viewMode !== '2d' && renderer3d) {
+      if (!state.isPracticeMode && !isFastSimming && cutscenes.enabled && viewMode !== '2d' && renderer3d) {
         replay.cancelAll();
         const started = cutscenes.trigger(state, {
           kind: 'postgame_locker',
@@ -1635,7 +1782,9 @@
         const pal = TEAM_PALETTES[p.teamId] || TEAM_PALETTES.blue;
         const ovr = getCurrentOverall(p);
         const borderCss = pal.pillBorder && pal.pillBorder !== 'transparent' ? `1px solid ${pal.pillBorder}` : 'none';
-        return `<button data-pid="${p.id}" class="pill-btn ${p.id === state.selectedId ? 'active' : ''}" style="background:${pal.hex}; color:${pal.textHex}; border:${borderCss}">#${p.num} ${p.name} (${p.role}•${ovr})</button>`;
+        const offStyle = p.practiceInactive ? ';opacity:0.42;text-decoration:line-through' : '';
+        const offTag = p.practiceInactive ? ' • OFF' : '';
+        return `<button data-pid="${p.id}" class="pill-btn ${p.id === state.selectedId ? 'active' : ''}" style="background:${pal.hex}; color:${pal.textHex}; border:${borderCss}${offStyle}">#${p.num} ${p.name} (${p.role}•${ovr}${offTag})</button>`;
       }).join('');
       wrap.querySelectorAll('button').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1786,7 +1935,10 @@
       if (force) {
         for (const k of Object.keys(uiCache)) delete uiCache[k];
       }
-      const clockStr = formatClockMMSS(state.clock);
+      const isFreePrac = Boolean(state.isPracticeMode && state.gameRules && state.gameRules.freePracticeClock);
+      const clockStr = isFreePrac
+        ? `∞ ${formatClockMMSS(state.practiceElapsed || 0)}`
+        : formatClockMMSS(state.clock);
       setTextIfChanged('scoreLeft', state.score.left);
       setTextIfChanged('scoreRight', state.score.right);
       setTextIfChanged('sogLeft', state.stats.sog.left);
@@ -1805,11 +1957,15 @@
       setTextIfChanged('hudClock', clockStr);
 
       let shortPeriodLbl = 'TEST';
-      if (appMode === 'game') {
+      if (state.isPracticeMode && isFreePrac) {
+        setTextIfChanged('periodBadge', 'PRACTICE MODE');
+        shortPeriodLbl = 'PRAC';
+        setTextIfChanged('periodSplits', `PRACTICE: ${state.score.left}-${state.score.right}`);
+      } else if (appMode === 'game') {
         const reg = state.gameRules.regulationPeriods || 3;
         const pLbl = pregame.isActive
           ? 'PRE-GAME SHOW'
-          : (state.phase === 'final' ? state.statusText : getPeriodLabel(state.period, reg));
+          : (state.phase === 'final' ? state.statusText : (state.isPracticeMode ? `PRACTICE • ${getPeriodLabel(state.period, reg)}` : getPeriodLabel(state.period, reg)));
         setTextIfChanged('periodBadge', pLbl);
         shortPeriodLbl = pregame.isActive
           ? 'WARMUP'
@@ -1827,10 +1983,21 @@
 
       const leftActiveCnt = state.players.filter(pl => isLeftSide(pl.team) && !pl.isGoalie && !isPlayerUnavailable(pl)).length;
       const rightActiveCnt = state.players.filter(pl => !isLeftSide(pl.team) && !pl.isGoalie && !isPlayerUnavailable(pl)).length;
+      const leftGoalieActive = state.players.some(pl => isLeftSide(pl.team) && pl.isGoalie && !isPlayerUnavailable(pl));
+      const rightGoalieActive = state.players.some(pl => !isLeftSide(pl.team) && pl.isGoalie && !isPlayerUnavailable(pl));
       const anyShatteredLive = state.players.some(pl => isPlayerShatteredOnIce(pl));
-      const liveStrength = leftActiveCnt !== rightActiveCnt
-        ? `${Math.max(leftActiveCnt, rightActiveCnt)}v${Math.min(leftActiveCnt, rightActiveCnt)} ${anyShatteredLive ? 'PLAYER SHATTERED' : 'POWER PLAY'}`
-        : `${leftActiveCnt}v${rightActiveCnt} LIVE`;
+      const anyPenalizedLive = state.players.some(pl => isPlayerPenalized(pl));
+      let liveStrength = '';
+      if (state.isPracticeMode && !anyShatteredLive && !anyPenalizedLive) {
+        const emptyNet = (!leftGoalieActive && rightActiveCnt > 0) || (!rightGoalieActive && leftActiveCnt > 0);
+        const goalieOnly = (leftActiveCnt === 0 && leftGoalieActive) || (rightActiveCnt === 0 && rightGoalieActive);
+        const suffix = emptyNet ? 'EMPTY NET' : (goalieOnly ? '+ GOALIE' : 'PRACTICE');
+        liveStrength = `${leftActiveCnt}v${rightActiveCnt} ${suffix}`;
+      } else {
+        liveStrength = leftActiveCnt !== rightActiveCnt
+          ? `${Math.max(leftActiveCnt, rightActiveCnt)}v${Math.min(leftActiveCnt, rightActiveCnt)} ${anyShatteredLive ? 'PLAYER SHATTERED' : 'POWER PLAY'}`
+          : `${leftActiveCnt}v${rightActiveCnt} LIVE`;
+      }
       const phaseStr = pregame.isActive
         ? 'WARMUPS'
         : (state.phase === 'play' ? liveStrength : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
@@ -2034,7 +2201,10 @@
     function launchTestMode(leftKey = 'blue', rightKey = 'red') {
       appMode = 'test';
       activeGameConfig = null;
+      state.isPracticeMode = false;
+      state.practiceElapsed = 0;
       state.gameMeta = {};
+      state.gameRules = { ...state.gameRules, freePracticeClock: false, noPenalties: false };
       document.body.classList.remove('ph-immersive');
       pregame.cancel(true);
       cutscenes.cancel();
@@ -2062,6 +2232,7 @@
 
     function launchGameModeFromConfig(rawMatchupInput) {
       const config = normalizeMatchupInput(rawMatchupInput);
+      const isPractice = Boolean(config.practice && config.practice.enabled);
       const hasExplicitCraziness = rawMatchupInput && (
         rawMatchupInput.craziness !== undefined ||
         (rawMatchupInput.rules && rawMatchupInput.rules.craziness !== undefined)
@@ -2077,6 +2248,8 @@
       refreshAllTeamDropdowns();
 
       appMode = 'game';
+      state.isPracticeMode = isPractice;
+      state.practiceElapsed = 0;
       state.gameId = config.gameId;
       state.gameMeta = config.meta || {};
       state.gameRules = config.rules;
@@ -2089,10 +2262,13 @@
       resize();
 
       buildMatchupPlayers(config.away.teamId, config.home.teamId);
+      if (isPractice && config.practice && config.practice.inactive) {
+        applyPracticeActivation(config.practice.inactive, true);
+      }
       resetAllStatsAndClock(config.rules.periodDurationSec, config.rules.clockRate);
       state.paused = false;
       document.getElementById('btnPlayPause').textContent = 'Pause';
-      document.getElementById('btnSimToEnd').classList.remove('hidden');
+      document.getElementById('btnSimToEnd').classList.toggle('hidden', Boolean(isPractice && config.rules.freePracticeClock));
 
       renderRosterPills();
       renderInspectorSliders();
@@ -2106,11 +2282,21 @@
       } else {
         updateUI(true);
         const seriesPrefix = state.gameMeta && state.gameMeta.seriesBanner ? `[${state.gameMeta.seriesBanner}] ` : '';
-        onLog(
-          `${seriesPrefix}GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`,
-          null,
-          true
-        );
+        if (isPractice) {
+          const lAct = state.players.filter(p => p.team === 'left' && !p.practiceInactive).map(p => p.name).join(', ') || 'Empty Net';
+          const rAct = state.players.filter(p => p.team === 'right' && !p.practiceInactive).map(p => p.name).join(', ') || 'Empty Net';
+          onLog(
+            `${seriesPrefix}PRACTICE ON! ${config.away.name} (${lAct}) vs ${config.home.name} (${rAct}) — press Pause anytime to activate or deactivate players!`,
+            null,
+            true
+          );
+        } else {
+          onLog(
+            `${seriesPrefix}GAME ON! ${config.away.name} (Away) at ${config.home.name} (Home Ice) — 1st Period of ${config.rules.regulationPeriods}!`,
+            null,
+            true
+          );
+        }
         commentary.resetForNewMatch(state);
       }
     }
@@ -2284,6 +2470,7 @@
       const wy = (py - oy) / scale;
       let closest = null, bestD = 12;
       for (const p of state.players) {
+        if (p.practiceInactive) continue;
         const d = Math.hypot(p.x - wx, p.y - wy);
         if (d < bestD) { bestD = d; closest = p; }
       }
@@ -2397,6 +2584,30 @@
         }
       });
     });
+
+    const btnStartPracticeEl = document.getElementById('btnStartPracticeMode');
+    if (btnStartPracticeEl) {
+      btnStartPracticeEl.addEventListener('click', () => {
+        sfx.ensureContext();
+        const awayKey = document.getElementById('menuSelectAway').value || 'buckland';
+        const homeKey = document.getElementById('menuSelectHome').value || 'rivendell';
+        if (playHubRef) {
+          if (playHubRef.model && playHubRef.model.ts) {
+            playHubRef.model.ts.away = awayKey;
+            playHubRef.model.ts.home = homeKey === awayKey ? 'rivendell' : homeKey;
+          }
+          playHubRef.openPracticeMode();
+        } else {
+          launchGameModeFromConfig({
+            away: getTeamObj(awayKey),
+            home: getTeamObj(homeKey),
+            rules: { periods: 3, periodDurationSec: 1200, clockRate: 20, craziness: 0, freePracticeClock: true, noPenalties: true },
+            practice: { enabled: true, inactive: { left: [], right: [0, 1, 2] }, freeClock: true, noPenalties: true },
+            meta: { seriesBanner: 'Practice Mode' }
+          });
+        }
+      });
+    }
 
     document.getElementById('btnStartTestMode').addEventListener('click', () => {
       launchTestMode('blue', 'red');
@@ -2717,7 +2928,7 @@
     };
     document.getElementById('btnRematchGame').onclick = () => {
       if (playHubRef && playHubRef.match) {
-        if (playHubRef.match.kind === 'exhibition') playHubRef._dispatch('rematch');
+        if (playHubRef.match.kind === 'exhibition' || playHubRef.match.kind === 'practice') playHubRef._dispatch('rematch');
         else playHubRef._dispatch('continue');
         return;
       }
@@ -2767,6 +2978,10 @@
       getLastResult: () => lastGameResult,
       launchTestMode,
       launchGameMode: launchGameModeFromConfig,
+      applyPracticeActivation,
+      practiceGivePuck,
+      practiceFaceoff,
+      practiceResetScore,
       simToFinal: simRemainingGameInstant,
       DESTRUCTION_VARIETIES,
       BIG_BEN_VARIETIES,
@@ -2824,7 +3039,10 @@
       if (btn && viewMode !== mode) btn.click();
     }
     function pushGuestLog(text, side = null, isHighlight = false) {
-      const timePrefix = `${getShortPeriodCode(state.period || 1, (state.gameRules && state.gameRules.regulationPeriods) || 3)} ${formatClockMMSS(state.clock || 0)}`;
+      const isFreePrac = Boolean(state.isPracticeMode && state.gameRules && state.gameRules.freePracticeClock);
+      const timePrefix = isFreePrac
+        ? `PRAC ${formatClockMMSS(state.practiceElapsed || 0)}`
+        : `${getShortPeriodCode(state.period || 1, (state.gameRules && state.gameRules.regulationPeriods) || 3)} ${formatClockMMSS(state.clock || 0)}`;
       let dotColor = '#94a3b8';
       if (side && state.matchup) {
         const tKey = isLeftSide(side) ? state.matchup.left : state.matchup.right;
@@ -2966,7 +3184,15 @@
           isClassicMenuOpen: () => appMode === 'menu',
           syncMenuMusicUi,
           setHubContinueVisible,
-          syncCrazinessUi: syncCrazinessBtn
+          syncCrazinessUi: syncCrazinessBtn,
+          applyPracticeActivation,
+          practiceGivePuck,
+          practiceFaceoff,
+          practiceResetScore,
+          syncPracticeHud: () => {
+            document.getElementById('btnSimToEnd').classList.toggle('hidden', Boolean(state.isPracticeMode && state.gameRules && state.gameRules.freePracticeClock));
+            updateUI(true);
+          }
         });
         window.__sim.playHub = playHubRef;
         if (playHubRef && playHubRef.settings) {

@@ -3816,6 +3816,7 @@ export class HockeyRenderer3D {
     // 1. Direct ray hit on 3D skater meshes
     const roots = [];
     for (const actor of this.playerActors.values()) {
+      if (actor.player && actor.player.practiceInactive) continue;
       roots.push(actor.VisualMount);
     }
     const hits = this.raycaster.intersectObjects(roots, true);
@@ -3824,7 +3825,7 @@ export class HockeyRenderer3D {
       while (cur) {
         for (const [pid, actor] of this.playerActors.entries()) {
           if (actor.VisualMount === cur) {
-            return state.players.find(p => p.id === pid) || null;
+            return state.players.find(p => p.id === pid && !p.practiceInactive) || null;
           }
         }
         cur = cur.parent;
@@ -3837,6 +3838,7 @@ export class HockeyRenderer3D {
       let closest = null;
       let bestD = 9.5;
       for (const p of state.players) {
+        if (p.practiceInactive) continue;
         const d = Math.hypot(p.x - iceHit.x, p.y - iceHit.z);
         if (d < bestD) {
           bestD = d;
@@ -3855,11 +3857,18 @@ export class HockeyRenderer3D {
     const inSinBin = p.penaltyState === 'box' && p.penaltyClock > 0;
     const isZapped = p.penaltyState === 'lightning' && p.penaltyClock > 0;
 
-    if (state.isExteriorSkyShot || (state.isLockerRoomShot && p.team !== state.lockerRoomTeamSide)) {
+    if (p.practiceInactive || state.isExteriorSkyShot || (state.isLockerRoomShot && p.team !== state.lockerRoomTeamSide)) {
       actor.root.visible = false;
       if (actor.shatterRig) actor.shatterRig.group.visible = false;
       if (actor.iceShadow) actor.iceShadow.visible = false;
       if (actor.iceLabel) actor.iceLabel.mesh.visible = false;
+      if (actor.selRing) actor.selRing.visible = false;
+      if (actor.possRing) actor.possRing.visible = false;
+      if (actor.humanRing) actor.humanRing.visible = false;
+      if (actor.humanTag) actor.humanTag.visible = false;
+      if (actor.healedRing) actor.healedRing.visible = false;
+      if (actor.slapRing) actor.slapRing.visible = false;
+      if (actor.passRing) actor.passRing.visible = false;
       return;
     }
 

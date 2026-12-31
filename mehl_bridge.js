@@ -889,9 +889,26 @@ export function normalizeMatchupInput(rawInput = {}) {
     : (rawInput.craziness !== undefined ? rawInput.craziness : 2);
   const craziness = resolveCrazinessLevel({ craziness: rawCraziness });
 
+  const practice = (rawInput.practice && typeof rawInput.practice === 'object')
+    ? {
+        enabled: Boolean(rawInput.practice.enabled),
+        inactive: {
+          left: Array.isArray(rawInput.practice.inactive && rawInput.practice.inactive.left)
+            ? rawInput.practice.inactive.left.map(Number).filter(Number.isFinite)
+            : [],
+          right: Array.isArray(rawInput.practice.inactive && rawInput.practice.inactive.right)
+            ? rawInput.practice.inactive.right.map(Number).filter(Number.isFinite)
+            : []
+        },
+        freeClock: Boolean(rawInput.practice.freeClock),
+        noPenalties: Boolean(rawInput.practice.noPenalties)
+      }
+    : null;
+
   return {
     gameId: rawInput.gameId || rawInput.game_id || `mehl-${Date.now()}`,
     meta: rawInput.meta || {},
+    practice,
     away,
     home,
     rules: {
@@ -900,7 +917,9 @@ export function normalizeMatchupInput(rawInput = {}) {
       clockRate,
       overtimeEnabled,
       overtimeDurationSec,
-      craziness
+      craziness,
+      freePracticeClock: Boolean(rules.freePracticeClock || (practice && practice.enabled && practice.freeClock)),
+      noPenalties: Boolean(rules.noPenalties || (practice && practice.enabled && practice.noPenalties))
     }
   };
 }
@@ -949,7 +968,11 @@ export function recordGoalWithAssists(state, scoringSide, isPowerPlayGoal = fals
     scorer = teamPlayers.find(p => p.id === puck.lastPasserId) || null;
   }
   if (!scorer) {
-    scorer = teamPlayers.find(p => p.role === 'C') || teamPlayers[0];
+    scorer =
+      teamPlayers.find(p => !p.isGoalie && !p.practiceInactive && p.role === 'C') ||
+      teamPlayers.find(p => !p.isGoalie && !p.practiceInactive) ||
+      teamPlayers.find(p => p.role === 'C') ||
+      teamPlayers[0];
   }
 
   // Filter out scorer and walk backward for Primary Assist (A1) and Secondary Assist (A2)
@@ -1463,6 +1486,13 @@ export function simulateGameHeadless(rawInput = {}, options = {}) {
     ],
     puck: { x: 100, y: 50, z: 0, vx: 0, vy: 0, vz: 0, owner: null, isShot: false, isSlapshot: false, assistChain: [], assistTeam: null, trail: [] }
   };
+  if (config.practice && config.practice.enabled && config.practice.inactive) {
+    state.isPracticeMode = true;
+    const offL = new Set(config.practice.inactive.left || []);
+    const offR = new Set(config.practice.inactive.right || []);
+    state.players.filter(p => p.team === 'left').forEach((p, idx) => { p.practiceInactive = offL.has(idx); });
+    state.players.filter(p => p.team === 'right').forEach((p, idx) => { p.practiceInactive = offR.has(idx); });
+  }
   ensureMatchReferee(state);
 
   const pushHeadlessLog = (text) => {

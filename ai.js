@@ -1483,8 +1483,12 @@ export function isPlayerShatteredOnIce(p) {
   return Boolean(p && p.shatteredState === 'on_ice');
 }
 
+export function isPlayerPracticeInactive(p) {
+  return Boolean(p && p.practiceInactive);
+}
+
 export function isPlayerUnavailable(p) {
-  return Boolean(isPlayerPenalized(p) || isPlayerShatteredOnIce(p));
+  return Boolean(isPlayerPenalized(p) || isPlayerShatteredOnIce(p) || isPlayerPracticeInactive(p));
 }
 
 for (const teamKey of Object.keys(DEFAULT_TEAMS)) {
@@ -1674,7 +1678,7 @@ export function evaluateShotUtility(carrier, players) {
   const defenders = players.filter(
     p => p.team !== carrier.team && !p.isGoalie && !(p.knockdownTimer > 0) && !isPlayerUnavailable(p)
   );
-  const oppGoalie = players.find(p => p.team !== carrier.team && p.isGoalie);
+  const oppGoalie = players.find(p => p.team !== carrier.team && p.isGoalie && !isPlayerUnavailable(p));
   const goalieX = oppGoalie ? oppGoalie.x : goalX;
   const goalieY = oppGoalie ? oppGoalie.y : 50;
 
@@ -2062,7 +2066,7 @@ export function evaluatePassOptions(carrier, players) {
 export function executeShot(shooter, state, onLog, isSlapshot = false, shotVariant = null) {
   if (shooter && shooter.humanCtrl && !state._allowHumanAction) return;
   const goalX = getOpponentGoalX(shooter.team);
-  const oppGoalie = state.players.find(p => p.team !== shooter.team && p.isGoalie);
+  const oppGoalie = state.players.find(p => p.team !== shooter.team && p.isGoalie && !isPlayerUnavailable(p));
   const style = shooter.style || 'balanced';
   const hand = shooter.hand || 'R';
 
@@ -2962,7 +2966,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
   if (!state.activeDefenseScheme) state.activeDefenseScheme = {};
   if (!state.defSchemeTimers) state.defSchemeTimers = {};
 
-  for (const g of state.players.filter(p => p.isGoalie)) {
+  for (const g of state.players.filter(p => p.isGoalie && !isPlayerUnavailable(p))) {
     updateGoalieAI(g, state, onWhistle);
   }
 
@@ -2986,7 +2990,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
     const opponents = state.players.filter(p => p.team !== team && !p.isGoalie && !isPlayerUnavailable(p));
     const activeOpponents = opponents.filter(p => !(p.knockdownTimer > 0));
     const iceObstacles = [...activeOpponents, ...lightningStatues];
-    const oppGoalie = state.players.find(p => p.team !== team && p.isGoalie);
+    const oppGoalie = state.players.find(p => p.team !== team && p.isGoalie && !isPlayerUnavailable(p));
     const attackDir = getAttackDir(team);
     const oppGoalX = getOpponentGoalX(team);
     const ownGoalX = getOwnGoalX(team);
