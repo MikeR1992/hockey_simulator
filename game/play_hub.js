@@ -1761,8 +1761,9 @@ class PlayHub {
         if (m.confirm === `del:${arg}`) { await this.store.remove(arg); m.confirm = null; await this._refreshSaves(); this._toast('Save deleted', 'warn'); }
         else { m.confirm = `del:${arg}`; }
         break;
-      case 'exportSave': { const s = await this.store.load(arg); if (s) this.store.exportToFile(s); break; }
-      case 'importSave': this._fileInput.click(); break;
+      case 'exportSave': if (!from) await this._exportSave(arg); break;
+      case 'exportCurrentSave': if (!from) await this._exportSave(this.save && this.save.slug); break;
+      case 'importSave': if (!from) this._fileInput.click(); break;
       case 'playGame': this._prepareLeagueGame(arg, { spectateOnly: false }); break;
       case 'spectateGame': this._prepareLeagueGame(arg, { spectateOnly: true }); break;
       case 'simGame': await this._simGames([arg]); break;
@@ -2818,6 +2819,59 @@ class PlayHub {
     if (this.model.screen === 'league') { this.save = copy; this._openLeagueHub(); }
   }
 
+  async _exportSave(slug) {
+    if (this.mode === 'guest') return;
+    const targetSlug = slug || (this.save && this.save.slug);
+    let target = (this.save && (!targetSlug || this.save.slug === targetSlug))
+      ? this.save
+      : null;
+    if (!target && targetSlug) {
+      target = await this.store.load(targetSlug);
+    }
+    if (!target) {
+      this._toast('Save not found to export', 'warn');
+      return;
+    }
+
+    const siblingSaves = [];
+    if (target.kind === 'playoffs') {
+      try {
+        const list = await this.store.list();
+        for (const entry of list) {
+          if (!entry || !entry.slug || entry.slug === target.slug) continue;
+          if (entry.kind === 'season' || !entry.kind) {
+            const loaded = await this.store.load(entry.slug);
+            if (loaded && loaded.kind === 'season') siblingSaves.push(loaded);
+          }
+        }
+      } catch (_) { /* best effort */ }
+    }
+
+    const exportPayload = League.prepareSaveForExport(target, siblingSaves);
+    if (target.kind === 'playoffs' && !target.regularSeasonArchive && exportPayload.regularSeasonArchive) {
+      target.regularSeasonArchive = exportPayload.regularSeasonArchive;
+      try { await this.store.save(target); } catch (_) { /* best effort */ }
+      if (this.save && this.save.slug === target.slug) {
+        this.save.regularSeasonArchive = exportPayload.regularSeasonArchive;
+        this._refreshLeagueView();
+      }
+    }
+
+    this.store.exportToFile(exportPayload);
+    const hasRegArchive = Boolean(
+      target.kind === 'playoffs' &&
+      exportPayload.regularSeasonArchive &&
+      Array.isArray(exportPayload.regularSeasonArchive.standings) &&
+      exportPayload.regularSeasonArchive.standings.length > 0
+    );
+    this._toast(
+      hasRegArchive
+        ? `⬇ Exported ${target.name} (with Season ${target.seasonNumber || 1} pre-playoff stats & standings)`
+        : `⬇ Exported ${target.name}`,
+      'ok'
+    );
+  }
+
   _openLeagueHub() {
     if (!this.save) { this.model.screen = 'home'; return; }
     this._refreshLeagueView();
@@ -3037,6 +3091,14 @@ class PlayHub {
     const standings = s.kind === 'season'
       ? League.computeStandings(s).map(r => ({ ...r, isUser: userSet.has(r.teamId) }))
       : null;
+    const regArchive = s.kind === 'playoffs' ? League.resolveRegularSeasonArchive(s, []) : null;
+    const regStandings = (regArchive && Array.isArray(regArchive.standings) && regArchive.standings.length)
+      ? regArchive.standings.map(r => ({
+          ...r,
+          isUser: allFranchiseUserSet.has(r.teamId),
+          qualified: Boolean(s.teams && s.teams[r.teamId])
+        }))
+      : null;
     const recordByTeam = {};
     if (standings) {
       for (const r of standings) recordByTeam[r.teamId] = `${r.w}-${r.l}-${r.otl} (${r.ptsPctStr})`;
@@ -3067,6 +3129,8 @@ class PlayHub {
       franchiseRosters,
       franchiseHistory: (s.franchiseHistory || []).slice().reverse(),
       currentRegSummary: s.currentRegSummary || null,
+      regStandings,
+      regStandingsSource: regArchive ? regArchive.archiveSource : null,
       recordByTeam,
       playoffStatus,
       dayGames: day != null ? League.getNextDayGames(s).map(gameView) : [],
@@ -4628,10 +4692,49 @@ class PlayHub {
         </table>
       </div>` : `<div class="ph-history-empty">🏆 Crown a Playoff Champion to enshrine Season ${L.seasonNumber || 1} in your Franchise Hall of Champions!${curReg && curReg.regWinnerName ? ` <em>(Season ${curReg.seasonNumber} #1 Seed: <b>${esc(curReg.regWinnerName)}</b> ${esc(curReg.regWinnerRecord || '')})</em>` : ''}</div>`;
 
+    const regStandingsHtml = (L.kind === 'playoffs' && Array.isArray(L.regStandings) && L.regStandings.length) ? `
+      <h3 class="ph-sec-heading" style="margin-top:12px">📋 Season ${L.seasonNumber || 1} Final Regular-Season Standings (Pre-Playoff Seeding)</h3>
+      <div class="ph-table-wrap">
+        <table class="ph-table ph-standings">
+          <thead>
+            <tr>
+              <th>Seed</th>
+              <th>Team</th>
+              <th>GP</th>
+              <th>W</th>
+              <th>L</th>
+              <th>OTL</th>
+              <th title="Points Percentage: PTS / (2 × GP) — Primary Playoff Seeding Sort">P% ▾</th>
+              <th title="Win Percentage: W / GP">Win%</th>
+              <th>PTS</th>
+              <th>GF</th>
+              <th>GA</th>
+              <th>DIFF</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${L.regStandings.map(r => {
+              const diffStr = r.diff > 0 ? `+${r.diff}` : String(r.diff || 0);
+              const winPctStr = r.winPctStr || (r.gp > 0 ? League.formatPct3(r.w / r.gp) : '—');
+              return `<tr class="${r.isUser ? 'ph-user' : ''}">
+                <td>${r.rank}${r.qualified ? '' : ' <small class="ph-sub">(out)</small>'}</td>
+                <td class="ph-td-team"><img src="${this._crest(r.teamId)}" alt=""/> <span>${esc(r.name)}</span></td>
+                <td>${r.gp}</td><td>${r.w}</td><td>${r.l}</td><td>${r.otl}</td>
+                <td class="ph-col-hi"><b>${esc(r.ptsPctStr || '—')}</b></td>
+                <td>${esc(winPctStr)}</td>
+                <td><b>${r.pts}</b></td>
+                <td>${r.gf}</td><td>${r.ga}</td><td>${esc(diffStr)}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>` : '';
+
     const rosters = L.franchiseRosters || [];
     return `
       <div class="ph-subpanel">
         ${historyHtml}
+        ${regStandingsHtml}
         <div class="ph-filterbar" style="margin-top:12px">
           <div class="ph-filtergroup">
             <span class="ph-flabel">👥 Active Franchise Rosters${L.hasFantasyDraft ? ' (🐍 Snake Fantasy Drafted)' : ''}:</span>
@@ -4806,6 +4909,7 @@ class PlayHub {
             ${L.kind === 'season' && L.complete ? `${this._btn(`🏆 Start Season ${sNum} Playoffs ▸`, 'toPlayoffs', '', 'ph-primary')}${this._btn('🎯 Custom Playoff Seeding', 'openFranchisePlayoffSetup')}` : ''}
             ${L.kind === 'playoffs' && L.complete ? this._btn(`🏒 Start Season ${sNum + 1} ▸`, 'nextSeason', '', 'ph-primary') : ''}
             ${this._btn('Save a copy', 'saveAs')}
+            ${this.mode !== 'guest' ? this._btn('⬇ Export .json', 'exportCurrentSave') : ''}
             ${this._btn('Main menu', 'nav', 'home')}
           </div>
         </div>

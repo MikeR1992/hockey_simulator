@@ -1105,8 +1105,8 @@ function summarizeLeaderEntry(row, statLine) {
   };
 }
 
-function captureRegularSeasonSummary(seasonSave) {
-  const standings = computeStandings(seasonSave);
+function captureRegularSeasonSummary(seasonSave, precomputedStandings = null) {
+  const standings = precomputedStandings || computeStandings(seasonSave);
   const top = standings[0] || null;
   const ptsL = getLeaders(seasonSave, 'pts', 1)[0] || null;
   const goalsL = getLeaders(seasonSave, 'g', 1)[0] || null;
@@ -1124,7 +1124,8 @@ function captureRegularSeasonSummary(seasonSave) {
       rank: r.rank,
       record: `${r.w}-${r.l}-${r.otl}`,
       pts: r.pts,
-      ptsPctStr: r.ptsPctStr
+      ptsPctStr: r.ptsPctStr,
+      winPctStr: r.winPctStr
     } : null;
   }).filter(Boolean);
 
@@ -1137,8 +1138,312 @@ function captureRegularSeasonSummary(seasonSave) {
     ptsLeader: ptsL ? summarizeLeaderEntry(ptsL, `${ptsL.g}G ${ptsL.a}A (${ptsL.pts} PTS)`) : null,
     goalsLeader: goalsL ? summarizeLeaderEntry(goalsL, `${goalsL.g}G in ${goalsL.gp} GP`) : null,
     goalieLeader: goalieL ? summarizeLeaderEntry(goalieL, `${goalieL.svpctStr} SV% • ${goalieL.gaaStr} GAA`) : null,
-    userFinishes
+    userFinishes,
+    standings: clone(standings)
   };
+}
+
+export function buildRegularSeasonArchive(seasonSave, {
+  archiveSource = 'direct_transition',
+  matchedSaveSlug = null,
+  matchedSaveName = null,
+  precomputedStandings = null
+} = {}) {
+  if (!seasonSave || typeof seasonSave !== 'object') return null;
+  const standings = precomputedStandings || computeStandings(seasonSave);
+  return {
+    seasonNumber: Math.max(1, Math.floor(Number(seasonSave.seasonNumber) || 1)),
+    archiveSource,
+    capturedAt: nowIso(),
+    sourceSlug: matchedSaveSlug || seasonSave.slug || null,
+    sourceName: matchedSaveName || seasonSave.name || null,
+    seed: seasonSave.seed ?? null,
+    gamesPerTeam: seasonSave.gamesPerTeam || 16,
+    totalGames: Array.isArray(seasonSave.schedule) ? seasonSave.schedule.length : 0,
+    completedGames: Array.isArray(seasonSave.schedule)
+      ? seasonSave.schedule.filter(g => g && g.status === 'final').length
+      : 0,
+    standings: clone(standings),
+    playerStats: clone(seasonSave.playerStats || {}),
+    schedule: clone(seasonSave.schedule || [])
+  };
+}
+
+/**
+ * Reconstructs team regular-season standings (GP, W, L, OTL, T, PTS, P%, Win%, GF, GA, DIFF)
+ * from a regular-season playerStats map (e.g. `playoffSave.careerRegularStats` in Season 1).
+ */
+export function reconstructStandingsFromPlayerStats(save, playerStatsMap = null) {
+  const statsMap = playerStatsMap || (save && save.careerRegularStats) || {};
+  const fullTeams = (save?.franchiseTeams && Object.keys(save.franchiseTeams).length)
+    ? save.franchiseTeams
+    : (save?.teams || {});
+  const teamIds = (Array.isArray(save?.franchiseTeamOrder) && save.franchiseTeamOrder.length)
+    ? [...save.franchiseTeamOrder]
+    : Object.keys(fullTeams);
+  for (const st of Object.values(statsMap)) {
+    if (st && st.teamId && !teamIds.includes(st.teamId)) teamIds.push(st.teamId);
+  }
+  if (!teamIds.length) return [];
+
+  const rows = {};
+  for (const id of teamIds) {
+    rows[id] = {
+      teamId: id,
+      name: teamLabel(save, id, 'name'),
+      short: teamLabel(save, id, 'short'),
+      gp: 0,
+      w: 0,
+      l: 0,
+      otl: 0,
+      t: 0,
+      pts: 0,
+      gf: 0,
+      ga: 0,
+      diff: 0,
+      _maxSkaterGp: 0
+    };
+  }
+  for (const st of Object.values(statsMap)) {
+    if (!st || !st.teamId || !rows[st.teamId]) continue;
+    const row = rows[st.teamId];
+    row.gf += Number(st.g) || 0;
+    if (st.role === 'G') {
+      row.gp += Number(st.gpG) || 0;
+      row.w += Number(st.w) || 0;
+      row.l += Number(st.l) || 0;
+      row.otl += Number(st.otl) || 0;
+      row.ga += Number(st.ga) || 0;
+    } else {
+      row._maxSkaterGp = Math.max(row._maxSkaterGp, Number(st.gp) || 0);
+    }
+  }
+
+  const out = Object.values(rows).map(row => {
+    const gp = row.gp > 0 ? row.gp : row._maxSkaterGp;
+    const t = Math.max(0, gp - row.w - row.l - row.otl);
+    const pts = row.w * 2 + row.otl + t;
+    const diff = row.gf - row.ga;
+    const rawPct = gp > 0 ? pts / (gp * 2) : 0;
+    const ptsPct = gp > 0 ? Number(rawPct.toFixed(4)) : 0;
+    const ptsPctStr = gp > 0 ? formatPct3(rawPct) : '—';
+    const rawWinPct = gp > 0 ? row.w / gp : 0;
+    const winPct = gp > 0 ? Number(rawWinPct.toFixed(4)) : 0;
+    const winPctStr = gp > 0 ? formatPct3(rawWinPct) : '—';
+    const { _maxSkaterGp, ...clean } = row;
+    return {
+      ...clean,
+      gp,
+      t,
+      pts,
+      diff,
+      ptsPct,
+      ptsPctStr,
+      winPct,
+      winPctStr,
+      streak: '—',
+      last10: '—',
+      home: '—',
+      away: '—'
+    };
+  });
+  return sortStandingsRows(out);
+}
+
+export function extractPlayoffBracketSeeds(playoffSave) {
+  const round1 = playoffSave?.playoffs?.rounds?.[0]?.series;
+  if (!Array.isArray(round1)) return [];
+  const seeds = [];
+  for (const s of round1) {
+    if (s.highSeed && Number.isFinite(s.highSeedNum)) {
+      seeds.push({
+        seed: s.highSeedNum,
+        teamId: s.highSeed,
+        short: teamLabel(playoffSave, s.highSeed, 'short'),
+        name: teamLabel(playoffSave, s.highSeed, 'name'),
+        seriesId: s.id
+      });
+    }
+    if (s.lowSeed && Number.isFinite(s.lowSeedNum)) {
+      seeds.push({
+        seed: s.lowSeedNum,
+        teamId: s.lowSeed,
+        short: teamLabel(playoffSave, s.lowSeed, 'short'),
+        name: teamLabel(playoffSave, s.lowSeed, 'name'),
+        seriesId: s.id
+      });
+    }
+  }
+  seeds.sort((a, b) => a.seed - b.seed);
+  return seeds;
+}
+
+function findMatchingPrePlayoffSeasonSave(playoffSave, candidateSaves = []) {
+  if (!playoffSave || playoffSave.kind !== 'playoffs' || !Array.isArray(candidateSaves)) return null;
+  const sNum = Math.max(1, Math.floor(Number(playoffSave.seasonNumber) || 1));
+  const seasonCandidates = candidateSaves.filter(c =>
+    c &&
+    c.kind === 'season' &&
+    Math.max(1, Math.floor(Number(c.seasonNumber) || 1)) === sNum &&
+    Array.isArray(c.schedule) &&
+    c.schedule.length > 0
+  );
+  if (!seasonCandidates.length) return null;
+
+  // 1. Exact seed-hash match: seasonToPlayoffs derives po.seed = hashSeed(`${season.seed}-playoffs-s${sNum}`)
+  if (playoffSave.seed != null) {
+    const exactSeedMatches = seasonCandidates.filter(c =>
+      c.seed != null && hashSeed(`${c.seed}-playoffs-s${sNum}`) === playoffSave.seed
+    );
+    if (exactSeedMatches.length) {
+      exactSeedMatches.sort((a, b) =>
+        (b.schedule.filter(g => g.status === 'final').length - a.schedule.filter(g => g.status === 'final').length)
+      );
+      return exactSeedMatches[0];
+    }
+  }
+
+  // 2. Direct slug lineage (sourceSeasonSlug or duplicatedFrom)
+  const slugMatch = seasonCandidates.find(c =>
+    (playoffSave.sourceSeasonSlug && c.slug === playoffSave.sourceSeasonSlug) ||
+    (playoffSave.duplicatedFrom && c.slug === playoffSave.duplicatedFrom) ||
+    (c.duplicatedFrom && c.duplicatedFrom === playoffSave.slug)
+  );
+  if (slugMatch) return slugMatch;
+
+  // 3. Same base Franchise name (ignoring " (copy)" / " Playoffs" suffixes)
+  const normBase = str => String(str || '')
+    .replace(/\s*\(copy(?:\s*\d+)?\)\s*$/i, '')
+    .replace(/\s+Playoffs$/i, '')
+    .trim()
+    .toLowerCase();
+  const targetBase = normBase(playoffSave.franchiseName || playoffSave.name);
+  if (targetBase) {
+    const nameMatches = seasonCandidates.filter(c => normBase(c.franchiseName || c.name) === targetBase);
+    if (nameMatches.length) {
+      nameMatches.sort((a, b) =>
+        (b.schedule.filter(g => g.status === 'final').length - a.schedule.filter(g => g.status === 'final').length)
+      );
+      return nameMatches[0];
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the pre-playoff regular-season archive for a Playoff save:
+ * 1) Uses `playoffSave.regularSeasonArchive` if captured directly at transition time.
+ * 2) Otherwise matches any sibling pre-playoff Season backup save in `candidateSaves`.
+ * 3) Otherwise reconstructs Season N team standings & player stats from `careerRegularStats`
+ *    (minus `priorCareerRegularStats` when available, or directly in Season 1).
+ */
+export function resolveRegularSeasonArchive(playoffSave, candidateSaves = []) {
+  if (!playoffSave || playoffSave.kind !== 'playoffs') return null;
+  if (playoffSave.regularSeasonArchive && Array.isArray(playoffSave.regularSeasonArchive.standings) && playoffSave.regularSeasonArchive.standings.length) {
+    return playoffSave.regularSeasonArchive;
+  }
+
+  const matchedSeason = findMatchingPrePlayoffSeasonSave(playoffSave, candidateSaves);
+  if (matchedSeason) {
+    return buildRegularSeasonArchive(matchedSeason, {
+      archiveSource: 'matched_backup_season_save',
+      matchedSaveSlug: matchedSeason.slug,
+      matchedSaveName: matchedSeason.name
+    });
+  }
+
+  const sNum = Math.max(1, Math.floor(Number(playoffSave.seasonNumber) || 1));
+  const hasCareerReg = playoffSave.careerRegularStats && Object.keys(playoffSave.careerRegularStats).length > 0;
+  if (hasCareerReg && (sNum === 1 || playoffSave.priorCareerRegularStats)) {
+    let seasonStatsMap = clone(playoffSave.careerRegularStats);
+    if (sNum > 1 && playoffSave.priorCareerRegularStats) {
+      for (const [pid, cur] of Object.entries(seasonStatsMap)) {
+        const prev = playoffSave.priorCareerRegularStats[pid];
+        if (!prev) continue;
+        for (const f of STAT_SUM_FIELDS) {
+          cur[f] = Math.max(0, (Number(cur[f]) || 0) - (Number(prev[f]) || 0));
+        }
+      }
+    }
+    const standings = reconstructStandingsFromPlayerStats(playoffSave, seasonStatsMap);
+    const totalGp = standings.reduce((sum, r) => sum + (r.gp || 0), 0);
+    return {
+      seasonNumber: sNum,
+      archiveSource: 'reconstructed_from_career_regular_stats',
+      capturedAt: nowIso(),
+      sourceSlug: playoffSave.sourceSeasonSlug || playoffSave.slug || null,
+      sourceName: playoffSave.franchiseName || playoffSave.name || null,
+      seed: playoffSave.prePlayoffSeed ?? null,
+      gamesPerTeam: playoffSave.gamesPerTeam || 16,
+      totalGames: Math.round(totalGp / 2),
+      completedGames: Math.round(totalGp / 2),
+      standings,
+      playerStats: seasonStatsMap,
+      schedule: null
+    };
+  }
+
+  if (playoffSave.currentRegSummary && Array.isArray(playoffSave.currentRegSummary.standings)) {
+    return {
+      seasonNumber: sNum,
+      archiveSource: 'current_reg_summary',
+      capturedAt: nowIso(),
+      sourceSlug: playoffSave.sourceSeasonSlug || playoffSave.slug || null,
+      sourceName: playoffSave.franchiseName || playoffSave.name || null,
+      seed: playoffSave.prePlayoffSeed ?? null,
+      gamesPerTeam: playoffSave.gamesPerTeam || 16,
+      totalGames: null,
+      completedGames: null,
+      standings: clone(playoffSave.currentRegSummary.standings),
+      playerStats: null,
+      schedule: null
+    };
+  }
+  return null;
+}
+
+/**
+ * Produces a JSON-ready export clone of a save with full pre-playoff regular-season
+ * standings, player stats, schedule (when available), and seeding diagnostics attached.
+ */
+export function prepareSaveForExport(saveObj, candidateSaves = []) {
+  if (!saveObj || typeof saveObj !== 'object') throw new Error('Invalid save object');
+  const exported = clone(saveObj);
+  exported.exportedAt = nowIso();
+
+  if (exported.kind === 'season') {
+    exported.currentStandingsSnapshot = computeStandings(exported);
+    return exported;
+  }
+
+  const archive = resolveRegularSeasonArchive(exported, candidateSaves);
+  if (archive) {
+    exported.regularSeasonArchive = archive;
+  }
+  const sNum = Math.max(1, Math.floor(Number(exported.seasonNumber) || 1));
+  const hasCareerReg = exported.careerRegularStats && Object.keys(exported.careerRegularStats).length > 0;
+  const reconstructedStandings = (hasCareerReg && (sNum === 1 || exported.priorCareerRegularStats))
+    ? reconstructStandingsFromPlayerStats(
+        exported,
+        archive && archive.archiveSource === 'reconstructed_from_career_regular_stats'
+          ? archive.playerStats
+          : exported.careerRegularStats
+      )
+    : null;
+  const matchedSeason = findMatchingPrePlayoffSeasonSave(exported, candidateSaves);
+
+  exported.exportDiagnostics = {
+    exportedAt: exported.exportedAt,
+    seasonNumber: sNum,
+    isFranchise: Boolean(exported.isFranchise),
+    archiveSource: archive ? archive.archiveSource : 'none',
+    matchedBackupSeasonSlug: matchedSeason ? matchedSeason.slug : null,
+    matchedBackupSeasonName: matchedSeason ? matchedSeason.name : null,
+    playoffBracketSeeds: extractPlayoffBracketSeeds(exported),
+    regularSeasonStandings: archive ? archive.standings : null,
+    reconstructedStandingsFromCareerStats: (sNum === 1 && reconstructedStandings) ? reconstructedStandings : null
+  };
+  return exported;
 }
 
 export function seasonToPlayoffs(seasonSave, {
@@ -1192,6 +1497,8 @@ export function seasonToPlayoffs(seasonSave, {
   po.seasonNumber = Math.max(1, Math.floor(Number(seasonSave.seasonNumber) || 1));
   po.franchiseName = seasonSave.franchiseName || seasonSave.name;
   po.gamesPerTeam = seasonSave.gamesPerTeam || 16;
+  po.prePlayoffSeed = seasonSave.seed ?? null;
+  if (seasonSave.duplicatedFrom) po.duplicatedFrom = seasonSave.duplicatedFrom;
   po.franchiseTeams = clone(
     seasonSave.franchiseTeams && Object.keys(seasonSave.franchiseTeams).length
       ? seasonSave.franchiseTeams
@@ -1202,12 +1509,17 @@ export function seasonToPlayoffs(seasonSave, {
     : [...seasonSave.teamOrder];
   po.franchiseUserTeamIds = [...allFranchiseUsers];
   po.franchiseHistory = clone(seasonSave.franchiseHistory || []);
+  po.priorCareerRegularStats = clone(seasonSave.careerRegularStats || {});
   po.careerRegularStats = mergePlayerStatsInto(
     clone(seasonSave.careerRegularStats || {}),
     seasonSave.playerStats || {}
   );
   po.careerPlayoffStats = clone(seasonSave.careerPlayoffStats || {});
-  po.currentRegSummary = captureRegularSeasonSummary(seasonSave);
+  po.currentRegSummary = captureRegularSeasonSummary(seasonSave, standings);
+  po.regularSeasonArchive = buildRegularSeasonArchive(seasonSave, {
+    archiveSource: 'direct_transition',
+    precomputedStandings: standings
+  });
   po.fantasyDraft = clone(seasonSave.fantasyDraft || null);
 
   const missed = allFranchiseUsers.filter(id => !teams[id]);
@@ -1219,7 +1531,7 @@ export function seasonToPlayoffs(seasonSave, {
 /**
  * Transitions a completed regular-season Franchise save in place into its Season N Playoffs,
  * keeping the same save slot/slug, full league rosters (including non-playoff teams & Fantasy Draft),
- * and career stats intact.
+ * regular-season standings/stats archive, and career stats intact.
  */
 export function advanceFranchiseToPlayoffs(save, {
   teamsCount,
@@ -1233,6 +1545,7 @@ export function advanceFranchiseToPlayoffs(save, {
   const keepName = save.franchiseName || save.name;
   const keepCreatedAt = save.createdAt;
   const keepRestoredFlag = save._restoredBucklandRohan10;
+  const keepDuplicatedFrom = save.duplicatedFrom || null;
 
   const po = seasonToPlayoffs(save, {
     teamsCount,
@@ -1250,6 +1563,7 @@ export function advanceFranchiseToPlayoffs(save, {
   save.franchiseName = keepName;
   save.createdAt = keepCreatedAt;
   save.updatedAt = nowIso();
+  if (keepDuplicatedFrom) save.duplicatedFrom = keepDuplicatedFrom;
   save._restoredBucklandRohan10 = keepRestoredFlag ?? true;
   save.summary = summarizeSave(save);
   return save;
@@ -1293,6 +1607,7 @@ export function advanceFranchiseToNextSeason(save, {
   const mvpRow = getLeaders(save, 'pts', 1)[0] ||
     getLeaders(save, 'svpct', 1, { minGP: 1 })[0] || null;
   const regSum = save.currentRegSummary || null;
+  const regArchive = resolveRegularSeasonArchive(save, []);
 
   if (!Array.isArray(save.franchiseHistory)) save.franchiseHistory = [];
   save.franchiseHistory.push({
@@ -1322,7 +1637,8 @@ export function advanceFranchiseToNextSeason(save, {
         ? `${mvpRow.w || 0}W • ${mvpRow.svpctStr} SV%`
         : `${mvpRow.g}G ${mvpRow.a}A (${mvpRow.pts} PTS)`
     } : null,
-    userFinishes: regSum?.userFinishes || []
+    userFinishes: regSum?.userFinishes || [],
+    regStandings: regArchive?.standings ? clone(regArchive.standings) : (regSum?.standings ? clone(regSum.standings) : null)
   });
 
   // Resolve full league teams & order (preserving Fantasy Drafted or saved rosters)
@@ -1380,6 +1696,9 @@ export function advanceFranchiseToNextSeason(save, {
   save.franchiseUserTeamIds = [...nextUsers];
   save.playoffs = null;
   save.currentRegSummary = null;
+  save.regularSeasonArchive = null;
+  save.priorCareerRegularStats = null;
+  save.prePlayoffSeed = null;
   save.missedPlayoffUserTeamIds = [];
   save.sourceSeasonSlug = null;
   save.schedule = generateSchedule(nextOrder, nextGpt, nextSeed);
@@ -1906,6 +2225,9 @@ export function computeStandings(save) {
     const rawPct = row.gp > 0 ? row.pts / (row.gp * 2) : 0;
     const ptsPct = row.gp > 0 ? Number(rawPct.toFixed(4)) : 0;
     const ptsPctStr = row.gp > 0 ? formatPct3(rawPct) : '—';
+    const rawWinPct = row.gp > 0 ? row.w / row.gp : 0;
+    const winPct = row.gp > 0 ? Number(rawWinPct.toFixed(4)) : 0;
+    const winPctStr = row.gp > 0 ? formatPct3(rawWinPct) : '—';
     const seq = row._seq;
     let streak = '';
     if (seq.length) {
@@ -1922,13 +2244,20 @@ export function computeStandings(save) {
       ...rest,
       ptsPct,
       ptsPctStr,
+      winPct,
+      winPctStr,
       streak,
       last10: `${c('W')}-${c('L')}-${c('O')}${t ? `-${t}` : ''}`,
       home: `${hw}-${hl}-${hotl}`,
       away: `${aw}-${al}-${aotl}`
     };
   });
-  out.sort((a, b) =>
+  sortStandingsRows(out);
+  return out;
+}
+
+function sortStandingsRows(rows) {
+  rows.sort((a, b) =>
     (b.ptsPct - a.ptsPct) ||
     (b.pts - a.pts) ||
     (b.w - a.w) ||
@@ -1936,8 +2265,8 @@ export function computeStandings(save) {
     (b.diff - a.diff) ||
     (b.gf - a.gf) ||
     a.name.localeCompare(b.name));
-  out.forEach((r, i) => { r.rank = i + 1; });
-  return out;
+  rows.forEach((r, i) => { r.rank = i + 1; });
+  return rows;
 }
 
 export function formatPct3(v) {
