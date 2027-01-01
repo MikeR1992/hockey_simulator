@@ -38,10 +38,14 @@ import {
 } from './physics.js';
 import {
   EXPANSION_FRANCHISE_TEAMS,
+  LOTR_COLOR_TEAM_IDS,
   LEAGUE_DIVISIONS,
   DEFAULT_ENABLED_DIVISIONS,
   ALL_FRANCHISE_ORDER,
   normalizeDivisionId,
+  getConflictingDivision,
+  canSelectDivision,
+  getAllNonConflictingDivisions,
   normalizeEnabledDivisions,
   getTeamIdsForDivisions,
   getDivisionForTeam
@@ -49,10 +53,14 @@ import {
 
 export {
   EXPANSION_FRANCHISE_TEAMS,
+  LOTR_COLOR_TEAM_IDS,
   LEAGUE_DIVISIONS,
   DEFAULT_ENABLED_DIVISIONS,
   ALL_FRANCHISE_ORDER,
   normalizeDivisionId,
+  getConflictingDivision,
+  canSelectDivision,
+  getAllNonConflictingDivisions,
   normalizeEnabledDivisions,
   getTeamIdsForDivisions,
   getDivisionForTeam
@@ -678,7 +686,8 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
     return {
       teamId: base.id,
       name: base.name,
-      short: pal.short || base.id.toUpperCase(),
+      short: base.short || pal.short || base.id.toUpperCase(),
+      division: 'lotr_colors',
       coach: '',
       logoUrl: pal.logoUrl || null,
       palette: pal,
@@ -709,6 +718,7 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
 
   const teamId = String(teamSpec.team_id || teamSpec.teamId || teamSpec.id || fallbackKey).toLowerCase().trim();
   const bundledFranchise = MEHL_FRANCHISE_TEAMS[teamId] || null;
+  const bundledColorTeam = DEFAULT_TEAMS[teamId] || null;
 
   let computedName = teamSpec.name;
   if (!computedName && teamSpec.team_name) {
@@ -718,13 +728,15 @@ export function normalizeTeamSpec(teamSpec, fallbackKey = 'blue') {
       computedName = teamSpec.team_name;
     }
   }
-  const name = String(computedName || (bundledFranchise && bundledFranchise.name) || teamId.toUpperCase()).trim();
+  const name = String(computedName || (bundledFranchise && bundledFranchise.name) || (bundledColorTeam && bundledColorTeam.name) || teamId.toUpperCase()).trim();
 
   const short = String(
     teamSpec.short ||
     teamSpec.abbreviation ||
     teamSpec.abbrev ||
     (bundledFranchise && bundledFranchise.short) ||
+    (bundledColorTeam && bundledColorTeam.short) ||
+    (TEAM_PALETTES[teamId] && TEAM_PALETTES[teamId].short) ||
     name.split(/\s+/).map(w => w[0]).join('').slice(0, 3) ||
     teamId.slice(0, 3)
   ).toUpperCase();
@@ -1682,3 +1694,108 @@ export function emitMEHLGameComplete(result) {
     } catch (_) {}
   }
 }
+
+export function resolveTeamAbbreviation(teamIdRaw, fallbackName = '') {
+  const tid = String(teamIdRaw || '').toLowerCase().trim();
+  if (tid) {
+    const mehl = MEHL_FRANCHISE_TEAMS[tid];
+    if (mehl && mehl.short) return String(mehl.short).toUpperCase();
+    const def = DEFAULT_TEAMS[tid];
+    if (def && def.short) return String(def.short).toUpperCase();
+    const pal = TEAM_PALETTES[tid];
+    if (pal && pal.short) return String(pal.short).toUpperCase();
+  }
+  const cleanName = String(fallbackName || '').trim();
+  if (cleanName) {
+    const words = cleanName.split(/\s+/).filter(w => w.toUpperCase() !== 'TEAM');
+    if (words.length >= 2) return words.map(w => w[0]).join('').slice(0, 4).toUpperCase();
+    if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+  }
+  return tid ? tid.slice(0, 3).toUpperCase() : 'TM';
+}
+
+/**
+ * Computes the live Playoff Series scoreboard banner state (`SERIES 0-0`, `SERIES TIED 1-1`,
+ * `<ABBR> LEADS 1-0`, `<ABBR> WINS 4-2`, etc.) for Play Hub Playoffs, Franchise Playoffs,
+ * Multiplayer Guests, and MEHL Playoff games. Returns `null` for non-playoff games.
+ */
+export function resolvePlayoffSeriesHudInfo(state) {
+  if (!state || state.isPracticeMode) return null;
+  const meta = state.gameMeta;
+  if (!meta || typeof meta !== 'object') return null;
+  const ps = meta.playoffSeries && typeof meta.playoffSeries === 'object' ? meta.playoffSeries : null;
+  const isPlayoff = Boolean(
+    ps ||
+    meta.kind === 'playoffs' ||
+    meta.isPlayoff === true
+  );
+  if (!isPlayoff) return null;
+
+  const leftKey = state.matchup && state.matchup.left ? state.matchup.left : '';
+  const rightKey = state.matchup && state.matchup.right ? state.matchup.right : '';
+  const awayAbbr = String(
+    (ps && ps.awayAbbr) ||
+    resolveTeamAbbreviation(leftKey, state.teamNames && state.teamNames.left)
+  ).toUpperCase();
+  const homeAbbr = String(
+    (ps && ps.homeAbbr) ||
+    resolveTeamAbbreviation(rightKey, state.teamNames && state.teamNames.right)
+  ).toUpperCase();
+
+  let awayWins = Math.max(0, Math.floor(Number(ps ? ps.awayWins : meta.playoffAwayWins) || 0));
+  let homeWins = Math.max(0, Math.floor(Number(ps ? ps.homeWins : meta.playoffHomeWins) || 0));
+  const winsNeeded = Math.max(1, Math.floor(Number((ps && ps.winsNeeded) || meta.winsNeeded || 4) || 4));
+  const seriesLength = Math.max(1, Math.floor(Number((ps && ps.seriesLength) || (winsNeeded * 2 - 1)) || 7));
+  const baseGameNum = Math.max(1, Math.floor(Number((ps && ps.seriesGame) || meta.seriesGame || meta.gameNumber || (awayWins + homeWins + 1)) || 1));
+
+  // Once the final horn / OT winner settles this playoff game, reflect the updated series tally live!
+  if (state.phase === 'final' && state.score && state.score.left !== state.score.right) {
+    if (state.score.left > state.score.right) awayWins += 1;
+    else homeWins += 1;
+  }
+
+  let standingText;
+  let leaderSide = null;
+  let leaderAbbr = null;
+  let leaderColor = null;
+  let clinched = false;
+
+  if (awayWins === 0 && homeWins === 0) {
+    standingText = 'SERIES 0-0';
+  } else if (awayWins === homeWins) {
+    standingText = `SERIES TIED ${awayWins}-${homeWins}`;
+  } else {
+    leaderSide = awayWins > homeWins ? 'left' : 'right';
+    leaderAbbr = leaderSide === 'left' ? awayAbbr : homeAbbr;
+    const hiW = Math.max(awayWins, homeWins);
+    const loW = Math.min(awayWins, homeWins);
+    clinched = hiW >= winsNeeded;
+    standingText = clinched ? `${leaderAbbr} WINS ${hiW}-${loW}` : `${leaderAbbr} LEADS ${hiW}-${loW}`;
+    const pal = TEAM_PALETTES[leaderSide === 'left' ? leftKey : rightKey];
+    leaderColor = (pal && (pal.dotHex || pal.hex)) || (leaderSide === 'left' ? '#38bdf8' : '#fbbf24');
+  }
+
+  const rawRound = String((ps && ps.roundName) || meta.roundName || 'PLAYOFFS').trim().toUpperCase();
+  const gameTag = seriesLength === 1 ? 'SINGLE GAME' : `GM ${baseGameNum}`;
+  const contextText = `${rawRound} • ${gameTag}`;
+
+  return {
+    isPlayoff: true,
+    roundName: rawRound,
+    seriesGame: baseGameNum,
+    seriesLength,
+    winsNeeded,
+    awayAbbr,
+    homeAbbr,
+    awayWins,
+    homeWins,
+    leaderSide,
+    leaderAbbr,
+    leaderColor,
+    clinched,
+    contextText,
+    standingText,
+    fullText: `${contextText} • ${standingText}`
+  };
+}
+

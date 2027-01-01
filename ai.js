@@ -412,6 +412,7 @@ export const DEFAULT_TEAMS = {
   blue: {
     id: 'blue',
     name: 'TEAM BLUE',
+    short: 'BLU',
     players: [
       {
         name: 'Aragorn', role: 'C', isCaptain: true, num: 9, race: 'man', overall: 95,
@@ -446,6 +447,7 @@ export const DEFAULT_TEAMS = {
   red: {
     id: 'red',
     name: 'TEAM RED',
+    short: 'RED',
     players: [
       {
         name: 'Boromir', role: 'C', isCaptain: true, num: 19, race: 'man', overall: 93,
@@ -480,6 +482,7 @@ export const DEFAULT_TEAMS = {
   green: {
     id: 'green',
     name: 'TEAM GREEN',
+    short: 'GRN',
     players: [
       {
         name: 'Theoden', role: 'C', isCaptain: true, num: 11, race: 'man', overall: 86,
@@ -511,6 +514,7 @@ export const DEFAULT_TEAMS = {
   yellow: {
     id: 'yellow',
     name: 'TEAM YELLOW',
+    short: 'YEL',
     players: [
       {
         name: 'Faramir', role: 'C', isCaptain: true, num: 14, race: 'man', overall: 90,
@@ -543,6 +547,7 @@ export const DEFAULT_TEAMS = {
   cyan: {
     id: 'cyan',
     name: 'TEAM CYAN',
+    short: 'CYN',
     players: [
       {
         name: 'Balin', role: 'C', isCaptain: true, num: 8, race: 'dwarf', overall: 84,
@@ -574,6 +579,7 @@ export const DEFAULT_TEAMS = {
   purple: {
     id: 'purple',
     name: 'TEAM PURPLE',
+    short: 'PUR',
     players: [
       {
         name: 'Azog', role: 'C', isCaptain: true, num: 99, race: 'orc', overall: 95,
@@ -605,6 +611,7 @@ export const DEFAULT_TEAMS = {
   black: {
     id: 'black',
     name: 'TEAM BLACK',
+    short: 'BLK',
     players: [
       {
         name: 'Kili', role: 'C', isCaptain: true, num: 16, race: 'dwarf', overall: 92,
@@ -635,6 +642,7 @@ export const DEFAULT_TEAMS = {
   white: {
     id: 'white',
     name: 'TEAM WHITE',
+    short: 'WHT',
     players: [
       {
         name: 'Haldir', role: 'C', isCaptain: true, num: 10, race: 'elf', overall: 92,

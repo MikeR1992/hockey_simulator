@@ -55,7 +55,8 @@ import {
   getPeriodLabel,
   getShortPeriodCode,
   recordGoalWithAssists,
-  buildMEHLGameResult
+  buildMEHLGameResult,
+  resolvePlayoffSeriesHudInfo
 } from './mehl_bridge.js';
 
 function scopeCssForShadow(raw) {
@@ -1155,6 +1156,16 @@ export async function mountHockeySimulatorWidget(hostEl, options = {}) {
       ? 'WARMUPS'
       : (state.phase === 'play' ? liveStrength : (state.phase === 'whistle' ? 'PUCK FROZEN' : state.statusText));
     setText('phaseDisplay', phaseStr);
+
+    const seriesHud = resolvePlayoffSeriesHudInfo(state);
+    const bannerEl = $('mehlSeriesBanner');
+    if (bannerEl) {
+      const bannerTxt = seriesHud
+        ? `🏆 ${seriesHud.fullText}`
+        : (state.gameMeta && state.gameMeta.seriesBanner ? String(state.gameMeta.seriesBanner) : '');
+      setText('mehlSeriesBanner', bannerTxt);
+      bannerEl.classList.toggle('hidden', !bannerTxt);
+    }
 
     const refEl = $('refereeBadge');
     if (refEl && (state.referees || state.referee)) {

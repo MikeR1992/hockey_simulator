@@ -22,6 +22,9 @@ import { simulateMatchups } from './sim_pool.js';
 import {
   LEAGUE_DIVISIONS,
   DEFAULT_ENABLED_DIVISIONS,
+  canSelectDivision,
+  getConflictingDivision,
+  getAllNonConflictingDivisions,
   normalizeEnabledDivisions,
   getTeamIdsForDivisions,
   normalizeTeamSpec
@@ -159,10 +162,10 @@ class PlayHub {
       matchActive: false,
       showHelp: false,
       seasonSetup: { name: '', gamesPerTeam: this.settings.gamesPerTeam, divisions: [...initDivs], userTeams: [], fantasyDraft: false },
-      playoffSetup: { name: '', teams: this.settings.playoffTeams, seriesLength: this.settings.seriesLength, divisions: [...initDivs], userTeams: [] },
+      playoffSetup: { name: '', teams: this.settings.playoffTeams, seriesLength: this.settings.seriesLength, divisions: [...initDivs], userTeams: [], seeding: [], sourceSeasonMode: false },
       practiceSetup: { initialized: false, inactive: { left: [], right: [0, 1, 2] }, freeClock: true, noPenalties: true, craziness: 0 }
     };
-    this.teamList = [...initPool, ...api.TEAM_ORDER];
+    this.teamList = [...initPool];
     this._savedPresentation = null;
     this._cutSkipSeq = -1;
     this._cutSkipVotes = new Set();
@@ -1423,16 +1426,34 @@ class PlayHub {
       case 'toggleGlobalDiv': {
         const cur = normalizeEnabledDivisions(this.settings.enabledDivisions);
         const has = cur.includes(arg);
-        if (has && cur.length <= 1) {
-          this._toast('At least one division must stay checked', 'warn');
+        if (!has) {
+          const check = canSelectDivision(cur, arg);
+          if (!check.allowed) {
+            this._toast(`Uncheck ${check.blockedByLabel} first (LOTR players are shared between those two divisions)`, 'warn');
+            break;
+          }
+          this._setEnabledDivisions([...cur, arg]);
           break;
         }
-        const next = has ? cur.filter(d => d !== arg) : [...cur, arg];
-        this._setEnabledDivisions(next);
+        if (cur.length <= 1) {
+          const conflict = getConflictingDivision(arg);
+          if (conflict) {
+            this._setEnabledDivisions([conflict]);
+            const cObj = LEAGUE_DIVISIONS.find(d => d.id === conflict);
+            this._toast(`Switched to ${cObj ? cObj.label : conflict} (at least one division must stay active)`, 'ok');
+          } else {
+            this._toast('At least one division must stay checked', 'warn');
+          }
+          break;
+        }
+        this._setEnabledDivisions(cur.filter(d => d !== arg));
         break;
       }
       case 'setGlobalDivPreset': {
-        const next = arg === 'all' ? LEAGUE_DIVISIONS.map(d => d.id) : [...DEFAULT_ENABLED_DIVISIONS];
+        const cur = normalizeEnabledDivisions(this.settings.enabledDivisions);
+        const next = arg === 'all'
+          ? getAllNonConflictingDivisions(cur)
+          : (arg === 'lotr_colors' ? ['lotr_colors'] : [...DEFAULT_ENABLED_DIVISIONS]);
         this._setEnabledDivisions(next);
         break;
       }
@@ -1528,9 +1549,27 @@ class PlayHub {
       case 'newPlayoffs': {
         const activeDivs = normalizeEnabledDivisions(this.settings.enabledDivisions);
         const allowedTeams = new Set(getTeamIdsForDivisions(activeDivs));
+        m.playoffSetup.sourceSeasonMode = false;
         m.playoffSetup.divisions = [...activeDivs];
         m.playoffSetup.userTeams = (m.playoffSetup.userTeams || []).filter(t => allowedTeams.has(t));
         m.playoffSetup.name = m.playoffSetup.name || `Playoffs ${new Date().getFullYear()}`;
+        this._syncPlayoffSeeding(m.playoffSetup);
+        this._go('playoffSetup');
+        break;
+      }
+      case 'openFranchisePlayoffSetup': {
+        if (!this.save || this.save.kind !== 'season' || !League.isComplete(this.save)) break;
+        const standings = League.computeStandings(this.save);
+        const maxTeams = standings.length;
+        const defCount = Math.max(2, Math.min(maxTeams, Number(this.settings.playoffTeams) || 8));
+        m.playoffSetup.sourceSeasonMode = true;
+        m.playoffSetup.name = `${this.save.franchiseName || this.save.name} • Season ${this.save.seasonNumber || 1} Playoffs`;
+        m.playoffSetup.divisions = normalizeEnabledDivisions(this.save.divisions || this.settings.enabledDivisions);
+        m.playoffSetup.teams = defCount;
+        m.playoffSetup.seriesLength = Number(this.settings.seriesLength) || 7;
+        m.playoffSetup.userTeams = [...(this.save.franchiseUserTeamIds || this.save.userTeamIds || [])];
+        m.playoffSetup.seeding = standings.slice(0, defCount).map(r => r.teamId);
+        this._syncPlayoffSeeding(m.playoffSetup);
         this._go('playoffSetup');
         break;
       }
@@ -1539,21 +1578,47 @@ class PlayHub {
         const setup = which === 'season' ? m.seasonSetup : m.playoffSetup;
         const cur = normalizeEnabledDivisions(setup.divisions);
         const has = cur.includes(divId);
-        if (has && cur.length <= 1) {
-          this._toast('At least one division must be included', 'warn');
-          break;
+        if (!has) {
+          const check = canSelectDivision(cur, divId);
+          if (!check.allowed) {
+            this._toast(`Uncheck ${check.blockedByLabel} first (LOTR players are shared between those two divisions)`, 'warn');
+            break;
+          }
+          setup.divisions = normalizeEnabledDivisions([...cur, divId]);
+        } else if (cur.length <= 1) {
+          const conflict = getConflictingDivision(divId);
+          if (conflict) {
+            setup.divisions = [conflict];
+            const cObj = LEAGUE_DIVISIONS.find(d => d.id === conflict);
+            this._toast(`Switched to ${cObj ? cObj.label : conflict} (at least one division must be included)`, 'ok');
+          } else {
+            this._toast('At least one division must be included', 'warn');
+            break;
+          }
+        } else {
+          setup.divisions = normalizeEnabledDivisions(cur.filter(d => d !== divId));
         }
-        setup.divisions = normalizeEnabledDivisions(has ? cur.filter(d => d !== divId) : [...cur, divId]);
         const validTeams = new Set(getTeamIdsForDivisions(setup.divisions));
         setup.userTeams = (setup.userTeams || []).filter(k => validTeams.has(k));
+        if (which === 'playoff') {
+          setup.seeding = [];
+          this._syncPlayoffSeeding(setup);
+        }
         break;
       }
       case 'setSetupDivPreset': {
         const [which, preset] = String(arg).split('|');
         const setup = which === 'season' ? m.seasonSetup : m.playoffSetup;
-        setup.divisions = preset === 'all' ? LEAGUE_DIVISIONS.map(d => d.id) : [...DEFAULT_ENABLED_DIVISIONS];
+        const cur = normalizeEnabledDivisions(setup.divisions);
+        setup.divisions = preset === 'all'
+          ? getAllNonConflictingDivisions(cur)
+          : (preset === 'lotr_colors' ? ['lotr_colors'] : [...DEFAULT_ENABLED_DIVISIONS]);
         const validTeams = new Set(getTeamIdsForDivisions(setup.divisions));
         setup.userTeams = (setup.userTeams || []).filter(k => validTeams.has(k));
+        if (which === 'playoff') {
+          setup.seeding = [];
+          this._syncPlayoffSeeding(setup);
+        }
         break;
       }
       case 'toggleUserTeam': {
@@ -1561,12 +1626,82 @@ class PlayHub {
         const setup = which === 'season' ? m.seasonSetup : m.playoffSetup;
         const i = setup.userTeams.indexOf(key);
         if (i >= 0) setup.userTeams.splice(i, 1); else setup.userTeams.push(key);
+        if (which === 'playoff') this._syncPlayoffSeeding(setup);
         break;
       }
       case 'setupOpt': {
         const [which, field, val] = String(arg).split('|');
         const setup = which === 'season' ? m.seasonSetup : m.playoffSetup;
         setup[field] = Number(val);
+        if (which === 'playoff') this._syncPlayoffSeeding(setup);
+        break;
+      }
+      case 'setPlayoffSeed': {
+        const [idxS, newTeamId] = String(arg || '').split('|');
+        const seedIdx = Number(idxS);
+        const s = m.playoffSetup;
+        const { pool, seeding } = this._syncPlayoffSeeding(s);
+        if (!Number.isInteger(seedIdx) || seedIdx < 0 || seedIdx >= seeding.length || !pool.includes(newTeamId)) break;
+        const existingIdx = seeding.indexOf(newTeamId);
+        if (existingIdx === seedIdx) break;
+        if (existingIdx >= 0) {
+          const tmp = seeding[seedIdx];
+          seeding[seedIdx] = newTeamId;
+          seeding[existingIdx] = tmp;
+        } else {
+          const prevId = seeding[seedIdx];
+          seeding[seedIdx] = newTeamId;
+          if (!s.sourceSeasonMode && Array.isArray(s.userTeams) && s.userTeams.includes(prevId) && !seeding.includes(prevId)) {
+            s.userTeams = s.userTeams.filter(k => k !== prevId);
+          }
+        }
+        s.seeding = seeding;
+        break;
+      }
+      case 'movePlayoffSeed': {
+        const [idxS, deltaS] = String(arg || '').split('|');
+        const seedIdx = Number(idxS);
+        const delta = Number(deltaS);
+        const s = m.playoffSetup;
+        const { seeding } = this._syncPlayoffSeeding(s);
+        const targetIdx = seedIdx + delta;
+        if (!Number.isInteger(seedIdx) || !Number.isInteger(targetIdx) || seedIdx < 0 || targetIdx < 0 || seedIdx >= seeding.length || targetIdx >= seeding.length) break;
+        [seeding[seedIdx], seeding[targetIdx]] = [seeding[targetIdx], seeding[seedIdx]];
+        s.seeding = seeding;
+        break;
+      }
+      case 'randomizePlayoffSeeds': {
+        const s = m.playoffSetup;
+        const { pool, targetCount, seeding } = this._syncPlayoffSeeding(s);
+        let list = seeding.slice();
+        if (arg === 'pool' && pool.length > targetCount) {
+          const mustKeep = (!s.sourceSeasonMode && Array.isArray(s.userTeams))
+            ? s.userTeams.filter(k => pool.includes(k)).slice(0, targetCount)
+            : [];
+          const rem = pool.filter(k => !mustKeep.includes(k));
+          for (let i = rem.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [rem[i], rem[j]] = [rem[j], rem[i]];
+          }
+          list = [...mustKeep, ...rem.slice(0, targetCount - mustKeep.length)];
+        }
+        const before = list.join(',');
+        for (let attempt = 0; attempt < 6; attempt++) {
+          for (let i = list.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [list[i], list[j]] = [list[j], list[i]];
+          }
+          if (list.length < 2 || list.join(',') !== before) break;
+        }
+        s.seeding = list;
+        this._toast(arg === 'pool' && pool.length > targetCount ? '🎰 Randomized bracket teams & playoff seeding!' : '🎲 Randomized playoff seeding!', 'ok');
+        break;
+      }
+      case 'resetPlayoffSeeds': {
+        const s = m.playoffSetup;
+        s.seeding = [];
+        this._syncPlayoffSeeding(s);
+        this._toast(s.sourceSeasonMode ? '📊 Reset seeding to Regular Season Standings!' : '📊 Reset seeding by Team Rating!', 'ok');
         break;
       }
       case 'createSeason':
@@ -1768,7 +1903,7 @@ class PlayHub {
     this.settings.enabledDivisions = norm;
     try { localStorage.setItem('hsim_play_settings', JSON.stringify(this.settings)); } catch (_) { /* ignore */ }
     const pool = getTeamIdsForDivisions(norm);
-    this.teamList = [...pool, ...(this.api.TEAM_ORDER || [])];
+    this.teamList = [...pool];
     const ts = this.model.ts;
     if (ts && !ts.locked) {
       if (!this.teamList.includes(ts.away)) ts.away = pool[0] || 'buckland';
@@ -2447,34 +2582,137 @@ class PlayHub {
     this.dirty = true;
   }
 
+  _teamAvgOvr(key, sourceSeasonMode = false) {
+    if (sourceSeasonMode && this.save && this.save.teams && this.save.teams[key]) {
+      const norm = normalizeTeamSpec(this.save.teams[key], key);
+      const ps = norm.players || [];
+      return ps.reduce((a, p) => a + (p.overall || 80), 0) / Math.max(1, ps.length);
+    }
+    const t = this.api.getTeamObj(key);
+    const ps = (t && t.players) || [];
+    return ps.reduce((a, p) => a + (p.overall || 80), 0) / Math.max(1, ps.length);
+  }
+
+  _syncPlayoffSeeding(setup = this.model.playoffSetup) {
+    const s = setup || this.model.playoffSetup;
+    const fromSeason = Boolean(s.sourceSeasonMode && this.save && this.save.kind === 'season');
+    let divs;
+    let pool;
+    let ranked;
+    if (fromSeason) {
+      divs = normalizeEnabledDivisions(this.save.divisions || s.divisions || this.settings.enabledDivisions);
+      const standings = League.computeStandings(this.save);
+      ranked = standings.map(r => r.teamId);
+      pool = [...ranked];
+    } else {
+      divs = normalizeEnabledDivisions(s.divisions || this.settings.enabledDivisions);
+      pool = getTeamIdsForDivisions(divs);
+      ranked = pool.slice().sort((a, b) => this._teamAvgOvr(b, false) - this._teamAvgOvr(a, false));
+    }
+
+    const targetCount = Math.max(2, Math.min(pool.length, Number(s.teams) || 8));
+    const userSet = new Set(
+      fromSeason
+        ? []
+        : (s.userTeams || []).filter(k => pool.includes(k)).slice(0, targetCount)
+    );
+
+    const seeding = [];
+    const seen = new Set();
+    if (Array.isArray(s.seeding)) {
+      for (const k of s.seeding) {
+        if (pool.includes(k) && !seen.has(k)) {
+          seen.add(k);
+          seeding.push(k);
+        }
+      }
+    }
+
+    if (seeding.length === 0) {
+      const qual = [...userSet];
+      for (const k of ranked) {
+        if (qual.length >= targetCount) break;
+        if (!qual.includes(k)) qual.push(k);
+      }
+      if (!fromSeason) {
+        qual.sort((a, b) => this._teamAvgOvr(b, false) - this._teamAvgOvr(a, false));
+      }
+      s.seeding = qual.slice(0, targetCount);
+      return { divs, pool, ranked, targetCount, seeding: s.seeding };
+    }
+
+    // Ensure any newly checked human teams in standalone Playoffs qualify into the bracket
+    for (const uk of userSet) {
+      if (!seeding.includes(uk)) {
+        if (seeding.length < targetCount) {
+          seeding.push(uk);
+        } else {
+          let replaceIdx = -1;
+          for (let i = seeding.length - 1; i >= 0; i--) {
+            if (!userSet.has(seeding[i])) {
+              replaceIdx = i;
+              break;
+            }
+          }
+          if (replaceIdx >= 0) seeding[replaceIdx] = uk;
+        }
+      }
+    }
+
+    // Trim if bracket size decreased (preserving human teams first)
+    while (seeding.length > targetCount) {
+      let dropIdx = -1;
+      for (let i = seeding.length - 1; i >= 0; i--) {
+        if (!userSet.has(seeding[i])) {
+          dropIdx = i;
+          break;
+        }
+      }
+      seeding.splice(dropIdx >= 0 ? dropIdx : seeding.length - 1, 1);
+    }
+
+    // Fill if bracket size increased
+    for (const k of ranked) {
+      if (seeding.length >= targetCount) break;
+      if (!seeding.includes(k)) seeding.push(k);
+    }
+
+    s.seeding = seeding;
+    return { divs, pool, ranked, targetCount, seeding };
+  }
+
   async _createPlayoffs() {
     const s = this.model.playoffSetup;
+    const { divs, seeding } = this._syncPlayoffSeeding(s);
+    if (s.sourceSeasonMode && this.save && this.save.kind === 'season' && League.isComplete(this.save)) {
+      const sNum = Math.max(1, Math.floor(Number(this.save.seasonNumber) || 1));
+      League.advanceFranchiseToPlayoffs(this.save, {
+        teamsCount: seeding.length,
+        seededTeamIds: seeding,
+        seriesLength: s.seriesLength || this.settings.seriesLength || 7
+      });
+      s.sourceSeasonMode = false;
+      await this.store.save(this.save);
+      this.model.leagueTab = 'overview';
+      this.model.schedScope = 'upcoming';
+      this._toast(`🏆 Season ${sNum} Playoffs bracket set (${seeding.length} teams)!`, 'ok');
+      this._openLeagueHub();
+      return;
+    }
+
     const name = (this._readInput('phPlayoffName') || s.name || 'Playoffs').trim();
-    const ovr = key => {
-      const t = this.api.getTeamObj(key);
-      const ps = t.players || [];
-      return ps.reduce((a, p) => a + (p.overall || 80), 0) / Math.max(1, ps.length);
-    };
-    const divs = normalizeEnabledDivisions(s.divisions || this.settings.enabledDivisions);
-    const pool = getTeamIdsForDivisions(divs);
-    const targetCount = Math.max(2, Math.min(pool.length, Number(s.teams) || 8));
-    // user teams always qualify, the rest by roster strength
-    const ranked = pool.slice().sort((a, b) => ovr(b) - ovr(a));
-    const chosen = [...(s.userTeams || []).filter(k => ranked.includes(k))].slice(0, targetCount);
-    for (const k of ranked) { if (chosen.length >= targetCount) break; if (!chosen.includes(k)) chosen.push(k); }
-    chosen.sort((a, b) => ovr(b) - ovr(a));
     const save = League.createPlayoffSave({
       name,
-      teamIds: chosen,
+      teamIds: seeding,
       divisions: divs,
       seriesLength: s.seriesLength,
-      userTeamIds: (s.userTeams || []).filter(k => chosen.includes(k))
+      userTeamIds: (s.userTeams || []).filter(k => seeding.includes(k))
     });
     save._restoredBucklandRohan10 = true;
     save.slug = await this.store.uniqueSlug(name);
     await this.store.save(save);
     this.save = save;
-    this._toast(`Created ${name} (${chosen.length} teams)`, 'ok');
+    this._toast(`Created ${name} (${seeding.length} seeded teams)`, 'ok');
     this._openLeagueHub();
   }
 
@@ -3140,6 +3378,10 @@ class PlayHub {
         this._dispatch('schedDayPick', e.target.value, null).then(() => {
           if (this.visible) this._renderIfDirty();
         });
+      } else if (e.target.dataset && e.target.dataset.playoffSeed !== undefined) {
+        this._dispatch('setPlayoffSeed', `${e.target.dataset.playoffSeed}|${e.target.value}`, null).then(() => {
+          if (this.visible) this._renderIfDirty();
+        });
       }
     });
     root.addEventListener('keydown', e => {
@@ -3450,19 +3692,30 @@ class PlayHub {
   }
 
   _renderDivisionChecks(activeDivs, toggleAct, argPrefix = '', presetAct = '') {
-    const enabled = new Set(normalizeEnabledDivisions(activeDivs));
+    const normActive = normalizeEnabledDivisions(activeDivs);
+    const enabled = new Set(normActive);
+    const allNonConflict = getAllNonConflictingDivisions(normActive);
+    const allTeamsCount = LEAGUE_DIVISIONS
+      .filter(d => allNonConflict.includes(d.id))
+      .reduce((n, d) => n + d.teamIds.length, 0);
     const checks = LEAGUE_DIVISIONS.map(d => {
       const on = enabled.has(d.id);
+      const sel = !on ? canSelectDivision(normActive, d.id) : { allowed: true, blockedByLabel: null };
+      const locked = !on && !sel.allowed;
       const arg = argPrefix ? `${argPrefix}|${d.id}` : d.id;
-      return `<button type="button" class="ph-divcheck ${on ? 'ph-on' : ''}" data-nav data-act="${esc(toggleAct)}" data-arg="${esc(arg)}">
-        <span class="ph-box">${on ? '✓' : ''}</span>
+      const titleAttr = locked
+        ? ` title="Mutually exclusive with ${esc(sel.blockedByLabel)} — uncheck ${esc(sel.blockedByLabel)} first (shared LOTR players)"`
+        : '';
+      return `<button type="button" class="ph-divcheck ${on ? 'ph-on' : ''} ${locked ? 'ph-divcheck-locked' : ''}" ${locked ? 'disabled' : 'data-nav'} data-act="${esc(toggleAct)}" data-arg="${esc(arg)}"${titleAttr}>
+        <span class="ph-box">${on ? '✓' : (locked ? '✕' : '')}</span>
         <span>${esc(d.icon)} ${esc(d.label)}</span>
-        <em>(${d.teamIds.length})</em>
+        <em>(${d.teamIds.length}${locked ? ' • Locked' : ''})</em>
       </button>`;
     }).join('');
     const presets = presetAct
-      ? `<button type="button" class="ph-btn ph-sm" data-nav data-act="${esc(presetAct)}" data-arg="${esc(argPrefix ? `${argPrefix}|lotr` : 'lotr')}">LOTR Only</button>
-         <button type="button" class="ph-btn ph-sm" data-nav data-act="${esc(presetAct)}" data-arg="${esc(argPrefix ? `${argPrefix}|all` : 'all')}">All 5 (65)</button>`
+      ? `<button type="button" class="ph-btn ph-sm" data-nav data-act="${esc(presetAct)}" data-arg="${esc(argPrefix ? `${argPrefix}|lotr` : 'lotr')}">LOTR Only (17)</button>
+         <button type="button" class="ph-btn ph-sm" data-nav data-act="${esc(presetAct)}" data-arg="${esc(argPrefix ? `${argPrefix}|lotr_colors` : 'lotr_colors')}">Color LOTR Only (8)</button>
+         <button type="button" class="ph-btn ph-sm" data-nav data-act="${esc(presetAct)}" data-arg="${esc(argPrefix ? `${argPrefix}|all` : 'all')}">All ${allNonConflict.length} (${allTeamsCount})</button>`
       : '';
     return `<div class="ph-divchecks">${checks}${presets}</div>`;
   }
@@ -3954,20 +4207,116 @@ class PlayHub {
 
   _renderPlayoffSetup(m) {
     const s = m.playoffSetup;
-    const divs = normalizeEnabledDivisions(s.divisions || (m.settings || this.settings).enabledDivisions);
-    const pool = getTeamIdsForDivisions(divs);
+    const fromSeason = Boolean(s.sourceSeasonMode);
+    let divs;
+    let pool;
+    let seeding;
+    if (this.mode !== 'guest') {
+      const synced = this._syncPlayoffSeeding(s);
+      divs = synced.divs;
+      pool = synced.pool;
+      seeding = synced.seeding;
+    } else {
+      divs = normalizeEnabledDivisions(s.divisions || (m.settings || this.settings).enabledDivisions);
+      pool = Array.isArray(s.seeding) && fromSeason
+        ? Array.from(new Set([...s.seeding, ...getTeamIdsForDivisions(divs)]))
+        : getTeamIdsForDivisions(divs);
+      const targetCount = Math.max(2, Math.min(pool.length, Number(s.teams) || 8));
+      seeding = (Array.isArray(s.seeding) ? s.seeding.filter(k => pool.includes(k)) : pool).slice(0, targetCount);
+    }
+
+    const targetCount = seeding.length;
+    const seedIndexByTeam = new Map(seeding.map((tid, idx) => [tid, idx + 1]));
+    const userSet = new Set(s.userTeams || []);
+    const pairs = League.getPlayoffBracketPairs(targetCount);
+    const roundTitle = (pairs[0] && pairs[0].roundName) || 'Round 1';
+
+    const teamInfo = tid => {
+      if (fromSeason && this.save && this.save.teams && this.save.teams[tid]) {
+        const norm = normalizeTeamSpec(this.save.teams[tid], tid);
+        const avg = Math.round(this._teamAvgOvr(tid, true));
+        return { name: norm.name, short: norm.short, ovr: avg };
+      }
+      const t = this.api.getTeamObj(tid);
+      const avg = Math.round(this._teamAvgOvr(tid, false));
+      return { name: t.name, short: t.short, ovr: avg };
+    };
+
+    const renderSeedRow = (seedNum, isHomeIce) => {
+      const seedIdx = seedNum - 1;
+      const curTeamId = seeding[seedIdx];
+      if (!curTeamId) return '';
+      const isHuman = userSet.has(curTeamId);
+      const optionsHtml = pool.map(tid => {
+        const inf = teamInfo(tid);
+        const curSeed = seedIndexByTeam.get(tid);
+        const seedNote = curSeed ? (curSeed === seedNum ? ` [Seed #${curSeed}]` : ` [Swap #${curSeed}]`) : ' [Pool]';
+        const humNote = userSet.has(tid) ? ' 🎮' : '';
+        return `<option value="${esc(tid)}" ${tid === curTeamId ? 'selected' : ''}>${esc(inf.name)} (${inf.ovr} OVR)${humNote}${seedNote}</option>`;
+      }).join('');
+
+      return `
+        <div class="ph-seed-row ${isHuman ? 'ph-seed-human' : ''}">
+          <span class="ph-seed-num" title="${isHomeIce ? 'Higher seed (Home-ice advantage)' : 'Lower seed'}">#${seedNum}${isHomeIce ? ' 🏠' : ''}</span>
+          <img class="ph-seed-crest" src="${this._crest(curTeamId)}" alt=""/>
+          <select class="ph-select ph-seed-select" data-playoff-seed="${seedIdx}" data-nav aria-label="Seed #${seedNum} Team">
+            ${optionsHtml}
+          </select>
+          <div class="ph-seed-move">
+            <button type="button" class="ph-btn ph-xs" data-nav data-act="movePlayoffSeed" data-arg="${seedIdx}|-1" title="Move up one seed" ${seedIdx <= 0 ? 'disabled' : ''}>▲</button>
+            <button type="button" class="ph-btn ph-xs" data-nav data-act="movePlayoffSeed" data-arg="${seedIdx}|1" title="Move down one seed" ${seedIdx >= targetCount - 1 ? 'disabled' : ''}>▼</button>
+          </div>
+        </div>`;
+    };
+
+    const bracketSizes = fromSeason
+      ? [4, 8, 16, 32].filter(n => n <= pool.length || n === 4)
+      : [4, 8, 16, 32];
+
     return `
       <div class="ph-setup">
-        <h2>New Playoffs</h2>
-        <label class="ph-field">Save name <input id="phPlayoffName" value="${esc(s.name)}" ${this.mode === 'guest' ? 'disabled' : ''}/></label>
+        <h2>${fromSeason ? '🏆 Franchise Playoff Seeding' : 'New Playoffs'} <span class="ph-sub">${fromSeason ? 'Customize or randomize seeds before launching Playoffs' : 'Custom bracket seeding & best-of series'}</span></h2>
+        ${fromSeason ? '' : `<label class="ph-field">Save name <input id="phPlayoffName" value="${esc(s.name)}" ${this.mode === 'guest' ? 'disabled' : ''}/></label>
         <div class="ph-field">Divisions eligible for Playoffs (${pool.length} teams in pool)
           ${this._renderDivisionChecks(divs, 'toggleSetupDiv', 'playoff', 'setSetupDivPreset')}
+        </div>`}
+        <div class="ph-field">Teams in bracket${Number(s.teams) > pool.length ? ` <small class="ph-sub">(capped at ${pool.length} teams in active division pool)</small>` : ''}
+          <div class="ph-opts">${this._optRow('playoff', 'teams', bracketSizes, s.teams)}</div>
         </div>
-        <div class="ph-field">Teams in bracket <div class="ph-opts">${this._optRow('playoff', 'teams', [4, 8, 16, 32], s.teams)}</div></div>
         <div class="ph-field">Series length <div class="ph-opts">${this._optRow('playoff', 'seriesLength', [1, 3, 5, 7], s.seriesLength, v => (v === 1 ? 'Single game' : `Best of ${v}`))}</div></div>
-        <div class="ph-field">Teams controlled by players (they always qualify; the rest are seeded by roster strength)</div>
-        ${this._renderTeamGrid(m, 'playoff', s.userTeams || [], divs)}
-        <div class="ph-row">${this._btn('Create Playoffs ▸', 'createPlayoffs', '', 'ph-primary')}${this._btn('Back', 'back')}</div>
+
+        <div class="ph-seed-panel">
+          <div class="ph-seed-head">
+            <div>
+              <strong>🎯 Playoff Seeding &amp; ${esc(roundTitle)} Matchups (${targetCount} Teams)</strong>
+              <div class="ph-sub">Assign any team to any seed (selecting an already-seeded team swaps their seeds) or click Randomize.</div>
+            </div>
+            <div class="ph-row ph-wrap">
+              ${this._btn('🎲 Randomize Seeding', 'randomizePlayoffSeeds', 'seeds', 'ph-sm')}
+              ${pool.length > targetCount ? this._btn('🎰 Random Teams & Seeds', 'randomizePlayoffSeeds', 'pool', 'ph-sm') : ''}
+              ${this._btn(fromSeason ? '📊 Standings Order' : '📊 Seed by Rating', 'resetPlayoffSeeds', '', 'ph-sm')}
+            </div>
+          </div>
+          <div class="ph-seed-grid">
+            ${pairs.map(pr => `
+              <div class="ph-seed-card">
+                <div class="ph-seed-card-title">${esc(roundTitle)} • Series ${pr.slot} <span>#${pr.highSeedNum} vs ${pr.isBye ? 'BYE' : `#${pr.lowSeedNum}`}</span></div>
+                ${renderSeedRow(pr.highSeedNum, true)}
+                ${pr.isBye
+                  ? `<div class="ph-seed-bye">BYE — Seed #${pr.highSeedNum} auto-advances to next round</div>`
+                  : renderSeedRow(pr.lowSeedNum, false)}
+              </div>`).join('')}
+          </div>
+        </div>
+
+        ${fromSeason
+          ? ''
+          : `<div class="ph-field">Teams controlled by players (checked teams are human-controlled in the bracket; others are CPU-controlled)</div>
+             ${this._renderTeamGrid(m, 'playoff', s.userTeams || [], divs)}`}
+        <div class="ph-row">
+          ${this._btn(fromSeason ? '🏆 Launch Franchise Playoffs ▸' : 'Create Playoffs ▸', 'createPlayoffs', '', 'ph-primary')}
+          ${this._btn('Back', 'back')}
+        </div>
       </div>`;
   }
 
@@ -4454,7 +4803,7 @@ class PlayHub {
             ${!L.complete && L.nextUserGame ? this._btn('Sim to my next game', 'simToUser') : ''}
             ${!L.complete && L.kind === 'playoffs' ? this._btn(`Sim ${esc((poStatus && poStatus.activeRoundName) || 'round')}`, 'simRound') : ''}
             ${L.complete ? '' : this._btn(L.kind === 'playoffs' ? 'Sim rest of playoffs' : 'Sim rest of season', 'simAll')}
-            ${L.kind === 'season' && L.complete ? this._btn(`🏆 Start Season ${sNum} Playoffs ▸`, 'toPlayoffs', '', 'ph-primary') : ''}
+            ${L.kind === 'season' && L.complete ? `${this._btn(`🏆 Start Season ${sNum} Playoffs ▸`, 'toPlayoffs', '', 'ph-primary')}${this._btn('🎯 Custom Playoff Seeding', 'openFranchisePlayoffSetup')}` : ''}
             ${L.kind === 'playoffs' && L.complete ? this._btn(`🏒 Start Season ${sNum + 1} ▸`, 'nextSeason', '', 'ph-primary') : ''}
             ${this._btn('Save a copy', 'saveAs')}
             ${this._btn('Main menu', 'nav', 'home')}

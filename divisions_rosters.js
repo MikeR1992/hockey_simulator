@@ -26,6 +26,17 @@ export const LOTR_FRANCHISE_IDS = Object.freeze([
   'thorinshall'
 ]);
 
+export const LOTR_COLOR_TEAM_IDS = Object.freeze([
+  'blue',
+  'red',
+  'green',
+  'yellow',
+  'cyan',
+  'purple',
+  'black',
+  'white'
+]);
+
 export const EXPANSION_FRANCHISE_TEAMS = {
   // ==========================================================================
   // DIVISION 2: FUTURAMA (12 Teams, 48 Players)
@@ -2145,7 +2156,17 @@ export const LEAGUE_DIVISIONS = Object.freeze([
     short: 'LOTR',
     icon: '💍',
     defaultEnabled: true,
+    mutuallyExclusiveWith: 'lotr_colors',
     teamIds: LOTR_FRANCHISE_IDS
+  }),
+  Object.freeze({
+    id: 'lotr_colors',
+    label: 'LOTR Color Teams',
+    short: 'CLR',
+    icon: '🎨',
+    defaultEnabled: false,
+    mutuallyExclusiveWith: 'middle_earth',
+    teamIds: LOTR_COLOR_TEAM_IDS
   }),
   Object.freeze({
     id: 'futurama',
@@ -2198,6 +2219,12 @@ const _DIV_ALIASES = {
   'middle-earth': 'middle_earth',
   middleearth: 'middle_earth',
   middle_earth: 'middle_earth',
+  lotr_colors: 'lotr_colors',
+  'lotr-colors': 'lotr_colors',
+  lotrcolors: 'lotr_colors',
+  fellowship_colors: 'lotr_colors',
+  color_teams: 'lotr_colors',
+  colors: 'lotr_colors',
   futurama: 'futurama',
   startrek: 'star_trek',
   'star-trek': 'star_trek',
@@ -2216,9 +2243,44 @@ export function normalizeDivisionId(raw) {
   return _DIV_BY_ID.has(mapped) ? mapped : null;
 }
 
+export function getConflictingDivision(divId) {
+  const id = normalizeDivisionId(divId);
+  const obj = id ? _DIV_BY_ID.get(id) : null;
+  return (obj && obj.mutuallyExclusiveWith) || null;
+}
+
+export function canSelectDivision(activeDivs, candidateId) {
+  const normId = normalizeDivisionId(candidateId);
+  if (!normId) return { allowed: false, blockedBy: null, blockedByLabel: null };
+  const enabled = new Set(normalizeEnabledDivisions(activeDivs));
+  const conflict = getConflictingDivision(normId);
+  if (conflict && enabled.has(conflict)) {
+    const cObj = _DIV_BY_ID.get(conflict);
+    return {
+      allowed: false,
+      blockedBy: conflict,
+      blockedByLabel: cObj ? cObj.label : conflict
+    };
+  }
+  return { allowed: true, blockedBy: null, blockedByLabel: null };
+}
+
+/**
+ * Returns all non-conflicting divisions (keeping whichever LOTR variant is currently active,
+ * defaulting to `middle_earth`, plus all expansion divisions) so "All Divisions" never duplicates LOTR players.
+ */
+export function getAllNonConflictingDivisions(currentDivs = DEFAULT_ENABLED_DIVISIONS) {
+  const cur = new Set(normalizeEnabledDivisions(currentDivs));
+  const lotrChoice = cur.has('lotr_colors') && !cur.has('middle_earth') ? 'lotr_colors' : 'middle_earth';
+  return LEAGUE_DIVISIONS
+    .filter(d => (d.id !== 'middle_earth' && d.id !== 'lotr_colors') || d.id === lotrChoice)
+    .map(d => d.id);
+}
+
 /**
  * Normalizes an array of division IDs in canonical `LEAGUE_DIVISIONS` order.
- * Guarantees at least one division is enabled — falling back to `['middle_earth']` (LOTR only).
+ * Enforces mutual exclusion between `middle_earth` and `lotr_colors` (never allowing both simultaneously)
+ * and guarantees at least one division is enabled — falling back to `['middle_earth']` (LOTR only).
  */
 export function normalizeEnabledDivisions(divIds, fallback = DEFAULT_ENABLED_DIVISIONS) {
   const set = new Set();
@@ -2228,10 +2290,17 @@ export function normalizeEnabledDivisions(divIds, fallback = DEFAULT_ENABLED_DIV
       if (id) set.add(id);
     }
   }
+  // Enforce mutual exclusion: original Middle-earth (LOTR) and LOTR Color Teams share players, so both cannot be active at once
+  if (set.has('middle_earth') && set.has('lotr_colors')) {
+    set.delete('lotr_colors');
+  }
   if (set.size === 0 && Array.isArray(fallback)) {
     for (const raw of fallback) {
       const id = normalizeDivisionId(raw);
       if (id) set.add(id);
+    }
+    if (set.has('middle_earth') && set.has('lotr_colors')) {
+      set.delete('lotr_colors');
     }
   }
   if (set.size === 0) set.add('middle_earth');

@@ -352,6 +352,13 @@
               <span id="hudBarRight" class="hud-team-bar" style="background:#dc2626"></span>
             </div>
           </div>
+          <div id="hudSeriesBanner" class="hud-series-banner hidden">
+            <span class="hud-series-trophy">🏆</span>
+            <span id="hudSeriesContext" class="hud-series-context"></span>
+            <span class="hud-series-sep">•</span>
+            <span id="hudSeriesDot" class="hud-series-dot hidden"></span>
+            <span id="hudSeriesStanding" class="hud-series-standing"></span>
+          </div>
           <div id="hudPenaltyPill" class="hud-penalty-pill hidden"></div>
         </div>
         <div id="hudQuickBar" class="hud-quick-bar">
@@ -617,6 +624,9 @@
       ALL_FRANCHISE_ORDER,
       LEAGUE_DIVISIONS,
       DEFAULT_ENABLED_DIVISIONS,
+      canSelectDivision,
+      getConflictingDivision,
+      getAllNonConflictingDivisions,
       normalizeEnabledDivisions,
       getTeamIdsForDivisions,
       normalizeMatchupInput,
@@ -628,7 +638,8 @@
       buildMEHLGameResult,
       SAMPLE_MEHL_MATCHUPS,
       installBrowserMEHLBridge,
-      emitMEHLGameComplete
+      emitMEHLGameComplete,
+      resolvePlayoffSeriesHudInfo
     } from './mehl_bridge.js';
 
     const sfx = new HockeyAudioEngine();
@@ -858,9 +869,14 @@
     function renderClassicDivisionsBar() {
       const bar = document.getElementById('classicDivisionsBar');
       if (!bar) return;
-      const enabledSet = new Set(activeEnabledDivisions);
+      const normActive = normalizeEnabledDivisions(activeEnabledDivisions);
+      const enabledSet = new Set(normActive);
       const activeObjs = LEAGUE_DIVISIONS.filter(d => enabledSet.has(d.id));
       const totalTeams = activeObjs.reduce((n, d) => n + d.teamIds.length, 0);
+      const allNonConflict = getAllNonConflictingDivisions(normActive);
+      const allTeamsCount = LEAGUE_DIVISIONS
+        .filter(d => allNonConflict.includes(d.id))
+        .reduce((n, d) => n + d.teamIds.length, 0);
       bar.innerHTML = `
         <div class="ph-divbar-head">
           <button type="button" class="ph-divtoggle" data-cdiv-act="toggleMenu">
@@ -875,14 +891,20 @@
           <div class="ph-divchecks">
             ${LEAGUE_DIVISIONS.map(d => {
               const on = enabledSet.has(d.id);
-              return `<button type="button" class="ph-divcheck ${on ? 'ph-on' : ''}" data-cdiv-act="toggleDiv" data-cdiv-id="${d.id}">
-                <span class="ph-box">${on ? '✓' : ''}</span>
+              const sel = !on ? canSelectDivision(normActive, d.id) : { allowed: true, blockedByLabel: null };
+              const locked = !on && !sel.allowed;
+              const titleAttr = locked
+                ? ` title="Mutually exclusive with ${sel.blockedByLabel} — uncheck ${sel.blockedByLabel} first"`
+                : '';
+              return `<button type="button" class="ph-divcheck ${on ? 'ph-on' : ''} ${locked ? 'ph-divcheck-locked' : ''}" ${locked ? 'disabled' : ''} data-cdiv-act="toggleDiv" data-cdiv-id="${d.id}"${titleAttr}>
+                <span class="ph-box">${on ? '✓' : (locked ? '✕' : '')}</span>
                 <span>${d.icon} ${d.label}</span>
-                <em>(${d.teamIds.length})</em>
+                <em>(${d.teamIds.length}${locked ? ' • Locked' : ''})</em>
               </button>`;
             }).join('')}
-            <button type="button" class="ph-btn ph-sm" data-cdiv-act="preset" data-cdiv-id="lotr">LOTR Only</button>
-            <button type="button" class="ph-btn ph-sm" data-cdiv-act="preset" data-cdiv-id="all">All 5 (65)</button>
+            <button type="button" class="ph-btn ph-sm" data-cdiv-act="preset" data-cdiv-id="lotr">LOTR Only (17)</button>
+            <button type="button" class="ph-btn ph-sm" data-cdiv-act="preset" data-cdiv-id="lotr_colors">Color LOTR Only (8)</button>
+            <button type="button" class="ph-btn ph-sm" data-cdiv-act="preset" data-cdiv-id="all">All ${allNonConflict.length} (${allTeamsCount})</button>
           </div>` : ''}`;
     }
 
@@ -890,19 +912,33 @@
     if (classicDivBarEl) {
       classicDivBarEl.addEventListener('click', e => {
         const btn = e.target.closest('[data-cdiv-act]');
-        if (!btn) return;
+        if (!btn || btn.disabled) return;
         const act = btn.dataset.cdivAct;
         const id = btn.dataset.cdivId;
         if (act === 'toggleMenu') {
           classicDivMenuOpen = !classicDivMenuOpen;
           renderClassicDivisionsBar();
         } else if (act === 'toggleDiv' && id) {
-          const has = activeEnabledDivisions.includes(id);
-          if (has && activeEnabledDivisions.length <= 1) return;
-          const next = has ? activeEnabledDivisions.filter(x => x !== id) : [...activeEnabledDivisions, id];
-          persistEnabledDivisionsFromClassic(next);
+          const cur = normalizeEnabledDivisions(activeEnabledDivisions);
+          const has = cur.includes(id);
+          if (!has) {
+            const check = canSelectDivision(cur, id);
+            if (!check.allowed) return;
+            persistEnabledDivisionsFromClassic([...cur, id]);
+            return;
+          }
+          if (cur.length <= 1) {
+            const conflict = getConflictingDivision(id);
+            if (conflict) persistEnabledDivisionsFromClassic([conflict]);
+            return;
+          }
+          persistEnabledDivisionsFromClassic(cur.filter(x => x !== id));
         } else if (act === 'preset') {
-          persistEnabledDivisionsFromClassic(id === 'all' ? LEAGUE_DIVISIONS.map(d => d.id) : [...DEFAULT_ENABLED_DIVISIONS]);
+          const cur = normalizeEnabledDivisions(activeEnabledDivisions);
+          const next = id === 'all'
+            ? getAllNonConflictingDivisions(cur)
+            : (id === 'lotr_colors' ? ['lotr_colors'] : [...DEFAULT_ENABLED_DIVISIONS]);
+          persistEnabledDivisionsFromClassic(next);
         }
       });
     }
@@ -1022,24 +1058,27 @@
         return `<option value="${t.teamId}">${t.name} (${names})</option>`;
       };
       const allFranchiseSet = new Set(ALL_FRANCHISE_ORDER);
-      const fellowshipSet = new Set(TEAM_ORDER);
       const customTeams = Array.from(teamRegistry.values()).filter(
-        t => !allFranchiseSet.has(t.teamId) && !fellowshipSet.has(t.teamId)
+        t => !allFranchiseSet.has(t.teamId)
       );
 
       const enabledDivSet = new Set(normalizeEnabledDivisions(activeEnabledDivisions));
       const enabledFranchisePool = getTeamIdsForDivisions(activeEnabledDivisions);
-      const selectableSet = new Set([...enabledFranchisePool, ...TEAM_ORDER, ...customTeams.map(t => t.teamId)]);
+      const menuSelectableSet = new Set([...enabledFranchisePool, ...customTeams.map(t => t.teamId)]);
+      const sandboxSelectableSet = new Set([...enabledFranchisePool, ...TEAM_ORDER, ...customTeams.map(t => t.teamId)]);
 
-      let optionsHtml = '';
+      let menuOptionsHtml = '';
       if (customTeams.length > 0) {
-        optionsHtml += `<optgroup label="Loaded Matchup Teams">${customTeams.map(renderOpt).join('')}</optgroup>`;
+        menuOptionsHtml += `<optgroup label="Loaded Matchup Teams">${customTeams.map(renderOpt).join('')}</optgroup>`;
       }
       for (const div of LEAGUE_DIVISIONS) {
         if (!enabledDivSet.has(div.id)) continue;
-        optionsHtml += `<optgroup label="${div.icon} ${div.label} (${div.teamIds.length})">${div.teamIds.map(k => renderOpt(getTeamObj(k))).join('')}</optgroup>`;
+        menuOptionsHtml += `<optgroup label="${div.icon} ${div.label} (${div.teamIds.length})">${div.teamIds.map(k => renderOpt(getTeamObj(k))).join('')}</optgroup>`;
       }
-      optionsHtml += `<optgroup label="Fellowship Color Teams (8)">${TEAM_ORDER.map(k => renderOpt(teamRegistry.get(k))).join('')}</optgroup>`;
+      let sandboxOptionsHtml = menuOptionsHtml;
+      if (!enabledDivSet.has('lotr_colors')) {
+        sandboxOptionsHtml += `<optgroup label="🎨 LOTR Color Teams (Sandbox)">${TEAM_ORDER.map(k => renderOpt(getTeamObj(k))).join('')}</optgroup>`;
+      }
 
       const selL = document.getElementById('selectTeamLeft');
       const selR = document.getElementById('selectTeamRight');
@@ -1048,15 +1087,15 @@
 
       const prevA = menuA.value || enabledFranchisePool[0] || 'buckland';
       const prevH = menuH.value || enabledFranchisePool[1] || 'rivendell';
-      selL.innerHTML = optionsHtml;
-      selR.innerHTML = optionsHtml;
-      menuA.innerHTML = optionsHtml;
-      menuH.innerHTML = optionsHtml;
+      selL.innerHTML = sandboxOptionsHtml;
+      selR.innerHTML = sandboxOptionsHtml;
+      menuA.innerHTML = menuOptionsHtml;
+      menuH.innerHTML = menuOptionsHtml;
 
-      selL.value = selectableSet.has(state.matchup.left) ? state.matchup.left : 'blue';
-      selR.value = selectableSet.has(state.matchup.right) ? state.matchup.right : 'red';
-      const nextA = selectableSet.has(prevA) ? prevA : (enabledFranchisePool[0] || 'buckland');
-      const nextH = (selectableSet.has(prevH) && prevH !== nextA) ? prevH : (enabledFranchisePool.find(k => k !== nextA) || 'rivendell');
+      selL.value = sandboxSelectableSet.has(state.matchup.left) ? state.matchup.left : 'blue';
+      selR.value = sandboxSelectableSet.has(state.matchup.right) ? state.matchup.right : 'red';
+      const nextA = menuSelectableSet.has(prevA) ? prevA : (enabledFranchisePool[0] || 'buckland');
+      const nextH = (menuSelectableSet.has(prevH) && prevH !== nextA) ? prevH : (enabledFranchisePool.find(k => k !== nextA) || 'rivendell');
       menuA.value = nextA;
       menuH.value = nextH;
       updateMenuMatchupPreview();
@@ -2009,6 +2048,37 @@
         hudOverlayEl.classList.toggle('hud-shifted', Boolean(pregame.isActive || replay.isPlaying));
       }
 
+      const hudSeriesEl = document.getElementById('hudSeriesBanner');
+      const seriesHud = appMode === 'game' ? resolvePlayoffSeriesHudInfo(state) : null;
+      if (hudSeriesEl) {
+        if (seriesHud) {
+          hudSeriesEl.classList.remove('hidden');
+          setTextIfChanged('hudSeriesContext', seriesHud.contextText);
+          setTextIfChanged('hudSeriesStanding', seriesHud.standingText);
+          const dotEl = document.getElementById('hudSeriesDot');
+          if (dotEl) {
+            if (seriesHud.leaderColor) {
+              dotEl.classList.remove('hidden');
+              dotEl.style.background = seriesHud.leaderColor;
+            } else {
+              dotEl.classList.add('hidden');
+            }
+          }
+        } else {
+          hudSeriesEl.classList.add('hidden');
+        }
+      }
+      const classicBannerEl = document.getElementById('mehlSeriesBanner');
+      if (classicBannerEl) {
+        const classicTxt = appMode === 'game'
+          ? (seriesHud
+              ? `🏆 ${seriesHud.fullText}`
+              : (state.gameMeta && state.gameMeta.seriesBanner ? String(state.gameMeta.seriesBanner) : ''))
+          : '';
+        setTextIfChanged('mehlSeriesBanner', classicTxt);
+        classicBannerEl.classList.toggle('hidden', !classicTxt);
+      }
+
       // Two-Referee Crew & Penalty / Power-Play Status Badges
       const refEl = document.getElementById('refereeBadge');
       if (refEl && (state.referees || state.referee)) {
@@ -2497,7 +2567,7 @@
       const chosen = e.target.value;
       const homeSel = document.getElementById('menuSelectHome');
       if (chosen === homeSel.value) {
-        homeSel.value = [...getTeamIdsForDivisions(activeEnabledDivisions), ...TEAM_ORDER].find(k => k !== chosen) || 'rivendell';
+        homeSel.value = getTeamIdsForDivisions(activeEnabledDivisions).find(k => k !== chosen) || 'rivendell';
       }
       updateMenuMatchupPreview();
     });
@@ -2505,7 +2575,7 @@
       const chosen = e.target.value;
       const awaySel = document.getElementById('menuSelectAway');
       if (chosen === awaySel.value) {
-        awaySel.value = [...getTeamIdsForDivisions(activeEnabledDivisions), ...TEAM_ORDER].find(k => k !== chosen) || 'buckland';
+        awaySel.value = getTeamIdsForDivisions(activeEnabledDivisions).find(k => k !== chosen) || 'buckland';
       }
       updateMenuMatchupPreview();
     });

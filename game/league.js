@@ -82,7 +82,7 @@ import {
   normalizeEnabledDivisions,
   normalizeTeamSpec
 } from '../mehl_bridge.js';
-import { DEFAULT_TEAMS } from '../ai.js';
+import { DEFAULT_TEAMS, TEAM_PALETTES } from '../ai.js';
 
 export const SAVE_VERSION = 1;
 
@@ -183,7 +183,16 @@ export function resolveTeamSpec(teamIdOrSpec) {
   if (MEHL_FRANCHISE_TEAMS[id]) return clone(MEHL_FRANCHISE_TEAMS[id]);
   if (DEFAULT_TEAMS[id]) {
     const base = clone(DEFAULT_TEAMS[id]);
-    return { ...base, team_id: id, id };
+    const pal = TEAM_PALETTES[id] || {};
+    return {
+      ...base,
+      team_id: id,
+      id,
+      name: base.name || pal.label || id.toUpperCase(),
+      short: base.short || pal.short || id.slice(0, 3).toUpperCase(),
+      color_1: pal.hex || '#2563eb',
+      division: 'lotr_colors'
+    };
   }
   throw new Error(`Unknown team id: ${teamIdOrSpec}`);
 }
@@ -191,9 +200,13 @@ export function resolveTeamSpec(teamIdOrSpec) {
 function teamLabel(save, teamId, field = 'short') {
   const t = (save?.teams && save.teams[teamId]) ||
     (save?.franchiseTeams && save.franchiseTeams[teamId]) ||
-    MEHL_FRANCHISE_TEAMS[teamId];
+    MEHL_FRANCHISE_TEAMS[teamId] ||
+    DEFAULT_TEAMS[teamId];
   if (!t) return String(teamId || '?').toUpperCase();
-  if (field === 'short') return String(t.short || t.abbreviation || teamId.slice(0, 3)).toUpperCase();
+  if (field === 'short') {
+    const pal = TEAM_PALETTES[teamId];
+    return String(t.short || t.abbreviation || (pal && pal.short) || teamId.slice(0, 3)).toUpperCase();
+  }
   return String(t.name || (t.home && t.team_name ? `${t.home} ${t.team_name}` : t.team_name) || teamId);
 }
 
@@ -759,13 +772,14 @@ function backfillTeamsVisualMetadata(teamsMap) {
   if (!teamsMap || typeof teamsMap !== 'object') return;
   for (const tid of Object.keys(teamsMap)) {
     const t = teamsMap[tid];
-    const bundled = MEHL_FRANCHISE_TEAMS[tid];
+    const bundled = MEHL_FRANCHISE_TEAMS[tid] || DEFAULT_TEAMS[tid];
+    const pal = TEAM_PALETTES[tid] || null;
     if (t && typeof t === 'object' && bundled) {
       if (!t.team_id) t.team_id = tid;
       if (!t.name && bundled.name) t.name = bundled.name;
-      if (!t.short && bundled.short) t.short = bundled.short;
+      if (!t.short && (bundled.short || (pal && pal.short))) t.short = bundled.short || pal.short;
       if (!t.coach && bundled.coach) t.coach = bundled.coach;
-      if (!t.color_1 && bundled.color_1) t.color_1 = bundled.color_1;
+      if (!t.color_1 && (bundled.color_1 || (pal && pal.hex))) t.color_1 = bundled.color_1 || pal.hex;
       if (!t.logoUrl && bundled.logoUrl) t.logoUrl = bundled.logoUrl;
       if (!t.jersey && bundled.jersey) t.jersey = clone(bundled.jersey);
       if (!t.emblem && bundled.emblem) t.emblem = bundled.emblem;
@@ -938,6 +952,31 @@ function bracketOrder(size) {
   return order;
 }
 
+export function getPlayoffBracketPairs(teamCount) {
+  const n = Math.max(2, Math.floor(Number(teamCount) || 2));
+  let size = 2;
+  while (size < n) size *= 2;
+  const numRounds = Math.log2(size);
+  const roundName = ROUND_NAMES_FROM_END[numRounds - 1] || 'Round 1';
+  const order = bracketOrder(size);
+  const pairs = [];
+  for (let k = 0; k < size / 2; k++) {
+    const sA = order[2 * k];
+    const sB = order[2 * k + 1];
+    const highSeedNum = Math.min(sA, sB);
+    const lowSeedNum = Math.max(sA, sB);
+    pairs.push({
+      slot: k + 1,
+      roundName,
+      bracketSize: size,
+      highSeedNum,
+      lowSeedNum: lowSeedNum <= n ? lowSeedNum : null,
+      isBye: lowSeedNum > n
+    });
+  }
+  return pairs;
+}
+
 const HOME_PATTERNS = {
   1: ['H'],
   3: ['H', 'L', 'H'],
@@ -1104,14 +1143,30 @@ function captureRegularSeasonSummary(seasonSave) {
 
 export function seasonToPlayoffs(seasonSave, {
   teamsCount,
+  seededTeamIds = null,
   seriesLength = 7,
   name,
   userTeamIds,
   rules
 } = {}) {
   const standings = computeStandings(seasonSave);
-  const n = Math.max(2, Math.min(standings.length, Math.floor(teamsCount || Math.min(8, standings.length))));
-  const seeded = standings.slice(0, n).map(s => s.teamId);
+  let seeded;
+  if (Array.isArray(seededTeamIds) && seededTeamIds.length >= 2) {
+    const valid = [];
+    const seen = new Set();
+    for (const raw of seededTeamIds) {
+      const id = teamIdOf(raw);
+      if (id && seasonSave.teams[id] && !seen.has(id)) {
+        seen.add(id);
+        valid.push(id);
+      }
+    }
+    seeded = valid.length >= 2 ? valid : null;
+  }
+  if (!seeded) {
+    const n = Math.max(2, Math.min(standings.length, Math.floor(teamsCount || Math.min(8, standings.length))));
+    seeded = standings.slice(0, n).map(s => s.teamId);
+  }
   const teams = {};
   for (const id of seeded) teams[id] = seasonSave.teams[id];
   const allFranchiseUsers = (
@@ -1168,6 +1223,7 @@ export function seasonToPlayoffs(seasonSave, {
  */
 export function advanceFranchiseToPlayoffs(save, {
   teamsCount,
+  seededTeamIds = null,
   seriesLength = 7
 } = {}) {
   if (!save || save.kind !== 'season') throw new Error('Expected a regular-season Franchise save');
@@ -1180,6 +1236,7 @@ export function advanceFranchiseToPlayoffs(save, {
 
   const po = seasonToPlayoffs(save, {
     teamsCount,
+    seededTeamIds,
     seriesLength,
     name: keepName,
     userTeamIds: save.franchiseUserTeamIds || save.userTeamIds
@@ -2128,12 +2185,33 @@ export function buildMatchupInput(save, game) {
     const series = getSeries(save, g.seriesId);
     const roundName = save.playoffs.rounds[g.round]?.name || 'Playoffs';
     const prefix = isFranchise ? `Season ${sNum} • ` : '';
-    banner = save.playoffs.seriesLength === 1
+    const sLen = Number(save.playoffs.seriesLength) || 7;
+    const winsNeeded = Number(save.playoffs.winsNeeded) || Math.ceil(sLen / 2);
+    const awayWins = series ? (Number(series.wins?.[g.away]) || 0) : 0;
+    const homeWins = series ? (Number(series.wins?.[g.home]) || 0) : 0;
+    const awayAbbr = teamLabel(save, g.away, 'short');
+    const homeAbbr = teamLabel(save, g.home, 'short');
+    banner = sLen === 1
       ? `${prefix}${roundName} • Single Game`
       : `${prefix}${roundName} • Game ${g.seriesGame} • ${series ? seriesScoreText(save, series) : ''}`.trim();
+    meta.isPlayoff = true;
     meta.seriesId = g.seriesId;
     meta.round = g.round;
+    meta.roundName = roundName;
     meta.seriesGame = g.seriesGame;
+    meta.playoffAwayWins = awayWins;
+    meta.playoffHomeWins = homeWins;
+    meta.winsNeeded = winsNeeded;
+    meta.playoffSeries = {
+      roundName,
+      seriesGame: Number(g.seriesGame) || 1,
+      seriesLength: sLen,
+      winsNeeded,
+      awayAbbr,
+      homeAbbr,
+      awayWins,
+      homeWins
+    };
   } else {
     banner = isFranchise ? `Season ${sNum} • Day ${g.day}` : `Season Day ${g.day}`;
   }
