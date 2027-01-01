@@ -961,9 +961,9 @@ export class HumanControlDirector {
         p.checkAnimStyle = chosen;
         p.checkSide = ((p._checkSideFlip = -(p._checkSideFlip || (Math.random() < 0.5 ? 1 : -1))) > 0) ? 1 : -1;
 
-        p.hitCooldown = pBack ? 1.0 : 1.15;
-        p.checkIntentTimer = pBack ? 0.38 : 0.34;
-        p.checkLungeTimer = pBack ? 0.25 : 0.23;
+        p.hitCooldown = pBack ? 1.25 : 1.42;
+        p.checkIntentTimer = pBack ? 0.36 : 0.32;
+        p.checkLungeTimer = pBack ? 0.24 : 0.22;
         p.checkLanded = false;
         p.checkDirX = ux;
         p.checkDirY = uy;
@@ -972,7 +972,7 @@ export class HumanControlDirector {
         p.hitAnimTimer = 0.48;
 
         const spdAlong = p.vx * ux + p.vy * uy;
-        const launchSpd = Math.max(spdAlong + (pBack ? 9.5 : 8.5), pBack ? 24.8 : 23.5);
+        const launchSpd = Math.max(spdAlong + (pBack ? 8.6 : 7.8), pBack ? 22.8 : 21.6);
         p.vx = ux * launchSpd + (p.vx - ux * spdAlong) * 0.35;
         p.vy = uy * launchSpd + (p.vy - uy * spdAlong) * 0.35;
         p.facing = Math.atan2(uy, ux);

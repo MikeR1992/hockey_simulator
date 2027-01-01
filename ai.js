@@ -1213,9 +1213,9 @@ export const PLAYER_SKILL_DELTAS = {
 
 // Goalie zero-sum offsets `[reflexes, positioning, reboundCtrl, athleticism]`
 export const GOALIE_SKILL_DELTAS = {
-  sam:                [+1, +4, +4, -9],
-  samwise:            [+1, +4, +4, -9],
-  samgamgee:          [+1, +4, +4, -9],
+  sam:                [+2, +3, +2, -7],
+  samwise:            [+2, +3, +2, -7],
+  samgamgee:          [+2, +3, +2, -7],
   merry:              [+5, -2, -4, +1],
   merrybrandybuck:    [+5, -2, -4, +1],
   bombur:             [-6, +7, +7, -8],
@@ -1689,9 +1689,10 @@ export function evaluateShotUtility(carrier, players) {
     const dToCarrier = Math.hypot(d.x - carrier.x, d.y - carrier.y);
     const dToGoalie = Math.hypot(d.x - goalieX, d.y - goalieY);
     const perp = pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, goalX, 50);
-    // Defenders right in the shooter's release lane block shots; defenders backed in right on top of their own goalie actually screen him!
-    if (perp < 4.8 && !(dist >= 28 && dToGoalie < 10.5 && dToCarrier > 18)) {
-      blockPenalty += (4.8 - perp) * 8.8;
+    // Defenders right on the shooter's stick smother the release; defenders containing 8-13 ft out leave lanes around their legs & screen the goalie!
+    if (perp < 3.9 && !(dist >= 26 && dToGoalie < 11.5 && dToCarrier > 15)) {
+      const closeBlockFactor = clamp((13.5 - dToCarrier) / 8.0, 0.28, 1.0);
+      blockPenalty += (3.9 - perp) * 6.4 * closeBlockFactor;
     }
     nearestDef = Math.min(nearestDef, dToCarrier);
 
@@ -1816,7 +1817,7 @@ export function evaluatePassOptions(carrier, players) {
     ) {
       defenderBlockingAhead = true;
     }
-    if (fwdGap > 0.5 && pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, goalX, 50) < 4.5) {
+    if (fwdGap > 0.5 && dd < 9.2 && pointToSegmentDist(d.x, d.y, carrier.x, carrier.y, goalX, 50) < 3.6) {
       shotLaneBlockedForCarrier = true;
     }
   }
@@ -2902,8 +2903,8 @@ export function updateGoalieAI(g, state, onWhistle) {
     // Square onto the true puck-to-net center bisector (instead of under-rotating by 3x at point-blank crease range!)
     const bisectorY = 50 + (puck.y - 50) * clamp(creaseDepth / Math.max(creaseDepth + 1.4, Math.abs(puck.x - homeX)), 0.10, 0.46);
     const arcY = 50 + Math.sin(clampedAngle) * (creaseDepth * 1.11);
-    const aloneCarrier = Boolean(carrier && carrier.team !== g.team && !carrier.isGoalie && carrier.breakawayPlan);
-    const closeSquareBlend = aloneCarrier ? clamp((24.0 - puckGoalDist) / 14.0, 0, 1) * (0.45 + 0.45 * posAbility) : 0;
+    const closeCarrier = Boolean(carrier && carrier.team !== g.team && !carrier.isGoalie && (carrier.breakawayPlan || puckGoalDist < 25));
+    const closeSquareBlend = closeCarrier ? clamp((24.0 - puckGoalDist) / 14.0, 0, 1) * (0.45 + 0.45 * posAbility) : 0;
     g.targetX = homeX + Math.cos(clampedAngle) * creaseDepth;
     g.targetY = clamp(
       lerp(arcY, bisectorY, closeSquareBlend) + wanderY + dekeBiteY + lateralLagY,
@@ -3286,7 +3287,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
         if (fwdToDef > 1.0) {
           minAheadDefDist = Math.min(minAheadDefDist, dd);
         }
-        if (fwdToDef > 0.5 && pointToSegmentDist(d.x, d.y, owner.x, owner.y, oppGoalX, 50) < (dBack ? 4.65 : 4.5)) {
+        if (fwdToDef > 0.5 && dd < (dBack ? 9.8 : 9.0) && pointToSegmentDist(d.x, d.y, owner.x, owner.y, oppGoalX, 50) < (dBack ? 3.85 : 3.6)) {
           shotLaneBlocked = true;
         }
         const laneDist = pointToSegmentDist(d.x, d.y, owner.x, owner.y, netDriveTargetX, netDriveTargetY);
@@ -4046,8 +4047,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             pkPresser.aiDetail = `Containing ${owner.name} at post (Penalty Kill)`;
           } else {
             const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
-            pkPresser.targetX = owner.x + Math.cos(angToOwnNet) * 5.2;
-            pkPresser.targetY = owner.y + Math.sin(angToOwnNet) * 5.2;
+            pkPresser.targetX = owner.x + Math.cos(angToOwnNet) * 7.4;
+            pkPresser.targetY = owner.y + Math.sin(angToOwnNet) * 7.4;
             pkPresser.aiTag = 'PK PRESS';
             pkPresser.aiDetail = `Angling ${owner.name} outside (Penalty Kill)`;
           }
@@ -4099,13 +4100,14 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           } else {
             const dPress = Math.hypot(owner.x - presser.x, owner.y - presser.y);
             const pChk = (presser.skills && presser.skills.checking) || presser.ratings.defense || 80;
-            const pPhysical = presser.style === 'grinder' || presser.style === 'aggressive' || pressFeud >= 20;
+            const pPhysical = presser.style === 'grinder' || presser.style === 'aggressive' || pressFeud >= 26;
+            const nearSideBoards = Math.abs(owner.y - 50) > 27;
             const wantsBoardOrZoneHit =
               (presser.hitCooldown || 0) <= 0 &&
-              ((ownerWindingUp && dPress < 19.5) ||
-                (dPress < (pPhysical ? 15.5 : 12.5) &&
-                  pChk >= 72 &&
-                  (pPhysical || Math.abs(owner.y - 50) > 20)));
+              ((ownerWindingUp && dPress < 17.5) ||
+                (dPress < (pPhysical ? 12.6 : 10.2) &&
+                  pChk >= (pPhysical ? 81 : 86) &&
+                  ((pPhysical && (nearSideBoards || pressFeud >= 30)) || nearSideBoards)));
             if (wantsBoardOrZoneHit) {
               presser.targetX = owner.x + owner.vx * 0.10;
               presser.targetY = owner.y + owner.vy * 0.10;
@@ -4115,7 +4117,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
                 : `Stepping into body check on ${owner.name} (Zone)`;
             } else {
               const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
-              const pressGap = pressFeud >= 26 ? 3.5 : 4.6;
+              const pressGap = pressFeud >= 30 ? 6.8 : 7.8;
               presser.targetX = owner.x + Math.cos(angToOwnNet) * pressGap;
               presser.targetY = owner.y + Math.sin(angToOwnNet) * pressGap;
               presser.aiTag = pressFeud >= 30
@@ -4123,7 +4125,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
                 : (presser.role !== 'D' && ownerDistToOurNet < 48 ? 'BACKCHECK!' : 'ZONE PRESS');
               presser.aiDetail = pressFeud >= 30
                 ? `Targeting rival ${owner.name} (Heat ${Math.round(pressFeud)})!`
-                : `Closest skater closing on ${owner.name} (Zone)`;
+                : `Closest skater angling ${owner.name} (Zone)`;
             }
           }
         }
@@ -4132,8 +4134,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           lowAnchor.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           if (presserBeaten && ownerDistToOurNet < 44 && !carrierBehindOurNet) {
             const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
-            lowAnchor.targetX = owner.x + Math.cos(angToOwnNet) * 5.0;
-            lowAnchor.targetY = owner.y + Math.sin(angToOwnNet) * 5.0;
+            lowAnchor.targetX = owner.x + Math.cos(angToOwnNet) * 7.3;
+            lowAnchor.targetY = owner.y + Math.sin(angToOwnNet) * 7.3;
             lowAnchor.aiTag = 'STEP UP SLOT!';
             lowAnchor.aiDetail = `Stepping up to stop uncontained ${owner.name} in the slot!`;
           } else {
@@ -4149,8 +4151,8 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           highWing.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           if (presserBeaten && ownerDistToOurNet < 56 && !carrierBehindOurNet) {
             const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
-            highWing.targetX = clamp(owner.x + Math.cos(angToOwnNet) * 6.5, 16, 184);
-            highWing.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * 6.5, 50, 0.25), 18, 82);
+            highWing.targetX = clamp(owner.x + Math.cos(angToOwnNet) * 8.4, 16, 184);
+            highWing.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * 8.4, 50, 0.25), 18, 82);
             highWing.aiTag = 'COLLAPSE SLOT!';
             highWing.aiDetail = `Collapsing onto ${owner.name} instead of floating high!`;
           } else {
@@ -4188,7 +4190,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
           defender.debugScores = { shoot: 0, pass: 0, carry: 0, passOptions: [] };
           const dStyle = defender.style || 'balanced';
           const feudHeat = attacker ? getPairFeud(state, defender, attacker).heat : 0;
-          const heatedRival = feudHeat >= 24;
+          const heatedRival = feudHeat >= 28;
           const isBrawler = dStyle === 'grinder' || dStyle === 'aggressive' || heatedRival;
 
           if (attacker && attacker.id === owner.id) {
@@ -4212,7 +4214,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             // Last-man-back D (or emergency goal-side backchecker) NEVER lunges up-ice for open-ice grudge hits
             // outside the defensive circles — stay goal-side in backwards-skating gap control!
             const recklessGrudgeLunge =
-              feudHeat >= 44 && (dStyle === 'aggressive' || dStyle === 'grinder') && ownerDistToOurNet < 68;
+              feudHeat >= 46 && (dStyle === 'aggressive' || dStyle === 'grinder') && ownerDistToOurNet < 64;
             const protectAgainstRushBreakaway =
               !ownerWindingUp &&
               !recklessGrudgeLunge &&
@@ -4221,14 +4223,19 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
               ((ownerDistToOurNet > 68) || (ownerDistToOurNet > 34 && carrierClosingOnOurNet));
 
             const chkSkill = (defender.skills && defender.skills.checking) || defender.ratings.defense || 80;
-            const checkDist = (isBrawler ? 21.0 : 17.5) + (heatedRival && !isLastManBack ? 4.5 : 0) + (dBackskating ? 1.2 : 0);
-            const minSpd = (isBrawler ? 10.5 : 13.5) - (heatedRival ? 3.5 : 0) - (dBackskating ? 1.5 : 0);
-            const minDef = (isBrawler ? 70 : 74) - (heatedRival ? 8 : 0);
+            const nearSideBoards = Math.abs(owner.y - 50) > 26;
+            const checkDist = (isBrawler ? 14.2 : 11.4) + (heatedRival && !isLastManBack ? 2.4 : 0) + (dBackskating ? 0.8 : 0);
+            const minSpd = (isBrawler ? 13.8 : 16.8) - (heatedRival ? 2.5 : 0) - (dBackskating ? 2.0 : 0);
+            const minDef = (isBrawler ? 78 : 85) - (heatedRival ? 6 : 0);
             const inCheckWindow =
               !protectAgainstRushBreakaway &&
               (defender.hitCooldown || 0) <= 0 &&
-              ((ownerWindingUp && dToCarrier < 21.5) ||
-                (defGoalSide && dToCarrier < checkDist && carrierSpeed > minSpd && chkSkill >= minDef));
+              ((ownerWindingUp && dToCarrier < 18.5) ||
+                (defGoalSide &&
+                  dToCarrier < checkDist &&
+                  carrierSpeed > minSpd &&
+                  chkSkill >= minDef &&
+                  (isBrawler || nearSideBoards || (dBackskating && dToCarrier < 11.2))));
             if (inCheckWindow) {
               defender.targetX = owner.x + owner.vx * 0.10;
               defender.targetY = owner.y + owner.vy * 0.10;
@@ -4246,14 +4253,14 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
                 defender.targetY = clamp(lerp(50, owner.y, 0.50), 24, 76);
               } else {
                 // Carrier entering our half/blue line: surf backward maintaining active stick gap!
-                const surfGap = clamp(ownerDistToOurNet * 0.14, 6.2, 10.8);
+                const surfGap = clamp(ownerDistToOurNet * 0.16, 7.6, 12.2);
                 defender.targetX = clamp(owner.x + Math.cos(angToOwnNet) * surfGap, 18, 182);
                 defender.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * surfGap, 50, 0.22), 16, 84);
               }
               defender.aiTag = 'GAP CONTROL';
               defender.aiDetail = `Maintaining goal-side gap to deny ${owner.name} breakaway lane`;
             } else {
-              const gap = heatedRival ? 3.4 : (dStyle === 'aggressive' ? 4.0 : 4.6);
+              const gap = heatedRival ? 6.8 : (dStyle === 'aggressive' ? 7.4 : 8.2);
               defender.targetX = owner.x + Math.cos(angToOwnNet) * gap;
               defender.targetY = owner.y + Math.sin(angToOwnNet) * gap;
               defender.aiTag = heatedRival
@@ -4280,7 +4287,7 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             if (carrierUncontainedRush && attackerTrailingFarBack) {
               const angToOwnNet = Math.atan2(50 - owner.y, ownGoalX - owner.x);
               if (defGoalSideOfOwner) {
-                const cutGap = clamp(ownerDistToOurNet * 0.16, 5.0, 9.5);
+                const cutGap = clamp(ownerDistToOurNet * 0.16, 7.0, 10.5);
                 defender.targetX = clamp(owner.x + Math.cos(angToOwnNet) * cutGap, 16, 184);
                 defender.targetY = clamp(lerp(owner.y + Math.sin(angToOwnNet) * cutGap, 50, 0.22), 16, 84);
               } else {
@@ -4310,12 +4317,12 @@ export function updateAIDecisions(state, dt, onLog, onWhistle) {
             }
 
             const baseTightness = (isDefRole && inTransitionIce)
-              ? (feudHeat >= 48 ? 0.68 : 0.48)
+              ? (feudHeat >= 48 ? 0.66 : 0.48)
               : (heatedRival
-                  ? 0.84
-                  : (dStyle === 'aggressive' ? 0.76 : (dStyle === 'playmaker' ? 0.65 : 0.70)));
+                  ? 0.76
+                  : (dStyle === 'aggressive' ? 0.68 : (dStyle === 'playmaker' ? 0.58 : 0.62)));
             let rawX = lerp(anchorX, attacker.x, baseTightness);
-            const rawY = lerp(50, attacker.y, (isDefRole && inTransitionIce) ? 0.58 : (heatedRival ? 0.84 : 0.76));
+            const rawY = lerp(50, attacker.y, (isDefRole && inTransitionIce) ? 0.58 : (heatedRival ? 0.78 : 0.68));
             // Keep defenseman goal-side of the deepest active opponent in transition without over-retreating!
             if (isDefRole && inTransitionIce) {
               const maxDefHoldX = ownGoalX + attackDir * 78.0;
